@@ -13575,6 +13575,55 @@ async function _finishSyncSession(session, status, message = "") {
   if (_activeSyncSession === session) _activeSyncSession = null;
 }
 
+let _syncStageSplashTimer = 0;
+
+function _showSyncStageSuccess(stageName) {
+  const splash = document.getElementById("splash");
+  if (!splash) return;
+  const circle = document.getElementById("splash-circle");
+  const tick = document.getElementById("splash-tick");
+  const msg = document.getElementById("splash-msg");
+  const sub = document.getElementById("splash-sub");
+  const profitWrap = document.getElementById("splash-profit-wrap");
+  const motivation = document.getElementById("splash-motivation");
+  const closeBtn = document.querySelector(".splash-close");
+  if (!circle || !tick || !msg || !sub) return;
+
+  if (_syncStageSplashTimer) clearTimeout(_syncStageSplashTimer);
+  splash.classList.remove("splash-sale-success");
+  if (closeBtn) closeBtn.style.display = "none";
+  if (profitWrap) profitWrap.style.display = "none";
+  if (motivation) motivation.style.display = "none";
+  msg.textContent = "Stage Complete!";
+  sub.textContent = stageName || "Synchronization";
+
+  circle.style.transform = "scale(0)";
+  tick.style.strokeDashoffset = "65";
+  msg.style.opacity = "0";
+  sub.style.opacity = "0";
+  splash.style.opacity = "1";
+  splash.style.transition = "";
+  splash.style.display = "flex";
+
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      circle.style.transform = "scale(1)";
+      tick.style.strokeDashoffset = "0";
+      msg.style.opacity = "1";
+      sub.style.opacity = "1";
+    }),
+  );
+
+  _syncStageSplashTimer = setTimeout(() => {
+    splash.style.opacity = "0";
+    splash.style.transition = "opacity 0.35s ease";
+    setTimeout(() => {
+      if (splash.style.opacity === "0") splash.style.display = "none";
+      splash.style.transition = "";
+    }, 350);
+  }, 3000);
+}
+
 async function _beginSyncStage(session, descriptor) {
   if (
     !session ||
@@ -13669,6 +13718,12 @@ async function _finishSyncStage(session, stage, status, details = {}) {
     errorCode: stage.errorCode,
     message: stage.reason || stage.errorMessage || "Stage " + status,
   });
+  if (
+    status === "completed" &&
+    typeof _showSyncStageSuccess === "function"
+  ) {
+    _showSyncStageSuccess(stage.name);
+  }
   return stage;
 }
 
