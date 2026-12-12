@@ -12847,7 +12847,82 @@ async function _firstSyncState() {
   return (await _syncMetaGet(_firstSyncKey())) || null;
 }
 
+function _updateFirstSyncStatus(state) {
+  if (!currentUser || getFirebaseEnv() === "development") return;
+  const progress = document.getElementById("sync-progress");
+  const label = document.getElementById("sync-progress-label");
+  const count = document.getElementById("sync-progress-count");
+  const activity = document.getElementById("sync-progress-activity");
+  if (!progress || !label || !count || !activity) return;
+
+  const complete = state?.status === "completed" || _firstSyncCompleted;
+  let title = "First sync required";
+  let countText = "Not started";
+  let message =
+    "Downloading business data before normal sync starts. Local progress will be saved.";
+  let barText = "First sync required";
+
+  if (complete) {
+    title = "First sync complete";
+    countText = "All records verified";
+    message = "Business data is verified. Normal synchronization is active.";
+    barText = "First sync complete";
+  } else if (state?.status === "in_progress") {
+    const entity = (state.currentEntity || "business data").replace(/_/g, " ");
+    const phase =
+      state.phase === "catchup"
+        ? "Catch-up download"
+        : state.phase === "validation"
+          ? "Verification"
+          : "Initial download";
+    const checkpoint =
+      state.entities?.[state.currentEntity]?.[
+        state.phase === "catchup" ? "catchup" : "initial"
+      ];
+    const downloaded = checkpoint?.downloadedCount || 0;
+    title = "First sync · " + phase;
+    countText =
+      state.phase === "validation"
+        ? "Checking downloaded data"
+        : entity + " · " + downloaded + " records";
+    message =
+      state.phase === "validation"
+        ? "Checking downloaded records and their item/customer links. Normal sync remains paused until verification passes."
+        : "Downloading " +
+          entity +
+          " from " +
+          (FIREBASE_ENVIRONMENTS[getFirebaseEnv()]?.label || "Firebase") +
+          ". " +
+          downloaded +
+          " records saved in this phase; progress is checkpointed for resume.";
+    barText = "First sync · " + phase + ": " + entity;
+  } else if (state?.status === "interrupted") {
+    title = "First sync paused";
+    countText = "Saved progress will resume";
+    message =
+      (state.error || "The connection was interrupted.") +
+      " Reconnect to continue from the last saved checkpoint.";
+    barText = "First sync paused · Reconnect to resume";
+  } else if (state?.status === "failed") {
+    title = "First sync needs attention";
+    countText = "Saved progress is preserved";
+    message =
+      (state.error || "The download could not be completed.") +
+      " Retry to resume from the last saved checkpoint.";
+    barText = "First sync needs attention";
+  }
+
+  progress.hidden = false;
+  progress.dataset.mode = "first-sync";
+  label.textContent = title;
+  count.textContent = countText;
+  activity.textContent = message;
+  const barTextElement = document.getElementById("sync-bar-text");
+  if (barTextElement) barTextElement.textContent = barText;
+}
+
 function updateFirstSyncUI(state = null) {
+  _updateFirstSyncStatus(state);
   const panel = document.getElementById("first-sync-panel");
   if (!panel) return;
   const env = getFirebaseEnv();

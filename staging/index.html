@@ -694,6 +694,7 @@
             >No changes waiting</span
           >
         </div>
+        <div id="sync-progress-activity" class="sync-progress-activity"></div>
         <div class="sync-progress-row">
           <div
             class="sync-progress-track"
@@ -4245,7 +4246,7 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=b770be2c671e"
+                ? "app.js?v=bfcc7ecabfc9"
                 : path + "?v=20261123.24";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
