@@ -14408,10 +14408,24 @@ function updateFirstSyncUI(state = null) {
       detail.textContent =
         "Business data is downloaded and verified on this device. Normal synchronization is active.";
     } else if (state?.phase === "counting") {
-      detail.textContent =
-        "Counting cloud records for the " +
-        (state.countingPhase === "catchup" ? "catch-up" : "initial") +
-        " download before showing the percentage.";
+      const progress = state.countingProgress || {};
+      detail.textContent = progress.retryAttempt
+        ? "Firestore is rate-limiting count requests. Retrying " +
+          (progress.currentStore || "the current collection") +
+          " (attempt " +
+          progress.retryAttempt +
+          "). " +
+          (progress.checkedCount || 0) +
+          " of " +
+          (progress.totalCount || FIRST_SYNC_STORES.length) +
+          " collection counts completed."
+        : "Counting cloud records for the " +
+          (state.countingPhase === "catchup" ? "catch-up" : "initial") +
+          " download: " +
+          (progress.checkedCount || 0) +
+          " of " +
+          (progress.totalCount || FIRST_SYNC_STORES.length) +
+          " collection counts.";
     } else if (state?.status === "in_progress") {
       if (state.phase === "preflight") {
         const preflight = state.preflightProgress || {};
@@ -14648,29 +14662,57 @@ async function _firstSyncPrepareTotals(state, phase) {
       !Number.isSafeInteger(state.entities[store][phase].totalCount) ||
       state.entities[store][phase].totalCount < 0,
   );
-  if (!missingTotals.length) return;
 
   const { collection, getCountFromServer } = window._fbImports;
   state.phase = "counting";
   state.countingPhase = phase;
   state.currentEntity = null;
+  state.countingProgress = {
+    checkedCount: FIRST_SYNC_STORES.length - missingTotals.length,
+    totalCount: FIRST_SYNC_STORES.length,
+    currentStore: null,
+    retryAttempt: 0,
+  };
   await _saveFirstSyncState(state);
 
-  const results = await Promise.all(
-    missingTotals.map(async (store) => {
-      const collectionRef = collection(fbDb, fbColName(store));
-      const snapshot = await getCountFromServer(collectionRef);
-      const count = snapshot.data().count;
-      if (!Number.isSafeInteger(count) || count < 0)
-        throw new Error("Could not read the total record count for " + store);
-      return [store, count];
-    }),
-  );
-  for (const [store, count] of results)
-    state.entities[store][phase].totalCount = count;
+  for (const store of missingTotals) {
+    const collectionRef = collection(fbDb, fbColName(store));
+    let retryAttempt = 0;
+    state.countingProgress.currentStore = store;
+    state.countingProgress.retryAttempt = retryAttempt;
+    await _saveFirstSyncState(state);
+
+    while (true) {
+      try {
+        const snapshot = await getCountFromServer(collectionRef);
+        const count = snapshot.data().count;
+        if (!Number.isSafeInteger(count) || count < 0)
+          throw new Error("Could not read the total record count for " + store);
+        state.entities[store][phase].totalCount = count;
+        state.countingProgress.checkedCount++;
+        state.countingProgress.currentStore = null;
+        state.countingProgress.retryAttempt = 0;
+        await _saveFirstSyncState(state);
+        break;
+      } catch (error) {
+        const code = String(error?.code || error?.name || "")
+          .toLowerCase()
+          .replace(/^firestore\//, "");
+        if (code !== "resource-exhausted" || retryAttempt >= 4) throw error;
+
+        retryAttempt++;
+        state.countingProgress.retryAttempt = retryAttempt;
+        await _saveFirstSyncState(state);
+        await new Promise((resolve) =>
+          setTimeout(resolve, _syncRetryDelay(retryAttempt)),
+        );
+      }
+    }
+  }
 
   state.phase = phase;
   state.countingPhase = null;
+  state.countingProgress.currentStore = null;
   await _saveFirstSyncState(state);
 }
 
