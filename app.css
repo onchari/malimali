@@ -7361,10 +7361,14 @@ body[data-firebase-env="development"] #dev-regression-link {
   color: rgba(255, 255, 255, 0.76);
   font: 600 10px/1.35 var(--mono);
 }
-.sync-progress[data-mode="first-sync"] .sync-progress-activity {
+.sync-progress[data-mode^="first-sync"] .sync-progress-activity {
   display: block;
 }
-.sync-progress[data-mode="first-sync"] .sync-progress-row {
+.sync-progress[data-mode^="first-sync"] .sync-progress-label,
+.sync-progress[data-mode^="first-sync"] .sync-progress-count {
+  white-space: normal;
+}
+.sync-progress[data-mode="first-sync-counting"] .sync-progress-row {
   display: none;
 }
 .sync-progress-track {

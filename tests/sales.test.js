@@ -362,6 +362,89 @@ test("first-sync resumes an entity from its last saved document cursor", async (
   assert.equal(checkpoint.downloadedCount, 250);
 });
 
+test("first-sync percentage uses counted cloud records without double-counting catch-up", async () => {
+  const counts = { items: 120, sales: 80 };
+  const context = createContext(
+    [
+      extractFunction(appSource, "_firstSyncPrepareTotals"),
+      extractFunction(appSource, "_firstSyncProgress"),
+    ],
+    {
+      FIRST_SYNC_STORES: ["items", "sales"],
+      window: {
+        _fbImports: {
+          collection: (_db, name) => name,
+          getCountFromServer: async (collection) => ({
+            data: () => ({ count: counts[collection] }),
+          }),
+        },
+      },
+      fbDb: {},
+      fbColName: (store) => store,
+      _saveFirstSyncState: async () => {},
+    },
+  );
+  const state = {
+    status: "in_progress",
+    phase: "initial",
+    entities: Object.fromEntries(
+      ["items", "sales"].map((store) => [
+        store,
+        {
+          initial: { downloadedCount: 0 },
+          catchup: { downloadedCount: 0 },
+        },
+      ]),
+    ),
+  };
+
+  await context._firstSyncPrepareTotals(state, "initial");
+  assert.equal(state.entities.items.initial.totalCount, 120);
+  assert.equal(state.entities.sales.initial.totalCount, 80);
+
+  state.entities.items.initial.downloadedCount = 60;
+  state.entities.sales.initial.downloadedCount = 20;
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(context._firstSyncProgress(state))),
+    {
+      downloadedRecords: 80,
+      totalRecords: 200,
+      percent: 40,
+      totalsReady: true,
+    },
+  );
+
+  await context._firstSyncPrepareTotals(state, "catchup");
+  state.phase = "catchup";
+  state.entities.items.initial.downloadedCount = 120;
+  state.entities.sales.initial.downloadedCount = 80;
+  state.entities.items.catchup.downloadedCount = 40;
+  state.entities.sales.catchup.downloadedCount = 20;
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(context._firstSyncProgress(state))),
+    {
+      downloadedRecords: 200,
+      totalRecords: 200,
+      percent: 100,
+      totalsReady: true,
+    },
+  );
+
+  const emptyState = {
+    status: "in_progress",
+    phase: "initial",
+    entities: {
+      items: {
+        initial: { totalCount: 0, downloadedCount: 0 },
+        catchup: { totalCount: 0, downloadedCount: 0 },
+      },
+    },
+  };
+  assert.equal(context._firstSyncProgress(emptyState).percent, 0);
+  emptyState.status = "completed";
+  assert.equal(context._firstSyncProgress(emptyState).percent, 100);
+});
+
 test("first-sync validation excludes tombstones from live-record counts", () => {
   const context = createContext(
     [extractFunction(appSource, "_firstSyncIsLiveDocument")],
@@ -388,18 +471,30 @@ test("first-sync validation excludes tombstones from live-record counts", () => 
 });
 
 test("first-sync status explains the active phase and saved progress", () => {
+  const track = {
+    setAttribute(name, value) {
+      this[name] = value;
+    },
+  };
   const elements = Object.fromEntries(
     [
       "sync-progress",
       "sync-progress-label",
       "sync-progress-count",
       "sync-progress-activity",
+      "sync-progress-fill",
+      "sync-progress-percent",
       "sync-bar-text",
     ].map((id) => [id, { dataset: {}, style: {}, textContent: "" }]),
   );
+  elements["sync-progress"].querySelector = () => track;
   const context = createContext(
-    [extractFunction(appSource, "_updateFirstSyncStatus")],
+    [
+      extractFunction(appSource, "_firstSyncProgress"),
+      extractFunction(appSource, "_updateFirstSyncStatus"),
+    ],
     {
+      FIRST_SYNC_STORES: ["sales"],
       currentUser: "onchari",
       _firstSyncCompleted: false,
       getFirebaseEnv: () => "staging",
@@ -412,12 +507,28 @@ test("first-sync status explains the active phase and saved progress", () => {
     status: "in_progress",
     phase: "catchup",
     currentEntity: "sales",
-    entities: { sales: { catchup: { downloadedCount: 250 } } },
+    entities: {
+      sales: {
+        initial: { totalCount: 500, downloadedCount: 0 },
+        catchup: { totalCount: 500, downloadedCount: 250 },
+      },
+    },
   });
   assert.equal(elements["sync-progress"].dataset.mode, "first-sync");
-  assert.match(elements["sync-progress-label"].textContent, /Catch-up download/);
-  assert.match(elements["sync-progress-count"].textContent, /sales · 250 records/);
-  assert.match(elements["sync-progress-activity"].textContent, /checkpointed for resume/);
+  assert.match(
+    elements["sync-progress-label"].textContent,
+    /Catch-up download/,
+  );
+  assert.match(
+    elements["sync-progress-count"].textContent,
+    /250 of 500 records/,
+  );
+  assert.equal(elements["sync-progress-percent"].textContent, "50%");
+  assert.equal(track["aria-valuenow"], "50");
+  assert.match(
+    elements["sync-progress-activity"].textContent,
+    /checkpointed for resume/,
+  );
   assert.match(elements["sync-bar-text"].textContent, /sales/);
 
   context._updateFirstSyncStatus({
@@ -431,6 +542,8 @@ test("first-sync status explains the active phase and saved progress", () => {
 test("staging deployment uses an isolated app bundle under the staging path", () => {
   assert.match(stagingHtml, /<base href="\.\/"/);
   assert.match(stagingHtml, /id="sync-progress-activity"/);
+  assert.match(stagingHtml, /getCountFromServer/);
+  assert.match(indexHtml, /getCountFromServer/);
   assert.match(indexHtml, /id="sync-progress-activity"/);
   assert.match(stagingHtml, /"app\.js\?v=__STAGING_BUILD_ID__/);
   assert.match(
