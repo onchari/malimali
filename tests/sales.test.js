@@ -351,6 +351,7 @@ test("pull collection failures surface instead of being reported as a successful
       _syncState: {},
       _lastSyncError: null,
       _pushFailCount: 0,
+      _setSyncProgress() {},
       db: { objectStoreNames: { contains: () => true } },
       window: {
         _fbImports: {
@@ -372,6 +373,146 @@ test("pull collection failures surface instead of being reported as a successful
     /Collection read failed/,
   );
   assert.equal(session.failedRecords, 1);
+});
+
+test("pull reuses local caches and advances progress for skipped tombstones", async () => {
+  const session = {
+    id: "session-1",
+    downloadedRecords: 0,
+    failedRecords: 0,
+  };
+  const localRows = [];
+  const queueRows = [];
+  const reads = {};
+  const applied = [];
+  const progress = [];
+  const deletedSale = {
+    id: "sale-deleted",
+    data: () => ({ _syncUpdatedAt: "2026-12-12T10:00:00.000Z" }),
+  };
+  const liveSale = {
+    id: "sale-live",
+    data: () => ({ _syncUpdatedAt: "2026-12-12T10:01:00.000Z" }),
+  };
+  const context = createContext(
+    [
+      extractFunction(appSource, "_createRemoteLocalCache"),
+      extractFunction(appSource, "pullFromFirebase"),
+    ],
+    {
+      _firstSyncCompleted: true,
+      getFirebaseEnv: () => "staging",
+      fbReady: true,
+      fbDb: {},
+      navigator: { onLine: true },
+      _withSyncLock: (callback) => callback(),
+      _activeSyncSession: session,
+      _saveSyncSession: async () => true,
+      _syncMetaGet: async () => null,
+      _syncMetaPut: async () => true,
+      _recordSyncEvent: async () => true,
+      _classifySyncError: (error) => ({
+        code: error.code,
+        category: "unknown",
+        message: error.message,
+      }),
+      _syncState: {},
+      _lastSyncError: null,
+      _pushFailCount: 0,
+      db: { objectStoreNames: { contains: () => true } },
+      dbAll: async (store) => {
+        reads[store] = (reads[store] || 0) + 1;
+        return store === "sales" ? localRows : queueRows;
+      },
+      window: {
+        _fbImports: {
+          getDocs: async (collection) => ({
+            size: collection === "sales" ? 2 : 0,
+            docs:
+              collection === "sales" ? [deletedSale, liveSale] : [],
+          }),
+        },
+      },
+      fbCol: (store) => store,
+      _isDeletedSaleRemote: (id) => id === "sale-deleted",
+      _isDeletedFinanceRemote: () => false,
+      _applyRemoteRecord: async (...args) => {
+        applied.push(args);
+        return true;
+      },
+      _setSyncProgress: (...args) => progress.push(args),
+      _scheduleClearSyncProgress: () => {},
+      setFbStatus() {},
+      _broadcastSyncStatus() {},
+      updateSyncDot: async () => {},
+      refreshUI: async () => {},
+      toast() {},
+    },
+  );
+
+  const result = await context.pullFromFirebase(true);
+
+  assert.equal(result.changed, 1);
+  assert.equal(reads.sales, 1);
+  assert.equal(reads.sync_queue, 1);
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0][3].rows, localRows);
+  assert.equal(applied[0][4], queueRows);
+  assert.equal(session.downloadedRecords, 2);
+  assert.ok(
+    progress.some(
+      ([mode, done, total]) =>
+        mode === "pull" && done === 2 && total === 2,
+    ),
+  );
+});
+
+test("sync progress is indeterminate when the work total is unknown", () => {
+  const attributes = {};
+  const track = {
+    setAttribute: (name, value) => {
+      attributes[name] = value;
+    },
+    removeAttribute: (name) => {
+      delete attributes[name];
+    },
+  };
+  const elements = new Map(
+    [
+      "sync-progress",
+      "sync-progress-fill",
+      "sync-progress-label",
+      "sync-progress-count",
+      "sync-progress-percent",
+      "sync-progress-activity",
+    ].map((id) => [id, { dataset: {}, style: {}, textContent: "" }]),
+  );
+  elements.get("sync-progress").querySelector = () => track;
+  const context = createContext(
+    [extractFunction(appSource, "_setSyncProgress")],
+    {
+      _syncState: {},
+      _syncProgressClearTimer: null,
+      clearTimeout: () => {},
+      _broadcastSyncStatus() {},
+      document: { getElementById: (id) => elements.get(id) || null },
+    },
+  );
+
+  context._setSyncProgress("pull", 3, 4, "Downloading items");
+  assert.equal(elements.get("sync-progress-percent").textContent, "75%");
+  assert.equal(elements.get("sync-progress-count").textContent, "3 of 4 changes");
+  assert.equal(attributes["aria-valuenow"], "75");
+
+  context._setSyncProgress("pull", 0, 0, "Preparing cloud download");
+  assert.equal(elements.get("sync-progress").dataset.indeterminate, "true");
+  assert.equal(elements.get("sync-progress-percent").textContent, "...");
+  assert.equal(elements.get("sync-progress-fill").style.width, "30%");
+  assert.equal(attributes["aria-valuenow"], undefined);
+  assert.equal(
+    attributes["aria-valuetext"],
+    "Preparing cloud download",
+  );
 });
 
 test("dead-letter archival stores the failed operation and removes its queue entry atomically", async () => {
@@ -790,6 +931,7 @@ test("remote stock moves retain their Firestore ID as the local primary key", as
   const persisted = [];
   const context = createContext(
     [
+      extractFunction(appSource, "_updateRemoteLocalCache"),
       extractFunction(appSource, "_findLocalForRemote"),
       extractFunction(appSource, "_applyRemoteRecord"),
     ],
@@ -907,7 +1049,10 @@ test("first-sync loads local records once per cloud page", async () => {
     getDocsFromServer: async () => ({ docs: documents, size: documents.length }),
   };
   const context = createContext(
-    [extractFunction(appSource, "_firstSyncDownloadEntity")],
+    [
+      extractFunction(appSource, "_createRemoteLocalCache"),
+      extractFunction(appSource, "_firstSyncDownloadEntity"),
+    ],
     {
       window: { _fbImports: imports },
       fbDb: {},
@@ -937,7 +1082,7 @@ test("first-sync loads local records once per cloud page", async () => {
 
   assert.equal(localReadCount, 2);
   assert.equal(applyArgs.length, documents.length);
-  assert.ok(applyArgs.every((args) => args[2] === cachedRows));
+  assert.ok(applyArgs.every((args) => args[2].rows === cachedRows));
   assert.equal(checkpoint.downloadedCount, documents.length);
   assert.equal(checkpoint.status, "completed");
 });
@@ -947,6 +1092,7 @@ test("remote merge reuses and updates the first-sync local row cache", async () 
   const context = createContext(
     [
       extractFunction(appSource, "_syncValue"),
+      extractFunction(appSource, "_updateRemoteLocalCache"),
       extractFunction(appSource, "_findLocalForRemote"),
       extractFunction(appSource, "_applyRemoteRecord"),
     ],
@@ -970,18 +1116,52 @@ test("remote merge reuses and updates the first-sync local row cache", async () 
   const localRows = [
     { id: 7, code: "SKU-1", fbId: "item-doc", _syncVersion: 1 },
   ];
+  const localCache = {
+    rows: localRows,
+    byFbId: new Map([["item-doc", localRows[0]]]),
+  };
 
   const changed = await context._applyRemoteRecord(
     "items",
     { code: "SKU-1", _syncVersion: 2 },
     "item-doc",
-    localRows,
+    localCache,
   );
 
   assert.equal(changed, true);
   assert.equal(saved.length, 1);
   assert.equal(saved[0].record.id, 7);
   assert.equal(localRows[0]._syncVersion, 2);
+  assert.equal(localCache.byFbId.get("item-doc"), localRows[0]);
+});
+
+test("remote persistence failures surface so pull cannot checkpoint them", async () => {
+  const context = createContext(
+    [
+      extractFunction(appSource, "_syncValue"),
+      extractFunction(appSource, "_findLocalForRemote"),
+      extractFunction(appSource, "_applyRemoteRecord"),
+    ],
+    {
+      db: { objectStoreNames: { contains: () => false } },
+      dbAll: async () => [],
+      dbAdd: async () => {
+        throw new Error("IndexedDB write failed");
+      },
+      dbPut: async () => {},
+      dbDelete: async () => {},
+      _syncClock: 0,
+      _syncWriteContext: 0,
+      _compareSyncVersion: () => 1,
+      _hasPendingSync: async () => false,
+      _acknowledgeMatchingQueue: async () => {},
+    },
+  );
+
+  await assert.rejects(
+    context._applyRemoteRecord("items", { code: "SKU-1" }, "item-doc"),
+    /IndexedDB write failed/,
+  );
 });
 
 test("first-sync percentage uses counted cloud records without double-counting catch-up", async () => {
@@ -1097,6 +1277,9 @@ test("first-sync status explains the active phase and saved progress", () => {
     setAttribute(name, value) {
       this[name] = value;
     },
+    removeAttribute(name) {
+      delete this[name];
+    },
   };
   const elements = Object.fromEntries(
     [
@@ -1110,6 +1293,7 @@ test("first-sync status explains the active phase and saved progress", () => {
     ].map((id) => [id, { dataset: {}, style: {}, textContent: "" }]),
   );
   elements["sync-progress"].querySelector = () => track;
+  elements["sync-progress"].removeAttribute = () => {};
   const context = createContext(
     [
       extractFunction(appSource, "_firstSyncProgress"),
@@ -1119,6 +1303,8 @@ test("first-sync status explains the active phase and saved progress", () => {
       FIRST_SYNC_STORES: ["sales"],
       currentUser: "onchari",
       _firstSyncCompleted: false,
+      _syncProgressClearTimer: null,
+      clearTimeout: () => {},
       getFirebaseEnv: () => "staging",
       FIREBASE_ENVIRONMENTS: { staging: { label: "Staging" } },
       document: { getElementById: (id) => elements[id] || null },
@@ -1143,13 +1329,13 @@ test("first-sync status explains the active phase and saved progress", () => {
   );
   assert.match(
     elements["sync-progress-count"].textContent,
-    /250 of 500 records/,
+    /250 of 500 catch-up records/,
   );
   assert.equal(elements["sync-progress-percent"].textContent, "50%");
   assert.equal(track["aria-valuenow"], "50");
   assert.match(
     elements["sync-progress-activity"].textContent,
-    /checkpointed for resume/,
+    /Catch-up work across collections: 250 of 500 records \(50%\)/,
   );
   assert.match(elements["sync-bar-text"].textContent, /sales/);
 
@@ -1164,11 +1350,43 @@ test("first-sync status explains the active phase and saved progress", () => {
       },
     },
   });
-  assert.equal(elements["sync-progress-percent"].textContent, "100%");
+
+  assert.equal(elements["sync-progress-percent"].textContent, "50%");
   assert.match(
     elements["sync-progress-activity"].textContent,
-    /Catch-up pass: sales 250 of 500 records/,
+    /Catch-up work across collections: 250 of 500 records \(50%\)/,
   );
+
+  context._updateFirstSyncStatus({
+    status: "in_progress",
+    phase: "validation",
+    currentEntity: "validation",
+    validationProgress: {
+      status: "in_progress",
+      currentStore: "shoe_sizes",
+      checkedCount: 2,
+      totalCount: 4,
+    },
+    entities: {
+      sales: {
+        initial: { totalCount: 500, downloadedCount: 500 },
+        catchup: { totalCount: 500, downloadedCount: 500 },
+      },
+    },
+  });
+  assert.equal(elements["sync-progress-count"].textContent, "2 of 4 local records verified");
+  assert.equal(elements["sync-progress-percent"].textContent, "50%");
+  assert.match(elements["sync-progress-activity"].textContent, /shoe sizes: 2 of 4 records/);
+
+  context._updateFirstSyncStatus({
+    status: "in_progress",
+    phase: "validation",
+    currentEntity: "validation",
+    validationProgress: { status: "counting", currentStore: "items" },
+    entities: {},
+  });
+  assert.equal(elements["sync-progress-percent"].textContent, "...");
+  assert.equal(elements["sync-progress"].dataset.indeterminate, "true");
 
   context._updateFirstSyncStatus({
     status: "interrupted",
@@ -1176,6 +1394,38 @@ test("first-sync status explains the active phase and saved progress", () => {
   });
   assert.match(elements["sync-progress-label"].textContent, /paused/);
   assert.match(elements["sync-progress-activity"].textContent, /last saved checkpoint/);
+});
+
+test("first-sync validation reports progress over the records it checks", async () => {
+  const progress = [];
+  const stores = {
+    items: [{ code: "SKU-1" }, { code: "SKU-2" }],
+    shoe_sizes: [{ itemCode: "SKU-1" }],
+    customers: [{ id: "customer-1" }],
+    customer_txns: [{ customerId: "customer-1" }],
+  };
+  const context = createContext(
+    [extractFunction(appSource, "_validateFirstSync")],
+    {
+      FIRST_SYNC_STORES: [],
+      dbAll: async (store) => stores[store],
+    },
+  );
+
+  const errors = await context._validateFirstSync({}, (update) =>
+    progress.push(update),
+  );
+
+  assert.equal(errors.length, 0);
+  assert.equal(progress[0].status, "counting");
+  assert.equal(progress[0].totalCount, null);
+  const measuredProgress = progress.find(
+    (update) => update.status === "in_progress",
+  );
+  assert.equal(measuredProgress.totalCount, 5);
+  assert.equal(progress[progress.length - 1].status, "completed");
+  assert.equal(progress[progress.length - 1].checkedCount, 5);
+  assert.equal(progress[progress.length - 1].totalCount, 5);
 });
 
 test("staging deployment uses an isolated app bundle under the staging path", () => {

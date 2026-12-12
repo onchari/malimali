@@ -1,4 +1,4 @@
- the # MaliMali POS -- Synchronization Module Implementation Checklist
+# MaliMali POS -- Synchronization Module Implementation Checklist
 
 **Project:** MaliMali POS\
 **Architecture:** Offline-first PWA \| JavaScript \| Firebase \|
@@ -33,6 +33,211 @@ missing or incomplete. 5. Add or update automated tests. 6. Mark an item
 -   [ ] Not applicable
 
 ------------------------------------------------------------------------
+
+
+# Stage-based synchronization execution model
+
+This section defines the **runtime stages** that a synchronization session must pass through. The stages provide an observable, ordered workflow; they do not introduce a second sync engine. Each stage must call the existing or planned shared services and the First Sync / normal sync workflows described later in this checklist.
+
+## A. Stage execution rules
+
+- [ ] Assign every synchronization run a unique `syncRunId`.
+- [ ] Identify the workflow as `first_sync`, `normal_sync`, `reconciliation`, or another explicitly supported run type.
+- [ ] Execute stages in the defined order unless a stage is explicitly marked optional or conditionally skipped.
+- [ ] Give every stage a stable `stageId`, display name and sequence number.
+- [ ] Persist stage transitions when needed for recovery and operational history.
+- [ ] Start a stage only after its prerequisites and entry conditions pass.
+- [ ] Mark a stage `completed` only after its work and required persistence have succeeded.
+- [ ] Mark a stage `failed`, `interrupted` or `skipped` with a reason; do not silently advance.
+- [ ] Resume from the last safely committed checkpoint, not merely from the last stage that started.
+- [ ] Keep stage orchestration separate from the underlying download, upload, queue, retry and persistence implementations.
+- [ ] Coalesce duplicate triggers into the active run rather than starting competing sessions.
+- [ ] Release the sync lock/lease in a guaranteed cleanup path, including failures and cancellation.
+- [ ] Derive progress from records, batches or operations actually processed; never use simulated percentages.
+
+### Stage statuses
+
+| Status | Meaning |
+|---|---|
+| `pending` | Stage has not started. |
+| `running` | Stage is actively executing. |
+| `completed` | Stage work and its completion conditions succeeded. |
+| `failed` | Stage encountered a non-recoverable error for the current attempt. |
+| `interrupted` | Stage stopped before completion, for example because the app closed or connectivity was lost. |
+| `paused` | Stage was deliberately paused and can be resumed. |
+| `skipped` | Stage was not required; a reason must be recorded. |
+
+A retry may move a failed or interrupted stage back to `running`. Preserve the previous attempt information in the run history.
+
+## B. First-time synchronization stages
+
+First Sync is a device initialization workflow. Firebase supplies the existing business dataset; records are persisted into IndexedDB. The device must not enter normal upload processing until initialization, validation and catch-up have succeeded.
+
+| Order | Stage ID | Stage | Main work and exit condition |
+|---:|---|---|---|
+| 1 | `AUTHENTICATE` | Authentication | Confirm a valid signed-in session. Stop if authentication is missing or expired. |
+| 2 | `RESOLVE_BUSINESS` | Business identification | Resolve the authenticated user's business ID and verify access to that business. |
+| 3 | `REGISTER_DEVICE` | Device registration | Obtain the stable device ID and register/update the device against the correct business. |
+| 4 | `CHECK_INITIALIZATION` | Initialization check | Read device-and-business initialization metadata. If already complete and local data is valid, route to normal sync rather than rerunning First Sync. |
+| 5 | `VALIDATE_CONNECTIVITY` | Connectivity validation | Verify actual Firebase reachability and permissions, not only the browser's online flag. |
+| 6 | `PREPARE_INITIAL_SYNC` | Sync preparation | Acquire the shared device sync lock, create the run record, initialize checkpoints and capture a consistent cloud snapshot/version boundary. |
+| 7 | `DOWNLOAD_SETTINGS` | Business settings | Download and persist business settings and required configuration. |
+| 8 | `DOWNLOAD_MASTER_DATA` | Master data | Download categories and units before products; then customers and suppliers. Apply the dependency order defined by the actual schema. |
+| 9 | `DOWNLOAD_TRANSACTIONS` | Transaction data | Download sales and purchases after their referenced master records; download payments after referenced transactions. |
+| 10 | `DOWNLOAD_INVENTORY` | Inventory data | Download inventory movements and authoritative stock balances, or rebuild balances only after all relevant movements are present. |
+| 11 | `DOWNLOAD_ATTACHMENTS` | Images and attachments | Download required attachment metadata and binaries according to the attachment policy. This stage may be skipped with a recorded reason if no attachments exist or the device uses deferred downloads. |
+| 12 | `PERSIST_LOCAL_DATA` | Local persistence | Ensure every downloaded batch is committed to its correct IndexedDB store with stable IDs and idempotent upserts. If persistence occurs within each download stage, this stage verifies/finishes outstanding commits rather than copying data a second time. |
+| 13 | `VALIDATE_INITIAL_DATA` | Data integrity validation | Validate required counts where available, references, business ownership, duplicates and stock integrity. |
+| 14 | `INITIAL_CATCH_UP` | Initial catch-up | Fetch and apply changes made after the captured initialization boundary. Preserve local records created during initialization. |
+| 15 | `COMPLETE_INITIALIZATION` | Initialization completion | Persist the completed device/business initialization status and completion timestamp only after all required gates pass. |
+| 16 | `HANDOVER_NORMAL_SYNC` | Normal sync handover | Release First Sync ownership safely and start/enable the existing normal sync workflow. |
+
+### First Sync stage gates
+
+- [ ] Stages 1–5 must pass before the initial dataset download begins.
+- [ ] Stage 6 must establish a recoverable run and a consistent initialization boundary.
+- [ ] Data download stages must follow the actual collection dependency graph.
+- [ ] A failed entity must not erase or invalidate successfully committed entities.
+- [ ] A stage checkpoint must advance only after the corresponding local batch is committed.
+- [ ] Stage 13 must block completion if required relationships or stock integrity checks fail.
+- [ ] Stage 14 must account for cloud changes made while the initial download was in progress.
+- [ ] Stage 15 must not run when required stages are failed, interrupted or incomplete.
+- [ ] Stage 16 must not enable normal upload processing before Stage 15 succeeds.
+- [ ] Local sales or other writes made during First Sync must remain intact and be queued for normal sync after handover.
+
+## C. Normal synchronization stages
+
+Normal synchronization is the recurring workflow after a device has been initialized. It must orchestrate the existing queue, uploader, downloader, dependency handling, retry and persistence services.
+
+| Order | Stage ID | Stage | Main work and exit condition |
+|---:|---|---|---|
+| 1 | `TRIGGER_SYNC` | Sync trigger | Accept an eligible trigger (local change, startup, visibility/reconnect or manual request); coalesce it with an active run. |
+| 2 | `PRECHECK_SYNC` | Pre-sync validation | Confirm authentication, business scope, initialization completion, schema compatibility and Firebase availability. |
+| 3 | `ACQUIRE_SYNC_LOCK` | Sync coordination | Acquire the shared device-level lock/lease and confirm no First Sync or incompatible migration is active. |
+| 4 | `PREPARE_QUEUE` | Queue preparation | Read eligible queued operations, validate payloads and preserve operation ordering. Do not create a parallel queue. |
+| 5 | `RESOLVE_DEPENDENCIES` | Dependency analysis | Identify ready, blocked and failed operations using the shared entity dependency definitions. |
+| 6 | `UPLOAD_CHANGES` | Upload processing | Upload eligible local operations in safe batches using stable operation IDs/idempotency keys. |
+| 7 | `VERIFY_UPLOADS` | Upload verification | Confirm cloud acknowledgement before marking queue operations complete or removing them. |
+| 8 | `DOWNLOAD_CHANGES` | Download processing | Fetch remote changes using the existing per-entity cursors/change tokens. |
+| 9 | `APPLY_LOCAL_CHANGES` | Local database updates | Apply remote changes to IndexedDB without overwriting unresolved local edits. |
+| 10 | `APPLY_DELETIONS` | Deletion synchronization | Apply deletion markers/tombstones and prevent stale devices from resurrecting deleted records. |
+| 11 | `SYNC_ATTACHMENTS` | Attachment synchronization | Process eligible attachment transfers and update their parent-record metadata. Skip with reason when no work is pending. |
+| 12 | `RECONCILE_DATA` | Data reconciliation | Run reconciliation when due or explicitly requested; identify and safely repair permitted discrepancies. |
+| 13 | `VALIDATE_SYNC_RESULT` | Data integrity validation | Validate affected records, dependencies and critical stock/transaction invariants. |
+| 14 | `COMMIT_CHECKPOINTS` | Checkpoint update | Persist successful pull cursors, acknowledgements and run checkpoints atomically where required. |
+| 15 | `COMPLETE_SYNC` | Sync completion | Record run outcome, counts, timestamps and remaining work; report partial completion accurately. |
+| 16 | `RELEASE_SYNC_LOCK` | Lock release | Release the lease in cleanup and allow queued/coalesced triggers to be considered. |
+
+### Normal sync stage gates
+
+- [ ] Stage 2 blocks synchronization when authentication, business scope, initialization or schema checks fail.
+- [ ] Stage 3 prevents concurrent processing by multiple tabs/workers on the same device.
+- [ ] Stage 4 uses the existing queue and does not duplicate queued operations.
+- [ ] Stage 5 blocks only operations whose required dependencies are unavailable; unrelated work can proceed when safe.
+- [ ] Stage 6 never uploads an uninitialized local dataset as authoritative cloud state.
+- [ ] Stage 7 acknowledges only confirmed cloud writes.
+- [ ] Stages 8–10 use existing download cursors and deletion rules.
+- [ ] Stage 11 transfers attachments only when eligible and does not block unrelated record sync unless the parent record requires the attachment.
+- [ ] Stage 12 runs only when due or requested and does not duplicate normal pull/push processing.
+- [ ] Stage 13 checks the affected data and critical business invariants.
+- [ ] Stage 14 never advances a checkpoint past uncommitted data.
+- [ ] Stage 15 distinguishes full success, partial success and failure.
+- [ ] Stage 16 releases the lock even after exceptions, cancellation or tab shutdown recovery.
+
+## D. Supporting processes that can run across stages
+
+These are cross-cutting services, not extra sequential stages. They should be invoked by the stage that needs them.
+
+- [ ] **Error classification and recovery:** classify authentication, permission, validation, dependency, conflict, quota, transient network and permanent errors; apply the existing retry policy where appropriate.
+- [ ] **Conflict management:** detect and resolve or surface concurrent edits according to entity-specific rules.
+- [ ] **Queue compaction:** compact only semantically safe operations without losing financial, audit or stock-impacting events.
+- [ ] **Schema compatibility and migrations:** complete required migrations before a workflow uses the affected stores or payload schema.
+- [ ] **Network adaptation:** adjust batch size/concurrency or pause transfers based on actual service/network quality.
+- [ ] **Device health monitoring:** update last-seen, last-successful-sync, pending work and error summaries.
+- [ ] **Logging and diagnostics:** record structured stage events, correlation IDs and actionable error context without sensitive payloads.
+- [ ] **Tombstone lifecycle:** retain and collect deletion markers according to the defined inactive-device safety policy.
+
+## E. Stage record and observability requirements
+
+Persist enough information to reconstruct a run after refresh, browser closure or a crash. A suggested logical shape is:
+
+```js
+{
+  syncRunId: "stable-run-id",
+  workflow: "first_sync", // or "normal_sync"
+  deviceId: "device-id",
+  businessId: "business-id",
+  status: "running",
+  currentStageId: "DOWNLOAD_MASTER_DATA",
+  startedAt: "ISO-8601 timestamp",
+  completedAt: null,
+  stages: [{
+    stageId: "DOWNLOAD_MASTER_DATA",
+    sequence: 8,
+    status: "running",
+    startedAt: "ISO-8601 timestamp",
+    completedAt: null,
+    entity: "products",
+    processedCount: 120,
+    successCount: 118,
+    failedCount: 2,
+    checkpoint: "last-committed-cursor",
+    attempt: 1,
+    errorCode: null,
+    errorMessage: null
+  }]
+}
+```
+
+This is an illustrative logical model, not a requirement to store all stage data in one record. Use the existing metadata/log stores where possible and avoid unbounded run documents.
+
+- [ ] Store run-level identity, workflow, business, device, status and timestamps.
+- [ ] Store stage ID, sequence, status, start/end time and attempt number.
+- [ ] Store entity/batch/cursor details when relevant.
+- [ ] Store processed, successful and failed counts when they can be measured accurately.
+- [ ] Store a safe error code/message and a correlation ID.
+- [ ] Store the last committed checkpoint separately from the last attempted item.
+- [ ] Retain a bounded history of completed runs and stage events.
+- [ ] Expose current stage and stage history to the Sync Management page.
+- [ ] Make retry/resume actions invoke the coordinator; do not let the UI directly manipulate queue internals.
+- [ ] Show remaining work only when it can be calculated reliably.
+- [ ] Distinguish `completed with pending work` from `fully synchronized`.
+
+## F. Stage-based QA acceptance scenarios
+
+- [ ] First Sync runs all required stages in order on a new device.
+- [ ] An already initialized device skips First Sync and enters normal sync.
+- [ ] Offline or Firebase-unavailable conditions stop at connectivity validation without corrupting initialization state.
+- [ ] Refresh or browser closure during a download resumes from the last committed batch checkpoint.
+- [ ] A failed entity can be retried without redownloading or duplicating completed entities.
+- [ ] A validation failure prevents initialization completion and normal-sync handover.
+- [ ] A cloud change made during First Sync is applied during initial catch-up.
+- [ ] A local sale created during First Sync is preserved and queued after handover.
+- [ ] A normal sync trigger during First Sync is coalesced or deferred; it cannot run upload stages concurrently.
+- [ ] Two tabs cannot execute the same stage/queue work concurrently.
+- [ ] A normal sync with no queued uploads still performs eligible downloads.
+- [ ] A dependency-blocked operation remains pending while unrelated eligible operations proceed.
+- [ ] A partial upload acknowledgement does not mark the entire batch successful.
+- [ ] An attachment failure is reported without incorrectly failing unrelated record transfers.
+- [ ] A reconciliation discrepancy is recorded and only safe repairs are applied automatically.
+- [ ] Every failed/interrupted stage exposes its reason and a valid retry/resume path.
+- [ ] Stage progress and record counts match actual processed work.
+- [ ] Locks are released or safely expire after success, failure, cancellation and tab crash.
+- [ ] Run history accurately distinguishes full success, partial success, failure and interruption.
+
+## G. Mapping runtime stages to implementation phases
+
+The runtime stages above are the sequence shown to users and operators. The numbered implementation phases below remain the engineering work breakdown. They are related but are not interchangeable.
+
+| Runtime workflow area | Existing checklist phases to implement/verify |
+|---|---|
+| Shared stage orchestration, state and lock | Phases 1–2 and 7 |
+| First Sync stages 1–6 | Phases 3–5 and 18 |
+| First Sync download, persistence and validation stages 7–15 | Phase 5, plus Phases 12–14 where applicable |
+| First Sync handover and normal sync stages 1–16 | Phases 6–15 |
+| Stage display, run history and diagnostics | Phase 16 |
+| Stage acceptance, regression and release | Phases 17–20 |
+
 
 # Phase 1 -- Project assessment and preparation
 
@@ -888,26 +1093,28 @@ Work through this checklist in order.
 
 1.  Inspect the repository and identify the existing implementation
     before editing.
-2.  For each checklist item, report whether it is **Existing**,
+2.  Map existing functions to the First Sync and normal sync runtime stages;
+    identify missing orchestration separately from missing data-transfer logic.
+3.  For each checklist item, report whether it is **Existing**,
     **Partial**, **Missing** or **Not Applicable**.
-3.  Cite the relevant source files, functions, database stores and
+4.  Cite the relevant source files, functions, database stores and
     Firebase collections in the implementation report.
-4.  Do not recreate functionality that already exists and works.
-5.  Implement missing functionality by extending the existing
+5.  Do not recreate functionality that already exists and works.
+6.  Implement missing functionality by extending the existing
     architecture.
-6.  Keep First Sync separate as an initialization layer, but reuse
+7.  Keep First Sync separate as an initialization layer, but reuse
     shared download, persistence, metadata, locking and logging
     services.
-7.  Preserve the local-first behaviour and protect locally created or
+8.  Preserve the local-first behaviour and protect locally created or
     modified records.
-8.  Add tests for each implemented requirement and run the relevant
+9.  Add tests for each implemented requirement and run the relevant
     existing regression tests.
-9.  Update this checklist with implementation status and evidence.
-10. Do not mark an item **Passed** merely because code has been written;
+10. Update this checklist with implementation status and evidence.
+11. Do not mark an item **Passed** merely because code has been written;
     mark it passed only after the required test has succeeded.
-11. Do not perform destructive database, queue or cloud operations
+12. Do not perform destructive database, queue or cloud operations
     without an explicit migration/recovery plan.
-12. At the end of each phase, provide a concise summary of files
+13. At the end of each phase, provide a concise summary of files
     changed, behaviour implemented, tests run, results, known risks and
     remaining work.
 
