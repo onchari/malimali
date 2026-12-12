@@ -3684,12 +3684,19 @@ async function refreshSyncManagementPage() {
   const firstSyncStatus =
     firstSync?.status || (_firstSyncCompleted ? "completed" : "not started");
   const firstSyncProgress = firstSync ? _firstSyncProgress(firstSync) : null;
+  const firstSyncCatchupDownloaded = Object.values(firstSync?.entities || {})
+    .reduce(
+      (total, entity) =>
+        total + Number(entity?.catchup?.downloadedCount || 0),
+      0,
+    );
   const firstSyncComplete =
     firstSyncStatus === "completed" || _firstSyncCompleted;
   const recentSessions = sessions
     .slice()
     .sort((left, right) => (right.startedAt || 0) - (left.startedAt || 0))
     .slice(0, 20);
+  const timelineSession = _activeSyncSession || recentSessions[0] || null;
   const recentEvents = events
     .slice()
     .sort((left, right) => (right.timestamp || 0) - (left.timestamp || 0))
@@ -3756,7 +3763,10 @@ async function refreshSyncManagementPage() {
       ? "Not applicable"
       : progressPercent === null
       ? firstSyncStatus === "in_progress"
-        ? firstSync?.countTotalsUnavailable
+        ? firstSync?.catchupIncrementalOnly &&
+          firstSync.phase === "catchup"
+          ? "Incremental catch-up; exact total not counted"
+          : firstSync?.countTotalsUnavailable
           ? "Cloud total unavailable"
           : "Determining total records"
         : "No measurable transfer is currently running"
@@ -3769,6 +3779,11 @@ async function refreshSyncManagementPage() {
         " of " +
         firstSyncProgress.totalRecords +
         " records downloaded"
+      : firstSync?.catchupIncrementalOnly &&
+          firstSync.phase === "catchup" &&
+          !firstSyncComplete
+        ? firstSyncCatchupDownloaded +
+          " changed record(s) downloaded since First Sync began"
       : firstSync?.countTotalsUnavailable && !firstSyncComplete
       ? firstSyncProgress.downloadedRecords +
        " records downloaded; cloud total unavailable"
@@ -3820,6 +3835,225 @@ async function refreshSyncManagementPage() {
         "</div>"
       : "");
 
+  const timelineEl = document.getElementById("sync-manager-stage-timeline");
+  if (timelineEl) {
+    const renderStageIcon = (status) => {
+      if (status === "completed")
+        return '<span class="sync-stage-icon sync-stage-icon--completed" role="img" aria-label="Completed">✓</span>';
+      if (status === "failed" || status === "interrupted")
+        return '<span class="sync-stage-icon sync-stage-icon--failed" role="img" aria-label="Failed">✕</span>';
+      return "";
+    };
+    const workflow = timelineSession
+      ? _syncWorkflowForSession(timelineSession)
+      : firstSyncComplete
+        ? "normal_sync"
+        : "first_sync";
+    const stageSession = timelineSession || {
+      workflow,
+      type: workflow === "first_sync" ? "first-sync" : "normal-sync",
+      status: "not_started",
+      stages: [],
+    };
+    const parentStages = _syncParentStageStates(stageSession);
+    const currentParent =
+      parentStages.find(
+        (stage) =>
+          [
+            "running",
+            "retrying",
+            "failed",
+            "interrupted",
+            "blocked",
+            "warning",
+            "cancelled",
+          ].includes(stage.status),
+      ) ||
+      (timelineSession?.status === "in_progress"
+        ? parentStages.find((stage) => stage.status === "pending")
+        : null) ||
+      (timelineSession?.status === "completed"
+        ? parentStages[parentStages.length - 1]
+        : parentStages.find((stage) => stage.status === "pending"));
+    const completedParentStages = parentStages.filter(
+      (stage) => stage.status === "completed",
+    ).length;
+    const skippedParentStages = parentStages.filter(
+      (stage) => stage.status === "skipped",
+    ).length;
+    const failedParentStages = parentStages.filter(
+      (stage) => stage.status === "failed" || stage.status === "interrupted",
+    ).length;
+    const currentStageLabel = currentParent
+      ? (timelineSession?.status === "in_progress" &&
+        currentParent.status === "running"
+          ? "Current stage: "
+          : timelineSession
+            ? "Latest stage: "
+            : "Next stage: ") +
+        currentParent.stageNumber +
+        " of " +
+        currentParent.totalStages +
+        " · " +
+        currentParent.name
+      : completedParentStages +
+        " of " +
+        parentStages.length +
+        " stages completed";
+    const parentStageMarkup = parentStages
+      .map((parentStage) => {
+        const statusClass = [
+          "pending",
+          "running",
+          "retrying",
+          "completed",
+          "warning",
+          "failed",
+          "interrupted",
+          "blocked",
+          "cancelled",
+          "skipped",
+        ].includes(parentStage.status)
+          ? parentStage.status
+          : "unknown";
+        const reason = parentStage.operations
+          .map(
+            (operation) =>
+              operation.stage?.reason || operation.stage?.errorMessage || "",
+          )
+          .find(Boolean);
+        const operationMarkup = parentStage.operations
+          .map((operation) => {
+            const stage = operation.stage;
+            const attempts = Number(
+              stage?.attemptCount || stage?.attempt || 0,
+            );
+            const status =
+              stage?.status === "running" && attempts > 1
+                ? "retrying"
+                : operation.status;
+            const operationStatusClass = [
+              "pending",
+              "running",
+              "retrying",
+              "completed",
+              "warning",
+              "failed",
+              "interrupted",
+              "blocked",
+              "cancelled",
+              "skipped",
+            ].includes(status)
+              ? status
+              : "unknown";
+            const message =
+              stage?.message ||
+              _syncStageUserMessage(status, stage?.name || operation.stageId, {
+                reason: stage?.reason || stage?.errorMessage || "",
+                attempt: attempts,
+              });
+            const details = [];
+            if (attempts > 1) details.push("Attempt " + attempts);
+            if (stage?.totalCount > 0) {
+              const processed = Number(stage.processedCount || 0);
+              details.push(
+                "Progress: " +
+                  processed +
+                  " of " +
+                  Number(stage.totalCount) +
+                  (stage.progressPercentage != null
+                    ? " (" + Number(stage.progressPercentage) + "%)"
+                    : ""),
+              );
+            } else if (stage?.processedCount > 0) {
+              details.push(
+                "Processed " + Number(stage.processedCount) + " record(s)",
+              );
+            }
+            if (stage?.checkpoint)
+              details.push("Checkpoint: " + stage.checkpoint);
+            if (stage?.errorCategory)
+              details.push("Error category: " + stage.errorCategory);
+            if (stage?.errorCode)
+              details.push("Error code: " + stage.errorCode);
+            if (stage?.retryAt)
+              details.push("Retry after: " + formatTime(stage.retryAt));
+            if (stage?.startedAt)
+              details.push("Started: " + formatTime(stage.startedAt));
+            if (stage?.completedAt)
+              details.push("Finished: " + formatTime(stage.completedAt));
+            if (stage?.durationMs != null)
+              details.push("Duration: " + Number(stage.durationMs) + " ms");
+            return (
+              '<li class="sync-stage-operation sync-stage-operation--' +
+              operationStatusClass +
+              '"><div class="sync-stage-operation-heading">' +
+              renderStageIcon(status) +
+              "<strong>" +
+              escape(stage?.name || operation.stageId) +
+              '</strong><span class="sync-stage-status sync-stage-status--' +
+              operationStatusClass +
+              '">' +
+              escape(status) +
+              "</span></div><p>" +
+              escape(message) +
+              (details.length
+                ? '<small>' + escape(details.join(" · ")) + "</small>"
+                : "") +
+              "</li>"
+            );
+          })
+          .join("");
+        return (
+          '<details class="sync-stage-group" ' +
+          (currentParent?.id === parentStage.id ? "open " : "") +
+          '><summary><span class="sync-stage-number">Stage ' +
+          parentStage.stageNumber +
+          " of " +
+          parentStage.totalStages +
+          "</span>" +
+          renderStageIcon(parentStage.status) +
+          "<strong>" +
+          escape(parentStage.name) +
+          '</strong><span class="sync-stage-status sync-stage-status--' +
+          statusClass +
+          '">' +
+          escape(parentStage.status) +
+          "</span></summary><p>" +
+          escape(
+            _syncStageUserMessage(parentStage.status, parentStage.name, {
+              reason,
+            }),
+          ) +
+          "</p><ul class=\"sync-stage-operations\">" +
+          operationMarkup +
+          "</ul></details>"
+        );
+      })
+      .join("");
+    timelineEl.innerHTML =
+      '<div class="sync-stage-timeline-heading">' +
+      renderStageIcon(timelineSession?.status) +
+      "<strong>" +
+      escape(workflow === "first_sync" ? "First Sync" : "Normal Sync") +
+      (timelineSession?.type ? " · " + escape(timelineSession.type) : "") +
+      '</strong><span>' +
+      escape(currentStageLabel) +
+      " · " +
+      completedParentStages +
+      " completed · " +
+      skippedParentStages +
+      " skipped · " +
+      failedParentStages +
+      " failed or interrupted</span></div>" +
+      (!timelineSession
+        ? "<p>No session has started. The ordered stages below show the selected workflow.</p>"
+        : "") +
+      '<div class="sync-stage-groups">' +
+      parentStageMarkup +
+      "</div>";
+  }
+
   const firstSyncEl = document.getElementById("sync-manager-first-sync");
   if (firstSyncEl && environment === "development") {
     firstSyncEl.innerHTML =
@@ -3848,6 +4082,11 @@ async function refreshSyncManagementPage() {
               " of " +
               (firstSync.validationProgress?.totalCount || 0) +
               " local records checked"
+            : firstSync?.catchupIncrementalOnly &&
+                firstSyncStatus === "in_progress" &&
+                firstSync.phase === "catchup"
+              ? firstSyncCatchupDownloaded +
+                " changed records downloaded since First Sync began"
             : firstSync?.countTotalsUnavailable &&
                 firstSyncStatus === "in_progress"
               ? firstSyncProgress.downloadedRecords +
@@ -4080,9 +4319,44 @@ async function refreshSyncManagementPage() {
         (session.status === "in_progress"
           ? Date.now() - session.startedAt
           : 0);
-      const completedStages = (session.stages || []).filter(
+      const parentStages = _syncParentStageStates(session);
+      const completedParentStages = parentStages.filter(
         (stage) => stage.status === "completed",
       ).length;
+      const skippedParentStages = parentStages.filter(
+        (stage) => stage.status === "skipped",
+      ).length;
+      const currentParent =
+        parentStages.find(
+          (stage) =>
+            [
+              "running",
+              "retrying",
+              "failed",
+              "interrupted",
+              "blocked",
+              "warning",
+              "cancelled",
+            ].includes(stage.status),
+        ) ||
+        (session.status === "completed"
+          ? parentStages[parentStages.length - 1]
+          : null);
+      const currentStageDescription = [
+        currentParent
+          ? "Stage " +
+            currentParent.stageNumber +
+            " of " +
+            currentParent.totalStages +
+            " · " +
+            currentParent.name
+          : "",
+        session.currentStageName ||
+          session.lastStageName ||
+          "No stage recorded",
+      ]
+        .filter(Boolean)
+        .join(" — ");
       return (
         "<tr><td>" +
         escape(session.id) +
@@ -4092,14 +4366,15 @@ async function refreshSyncManagementPage() {
         escape(session.status) +
         "</td><td>" +
         escape(
-          session.currentStageName ||
-            session.lastStageName ||
-            "No stage recorded",
+          currentStageDescription,
         ) +
         "</td><td>" +
-        completedStages +
+        completedParentStages +
         " of " +
-        (session.stages || []).length +
+        parentStages.length +
+        " (" +
+        skippedParentStages +
+        " skipped)" +
         "</td><td>" +
         escape(formatTime(session.startedAt)) +
         "</td><td>" +
@@ -4114,7 +4389,7 @@ async function refreshSyncManagementPage() {
       );
     });
     historyEl.innerHTML = rows.length
-      ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Session ID</th><th>Type</th><th>Status</th><th>Current / last stage</th><th>Stages completed</th><th>Started</th><th>Duration</th><th>Uploaded</th><th>Downloaded</th><th>Failed</th></tr></thead><tbody>' +
+      ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Session ID</th><th>Type</th><th>Status</th><th>Current / last stage</th><th>Parent stages completed</th><th>Started</th><th>Duration</th><th>Uploaded</th><th>Downloaded</th><th>Failed</th></tr></thead><tbody>' +
         rows.join("") +
         "</tbody></table></div>"
       : "<p>No synchronization sessions have been recorded on this device.</p>";
@@ -13471,6 +13746,14 @@ async function _recordSyncEvent(event) {
     status: (event && event.status) || "info",
     stage: (event && event.stage) || "",
     stageId: (event && event.stageId) || "",
+    parentStageId: (event && event.parentStageId) || "",
+    parentStageName: (event && event.parentStageName) || "",
+    stageNumber: Number.isSafeInteger(event && event.stageNumber)
+      ? event.stageNumber
+      : null,
+    totalStages: Number.isSafeInteger(event && event.totalStages)
+      ? event.totalStages
+      : null,
     sequence: Number.isSafeInteger(event && event.sequence)
       ? event.sequence
       : null,
@@ -13539,10 +13822,14 @@ async function _saveSyncSession(session) {
 
 async function _beginSyncSession(type) {
   const id = _syncUuid();
+  const workflow = type.startsWith("first-sync")
+    ? "first_sync"
+    : "normal_sync";
   const session = {
     id,
     syncRunId: id,
-    workflow: type.startsWith("first-sync") ? "first_sync" : "normal_sync",
+    workflow,
+    totalStages: workflow === "first_sync" ? 12 : 10,
     deviceId: _syncClient(),
     environment: getFirebaseEnv(),
     type,
@@ -13557,6 +13844,7 @@ async function _beginSyncSession(type) {
     currentStageName: "",
     stages: [],
   };
+  session.stageSummary = _syncSessionStageSummary(session);
   _activeSyncSession = session;
   await _saveSyncSession(session);
   await _recordSyncEvent({
@@ -13573,6 +13861,7 @@ async function _finishSyncSession(session, status, message = "") {
   session.status = status;
   session.endedAt = Date.now();
   session.durationMs = Math.max(0, session.endedAt - session.startedAt);
+  session.stageSummary = _syncSessionStageSummary(session);
   await _saveSyncSession(session);
   await _recordSyncEvent({
     sessionId: session.id,
@@ -13584,66 +13873,284 @@ async function _finishSyncSession(session, status, message = "") {
   if (_activeSyncSession === session) _activeSyncSession = null;
 }
 
-let _syncStageSplashTimer = 0;
+function _syncParentStageDefinitions(workflow) {
+  if (workflow === "first_sync") {
+    return [
+      {
+        id: "FS_DEVICE_REGISTRATION",
+        name: "Device Registration",
+        description: "Register this browser as the device being initialized.",
+        operationIds: ["REGISTER_DEVICE"],
+      },
+      {
+        id: "FS_INITIALIZATION_CHECK",
+        name: "Initialization Check",
+        description: "Check whether this device already has valid initialization data.",
+        operationIds: ["CHECK_INITIALIZATION"],
+      },
+      {
+        id: "FS_CONNECTIVITY_VALIDATION",
+        name: "Connectivity and Access Validation",
+        description: "Verify access to the required Firestore collections.",
+        operationIds: ["VALIDATE_CONNECTIVITY"],
+      },
+      {
+        id: "FS_INITIAL_SYNC_PREPARATION",
+        name: "Initial Sync Preparation",
+        description: "Prepare durable checkpoints for the initial download.",
+        operationIds: ["PREPARE_INITIAL_SYNC"],
+      },
+      {
+        id: "FS_INITIAL_DATA_ASSESSMENT",
+        name: "Initial Data Assessment",
+        description: "Determine the initial record workload where counts are available.",
+        operationIds: ["FIRST_SYNC_COUNT_INITIAL"],
+      },
+      {
+        id: "FS_INITIAL_DATA_DOWNLOAD",
+        name: "Initial Data Download",
+        description: "Download the initial pages for every supported collection.",
+        operationIds: FIRST_SYNC_STORES.map(
+          (store) => "FIRST_SYNC_INITIAL_" + store.toUpperCase(),
+        ),
+      },
+      {
+        id: "FS_CATCHUP_DATA_ASSESSMENT",
+        name: "Catch-up Data Assessment",
+        description: "Set the First Sync timestamp cursor without recounting collections.",
+        operationIds: ["FIRST_SYNC_COUNT_CATCHUP"],
+      },
+      {
+        id: "FS_CATCHUP_DATA_DOWNLOAD",
+        name: "Catch-up Data Download",
+        description: "Download only records updated since First Sync began.",
+        operationIds: FIRST_SYNC_STORES.map(
+          (store) => "FIRST_SYNC_CATCHUP_" + store.toUpperCase(),
+        ),
+      },
+      {
+        id: "FS_LOCAL_DATA_PERSISTENCE",
+        name: "Local Data Persistence",
+        description: "Verify downloaded data and its saved checkpoints in IndexedDB.",
+        operationIds: ["PERSIST_LOCAL_DATA"],
+      },
+      {
+        id: "FS_DATA_INTEGRITY_VALIDATION",
+        name: "Data Integrity Validation",
+        description: "Validate local relationships and report stock-ledger differences.",
+        operationIds: ["VALIDATE_INITIAL_DATA"],
+      },
+      {
+        id: "FS_INITIALIZATION_COMPLETION",
+        name: "Initialization Completion",
+        description: "Persist the completed First Sync initialization state.",
+        operationIds: ["COMPLETE_INITIALIZATION"],
+      },
+      {
+        id: "FS_NORMAL_SYNC_HANDOVER",
+        name: "Normal Sync Handover and Device Ready",
+        description: "Hand the initialized device to Normal Sync and mark it ready for use.",
+        operationIds: ["HANDOVER_NORMAL_SYNC", "DEVICE_READY_FOR_USE"],
+      },
+    ];
+  }
 
-function _showSyncStageSuccess(stageName) {
-  _showSyncStageSplash("Stage Complete!", stageName, false);
+  return [
+    {
+      id: "NS_SYNC_REQUEST",
+      name: "Sync Request",
+      description: "Accept and record the synchronization trigger.",
+      operationIds: ["TRIGGER_SYNC"],
+    },
+    {
+      id: "NS_READINESS_CHECK",
+      name: "Readiness Check",
+      description: "Check network, environment, schema, and sync prerequisites.",
+      operationIds: ["PRECHECK_SYNC"],
+    },
+    {
+      id: "NS_LOCK_MANAGEMENT",
+      name: "Synchronization Lock Management",
+      description: "Acquire the shared device lease before modifying sync state.",
+      operationIds: ["ACQUIRE_SYNC_LOCK"],
+    },
+    {
+      id: "NS_UPLOAD_PREPARATION",
+      name: "Upload Preparation",
+      description: "Prepare queued changes and resolve their record dependencies.",
+      operationIds: ["PREPARE_SYNC", "PREPARE_QUEUE", "RESOLVE_DEPENDENCIES"],
+    },
+    {
+      id: "NS_UPLOAD_CHANGES",
+      name: "Upload Changes",
+      description: "Upload queued changes and verify their acknowledgements.",
+      operationIds: ["UPLOAD_CHANGES", "VERIFY_UPLOADS"],
+    },
+    {
+      id: "NS_DOWNLOAD_CHANGES",
+      name: "Download Changes",
+      description: "Download changes newer than saved cursors; full reads require explicit recovery.",
+      operationIds: ["DOWNLOAD_CHANGES"],
+    },
+    {
+      id: "NS_APPLY_LOCAL_CHANGES",
+      name: "Apply Changes Locally",
+      description: "Apply downloaded records and cloud deletion markers locally.",
+      operationIds: ["APPLY_LOCAL_CHANGES", "APPLY_DELETIONS"],
+    },
+    {
+      id: "NS_ATTACHMENTS_RECONCILIATION",
+      name: "Attachments and Stock Reconciliation",
+      description: "Record the local-only attachment decision and compare stock without repair.",
+      operationIds: ["SYNC_ATTACHMENTS", "RECONCILE_DATA"],
+    },
+    {
+      id: "NS_RESULT_VALIDATION",
+      name: "Result Validation and Checkpoint Commit",
+      description: "Validate stage outcomes before committing incremental cursors.",
+      operationIds: ["VALIDATE_SYNC_RESULT", "COMMIT_CHECKPOINTS"],
+    },
+    {
+      id: "NS_COMPLETION_RELEASE",
+      name: "Completion and Lock Release",
+      description: "Finalize the run and release its synchronization lease.",
+      operationIds: ["COMPLETE_SYNC", "RELEASE_SYNC_LOCK"],
+    },
+  ];
 }
 
-function _showSyncStageFailure(stageName, message, interrupted) {
-  _showSyncStageSplash(
-    interrupted ? "Sync Interrupted" : "Stage Failed",
-    [stageName, message].filter(Boolean).join(": "),
-    true,
-  );
+function _syncWorkflowForSession(session) {
+  return session?.workflow === "first_sync" ||
+    String(session?.type || "").startsWith("first-sync")
+    ? "first_sync"
+    : "normal_sync";
 }
 
-function _showSyncStageSplash(title, subtitle, isFailure) {
-  const splash = document.getElementById("splash");
-  if (!splash) return;
-  const circle = document.getElementById("splash-circle");
-  const tick = document.getElementById("splash-tick");
-  const msg = document.getElementById("splash-msg");
-  const sub = document.getElementById("splash-sub");
-  const profitWrap = document.getElementById("splash-profit-wrap");
-  const motivation = document.getElementById("splash-motivation");
-  const closeBtn = document.querySelector(".splash-close");
-  if (!circle || !tick || !msg || !sub) return;
-
-  if (_syncStageSplashTimer) clearTimeout(_syncStageSplashTimer);
-  splash.classList.remove("splash-sale-success");
-  splash.classList.toggle("splash-sync-failure", isFailure);
-  if (closeBtn) closeBtn.style.display = "none";
-  if (profitWrap) profitWrap.style.display = "none";
-  if (motivation) motivation.style.display = "none";
-  msg.textContent = title;
-  sub.textContent = subtitle || "Synchronization";
-
-  circle.style.transform = "scale(0)";
-  tick.style.strokeDashoffset = "65";
-  msg.style.opacity = "0";
-  sub.style.opacity = "0";
-  splash.style.opacity = "1";
-  splash.style.transition = "";
-  splash.style.display = "flex";
-
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      circle.style.transform = "scale(1)";
-      tick.style.strokeDashoffset = "0";
-      msg.style.opacity = "1";
-      sub.style.opacity = "1";
-    }),
+function _syncStagePresentation(session, stageId) {
+  const workflow = _syncWorkflowForSession(session);
+  const definitions = _syncParentStageDefinitions(workflow);
+  const index = definitions.findIndex((definition) =>
+    definition.operationIds.includes(stageId),
   );
+  if (index < 0) return null;
+  const definition = definitions[index];
+  return {
+    workflow,
+    parentStageId: definition.id,
+    parentStageName: definition.name,
+    parentStageDescription: definition.description,
+    stageNumber: index + 1,
+    totalStages: definitions.length,
+  };
+}
 
-  _syncStageSplashTimer = setTimeout(() => {
-    splash.style.opacity = "0";
-    splash.style.transition = "opacity 0.35s ease";
-    setTimeout(() => {
-      if (splash.style.opacity === "0") splash.style.display = "none";
-      splash.style.transition = "";
-    }, 350);
-  }, 3000);
+function _syncStageUserMessage(status, stageName, details = {}) {
+  const name = stageName || "Synchronization stage";
+  const reason = details.reason || details.errorMessage || details.warning || "";
+  if (status === "pending") return "Waiting for " + name + " to start.";
+  if (status === "running") return name + " is in progress.";
+  if (status === "retrying")
+    return "Retrying " + name + " (attempt " + Number(details.attempt || 2) + ").";
+  if (status === "completed") return name + " completed successfully.";
+  if (status === "warning")
+    return [name + " completed with warnings.", reason].filter(Boolean).join(" ");
+  if (status === "failed")
+    return [name + " failed.", reason].filter(Boolean).join(" ");
+  if (status === "interrupted")
+    return [
+      name + " was interrupted. Saved progress is available to resume.",
+      reason,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  if (status === "blocked")
+    return [name + " is blocked.", reason || "A required dependency is unavailable."]
+      .filter(Boolean)
+      .join(" ");
+  if (status === "cancelled") return name + " was cancelled.";
+  if (status === "skipped")
+    return [name + " was skipped.", reason].filter(Boolean).join(" ");
+  return name + " status is " + status + ".";
+}
+
+function _syncParentStageStates(session) {
+  const workflow = _syncWorkflowForSession(session);
+  const definitions = _syncParentStageDefinitions(workflow);
+  const stages = Array.isArray(session?.stages) ? session.stages : [];
+  return definitions.map((definition, index) => {
+    const operationStages = definition.operationIds.map((operationId) => {
+      const attempts = stages.filter((stage) => stage.stageId === operationId);
+      return attempts.length ? attempts[attempts.length - 1] : null;
+    });
+    const statuses = operationStages
+      .filter(Boolean)
+      .map((stage) => stage.status);
+    let status = "pending";
+    if (statuses.includes("failed")) status = "failed";
+    else if (statuses.includes("interrupted")) status = "interrupted";
+    else if (statuses.includes("blocked")) status = "blocked";
+    else if (statuses.includes("cancelled")) status = "cancelled";
+    else if (statuses.includes("running")) status = "running";
+    else if (statuses.includes("retrying")) status = "retrying";
+    else if (
+      operationStages.length &&
+      operationStages.every(
+        (stage) =>
+          stage &&
+          ["completed", "skipped", "warning"].includes(stage.status),
+      )
+    ) {
+      status = statuses.every((stageStatus) => stageStatus === "skipped")
+        ? "skipped"
+        : statuses.includes("warning")
+          ? "warning"
+          : "completed";
+    }
+    return {
+      ...definition,
+      stageNumber: index + 1,
+      totalStages: definitions.length,
+      status,
+      operations: operationStages.map((stage, operationIndex) => ({
+        stageId: definition.operationIds[operationIndex],
+        stage: stage || null,
+        status: stage?.status || "pending",
+      })),
+    };
+  });
+}
+
+function _syncSessionStageSummary(session) {
+  const stages = _syncParentStageStates(session);
+  const current =
+    stages.find((stage) =>
+      [
+        "running",
+        "retrying",
+        "failed",
+        "interrupted",
+        "blocked",
+        "warning",
+        "cancelled",
+      ].includes(stage.status),
+    ) ||
+    stages.find((stage) => stage.status === "pending") ||
+    stages[stages.length - 1] ||
+    null;
+  return {
+    workflow: _syncWorkflowForSession(session),
+    totalStages: stages.length,
+    completedStages: stages.filter((stage) => stage.status === "completed").length,
+    skippedStages: stages.filter((stage) => stage.status === "skipped").length,
+    warningStages: stages.filter((stage) => stage.status === "warning").length,
+    failedStages: stages.filter((stage) => stage.status === "failed").length,
+    interruptedStages: stages.filter((stage) => stage.status === "interrupted")
+      .length,
+    currentStageNumber: current?.stageNumber || 0,
+    currentParentStageId: current?.id || "",
+    currentParentStageName: current?.name || "",
+    currentParentStageStatus: current?.status || "pending",
+  };
 }
 
 async function _beginSyncStage(session, descriptor) {
@@ -13661,29 +14168,49 @@ async function _beginSyncStage(session, descriptor) {
   const previousAttempts = session.stages.filter(
     (stage) => stage.stageId === descriptor.stageId,
   ).length;
+  const presentation = _syncStagePresentation(session, descriptor.stageId);
   const stage = {
     stageId: descriptor.stageId,
     name: descriptor.name,
     sequence: descriptor.sequence,
+    parentStageId: presentation?.parentStageId || "",
+    parentStageName: presentation?.parentStageName || "",
+    parentStageDescription: presentation?.parentStageDescription || "",
+    stageNumber: presentation?.stageNumber || 0,
+    totalStages: presentation?.totalStages || 0,
     entity: descriptor.entity || "",
     status: "running",
     attempt: previousAttempts + 1,
+    attemptCount: previousAttempts + 1,
     startedAt: Date.now(),
     completedAt: 0,
     totalCount: Number(descriptor.totalCount || 0),
+    progressCurrent: 0,
+    progressTotal: Number(descriptor.totalCount || 0),
+    progressPercentage: null,
     checkpoint: descriptor.checkpoint || "",
     processedCount: 0,
     successCount: 0,
     failedCount: 0,
     errorCode: "",
     errorMessage: "",
+    message: _syncStageUserMessage(
+      previousAttempts ? "retrying" : "running",
+      descriptor.name,
+      { attempt: previousAttempts + 1 },
+    ),
   };
+  if (presentation) {
+    session.workflow = presentation.workflow;
+    session.totalStages = presentation.totalStages;
+  }
   session.stages.push(stage);
   if (session.stages.length > 100)
     session.stages.splice(0, session.stages.length - 100);
   session.currentStageId = stage.stageId;
   session.currentStageName = stage.name;
   session.currentStageStartedAt = stage.startedAt;
+  session.stageSummary = _syncSessionStageSummary(session);
   if (!(await _saveSyncSession(session)))
     throw new Error("Could not persist synchronization stage start");
   await _recordSyncEvent({
@@ -13694,8 +14221,12 @@ async function _beginSyncStage(session, descriptor) {
     stage: stage.name,
     stageId: stage.stageId,
     sequence: stage.sequence,
+    parentStageId: stage.parentStageId,
+    parentStageName: stage.parentStageName,
+    stageNumber: stage.stageNumber,
+    totalStages: stage.totalStages,
     collection: stage.entity,
-    message: "Stage started",
+    message: stage.message,
   });
   return stage;
 }
@@ -13703,7 +14234,17 @@ async function _beginSyncStage(session, descriptor) {
 async function _finishSyncStage(session, stage, status, details = {}) {
   if (!session || !stage || stage.status !== "running")
     throw new Error("Cannot finish a synchronization stage that is not running");
-  if (!["completed", "failed", "interrupted", "skipped"].includes(status))
+  if (
+    ![
+      "completed",
+      "warning",
+      "failed",
+      "interrupted",
+      "blocked",
+      "cancelled",
+      "skipped",
+    ].includes(status)
+  )
     throw new Error("Invalid synchronization stage status: " + status);
   stage.status = status;
   stage.completedAt = Date.now();
@@ -13715,20 +14256,33 @@ async function _finishSyncStage(session, stage, status, details = {}) {
   stage.reason = _safeSyncLogText(details.reason || "");
   stage.errorCode = details.errorCode || "";
   stage.errorMessage = _safeSyncLogText(details.errorMessage || "");
+  stage.errorCategory = details.errorCategory || "";
+  stage.retryAt = Number(details.retryAt || 0);
+  stage.warnings = Array.isArray(details.warnings)
+    ? details.warnings.map(_safeSyncLogText)
+    : [];
+  stage.message = _syncStageUserMessage(status, stage.name, {
+    reason: stage.reason,
+    errorMessage: stage.errorMessage,
+    warning: stage.warnings.join("; "),
+  });
   if (details.report) {
     stage.report = details.report;
     stage.totalCount = Number(details.report.checkedItems || stage.totalCount || 0);
-  }
-  if (
-    (status === "failed" || status === "interrupted") &&
-    typeof _showSyncStageFailure === "function"
-  ) {
-    _showSyncStageFailure(
-      stage.name,
-      stage.reason || stage.errorMessage,
-      status === "interrupted",
+    stage.processedCount = Math.max(
+      stage.processedCount,
+      Number(details.report.checkedItems || 0),
     );
   }
+  stage.progressCurrent = stage.processedCount;
+  stage.progressTotal = stage.totalCount;
+  stage.progressPercentage =
+    stage.progressTotal > 0
+      ? Math.min(
+          100,
+          Math.floor((stage.progressCurrent / stage.progressTotal) * 100),
+        )
+      : null;
   if (session.currentStageId === stage.stageId) {
     session.lastStageId = stage.stageId;
     session.lastStageName = stage.name;
@@ -13736,6 +14290,7 @@ async function _finishSyncStage(session, stage, status, details = {}) {
     session.currentStageName = "";
     session.currentStageStartedAt = 0;
   }
+  session.stageSummary = _syncSessionStageSummary(session);
   if (!(await _saveSyncSession(session)))
     throw new Error("Could not persist synchronization stage completion");
   await _recordSyncEvent({
@@ -13746,16 +14301,15 @@ async function _finishSyncStage(session, stage, status, details = {}) {
     stage: stage.name,
     stageId: stage.stageId,
     sequence: stage.sequence,
+    parentStageId: stage.parentStageId,
+    parentStageName: stage.parentStageName,
+    stageNumber: stage.stageNumber,
+    totalStages: stage.totalStages,
     collection: stage.entity,
     errorCode: stage.errorCode,
-    message: stage.reason || stage.errorMessage || "Stage " + status,
+    errorCategory: stage.errorCategory,
+    message: stage.message,
   });
-  if (
-    status === "completed" &&
-    typeof _showSyncStageSuccess === "function"
-  ) {
-    _showSyncStageSuccess(stage.name);
-  }
   return stage;
 }
 
@@ -13765,6 +14319,10 @@ async function _runSyncStage(session, descriptor, work) {
   try {
     result = await work(stage);
   } catch (error) {
+    const classifiedError =
+      typeof _classifySyncError === "function"
+        ? _classifySyncError(error) || {}
+        : {};
     try {
       await _finishSyncStage(
         session,
@@ -13774,9 +14332,11 @@ async function _runSyncStage(session, descriptor, work) {
           processedCount: Number(stage.processedCount || 0),
           successCount: Number(stage.successCount || 0),
           failedCount: 1,
-          errorCode: error.code || "",
-          errorMessage: error.message || String(error),
-          reason: error.message || String(error),
+          errorCode: classifiedError.code || error.code || "",
+          errorCategory: classifiedError.category || "",
+          errorMessage:
+            classifiedError.message || error.message || String(error),
+          reason: classifiedError.message || error.message || String(error),
         },
       );
     } catch (stageError) {
@@ -13784,7 +14344,8 @@ async function _runSyncStage(session, descriptor, work) {
     }
     throw error;
   }
-  await _finishSyncStage(session, stage, "completed", {
+  const status = result?.warning ? "warning" : "completed";
+  await _finishSyncStage(session, stage, status, {
     processedCount: Number(
       result?.processedCount ?? result?.downloadedCount ?? 0,
     ),
@@ -13794,6 +14355,9 @@ async function _runSyncStage(session, descriptor, work) {
     failedCount: Number(result?.failedCount || 0),
     outcome: result?.outcome || "",
     reason: result?.reason || "",
+    warnings: result?.warning
+      ? [result.warning].concat(result.warnings || [])
+      : result?.warnings || [],
     report: result?.report || null,
   });
   return result;
@@ -14051,6 +14615,22 @@ async function _markLocalFirstSyncDeviceComplete() {
   await _syncMetaPut(registration);
 }
 
+async function _commitFirstSyncCursorBaseline(state) {
+  if (
+    typeof state?.startedAt !== "string" ||
+    !Number.isFinite(Date.parse(state.startedAt))
+  )
+    throw new Error("First Sync has no valid baseline for incremental pulls");
+  const baseline = state.startedAt;
+  const environment = getFirebaseEnv();
+  for (const store of FIRST_SYNC_STORES)
+    await _syncMetaPut({
+      key: "cursor:" + environment + ":" + store,
+      value: baseline,
+    });
+  return FIRST_SYNC_STORES.length;
+}
+
 async function _probeFirstSyncConnectivity(onProgress = null) {
   const { getDocsFromServer, limit, query } = window._fbImports || {};
   if (
@@ -14152,7 +14732,9 @@ function _updateFirstSyncStatus(state) {
     { downloaded: 0, total: 0 },
   );
   const catchupPercent =
-    catchupProgress.total > 0 && !state?.countTotalsUnavailable
+    state?.catchupIncrementalOnly
+      ? null
+      : catchupProgress.total > 0 && !state?.countTotalsUnavailable
       ? Math.min(
           100,
           Math.floor(
@@ -14258,11 +14840,15 @@ function _updateFirstSyncStatus(state) {
     } else if (state.phase === "catchup") {
       countText =
         catchupProgress.downloaded +
-        (state.countTotalsUnavailable
-          ? " catch-up records downloaded; total unavailable"
-          : " of " + catchupProgress.total + " catch-up records");
+        (state.catchupIncrementalOnly
+          ? " changed records downloaded since First Sync started"
+          : state.countTotalsUnavailable
+            ? " catch-up records downloaded; total unavailable"
+            : " of " + catchupProgress.total + " catch-up records");
       message =
-        (state.countTotalsUnavailable
+        (state.catchupIncrementalOnly
+          ? "Initial download is complete. Catch-up reads only records whose update timestamp is later than the First Sync start; unchanged records are not downloaded again. "
+          : state.countTotalsUnavailable
           ? "Initial download is complete. Cloud count requests were rate-limited; catch-up is continuing with an unknown total. "
           : "Initial download is complete. Catch-up work across collections: " +
             catchupProgress.downloaded +
@@ -14275,7 +14861,9 @@ function _updateFirstSyncStatus(state) {
         entity +
         " " +
         downloaded +
-        (state.countTotalsUnavailable
+        (state.catchupIncrementalOnly
+          ? " changed record(s) downloaded."
+          : state.countTotalsUnavailable
           ? " records downloaded."
           : " of " + (checkpoint?.totalCount || 0) + " records.") +
         " Normal sync remains paused until verification passes.";
@@ -14667,7 +15255,7 @@ function _firstSyncProgress(state) {
       totalsReadyFor("initial") &&
       (state?.phase !== "catchup" && state?.phase !== "validation"
         ? true
-        : totalsReadyFor("catchup")));
+        : !state?.catchupIncrementalOnly && totalsReadyFor("catchup")));
   const percent =
     totalRecords > 0
       ? Math.min(100, Math.floor((downloadedRecords / totalRecords) * 100))
@@ -14677,7 +15265,43 @@ function _firstSyncProgress(state) {
   return { downloadedRecords, totalRecords, percent, totalsReady };
 }
 
+function _prepareFirstSyncCatchup(state) {
+  if (state.catchupIncrementalOnly) return false;
+  for (const store of FIRST_SYNC_STORES) {
+    const checkpoint = state.entities?.[store]?.catchup;
+    if (!checkpoint)
+      throw new Error("Missing catch-up checkpoint for " + store);
+    checkpoint.status = "pending";
+    checkpoint.downloadedCount = 0;
+    checkpoint.totalCount = null;
+    checkpoint.liveCount = 0;
+    checkpoint.validatedCount = 0;
+    checkpoint.lastDocumentId = null;
+    checkpoint.lastUpdatedAt = null;
+    checkpoint.catchupMode = "incremental";
+  }
+  state.catchupIncrementalOnly = true;
+  return true;
+}
+
 async function _firstSyncPrepareTotals(state, phase) {
+  if (phase === "catchup") {
+    state.catchupIncrementalOnly = true;
+    state.phase = phase;
+    state.countingPhase = null;
+    state.countingProgress = {
+      checkedCount: 0,
+      totalCount: 0,
+      currentStore: null,
+      retryAttempt: 0,
+      incremental: true,
+    };
+    await _saveFirstSyncState(state);
+    return {
+      outcome:
+        "Catch-up is timestamp-cursor based; no full collection count was requested",
+    };
+  }
   for (const store of FIRST_SYNC_STORES) {
     const checkpoint = state.entities[store][phase];
     if (
@@ -14710,7 +15334,10 @@ async function _firstSyncPrepareTotals(state, phase) {
       unavailable: true,
     };
     await _saveFirstSyncState(state);
-    return;
+    return {
+      warning:
+        "Cloud record totals are unavailable; download continues with indeterminate progress.",
+    };
   }
 
   const { collection, getCountFromServer } = window._fbImports;
@@ -14774,6 +15401,12 @@ async function _firstSyncPrepareTotals(state, phase) {
   state.countingPhase = null;
   state.countingProgress.currentStore = null;
   await _saveFirstSyncState(state);
+  return state.countTotalsUnavailable
+    ? {
+        warning:
+          "Cloud record totals are unavailable; download continues with indeterminate progress.",
+      }
+    : { outcome: "Cloud record totals are available." };
 }
 
 async function _firstSyncDownloadEntity(state, store, phase) {
@@ -14785,6 +15418,7 @@ async function _firstSyncDownloadEntity(state, store, phase) {
     orderBy,
     query,
     startAfter,
+    where,
   } = window._fbImports;
   const collectionName = fbColName(store);
   const collectionRef = collection(fbDb, collectionName);
@@ -14807,9 +15441,34 @@ async function _firstSyncDownloadEntity(state, store, phase) {
   await _saveFirstSyncState(state);
   let batchSize = _initialSyncPageSize(FIRST_SYNC_BATCH_SIZE);
   while (navigator.onLine) {
-    const constraints = [orderBy(documentId())];
-    if (checkpoint.lastDocumentId)
-      constraints.push(startAfter(checkpoint.lastDocumentId));
+    const constraints = [];
+    if (phase === "catchup") {
+      if (
+        !state.catchupIncrementalOnly ||
+        typeof where !== "function" ||
+        typeof orderBy !== "function" ||
+        typeof documentId !== "function" ||
+        typeof startAfter !== "function" ||
+        typeof query !== "function"
+      )
+        throw new Error("Incremental First Sync catch-up is unavailable");
+      if (
+        typeof state.startedAt !== "string" ||
+        !Number.isFinite(Date.parse(state.startedAt))
+      )
+        throw new Error("First Sync has no valid change-tracking cursor");
+      constraints.push(where("_syncUpdatedAt", ">", state.startedAt));
+      constraints.push(orderBy("_syncUpdatedAt"));
+      constraints.push(orderBy(documentId()));
+      if (checkpoint.lastUpdatedAt && checkpoint.lastDocumentId)
+        constraints.push(
+          startAfter(checkpoint.lastUpdatedAt, checkpoint.lastDocumentId),
+        );
+    } else {
+      constraints.push(orderBy(documentId()));
+      if (checkpoint.lastDocumentId)
+        constraints.push(startAfter(checkpoint.lastDocumentId));
+    }
     const pageSize = batchSize;
     const requestStartedAt = Date.now();
     constraints.push(limit(pageSize));
@@ -14848,10 +15507,24 @@ async function _firstSyncDownloadEntity(state, store, phase) {
       (checkpoint.liveCount || 0) + liveDocs.length;
     checkpoint.validatedCount =
       (checkpoint.validatedCount || 0) + liveDocs.length;
-    if (snap.size) checkpoint.lastDocumentId = snap.docs[snap.size - 1].id;
+    if (snap.size) {
+      const lastDocument = snap.docs[snap.size - 1];
+      checkpoint.lastDocumentId = lastDocument.id;
+      if (phase === "catchup") {
+        const lastUpdatedAt = lastDocument.data()._syncUpdatedAt;
+        if (typeof lastUpdatedAt !== "string" || !lastUpdatedAt)
+          throw new Error(
+            "Catch-up record " +
+              lastDocument.id +
+              " has no usable update timestamp",
+          );
+        checkpoint.lastUpdatedAt = lastUpdatedAt;
+      }
+    }
     if (snap.size < pageSize) {
       checkpoint.status = "completed";
       if (
+        phase !== "catchup" &&
         state.countTotalsUnavailable &&
         !Number.isSafeInteger(checkpoint.totalCount)
       )
@@ -14999,22 +15672,6 @@ async function _validateFirstSync(state, onProgress = null) {
   progress.currentStore = null;
   reportProgress();
   return errors;
-}
-
-function showFirstSyncCompletionDialog() {
-  const dialog = document.getElementById("first-sync-complete-dialog");
-  const button = document.getElementById("first-sync-complete-ok");
-  if (!dialog || typeof dialog.showModal !== "function" || !button) {
-    alert(
-      "🌺 🎄 🌺 First Sync is complete and verified. Congratulations! Click OK to continue.",
-    );
-    return;
-  }
-  if (dialog.open) return;
-  dialog.oncancel = (event) => event.preventDefault();
-  button.onclick = () => dialog.close();
-  dialog.showModal();
-  button.focus();
 }
 
 async function ensureFirstSync() {
@@ -15191,6 +15848,8 @@ async function ensureFirstSync() {
       for (let phaseIndex = 0; phaseIndex < phases.length; phaseIndex++) {
         const phase = phases[phaseIndex];
         if (!navigator.onLine) throw new Error("Internet connection was lost");
+        if (phase === "catchup" && _prepareFirstSyncCatchup(state))
+          await _saveFirstSyncState(state);
         state.phase = phase;
         state.currentEntity = null;
         await _runSyncStage(
@@ -15316,6 +15975,8 @@ async function ensureFirstSync() {
           sequence: 31,
         },
         async () => {
+          const initializedCursors =
+            await _commitFirstSyncCursorBaseline(state);
           state.status = "completed";
           state.completedAt = new Date().toISOString();
           state.currentEntity = null;
@@ -15323,10 +15984,10 @@ async function ensureFirstSync() {
           await _saveFirstSyncState(state);
           await _markLocalFirstSyncDeviceComplete();
           return {
-            processedCount: 1,
-            successCount: 1,
+            processedCount: initializedCursors,
+            successCount: initializedCursors,
             outcome:
-              "Verified initialization status and completion time were saved locally",
+              "Verified initialization and incremental pull cursors were saved locally",
           };
         },
       );
@@ -15360,10 +16021,8 @@ async function ensureFirstSync() {
         }),
       );
       sessionStatus = "completed";
-      showFirstSyncCompletionDialog();
       if (_syncChannel)
         _syncChannel.postMessage({ type: "first-sync-completed" });
-      toast("Initial synchronization completed and verified", "ok");
       return true;
     } catch (error) {
       _firstSyncCompleted = false;
@@ -16127,6 +16786,7 @@ async function _executeNormalSync(options) {
           await verifyLeaseRenewal();
         } else {
           for (const stage of [
+            ["PREPARE_SYNC", "Prepare queued changes for upload", 4],
             ["PREPARE_QUEUE", "Prepare upload queue", 4],
             ["RESOLVE_DEPENDENCIES", "Resolve queued dependencies", 5],
             ["UPLOAD_CHANGES", "Upload queued changes", 6],
@@ -16981,6 +17641,31 @@ async function initFirebase() {
   }
 }
 
+async function _realtimeSyncQuery(collectionName) {
+  const { query, where } = window._fbImports || {};
+  if (typeof query !== "function" || typeof where !== "function")
+    throw new Error("Incremental Firestore listeners are unavailable");
+  const cursorKey = "cursor:" + getFirebaseEnv() + ":" + collectionName;
+  const cursorRecord = await _syncMetaGet(cursorKey);
+  let cursor = cursorRecord?.value || "";
+  if (!cursor) {
+    const firstSync = await _firstSyncState();
+    cursor =
+      typeof firstSync?.startedAt === "string" &&
+      Number.isFinite(Date.parse(firstSync.startedAt))
+        ? firstSync.startedAt
+        : "";
+  }
+  if (typeof cursor !== "string" || !Number.isFinite(Date.parse(cursor)))
+    throw new Error(
+      "No valid incremental cursor is available for " + collectionName,
+    );
+  return query(
+    fbCol(collectionName),
+    where("_syncUpdatedAt", ">", cursor),
+  );
+}
+
 async function _initFirebase() {
   try {
     updateFirebaseEnvUI();
@@ -17086,7 +17771,7 @@ async function _initFirebase() {
       purchase_budgets: "_fbUnsubBudget",
     };
 
-    const startRealtimeListener = (store, collectionName, key) => {
+    const startRealtimeListener = async (store, collectionName, key) => {
       if (!db.objectStoreNames.contains(store)) return;
       const old = key === "fbUnsub" ? fbUnsub : window[key];
       if (typeof old === "function") {
@@ -17094,8 +17779,20 @@ async function _initFirebase() {
           old();
         } catch (_) {}
       }
+      let target;
+      try {
+        target = await _realtimeSyncQuery(collectionName);
+      } catch (error) {
+        console.error(
+          "[FB] " + store + " incremental listener unavailable:",
+          error.message,
+        );
+        setFbStatus("error");
+        updateSyncDot();
+        return;
+      }
       const unsub = onSnapshot(
-        fbCol(collectionName),
+        target,
         async (snap) => {
           try {
             let changed = false;
@@ -17155,7 +17852,16 @@ async function _initFirebase() {
           clearTimeout(window["_retry_" + store]);
           window["_retry_" + store] = setTimeout(() => {
             if (fbReady && fbDb) {
-              startRealtimeListener(store, collectionName, key);
+              startRealtimeListener(store, collectionName, key).catch(
+                (listenerError) => {
+                  console.error(
+                    "[FB] " + store + " listener restart:",
+                    listenerError.message,
+                  );
+                  setFbStatus("error");
+                  updateSyncDot();
+                },
+              );
               runNormalSync({
                 push: true,
                 pull: true,
@@ -17182,9 +17888,11 @@ async function _initFirebase() {
       else window[key] = unsub;
     };
 
-    for (const [store, collectionName, key] of realtimeStores) {
-      startRealtimeListener(store, collectionName, listenerRefs[store]);
-    }
+    await Promise.all(
+      realtimeStores.map(([store, collectionName, key]) =>
+        startRealtimeListener(store, collectionName, listenerRefs[store]),
+      ),
+    );
 
     setFbStatus("on");
     toast("Firebase connected (" + getFirebaseEnvConfig().label + ")", "ok");
@@ -19283,41 +19991,72 @@ async function pullFromFirebase(silent = false, options = {}) {
       const { getDocsFromServer, query, where } = window._fbImports || {};
       if (typeof getDocsFromServer !== "function")
         throw new Error("Firestore server download is unavailable");
+      const pullStartedAt = new Date().toISOString();
+      const firstSyncState =
+        !options.full && env !== "development"
+          ? await _firstSyncState()
+          : null;
+      const bootstrapCursor =
+        typeof firstSyncState?.startedAt === "string" &&
+        Number.isFinite(Date.parse(firstSyncState.startedAt))
+          ? firstSyncState.startedAt
+          : "";
       const sizes = {};
       const snapshots = [];
       for (const store of stores) {
         if (!db.objectStoreNames.contains(store)) continue;
         const cursorKey = "cursor:" + env + ":" + store;
         const cursorRec = options.full ? null : await _syncMetaGet(cursorKey);
-        const cursor = cursorRec && cursorRec.value;
-        let incremental = !!cursor;
+        const cursor = (cursorRec && cursorRec.value) || bootstrapCursor;
+        const developmentBootstrap =
+          env === "development" && !options.full && !cursor;
+        const incremental =
+          !options.full && !developmentBootstrap && Boolean(cursor);
         let snap;
-        if (incremental && query && where) {
+        if (incremental) {
+          if (typeof query !== "function" || typeof where !== "function")
+            throw new Error(
+              "Incremental Firestore queries are unavailable; refusing a full collection download",
+            );
           try {
             snap = await getDocsFromServer(
               query(fbCol(store), where("_syncUpdatedAt", ">", cursor)),
             );
           } catch (incrementalError) {
-            // Older documents may lack metadata or the composite index. A
-            // full pull is the safe fallback; its errors must still surface.
-            console.warn(
-              "[SYNC] incremental pull unavailable for " + store + ":",
-              incrementalError.message,
+            const error = new Error(
+              "Incremental pull failed for " +
+                store +
+                "; no full collection download was attempted: " +
+                (incrementalError.message || String(incrementalError)),
             );
-            incremental = false;
-            snap = await getDocsFromServer(fbCol(store));
+            error.code = incrementalError.code || "";
+            throw error;
           }
         } else {
+          if (!options.full && !developmentBootstrap)
+            throw new Error(
+              "No incremental cursor is available for " +
+                store +
+                "; run an explicit full recovery to establish one",
+            );
           snap = await getDocsFromServer(fbCol(store));
         }
         sizes[store] = snap.size;
         total += snap.size;
-        snapshots.push([store, snap, cursorKey, incremental]);
+        snapshots.push([
+          store,
+          snap,
+          cursorKey,
+          cursor,
+          developmentBootstrap,
+        ]);
       }
       await _finishSyncStage(syncSession, activeSyncStage, "completed", {
         processedCount: total,
         successCount: total,
-        outcome: "Remote snapshots fetched for supported collections",
+        outcome: options.full
+          ? "Full cloud snapshot fetched for explicit recovery"
+          : "Cloud changes fetched using incremental collection cursors",
       });
       activeSyncStage = null;
       _setSyncProgress(
@@ -19333,7 +20072,13 @@ async function pullFromFirebase(silent = false, options = {}) {
         name: "Apply downloaded changes locally",
         sequence: 9,
       });
-      for (const [store, snap, cursorKey] of snapshots) {
+      for (const [
+        store,
+        snap,
+        cursorKey,
+        cursor,
+        developmentBootstrap,
+      ] of snapshots) {
         const localCache = snap.size
           ? _createRemoteLocalCache(await dbAll(store))
           : null;
@@ -19405,7 +20150,17 @@ async function pullFromFirebase(silent = false, options = {}) {
             collectionSkipped +
             " tombstones skipped",
         });
-        if (maxCursor) newCursors.push({ key: cursorKey, value: maxCursor });
+        const nextCursor = maxCursor || cursor || pullStartedAt;
+        if (nextCursor)
+          newCursors.push({
+            key: cursorKey,
+            value:
+              developmentBootstrap || options.full
+                ? nextCursor > pullStartedAt
+                  ? nextCursor
+                  : pullStartedAt
+                : nextCursor,
+          });
       }
       await _finishSyncStage(syncSession, activeSyncStage, "completed", {
         processedCount: completed,
@@ -19464,13 +20219,25 @@ async function pullFromFirebase(silent = false, options = {}) {
         },
         "Photos remain local-only; attachment synchronization is out of scope",
       );
-      _setSyncProgress(
-        "pull",
-        0,
-        0,
-        "Reading full cloud stock snapshots for reconciliation",
-      );
-      await _runStockReconciliation(syncSession);
+      if (options.full) {
+        _setSyncProgress(
+          "pull",
+          0,
+          0,
+          "Reading full cloud stock snapshots for explicit reconciliation",
+        );
+        await _runStockReconciliation(syncSession);
+      } else {
+        await _skipSyncStage(
+          syncSession,
+          {
+            stageId: "RECONCILE_DATA",
+            name: "Compare local and cloud stock",
+            sequence: 12,
+          },
+          "Full stock comparison is reserved for explicit recovery; incremental sync avoids full collection reads",
+        );
+      }
       if (!options.coordinated) {
         activeSyncStage = await _beginSyncStage(syncSession, {
           stageId: "COMMIT_CHECKPOINTS",

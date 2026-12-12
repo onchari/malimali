@@ -86,6 +86,18 @@ function extractFunction(source, name) {
 
 function createContext(functionSources, globals = {}) {
   const context = vm.createContext({
+    FIRST_SYNC_STORES: [
+      "items",
+      "customers",
+      "shoe_sizes",
+      "sales",
+      "finances",
+      "business_days",
+      "wishlist",
+      "purchase_budgets",
+      "stock_moves",
+      "customer_txns",
+    ],
     _SYNCABLE_STORES: [
       "items",
       "sales",
@@ -109,6 +121,12 @@ function createContext(functionSources, globals = {}) {
       extractFunction(appSource, "_initialSyncPageSize"),
       extractFunction(appSource, "_adaptSyncPageSize"),
       extractFunction(appSource, "_validateRemoteSyncRecord"),
+      extractFunction(appSource, "_syncParentStageDefinitions"),
+      extractFunction(appSource, "_syncWorkflowForSession"),
+      extractFunction(appSource, "_syncStagePresentation"),
+      extractFunction(appSource, "_syncStageUserMessage"),
+      extractFunction(appSource, "_syncParentStageStates"),
+      extractFunction(appSource, "_syncSessionStageSummary"),
       ...functionSources,
     ].join("\n"),
     context,
@@ -431,6 +449,9 @@ function createPullHarness(options = {}) {
         key === "cursor:staging:items" && options.cursor
           ? { key, value: options.cursor }
           : null,
+      _firstSyncState: async () => ({
+        startedAt: options.startedAt || "2026-12-12T10:00:00.000Z",
+      }),
       _syncMetaPut: async (record) => state.cursorWrites.push(record),
       _recordSyncEvent: async () => true,
       _classifySyncError: (error) => ({
@@ -1560,6 +1581,9 @@ test("pull reuses local caches and advances progress for skipped tombstones", as
       _saveSyncSession: async () => true,
       _syncMetaGet: async () => null,
       _syncMetaPut: async () => true,
+      _firstSyncState: async () => ({
+        startedAt: "2026-12-12T09:00:00.000Z",
+      }),
       _recordSyncEvent: async () => true,
       _classifySyncError: (error) => ({
         code: error.code,
@@ -1578,12 +1602,16 @@ test("pull reuses local caches and advances progress for skipped tombstones", as
       window: {
         StockReconciliation,
         _fbImports: {
-          getDocsFromServer: async (collection) => ({
-            size: collection === "sales" ? 2 : 0,
+          getDocsFromServer: async (target) => ({
+            size: target.collection === "sales" ? 2 : 0,
             docs:
-              collection === "sales" ? [deletedSale, liveSale] : [],
+              target.collection === "sales" ? [deletedSale, liveSale] : [],
           }),
-          query: (collection) => collection,
+          query: (collection, ...constraints) => ({
+            collection,
+            constraints,
+          }),
+          where: (...args) => ({ where: args }),
           documentId: () => "_documentId",
           orderBy: () => ({}),
           startAfter: () => ({}),
@@ -1627,19 +1655,11 @@ test("pull reuses local caches and advances progress for skipped tombstones", as
       ["APPLY_LOCAL_CHANGES", "completed"],
       ["APPLY_DELETIONS", "completed"],
       ["SYNC_ATTACHMENTS", "skipped"],
-      ["RECONCILE_DATA", "completed"],
+      ["RECONCILE_DATA", "skipped"],
       ["COMMIT_CHECKPOINTS", "completed"],
     ],
   );
-  assert.ok(
-    progress.some(
-      ([mode, done, total, activity]) =>
-        mode === "pull" &&
-        done === 0 &&
-        total === 0 &&
-        activity.includes("full cloud stock snapshots"),
-    ),
-  );
+  assert.ok(!progress.some(([, , , activity]) => activity.includes("full cloud")));
   assert.ok(
     progress.some(
       ([mode, done, total]) =>
@@ -1648,32 +1668,21 @@ test("pull reuses local caches and advances progress for skipped tombstones", as
   );
 });
 
-test("incremental pull falls back to full collection read and defers cursor commits", async () => {
-  const updatedAt = "2026-12-12T12:00:00.000Z";
+test("incremental pull failure does not trigger a full collection download", async () => {
   const { context, state } = createPullHarness({
     cursor: "2026-12-12T11:00:00.000Z",
     incrementalError: new Error("index unavailable"),
-    documents: [
-      {
-        id: "item-1",
-        data: { code: "SKU-1", _syncUpdatedAt: updatedAt },
-      },
-    ],
   });
 
-  const result = await context.pullFromFirebase(true, { coordinated: true });
+  await assert.rejects(
+    context.pullFromFirebase(true, { coordinated: true }),
+    /no full collection download was attempted/,
+  );
 
-  assert.equal(state.reads.length, 2);
+  assert.equal(state.reads.length, 1);
   assert.equal(state.reads[0].isQuery, true);
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(state.reads[1])),
-    { collection: "items" },
-  );
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(result.checkpoints)),
-    [{ key: "cursor:staging:items", value: updatedAt }],
-  );
   assert.deepEqual(state.cursorWrites, []);
+  assert.equal(state.stages[0].status, "failed");
 });
 
 test("incremental pull queries the update cursor while full pull bypasses it", async (t) => {
@@ -1688,7 +1697,18 @@ test("incremental pull queries the update cursor while full pull bypasses it", a
     );
   });
 
-  await t.test("full pull reads the collection even when a cursor exists", async () => {
+  await t.test("first pull uses the First Sync baseline instead of reading all records", async () => {
+    const baseline = "2026-12-12T08:00:00.000Z";
+    const { context, state } = createPullHarness({ startedAt: baseline });
+    await context.pullFromFirebase(true, { coordinated: true });
+    assert.equal(state.reads.length, 1);
+    assert.equal(state.reads[0].isQuery, true);
+    assert.deepEqual(state.reads[0].constraints, [
+      { where: ["_syncUpdatedAt", ">", baseline] },
+    ]);
+  });
+
+  await t.test("explicit full recovery reads the collection even when a cursor exists", async () => {
     const { context, state } = createPullHarness({
       cursor: "2026-12-12T11:00:00.000Z",
     });
@@ -1700,7 +1720,71 @@ test("incremental pull queries the update cursor while full pull bypasses it", a
       JSON.parse(JSON.stringify(state.reads)),
       [{ collection: "items" }],
     );
+    assert.equal(state.reconciliations, 1);
   });
+});
+
+test("realtime listeners use saved incremental cursors instead of full collections", async () => {
+  const context = createContext(
+    [extractFunction(appSource, "_realtimeSyncQuery")],
+    {
+      getFirebaseEnv: () => "staging",
+      _syncMetaGet: async (key) =>
+        key === "cursor:staging:items"
+          ? { key, value: "2026-12-12T11:00:00.000Z" }
+          : null,
+      _firstSyncState: async () => ({
+        startedAt: "2026-12-12T09:00:00.000Z",
+      }),
+      fbCol: (collection) => ({ collection }),
+      window: {
+        _fbImports: {
+          query: (collection, ...constraints) => ({
+            collection,
+            constraints,
+          }),
+          where: (...values) => ({ where: values }),
+        },
+      },
+    },
+  );
+
+  const target = await context._realtimeSyncQuery("items");
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(target)),
+    {
+      collection: { collection: "items" },
+      constraints: [
+        { where: ["_syncUpdatedAt", ">", "2026-12-12T11:00:00.000Z"] },
+      ],
+    },
+  );
+
+  let firstSyncState = { startedAt: "2026-12-12T09:00:00.000Z" };
+  const baselineContext = createContext(
+    [extractFunction(appSource, "_realtimeSyncQuery")],
+    {
+      getFirebaseEnv: () => "staging",
+      _syncMetaGet: async () => null,
+      _firstSyncState: async () => firstSyncState,
+      fbCol: (collection) => collection,
+      window: {
+        _fbImports: {
+          query: (collection, ...constraints) => ({ collection, constraints }),
+          where: (...values) => ({ where: values }),
+        },
+      },
+    },
+  );
+  const baselineTarget = await baselineContext._realtimeSyncQuery("sales");
+  assert.deepEqual(baselineTarget.constraints, [
+    { where: ["_syncUpdatedAt", ">", "2026-12-12T09:00:00.000Z"] },
+  ]);
+  firstSyncState = null;
+  await assert.rejects(
+    baselineContext._realtimeSyncQuery("customers"),
+    /No valid incremental cursor/,
+  );
 });
 
 test("coordinated pull applies deletion markers in their own stage", async () => {
@@ -1800,76 +1884,77 @@ test("sync progress is indeterminate when the work total is unknown", () => {
   );
 });
 
-test("sync stage success and failure splashes show the relevant status", () => {
-  assert.match(
+test("sync stage results use persistent inline indicators instead of popups", () => {
+  assert.doesNotMatch(
     appSource,
-    /status === "completed"[\s\S]*?typeof _showSyncStageSuccess === "function"[\s\S]*?_showSyncStageSuccess\(stage\.name\)/,
+    /_showSyncStageSuccess|_showSyncStageFailure|_showSyncStageSplash|_syncStageSplashTimer/,
   );
-  assert.match(
-    appSource,
-    /status === "failed" \|\| status === "interrupted"[\s\S]*?_showSyncStageFailure\(/,
-  );
-  assert.match(
-    appSource,
-    /_syncStageSplashTimer = setTimeout\(\(\) => \{[\s\S]*?\}, 3000\);/,
-  );
-  assert.match(appSource, /msg\.textContent = title/);
-  assert.match(
-    appCssSource,
-    /splash-sync-failure \.splash-msg\s*\{\s*color: #b91c1c;/,
-  );
+  assert.match(appSource, /sync-stage-icon--completed/);
+  assert.match(appSource, /sync-stage-icon--failed/);
+  assert.match(appSource, /renderStageIcon\(parentStage\.status\)/);
+  assert.match(appCssSource, /\.sync-stage-icon--completed\s*\{/);
+  assert.match(appCssSource, /\.sync-stage-icon--failed\s*\{/);
+  assert.doesNotMatch(appCssSource, /splash-sync-failure/);
+  for (const html of [indexHtml, stagingHtml]) {
+    assert.match(html, /id="sync-manager-stage-timeline"/);
+    assert.doesNotMatch(html, /first-sync-complete-dialog/);
+  }
 });
 
-test("first sync completion requires OK and excludes sale receipt actions", () => {
-  let focused = false;
-  const dialog = {
-    open: false,
-    showModal() {
-      this.open = true;
-    },
-    close() {
-      this.open = false;
-    },
-  };
-  const button = {
-    focus() {
-      focused = true;
-    },
-  };
-  const context = createContext(
-    [extractFunction(appSource, "showFirstSyncCompletionDialog")],
-    {
-      document: {
-        getElementById: (id) =>
-          id === "first-sync-complete-dialog" ? dialog : button,
-      },
-    },
-  );
+test("sync workflows map technical operations into 12 First Sync and 10 Normal Sync stages", () => {
+  const context = createContext([]);
+  const firstSyncStages = context._syncParentStageDefinitions("first_sync");
+  const normalSyncStages = context._syncParentStageDefinitions("normal_sync");
 
-  context.showFirstSyncCompletionDialog();
-  assert.equal(dialog.open, true);
-  assert.equal(focused, true);
-  let prevented = false;
-  dialog.oncancel({ preventDefault: () => (prevented = true) });
-  assert.equal(prevented, true);
-  button.onclick();
-  assert.equal(dialog.open, false);
-  const dialogMarkup = (html) => {
-    const start = html.indexOf('id="first-sync-complete-dialog"');
-    const end = html.indexOf("</dialog>", start);
-    assert.ok(start >= 0 && end >= 0);
-    return html.slice(start, end);
-  };
-  for (const html of [indexHtml, stagingHtml]) {
-    assert.match(dialogMarkup(html), /OK — Continue/);
-    assert.doesNotMatch(dialogMarkup(html), /cancel|print receipt/i);
+  assert.equal(firstSyncStages.length, 12);
+  assert.equal(normalSyncStages.length, 10);
+  for (const stages of [firstSyncStages, normalSyncStages]) {
+    const operationIds = stages.flatMap((stage) => stage.operationIds);
+    assert.equal(new Set(operationIds).size, operationIds.length);
   }
-  assert.match(appSource, /sessionStatus = "completed";\s*showFirstSyncCompletionDialog\(\);/);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(firstSyncStages[11].operationIds)),
+    ["HANDOVER_NORMAL_SYNC", "DEVICE_READY_FOR_USE"],
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(normalSyncStages[4].operationIds)),
+    ["UPLOAD_CHANGES", "VERIFY_UPLOADS"],
+  );
+  assert.equal(
+    context._syncStagePresentation(
+      { type: "first-sync" },
+      "DEVICE_READY_FOR_USE",
+    ).stageNumber,
+    12,
+  );
+  assert.equal(
+    context._syncStagePresentation(
+      { workflow: "normal_sync", type: "manual-full" },
+      "UPLOAD_CHANGES",
+    ).stageNumber,
+    5,
+  );
+  const groupedUpload = context._syncParentStageStates({
+    workflow: "normal_sync",
+    stages: [
+      { stageId: "UPLOAD_CHANGES", status: "completed" },
+      { stageId: "VERIFY_UPLOADS", status: "completed" },
+    ],
+  });
+  assert.equal(groupedUpload[4].status, "completed");
+});
+
+test("First Sync completion does not block continuation with a popup", () => {
+  for (const html of [indexHtml, stagingHtml]) {
+    assert.doesNotMatch(html, /first-sync-complete-dialog|first-sync-complete-ok/);
+  }
+  assert.doesNotMatch(appSource, /showFirstSyncCompletionDialog/);
+  assert.match(appSource, /sessionStatus = "completed";/);
 });
 
 test("sync stages persist run identity, sequence, counts and failed attempts", async () => {
   const events = [];
-  const stageSplashEvents = [];
+  const stagePopupCalls = [];
   const context = createContext(
     [
       extractFunction(appSource, "_safeSyncLogText"),
@@ -1884,14 +1969,8 @@ test("sync stages persist run identity, sequence, counts and failed attempts", a
         events.push(event);
         return true;
       },
-      _showSyncStageSuccess: (name) =>
-        stageSplashEvents.push({ status: "completed", name }),
-      _showSyncStageFailure: (name, message, interrupted) =>
-        stageSplashEvents.push({
-          status: interrupted ? "interrupted" : "failed",
-          name,
-          message,
-        }),
+      _showSyncStageSuccess: (...args) => stagePopupCalls.push(args),
+      _showSyncStageFailure: (...args) => stagePopupCalls.push(args),
     },
   );
   const session = {
@@ -1918,13 +1997,18 @@ test("sync stages persist run identity, sequence, counts and failed attempts", a
   assert.equal(outcome.successCount, 3);
   assert.equal(session.currentStageId, null);
   assert.equal(session.stages[0].status, "completed");
+  assert.equal(session.stages[0].parentStageId, "NS_UPLOAD_CHANGES");
+  assert.equal(session.stages[0].parentStageName, "Upload Changes");
+  assert.equal(session.stages[0].stageNumber, 5);
+  assert.equal(session.stages[0].totalStages, 10);
   assert.equal(session.stages[0].processedCount, 3);
   assert.equal(events[0].stageId, "UPLOAD_CHANGES");
+  assert.equal(events[0].parentStageId, "NS_UPLOAD_CHANGES");
+  assert.equal(events[0].stageNumber, 5);
+  assert.equal(session.stageSummary.totalStages, 10);
+  assert.equal(session.stageSummary.completedStages, 0);
   assert.equal(events[0].syncRunId, "run-1");
-  assert.deepEqual(stageSplashEvents[0], {
-    status: "completed",
-    name: "Upload queued changes",
-  });
+  assert.equal(stagePopupCalls.length, 0);
 
   await assert.rejects(
     context._runSyncStage(session, descriptor, async () => {
@@ -1933,17 +2017,15 @@ test("sync stages persist run identity, sequence, counts and failed attempts", a
     /Write failed/,
   );
   assert.equal(session.stages[1].attempt, 2);
+  assert.equal(session.stages[1].attemptCount, 2);
+  assert.match(session.stages[1].message, /Upload queued changes failed/);
   assert.equal(session.stages[1].status, "failed");
   assert.equal(session.stages[1].errorMessage, "Write failed");
-  assert.deepEqual(stageSplashEvents[1], {
-    status: "failed",
-    name: "Upload queued changes",
-    message: "Write failed",
-  });
+  assert.equal(stagePopupCalls.length, 0);
 });
 
-test("sync failure splash still appears when saving the failed stage exceeds quota", async () => {
-  const failures = [];
+test("sync stage failure remains inline when saving the failed stage exceeds quota", async () => {
+  const popupCalls = [];
   const context = createContext(
     [
       extractFunction(appSource, "_safeSyncLogText"),
@@ -1952,7 +2034,7 @@ test("sync failure splash still appears when saving the failed stage exceeds quo
     {
       _saveSyncSession: async () => false,
       _recordSyncEvent: async () => true,
-      _showSyncStageFailure: (...args) => failures.push(args),
+      _showSyncStageFailure: (...args) => popupCalls.push(args),
     },
   );
   const session = {
@@ -1975,7 +2057,8 @@ test("sync failure splash still appears when saving the failed stage exceeds quo
     }),
     /Could not persist synchronization stage completion/,
   );
-  assert.deepEqual(failures, [["Download changes", "Quota exceeded", false]]);
+  assert.equal(stage.status, "failed");
+  assert.equal(popupCalls.length, 0);
 });
 
 test("full cloud reconciliation reports stock drift without mutating records", async () => {
@@ -2838,6 +2921,7 @@ test("sync management reports actual local state and escapes stored errors", asy
   const elements = Object.fromEntries(
     [
       "sync-manager-overview",
+      "sync-manager-stage-timeline",
       "sync-manager-first-sync",
       "sync-manager-queue",
       "sync-manager-collections",
@@ -2873,7 +2957,7 @@ test("sync management reports actual local state and escapes stored errors", asy
     {
       id: "session-1",
       type: "manual-full",
-      status: "completed",
+      status: "failed",
       startedAt: 100,
       endedAt: 200,
       durationMs: 100,
@@ -2883,7 +2967,12 @@ test("sync management reports actual local state and escapes stored errors", asy
       currentStageName: "Apply downloaded changes locally",
       stages: [
         { stageId: "DOWNLOAD_CHANGES", status: "completed" },
-        { stageId: "APPLY_LOCAL_CHANGES", status: "running" },
+        {
+          stageId: "APPLY_LOCAL_CHANGES",
+          status: "failed",
+          reason: "IndexedDB write failed",
+          errorCode: "internal",
+        },
         {
           stageId: "RECONCILE_DATA",
           status: "completed",
@@ -3026,7 +3115,7 @@ test("sync management reports actual local state and escapes stored errors", asy
     elements["sync-manager-history"].innerHTML,
     /Apply downloaded changes locally/,
   );
-  assert.match(elements["sync-manager-history"].innerHTML, /2 of 3/);
+  assert.match(elements["sync-manager-history"].innerHTML, /1 of 10 \(0 skipped\)/);
   assert.match(
     elements["sync-manager-reconciliation"].innerHTML,
     /&lt;script&gt;/,
@@ -3043,12 +3132,29 @@ test("sync management reports actual local state and escapes stored errors", asy
   assert.doesNotMatch(elements["sync-manager-events"].innerHTML, /<script>/);
   assert.match(elements["sync-manager-device"].innerHTML, /device-local/);
   assert.match(elements["sync-manager-device"].innerHTML, /Last successful sync/);
+  assert.match(
+    elements["sync-manager-stage-timeline"].innerHTML,
+    /Stage 7 of 10/,
+  );
+  assert.match(
+    elements["sync-manager-stage-timeline"].innerHTML,
+    /Apply Changes Locally/,
+  );
+  assert.match(
+    elements["sync-manager-stage-timeline"].innerHTML,
+    /sync-stage-icon--completed/,
+  );
+  assert.match(
+    elements["sync-manager-stage-timeline"].innerHTML,
+    /sync-stage-icon--failed/,
+  );
 });
 
 test("sync management page is present in production and isolated staging shells", () => {
   for (const html of [indexHtml, stagingHtml]) {
     assert.match(html, /id="page-sync-management"/);
     assert.match(html, /id="sync-manager-collections"/);
+    assert.match(html, /id="sync-manager-stage-timeline"/);
     assert.match(html, /id="sync-manager-reconciliation"/);
     assert.match(html, /showPage\('sync-management'\)/);
     assert.match(html, /refreshSyncManagementPage\(\)/);
@@ -3241,6 +3347,150 @@ test("first-sync resumes an entity from its last saved document cursor", async (
   );
   assert.equal(checkpoint.status, "completed");
   assert.equal(checkpoint.downloadedCount, 250);
+});
+
+test("First Sync catch-up queries only records changed after the saved start cursor", async () => {
+  const queryCalls = [];
+  const remote = {
+    id: "item-new",
+    data: () => ({
+      code: "SKU-NEW",
+      _syncUpdatedAt: "2026-12-12T11:00:00.000Z",
+    }),
+  };
+  const context = createContext(
+    [extractFunction(appSource, "_firstSyncDownloadEntity")],
+    {
+      FIRST_SYNC_BATCH_SIZE: 250,
+      window: {
+        _fbImports: {
+          collection: (_db, name) => ({ name }),
+          documentId: () => "document-id",
+          getDocsFromServer: async (target) => {
+            queryCalls.push(target);
+            return { docs: [remote], size: 1 };
+          },
+          limit: (size) => ({ limit: size }),
+          orderBy: (field) => ({ orderBy: field }),
+          query: (collection, ...constraints) => ({ collection, constraints }),
+          startAfter: (...values) => ({ startAfter: values }),
+          where: (...values) => ({ where: values }),
+        },
+      },
+      fbDb: {},
+      fbColName: (store) => store,
+      navigator: { onLine: true },
+      db: { objectStoreNames: { contains: () => false } },
+      dbAll: async () => [],
+      _createRemoteLocalCache: (rows) => ({ rows }),
+      _firstSyncApplyDocument: async () => {},
+      _firstSyncIsLiveDocument: () => true,
+      _firstSyncLocalIndex: () => new Set(),
+      _firstSyncLocalHasDocument: () => true,
+      _saveFirstSyncState: async () => {},
+    },
+  );
+  const state = {
+    startedAt: "2026-12-12T09:00:00.000Z",
+    catchupIncrementalOnly: true,
+    entities: {
+      items: {
+        catchup: {
+          status: "downloading",
+          downloadedCount: 2,
+          totalCount: null,
+          liveCount: 2,
+          validatedCount: 2,
+          lastUpdatedAt: "2026-12-12T10:00:00.000Z",
+          lastDocumentId: "item-old",
+        },
+      },
+    },
+  };
+
+  await context._firstSyncDownloadEntity(state, "items", "catchup");
+
+  const queryConstraints = queryCalls[0].constraints;
+  assert.deepEqual(queryConstraints[0], {
+    where: ["_syncUpdatedAt", ">", state.startedAt],
+  });
+  assert.deepEqual(queryConstraints[1], { orderBy: "_syncUpdatedAt" });
+  assert.deepEqual(queryConstraints[2], { orderBy: "document-id" });
+  assert.deepEqual(queryConstraints[3], {
+    startAfter: ["2026-12-12T10:00:00.000Z", "item-old"],
+  });
+  assert.equal(state.entities.items.catchup.status, "completed");
+  assert.equal(state.entities.items.catchup.downloadedCount, 3);
+  assert.equal(
+    state.entities.items.catchup.lastUpdatedAt,
+    "2026-12-12T11:00:00.000Z",
+  );
+});
+
+test("First Sync upgrades saved catch-up checkpoints to delta-only mode", () => {
+  const context = createContext(
+    [extractFunction(appSource, "_prepareFirstSyncCatchup")],
+    { FIRST_SYNC_STORES: ["items"] },
+  );
+  const state = {
+    entities: {
+      items: {
+        catchup: {
+          status: "completed",
+          downloadedCount: 40,
+          totalCount: 40,
+          liveCount: 40,
+          validatedCount: 40,
+          lastDocumentId: "legacy-last",
+        },
+      },
+    },
+  };
+
+  assert.equal(context._prepareFirstSyncCatchup(state), true);
+  assert.equal(state.catchupIncrementalOnly, true);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(state.entities.items.catchup)),
+    {
+      status: "pending",
+      downloadedCount: 0,
+      totalCount: null,
+      liveCount: 0,
+      validatedCount: 0,
+      lastDocumentId: null,
+      lastUpdatedAt: null,
+      catchupMode: "incremental",
+    },
+  );
+  assert.equal(context._prepareFirstSyncCatchup(state), false);
+});
+
+test("First Sync seeds per-collection cursors for subsequent incremental pulls", async () => {
+  const saved = [];
+  const context = createContext(
+    [extractFunction(appSource, "_commitFirstSyncCursorBaseline")],
+    {
+      FIRST_SYNC_STORES: ["items", "sales"],
+      getFirebaseEnv: () => "staging",
+      _syncMetaPut: async (record) => saved.push(record),
+    },
+  );
+  const initialized = await context._commitFirstSyncCursorBaseline({
+    startedAt: "2026-12-12T09:00:00.000Z",
+  });
+
+  assert.equal(initialized, 2);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(saved)),
+    [
+      { key: "cursor:staging:items", value: "2026-12-12T09:00:00.000Z" },
+      { key: "cursor:staging:sales", value: "2026-12-12T09:00:00.000Z" },
+    ],
+  );
+  await assert.rejects(
+    context._commitFirstSyncCursorBaseline({ startedAt: null }),
+    /no valid baseline/,
+  );
 });
 
 test("first-sync loads local records once per cloud page", async () => {
@@ -3610,7 +3860,7 @@ test("first-sync percentage uses counted cloud records without double-counting c
       downloadedRecords: 200,
       totalRecords: 200,
       percent: 100,
-      totalsReady: true,
+      totalsReady: false,
     },
   );
 
@@ -3780,9 +4030,14 @@ test("first-sync continues without aggregate counts after repeated quota throttl
   assert.equal(state.phase, "initial");
   assert.equal(state.countingPhase, null);
 
-  await context._firstSyncPrepareTotals(state, "catchup");
+  const catchupAssessment = await context._firstSyncPrepareTotals(
+    state,
+    "catchup",
+  );
   assert.deepEqual(calls, ["items", "items", "items"]);
   assert.equal(state.phase, "catchup");
+  assert.equal(state.countingProgress.incremental, true);
+  assert.match(catchupAssessment.outcome, /no full collection count/);
 });
 
 test("first-sync derives a missing cloud total from the completed page count", async () => {
@@ -3946,7 +4201,6 @@ test("first-sync gates run before preparation and data downloads", () => {
     'stageId: "COMPLETE_INITIALIZATION"',
     'stageId: "HANDOVER_NORMAL_SYNC"',
     'stageId: "DEVICE_READY_FOR_USE"',
-    "showFirstSyncCompletionDialog();",
   ];
   const positions = orderedStages.map((stage) => source.indexOf(stage));
   assert.ok(positions.every((position) => position >= 0));
@@ -3954,6 +4208,7 @@ test("first-sync gates run before preparation and data downloads", () => {
     positions,
     [...positions].sort((left, right) => left - right),
   );
+  assert.doesNotMatch(source, /showFirstSyncCompletionDialog/);
 });
 
 test("first-sync requeues legacy completed checkpoints without persistence counts", async () => {
@@ -4153,6 +4408,26 @@ test("first-sync status explains the active phase and saved progress", () => {
   assert.match(
     elements["sync-progress-activity"].textContent,
     /Catch-up work across collections: 250 of 500 records \(50%\)/,
+  );
+
+  context._updateFirstSyncStatus({
+    status: "in_progress",
+    phase: "catchup",
+    catchupIncrementalOnly: true,
+    currentEntity: "sales",
+    entities: {
+      sales: {
+        initial: { totalCount: 500, downloadedCount: 500 },
+        catchup: { totalCount: null, downloadedCount: 3 },
+      },
+    },
+  });
+  assert.equal(elements["sync-progress-count"].textContent, "3 changed records downloaded since First Sync started");
+  assert.equal(elements["sync-progress-percent"].textContent, "...");
+  assert.equal(elements["sync-progress"].dataset.indeterminate, "true");
+  assert.match(
+    elements["sync-progress-activity"].textContent,
+    /Catch-up is timestamp-cursor based|changed records/,
   );
 
   context._updateFirstSyncStatus({

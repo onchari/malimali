@@ -2318,6 +2318,10 @@
         Loading live sync state…
       </div>
       <section class="card sync-manager-section">
+        <h2>Synchronization stage timeline</h2>
+        <div id="sync-manager-stage-timeline">Loading stage timeline…</div>
+      </section>
+      <section class="card sync-manager-section">
         <h2>First synchronization</h2>
         <div id="sync-manager-first-sync">Loading first-sync state…</div>
       </section>
@@ -2642,26 +2646,6 @@
      toast(msg, type) in app.js drives this - type: 'ok' | 'err' | ''
      ============================================================== -->
     <div class="toast" id="toast"></div>
-    <dialog
-      id="first-sync-complete-dialog"
-      class="first-sync-complete-dialog"
-      aria-labelledby="first-sync-complete-title"
-      aria-describedby="first-sync-complete-message"
-    >
-      <div class="first-sync-complete-card">
-        <div class="first-sync-complete-floral" aria-hidden="true">
-          🌺 <span>🎄</span> 🌺
-        </div>
-        <p class="first-sync-complete-label">FIRST SYNC COMPLETE</p>
-        <h2 id="first-sync-complete-title">Congratulations!</h2>
-        <p id="first-sync-complete-message">
-          Your data is verified and the system is ready to use.
-        </p>
-        <button id="first-sync-complete-ok" type="button">
-          OK — Continue
-        </button>
-      </div>
-    </dialog>
 
     <!-- ── FLOATING AI BUTTON ─────────────────────────────────────── -->
     <button
