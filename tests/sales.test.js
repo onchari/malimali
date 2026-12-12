@@ -532,6 +532,23 @@ test("first-sync status explains the active phase and saved progress", () => {
   assert.match(elements["sync-bar-text"].textContent, /sales/);
 
   context._updateFirstSyncStatus({
+    status: "in_progress",
+    phase: "catchup",
+    currentEntity: "sales",
+    entities: {
+      sales: {
+        initial: { totalCount: 500, downloadedCount: 500 },
+        catchup: { totalCount: 500, downloadedCount: 250 },
+      },
+    },
+  });
+  assert.equal(elements["sync-progress-percent"].textContent, "100%");
+  assert.match(
+    elements["sync-progress-activity"].textContent,
+    /Finishing the catch-up pass and verification/,
+  );
+
+  context._updateFirstSyncStatus({
     status: "interrupted",
     error: "Connection lost.",
   });

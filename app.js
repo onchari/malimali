@@ -12897,6 +12897,9 @@ function _updateFirstSyncStatus(state) {
         state.phase === "catchup" ? "catchup" : "initial"
       ];
     const downloaded = checkpoint?.downloadedCount || 0;
+    const allRecordsDownloaded =
+      syncProgress.totalsReady &&
+      syncProgress.downloadedRecords >= syncProgress.totalRecords;
     title = "First sync · " + phase;
     countText =
       state.phase === "validation"
@@ -12913,6 +12916,8 @@ function _updateFirstSyncStatus(state) {
     message =
       state.phase === "validation"
         ? "Checking downloaded records and their item/customer links. Normal sync remains paused until verification passes."
+        : state.phase === "catchup" && allRecordsDownloaded
+          ? "All counted records are downloaded. Finishing the catch-up pass and verification; normal sync remains paused."
         : "Downloading " +
           entity +
           " from " +
