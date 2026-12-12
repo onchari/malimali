@@ -1,18 +1,17 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.10.21.12";
+const APP_VERSION = "2026.12.12.01";
 
 // ===================================================================
 // APPLICATION RELEASE
 // Keep this separate from DB_VER: code releases do not imply schema changes.
 // ===================================================================
 let db;
-// DB_NAME is resolved per-environment in initDB() - production and development
-// use entirely separate local IndexedDB databases so dev work can never
-// touch real shop data. See getFirebaseEnv() / KEY_FIREBASE_ENV below.
+// DB_NAME is resolved per-environment in initDB() - production, staging, and
+// development use separate local IndexedDB databases.
 let DB_NAME = "InventoryApp";
-const DB_VER = 17;
+const DB_VER = 18;
 
 const KEY_SESSION = "mg_session";
 const KEY_LAST_PAGE = "mg_last_page";
@@ -27,12 +26,14 @@ const OUT_STOCK_LEVEL = 0;
 const SHOE_SIZE_RANGE_DEFAULTS = Object.freeze({ min: 19, max: 50 });
 
 function initDB() {
-  // Development runs on a completely separate local database from production.
-  // A rebuild/reset can therefore only ever touch DB_NAME for the CURRENT
-  // environment - it is structurally impossible for a dev-mode rebuild to
-  // reach the production database, and vice versa.
+  // Each environment uses a separate local database.
+  const env = getFirebaseEnv();
   DB_NAME =
-    getFirebaseEnv() === "development" ? "InventoryApp_dev" : "InventoryApp";
+    env === "development"
+      ? "InventoryApp_dev"
+      : env === "staging"
+        ? "InventoryApp_staging"
+        : "InventoryApp";
   const req = indexedDB.open(DB_NAME, DB_VER);
 
   req.onupgradeneeded = (e) => {
@@ -168,6 +169,11 @@ function initDB() {
       d.createObjectStore("photos", { keyPath: "key" });
     }
 
+    // Active sales-cart draft. Local-only and not sent to Firebase.
+    if (!d.objectStoreNames.contains("sales_cart_drafts")) {
+      d.createObjectStore("sales_cart_drafts", { keyPath: "id" });
+    }
+
     // NOTE: day_sessions store (legacy) intentionally NOT created in v9.
     //       Existing data migrated to business_days by migrateData().
 
@@ -287,6 +293,8 @@ function initDB() {
         }
         setLoginReady(true);
         await bootstrapAppData();
+        if (typeof window.restoreSalesCartDraft === "function")
+          await window.restoreSalesCartDraft();
         const sessionRestored = checkSession();
         if (sessionRestored && currentUser) {
           restoreLastView();
@@ -690,7 +698,147 @@ function persistSaleAtomically({
   });
 }
 
-function persistQuickSellAtomically({ item, sale } = {}) {
+function persistQuickSaleWithoutInventory(sale) {
+  return new Promise((resolve, reject) => {
+    if (!_dbReady(reject)) return;
+    const syncable =
+      _appDbReady &&
+      db.objectStoreNames.contains("sync_queue") &&
+      db.objectStoreNames.contains("sync_meta");
+    const stores = ["sales"];
+    if (syncable) stores.push("sync_queue", "sync_meta");
+    try {
+      const tx = db.transaction(stores, "readwrite");
+      const salesStore = tx.objectStore("sales");
+      const saleRequest = salesStore.add(sale);
+      const stateRequest = syncable
+        ? tx.objectStore("sync_meta").get("state")
+        : null;
+      let saleId;
+      let state;
+      let saleReady = false;
+      let stateReady = !syncable;
+      let finalized = false;
+      let operationError = null;
+      let result = null;
+
+      const fail = (error) => {
+        operationError =
+          error instanceof Error ? error : new Error(String(error));
+        try {
+          tx.abort();
+        } catch (_) {
+          reject(operationError);
+        }
+      };
+      const finalize = () => {
+        if (finalized || !saleReady || !stateReady) return;
+        finalized = true;
+        try {
+          sale.id = saleId;
+          sale.fbId = stableSaleFbId(sale);
+          if (syncable) {
+            const meta = state || {
+              key: "state",
+              clock: 0,
+              clientId: _syncClient(),
+            };
+            const clock = Math.max(Number(meta.clock) || 0, _syncClock) + 1;
+            const now = new Date().toISOString();
+            _prepareSyncRecord("sales", sale);
+            sale._syncMutationId = _syncUuid();
+            sale._syncVersion = clock;
+            sale._syncClient = _syncClient();
+            sale._syncUpdatedAt = now;
+            sale._syncDeleted = false;
+            tx.objectStore("sync_queue").add(
+              _queueRecord("sales", sale, "upsert", clock, now),
+            );
+            tx.objectStore("sync_meta").put({
+              ...meta,
+              key: "state",
+              clock,
+              clientId: _syncClient(),
+              updatedAt: now,
+            });
+            _syncClock = clock;
+          }
+          salesStore.put(sale);
+          result = sale;
+        } catch (error) {
+          fail(error);
+        }
+      };
+
+      saleRequest.onsuccess = (event) => {
+        saleId = event.target.result;
+        saleReady = true;
+        finalize();
+      };
+      if (stateRequest) {
+        stateRequest.onsuccess = (event) => {
+          state = event.target.result || null;
+          stateReady = true;
+          finalize();
+        };
+      }
+      tx.onerror = (event) => reject(event.target.error || tx.error);
+      tx.onabort = () =>
+        reject(
+          operationError ||
+            tx.error ||
+            new Error("Quick sale transaction aborted"),
+        );
+      tx.oncomplete = () => {
+        _notifySyncLocalChange("sales");
+        resolve(result);
+      };
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function persistQuickSellAtomically({
+  item,
+  sale,
+  addToInventory = true,
+} = {}) {
+  if (!addToInventory && item.id == null) {
+    Object.assign(sale, {
+      itemId: null,
+      itemCode: String(item.code || "").trim(),
+      itemName: item.name,
+      itemType: String(item.type || "").trim(),
+      buyPrice: item.buyPrice == null ? null : Number(item.buyPrice),
+      profit:
+        item.buyPrice == null
+          ? 0
+          : Number(sale.qty) * (Number(sale.sellPrice) - Number(item.buyPrice)),
+      unaccounted: true,
+      offStock: true,
+      soldBy: currentUser ? currentUser.username : "system",
+      businessDate:
+        sale.businessDate ||
+        (() => {
+          const parts = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Africa/Nairobi",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).formatToParts(new Date());
+          const values = Object.fromEntries(
+            parts.map((part) => [part.type, part.value]),
+          );
+          return `${values.year}-${values.month}-${values.day}`;
+        })(),
+      date: new Date().toISOString(),
+    });
+    return persistQuickSaleWithoutInventory(sale).then((savedSale) => ({
+      item: null,
+      sale: savedSale,
+    }));
+  }
   return new Promise((resolve, reject) => {
     if (!_dbReady(reject)) return;
     const syncable =
@@ -714,7 +862,8 @@ function persistQuickSellAtomically({ item, sale } = {}) {
       let operationError = null;
       let result = null;
       const fail = (error) => {
-        operationError = error instanceof Error ? error : new Error(String(error));
+        operationError =
+          error instanceof Error ? error : new Error(String(error));
         try {
           tx.abort();
         } catch (_) {
@@ -757,26 +906,43 @@ function persistQuickSellAtomically({ item, sale } = {}) {
         finalized = true;
         try {
           const normalizeName = (value) =>
-            String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
+            String(value || "")
+              .trim()
+              .replace(/\s+/g, " ")
+              .toLowerCase();
           const selectedId = item.id == null ? null : Number(item.id);
-          const selected = selectedId == null
-            ? null
-            : records.find((record) => Number(record.id) === selectedId);
+          const selected =
+            selectedId == null
+              ? null
+              : records.find((record) => Number(record.id) === selectedId);
           if (selectedId != null && (!selected || !selected.incomplete))
-            throw new Error("This item is no longer incomplete. Search inventory again.");
+            throw new Error(
+              "This item is no longer incomplete. Search inventory again.",
+            );
           const duplicate = records.find(
             (record) => normalizeName(record.name) === normalizeName(item.name),
           );
-          if (selected && duplicate && Number(duplicate.id) !== Number(selected.id))
+          if (
+            selected &&
+            duplicate &&
+            Number(duplicate.id) !== Number(selected.id)
+          )
             throw new Error("Another inventory item already has that name.");
-          const finalItem = selected || duplicate || { createdAt: new Date().toISOString() };
+          if (!selected && duplicate && !duplicate.incomplete)
+            throw new Error(
+              "This item is already in inventory. Search for it and sell it from there.",
+            );
+          const finalItem = selected ||
+            duplicate || { createdAt: new Date().toISOString() };
           const creating = !selected && !duplicate;
           const updateItem = creating || !!selected || !!duplicate?.incomplete;
           const isRecord = item.isRecord !== false;
           const stockQty = Number(item.stockQty ?? 0);
           const saleQty = Number(sale.qty);
           if (!isRecord && (!Number.isInteger(stockQty) || stockQty < saleQty))
-            throw new Error("Stock quantity must be at least the quantity being sold.");
+            throw new Error(
+              "Stock quantity must be at least the quantity being sold.",
+            );
           if (creating) {
             finalItem.name = item.name;
             finalItem.qty = isRecord ? 0 : stockQty - saleQty;
@@ -795,14 +961,18 @@ function persistQuickSellAtomically({ item, sale } = {}) {
                 Number(record.id) !== Number(finalItem.id),
             );
             if (codeOwner)
-              throw new Error("That code is already assigned to another inventory item.");
+              throw new Error(
+                "That code is already assigned to another inventory item.",
+              );
             finalItem.code = suppliedCode;
           } else if (creating) {
             delete finalItem.code;
           }
           const suppliedType = String(item.type || "").trim();
           if (suppliedType) {
-            const selectedType = types.find((type) => type.name === suppliedType);
+            const selectedType = types.find(
+              (type) => type.name === suppliedType,
+            );
             if (
               !selectedType ||
               !isCategoryActive(selectedType) ||
@@ -825,16 +995,21 @@ function persistQuickSellAtomically({ item, sale } = {}) {
             finalItem.sell = Number(item.sellPrice);
             const knownBuy = finalItem.buyPrice ?? finalItem.buy;
             finalItem.profit =
-              knownBuy == null
-                ? null
+              knownBuy == null ||
+              !Number.isFinite(Number(knownBuy)) ||
+              Number(knownBuy) < 0
+                ? 0
                 : Number(item.sellPrice) - Number(knownBuy);
           }
           const knownBuyPrice = finalItem.buyPrice ?? finalItem.buy;
           const knownSellPrice = finalItem.sellPrice ?? finalItem.sell;
           const requiredMissing = [];
-          if (!String(finalItem.name || "").trim()) requiredMissing.push("name");
-          if (!String(finalItem.type || "").trim()) requiredMissing.push("category");
-          if (!String(finalItem.code || "").trim()) requiredMissing.push("code");
+          if (!String(finalItem.name || "").trim())
+            requiredMissing.push("name");
+          if (!String(finalItem.type || "").trim())
+            requiredMissing.push("category");
+          if (!String(finalItem.code || "").trim())
+            requiredMissing.push("code");
           if (
             knownBuyPrice == null ||
             !Number.isFinite(Number(knownBuyPrice)) ||
@@ -873,20 +1048,24 @@ function persistQuickSellAtomically({ item, sale } = {}) {
             buyPrice: saleBuyPrice,
             profit: buyKnown
               ? Number(sale.qty) * (Number(sale.sellPrice) - saleBuyPrice)
-              : null,
+              : 0,
             unaccounted: true,
             offStock: true,
             soldBy: currentUser ? currentUser.username : "system",
-            businessDate: (() => {
-              const parts = new Intl.DateTimeFormat("en-CA", {
-                timeZone: "Africa/Nairobi",
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-              }).formatToParts(new Date());
-              const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-              return `${values.year}-${values.month}-${values.day}`;
-            })(),
+            businessDate:
+              sale.businessDate ||
+              (() => {
+                const parts = new Intl.DateTimeFormat("en-CA", {
+                  timeZone: "Africa/Nairobi",
+                  year: "numeric",
+                  month: "2-digit",
+                  day: "2-digit",
+                }).formatToParts(new Date());
+                const values = Object.fromEntries(
+                  parts.map((part) => [part.type, part.value]),
+                );
+                return `${values.year}-${values.month}-${values.day}`;
+              })(),
             date: new Date().toISOString(),
           });
           const monitorRow = {
@@ -897,9 +1076,7 @@ function persistQuickSellAtomically({ item, sale } = {}) {
             code: finalItem.code || "",
             type: finalItem.type || "",
             qty: Number(sale.qty),
-            estimatedCost: buyKnown
-              ? saleBuyPrice * Number(sale.qty)
-              : null,
+            estimatedCost: buyKnown ? saleBuyPrice * Number(sale.qty) : null,
             note: "Sold before stock count",
             status: "needs-restock",
             source: "sale-monitor",
@@ -913,9 +1090,9 @@ function persistQuickSellAtomically({ item, sale } = {}) {
               sale.itemId = finalItem.id;
               monitorRow.itemId = finalItem.id;
               if (!finalItem.code)
-                finalItem.fbId = "itm_offstock_" + String(finalItem.id) + "_" + _syncUuid();
-              else
-                finalItem.fbId = stableItemFbId(finalItem);
+                finalItem.fbId =
+                  "itm_offstock_" + String(finalItem.id) + "_" + _syncUuid();
+              else finalItem.fbId = stableItemFbId(finalItem);
               itemStore.put(finalItem);
               addSaleAndMonitor(finalItem, monitorRow);
             };
@@ -973,7 +1150,11 @@ function persistQuickSellAtomically({ item, sale } = {}) {
       }
       tx.onerror = (event) => reject(event.target.error || tx.error);
       tx.onabort = () =>
-        reject(operationError || tx.error || new Error("Quick sale transaction aborted"));
+        reject(
+          operationError ||
+            tx.error ||
+            new Error("Quick sale transaction aborted"),
+        );
       tx.oncomplete = () => {
         _notifySyncLocalChange("items");
         _notifySyncLocalChange("sales");
@@ -1193,8 +1374,7 @@ function persistSaleVoidAtomically({
 } = {}) {
   return new Promise((resolve, reject) => {
     if (!_dbReady(reject)) return;
-    const hasSize =
-      !!shoeSize && db.objectStoreNames.contains("shoe_sizes");
+    const hasSize = !!shoeSize && db.objectStoreNames.contains("shoe_sizes");
     const hasLedger =
       !!item &&
       !item.isRecord &&
@@ -1276,10 +1456,8 @@ function persistSaleVoidAtomically({
           if (item) queue("items", item, "upsert");
           if (hasSize) queue("shoe_sizes", shoeSize, "upsert");
           if (move) queue("stock_moves", move, "upsert");
-          for (const finance of finances)
-            queue("finances", finance, "delete");
-          for (const row of monitorRows)
-            queue("wishlist", row, "delete");
+          for (const finance of finances) queue("finances", finance, "delete");
+          for (const row of monitorRows) queue("wishlist", row, "delete");
           tx.objectStore("sync_meta").put({
             ...(meta || {}),
             key: "state",
@@ -1411,8 +1589,7 @@ async function readableStockQty(item, sizeId = null) {
   if (item.qtyCache != null && Number.isFinite(Number(item.qtyCache))) {
     const moves = await _stockMovesForItem(item.id);
     const hasLedgerMoves = moves.some(
-      (move) =>
-        (move.sizeId == null || move.sizeId === ""),
+      (move) => move.sizeId == null || move.sizeId === "",
     );
     if (hasLedgerMoves) return Number(item.qtyCache);
     return Number(item.qty ?? 0);
@@ -1420,8 +1597,7 @@ async function readableStockQty(item, sizeId = null) {
   if (item.id != null) {
     const moves = await _stockMovesForItem(item.id);
     const hasLedgerMoves = moves.some(
-      (move) =>
-        (move.sizeId == null || move.sizeId === ""),
+      (move) => move.sizeId == null || move.sizeId === "",
     );
     return hasLedgerMoves
       ? await deriveQty(item.id, null)
@@ -2310,11 +2486,9 @@ function applyAddFormFootwearUI(isShoe) {
   if (modeToggle) modeToggle.style.removeProperty("display");
   const showShoePanel = isShoe && !_addFormIsRecord;
   if (shoePanel) shoePanel.style.display = showShoePanel ? "block" : "none";
-  if (stdPricing)
-    stdPricing.style.display = showShoePanel ? "none" : "";
+  if (stdPricing) stdPricing.style.display = showShoePanel ? "none" : "";
   // Hide the text size/variant field for footwear (sizes tracked externally)
-  if (sizeField)
-    sizeField.style.display = showShoePanel ? "none" : "";
+  if (sizeField) sizeField.style.display = showShoePanel ? "none" : "";
   if (showShoePanel) prepareShoeSizePickerUI();
 }
 
@@ -3148,7 +3322,9 @@ function saveLastView() {
 function restoreLastView() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY_LAST_VIEW) || "{}");
-    if (["stock", "stock-control", "wishlist", "add"].includes(saved.inventoryTab))
+    if (
+      ["stock", "stock-control", "wishlist", "add"].includes(saved.inventoryTab)
+    )
       _activeInventoryTab = saved.inventoryTab;
     if (saved.inventoryTab === "monitor") _activeInventoryTab = "stock-control";
     if (
@@ -3221,14 +3397,19 @@ function showInventoryTab(tab) {
   if (sub) {
     sub.textContent =
       {
-        stock: "Browse products currently in stock, check quantities, and update item details.",
-        "stock-control": "Review items that are out of stock or need attention.",
+        stock:
+          "Browse products currently in stock, check quantities, and update item details.",
+        "stock-control":
+          "Review items that are out of stock or need attention.",
         wishlist: "Keep a list of products you may want to purchase.",
         add: "Add a new product or record incoming stock.",
       }[_activeInventoryTab] || "";
   }
   if (_activeInventoryTab === "stock") renderList();
-  if (_activeInventoryTab === "wishlist" && typeof showWishlistSection === "function")
+  if (
+    _activeInventoryTab === "wishlist" &&
+    typeof showWishlistSection === "function"
+  )
     showWishlistSection("list");
   if (_activeInventoryTab === "stock-control") renderStockMonitor();
   if (_activeInventoryTab === "add") {
@@ -3355,6 +3536,8 @@ function showPage(id) {
 // Defined immediately after showPage so _origShowPage is available at startup
 const _origShowPage = showPage;
 showPage = function (id) {
+  if (typeof window.persistSalesCartDraft === "function")
+    window.persistSalesCartDraft();
   if (currentUser && !userCanAccessNav(id, currentUser)) {
     toast("Access denied", "err");
     return;
@@ -4284,6 +4467,7 @@ function renderTypeChips() {
 
 function setTypeFilter(name, el) {
   activeTypeFilter = name;
+  if (typeof _inventoryPage !== "undefined") _inventoryPage = 1;
   document
     .querySelectorAll("[data-stocklist-chips] .chip")
     .forEach((c) => c.classList.remove("active"));
@@ -7576,7 +7760,9 @@ async function saveItem() {
     const code = sanitiseCode(UI.el("f-code")?.value || "");
     const name = (UI.el("f-name")?.value || "").trim().replace(/[ \t]+/g, " ");
     const editIdNumber = /^\d+$/.test(editIdRaw) ? Number(editIdRaw) : null;
-    const originalForEdit = editIdNumber ? await dbGet("items", editIdNumber) : null;
+    const originalForEdit = editIdNumber
+      ? await dbGet("items", editIdNumber)
+      : null;
     if (editIdNumber && !originalForEdit) {
       toast("Warning: Item not found", "err");
       return;
@@ -8290,7 +8476,8 @@ async function renderList() {
   if (!lists.length) return;
 
   if (!filtered.length) {
-    const hasNoItems = allItems.length === 0 && !search && activeTypeFilter === "all";
+    const hasNoItems =
+      allItems.length === 0 && !search && activeTypeFilter === "all";
     const emptyMarkup = hasNoItems
       ? `<div class="inventory-empty-state inventory-empty-first">
           <div class="inventory-empty-art" aria-hidden="true">
@@ -8591,9 +8778,7 @@ async function renderList() {
       _seenTypeGroups.add(ptId);
 
       const { parentType, items: groupItems } = _typeGroupMap[ptId];
-      const isExpanded =
-        search.length > 0 ||
-        _expandedTypeGroups.has(ptId);
+      const isExpanded = search.length > 0 || _expandedTypeGroups.has(ptId);
       const groupTotalQty = groupItems.reduce(
         (s, i) => s + (ledgerItemQty.get(i.id) || 0),
         0,
@@ -8783,11 +8968,12 @@ async function getStockMonitorRows() {
         qty: w.qty || 0,
         buyPrice: w.estimatedCost || 0,
         note: w.note || "",
-        label: (w.status || "") === "needs-restock"
-          ? "Needs restock"
-          : (w.status || "") === "unaccounted"
-            ? "Not accounted"
-            : "Prospective",
+        label:
+          (w.status || "") === "needs-restock"
+            ? "Needs restock"
+            : (w.status || "") === "unaccounted"
+              ? "Not accounted"
+              : "Prospective",
       }),
     );
 
@@ -9536,6 +9722,10 @@ async function openShoeSizeCard(itemCode, size) {
     toast("Item not found", "err");
     return;
   }
+  if (document.getElementById("page-sell")?.classList.contains("active")) {
+    await openSellShoeModal(item.id, size);
+    return;
+  }
 
   const allSz = await getShoeSizes(itemCode);
   const sizeRec = allSz.find((s) => s.size === size);
@@ -9864,15 +10054,27 @@ function triggerSheetPhotoUpload(event) {
 }
 
 async function openSheet(id) {
+  if (document.getElementById("page-sell")?.classList.contains("active")) {
+    const sellItem = await dbGet("items", id);
+    if (!sellItem) {
+      toast("Item not found", "err");
+      return;
+    }
+    if (sellItem.incomplete) openQuickSell(sellItem);
+    else await openSellModal(id);
+    return;
+  }
+
   const detailPage = document.getElementById("detail-sheet");
   if (!detailPage?.classList.contains("active")) {
     const activePage = document.querySelector(".page.active");
     const pageId = activePage?.id.replace(/^page-/, "") || "inventory";
-    window._detailReturnPage = pageId === "detail-sheet"
-      ? "inventory"
-      : pageId === "sell-modal"
-        ? "sell"
-        : pageId;
+    window._detailReturnPage =
+      pageId === "detail-sheet"
+        ? "inventory"
+        : pageId === "sell-modal"
+          ? "sell"
+          : pageId;
   }
   currentDetailId = id;
   const item = await dbGet("items", id);
@@ -9920,7 +10122,8 @@ async function openSheet(id) {
   set("sh-code", item.code + (item.size ? " - " + item.size : ""));
   set("sh-type", item.type);
   const incompleteBadge = document.getElementById("sh-incomplete-badge");
-  if (incompleteBadge) incompleteBadge.style.display = item.incomplete ? "inline-block" : "none";
+  if (incompleteBadge)
+    incompleteBadge.style.display = item.incomplete ? "inline-block" : "none";
   const tbadge = document.getElementById("sh-type-badge");
   if (tbadge) tbadge.textContent = t.emoji + " " + item.type;
   set("sh-size", item.size || "-");
@@ -9998,7 +10201,8 @@ async function openSheet(id) {
   const shSellBtn = document.getElementById("sh-sell-btn");
   const delBtn = document.querySelector("#detail-sheet .btn-del");
   const editBtn = document.querySelector("#detail-sheet .btn-edit");
-  if (editBtn) editBtn.textContent = item.incomplete ? "Complete details" : "Edit";
+  if (editBtn)
+    editBtn.textContent = item.incomplete ? "Complete details" : "Edit";
   const restockBtn = document.querySelector(
     "#detail-sheet .detail-action-restock",
   );
@@ -10205,8 +10409,7 @@ function dashSetPeriod(p) {
 function _dashDateRange() {
   const today = todayDateStr();
   if (_dashPeriod === "today") return { from: today, to: today };
-  if (_dashPeriod === "week")
-    return _historyFilterRange("week", today, "", "");
+  if (_dashPeriod === "week") return _historyFilterRange("week", today, "", "");
   if (_dashPeriod === "month")
     return _historyFilterRange("month", today, "", "");
   return { from: null, to: null };
@@ -10771,6 +10974,7 @@ function renderMotivationSettings() {
 
 function showSplash(name, sell, profit, persist) {
   const splash = document.getElementById("splash");
+  splash.classList.toggle("splash-sale-success", !!persist);
   const circle = document.getElementById("splash-circle");
   const tick = document.getElementById("splash-tick");
   const msg = document.getElementById("splash-msg");
@@ -10843,6 +11047,7 @@ function closeSuccessSplash() {
   setTimeout(() => {
     splash.style.display = "none";
     splash.style.transition = "";
+    splash.classList.remove("splash-sale-success");
   }, 250);
 }
 window.closeSuccessSplash = closeSuccessSplash;
@@ -11480,7 +11685,9 @@ async function seedDevDatabase() {
       last_opened_at: openedAt.toISOString(),
       closedAt: isToday ? null : closedAt.toISOString(),
       closed_at: isToday ? null : closedAt.toISOString(),
-      final_locked_at: isToday ? null : new Date(closedAt.getTime() + 60000).toISOString(),
+      final_locked_at: isToday
+        ? null
+        : new Date(closedAt.getTime() + 60000).toISOString(),
       reopenedCount: 0,
       reopened_count: 0,
       openingCash: 5000,
@@ -11714,14 +11921,18 @@ async function seedDevDatabase() {
   const seededWishlistItems = await dbAll("wishlist");
   const seededItemsByName = new Map(
     (await dbAll("items")).map((item) => [
-      String(item.name || "").trim().toLowerCase(),
+      String(item.name || "")
+        .trim()
+        .toLowerCase(),
       item,
     ]),
   );
   for (const wish of seededWishlistItems) {
     if (wishStatus(wish) !== "stocked") continue;
     const match = seededItemsByName.get(
-      String(wish.name || "").trim().toLowerCase(),
+      String(wish.name || "")
+        .trim()
+        .toLowerCase(),
     );
     const stockedItemId = match ? match.id : null;
     if (String(wish.stockedItemId ?? "") !== String(stockedItemId ?? "")) {
@@ -11902,7 +12113,13 @@ async function seedDevDatabase() {
       name: "Amina Wanjiku",
       phone: "0700000101",
       transactions: [
-        { type: "item", itemName: "School uniform shirt", qty: 2, unitPrice: 850, daysAgo: 8 },
+        {
+          type: "item",
+          itemName: "School uniform shirt",
+          qty: 2,
+          unitPrice: 850,
+          daysAgo: 8,
+        },
         { type: "payment", amount: 700, paymentMethod: "Cash", daysAgo: 3 },
       ],
     },
@@ -11911,7 +12128,13 @@ async function seedDevDatabase() {
       name: "Brian Otieno",
       phone: "0700000102",
       transactions: [
-        { type: "item", itemName: "Cooking oil 1L", qty: 4, unitPrice: 320, daysAgo: 6 },
+        {
+          type: "item",
+          itemName: "Cooking oil 1L",
+          qty: 4,
+          unitPrice: 320,
+          daysAgo: 6,
+        },
         { type: "payment", amount: 1280, paymentMethod: "M-Pesa", daysAgo: 1 },
       ],
     },
@@ -11920,8 +12143,20 @@ async function seedDevDatabase() {
       name: "Chao Kariuki",
       phone: "0700000103",
       transactions: [
-        { type: "item", itemName: "Extension cable", qty: 1, unitPrice: 650, daysAgo: 5 },
-        { type: "return", itemName: "Extension cable", qty: 1, unitPrice: 200, daysAgo: 2 },
+        {
+          type: "item",
+          itemName: "Extension cable",
+          qty: 1,
+          unitPrice: 650,
+          daysAgo: 5,
+        },
+        {
+          type: "return",
+          itemName: "Extension cable",
+          qty: 1,
+          unitPrice: 200,
+          daysAgo: 2,
+        },
       ],
     },
     {
@@ -11929,7 +12164,13 @@ async function seedDevDatabase() {
       name: "Deka Muli",
       phone: "0700000104",
       transactions: [
-        { type: "item", itemName: "Laundry basket", qty: 1, unitPrice: 380, daysAgo: 7 },
+        {
+          type: "item",
+          itemName: "Laundry basket",
+          qty: 1,
+          unitPrice: 380,
+          daysAgo: 7,
+        },
         { type: "payment", amount: 600, paymentMethod: "Cash", daysAgo: 4 },
       ],
     },
@@ -11944,8 +12185,20 @@ async function seedDevDatabase() {
       name: "Farah Hassan",
       phone: "0700000106",
       transactions: [
-        { type: "item", itemName: "LED bulbs", qty: 5, unitPrice: 180, daysAgo: 10 },
-        { type: "item", itemName: "Notebook A5", qty: 3, unitPrice: 80, daysAgo: 4 },
+        {
+          type: "item",
+          itemName: "LED bulbs",
+          qty: 5,
+          unitPrice: 180,
+          daysAgo: 10,
+        },
+        {
+          type: "item",
+          itemName: "Notebook A5",
+          qty: 3,
+          unitPrice: 80,
+          daysAgo: 4,
+        },
         { type: "payment", amount: 500, paymentMethod: "M-Pesa", daysAgo: 1 },
       ],
     },
@@ -12650,7 +12903,8 @@ async function updateSyncDot() {
       _applySyncState(
         "ahead",
         "Not uploaded",
-        unsynced.length + " local item(s) waiting — uploads resume when app is open",
+        unsynced.length +
+          " local item(s) waiting — uploads resume when app is open",
       );
       return;
     }
@@ -12852,10 +13106,7 @@ async function _doRefresh() {
         renderWishlistPage();
       } catch (_) {}
     }
-    if (
-      pid === "page-inventory" &&
-      _activeInventoryTab === "stock-control"
-    ) {
+    if (pid === "page-inventory" && _activeInventoryTab === "stock-control") {
       try {
         renderStockMonitor();
       } catch (_) {}
@@ -13024,6 +13275,12 @@ const FIREBASE_ENVIRONMENTS = Object.freeze({
     collectionPrefix: "",
     appName: "mandela-prod",
   }),
+  staging: Object.freeze({
+    label: "Staging",
+    projectId: "mandela-generals",
+    collectionPrefix: "stage_",
+    appName: "mandela-stage",
+  }),
   development: Object.freeze({
     label: "Development",
     projectId: "mandela-generals",
@@ -13033,11 +13290,23 @@ const FIREBASE_ENVIRONMENTS = Object.freeze({
 });
 
 function getFirebaseEnv() {
+  const host = location.hostname;
+  const isLocal =
+    host === "localhost" || host === "127.0.0.1" || host === "";
+  const pathname = location.pathname.replace(/\/+/g, "/");
+  if (!isLocal) {
+    if (host.includes("staging") || host.includes("stage")) return "staging";
+    if (pathname.includes("/staging/")) return "staging";
+  }
+  if (isLocal) {
+    const stored = localStorage.getItem(KEY_FIREBASE_ENV);
+    if (stored === "staging") localStorage.removeItem(KEY_FIREBASE_ENV);
+    if (stored && stored !== "staging" && FIREBASE_ENVIRONMENTS[stored])
+      return stored;
+    return "development";
+  }
   const stored = localStorage.getItem(KEY_FIREBASE_ENV);
   if (stored && FIREBASE_ENVIRONMENTS[stored]) return stored;
-  const host = location.hostname;
-  if (host === "localhost" || host === "127.0.0.1" || host === "")
-    return "development";
   return "production";
 }
 
@@ -13063,6 +13332,11 @@ function updateFirebaseEnvUI() {
   const env = getFirebaseEnv();
   const cfg = FIREBASE_ENVIRONMENTS[env];
   const isDev = env === "development";
+  const isStaging = env === "staging";
+  const isLocal =
+    location.hostname === "localhost" ||
+    location.hostname === "127.0.0.1" ||
+    location.hostname === "";
   document.body.dataset.firebaseEnv = env;
   const nameEl = document.getElementById("fb-env-name");
   if (nameEl) nameEl.textContent = cfg.label;
@@ -13075,7 +13349,9 @@ function updateFirebaseEnvUI() {
   if (prefixEl)
     prefixEl.textContent = isDev
       ? "Collections: none (cloud sync disabled)"
-      : "Collections: items, sales,...";
+      : isStaging
+        ? "Collections: stage_items, stage_sales,..."
+        : "Collections: items, sales,...";
   const autosyncEl = document.getElementById("fb-env-autosync");
   if (autosyncEl)
     autosyncEl.textContent = isDev
@@ -13084,6 +13360,11 @@ function updateFirebaseEnvUI() {
   document
     .getElementById("fb-env-prod")
     ?.classList.toggle("active", env === "production");
+  const stageButton = document.getElementById("fb-env-stage");
+  if (stageButton) {
+    stageButton.style.display = isLocal ? "none" : "";
+    stageButton.classList.toggle("active", isStaging);
+  }
   document.getElementById("fb-env-dev")?.classList.toggle("active", isDev);
 
   // Developer tools are only ever visible while actually in Development.
@@ -13102,26 +13383,39 @@ function updateFirebaseEnvUI() {
 
 async function setFirebaseEnvironment(env) {
   if (!FIREBASE_ENVIRONMENTS[env]) return;
+  const isLocal =
+    location.hostname === "localhost" ||
+    location.hostname === "127.0.0.1" ||
+    location.hostname === "";
+  if (isLocal && env === "staging") {
+    toast("Staging is hosted only and is not available locally.", "err");
+    return;
+  }
   if (getFirebaseEnv() === env) {
     updateFirebaseEnvUI();
     return;
   }
   const label = FIREBASE_ENVIRONMENTS[env].label;
-  // Dev and prod each use their own local IndexedDB database, so switching
-  // requires a reload to reopen the correct one - there's no way to hot-swap
-  // an already-open IndexedDB connection to a different database.
-  const msg =
-    env === "development"
-      ? "Switch to " +
-        label +
-        "?\n\n" +
-        "This moves to a separate local development database - no cloud sync, and it can " +
-        'never affect your real shop data. Use "Rebuild with sample data" in Settings ' +
-        "afterward to load realistic test data. The app will reload."
-      : "Switch to " +
-        label +
-        "?\n\n" +
-        "This returns to your live shop database and cloud sync. The app will reload.";
+  let msg =
+    "Switch to " +
+    label +
+    "?\n\n" +
+    "This uses a separate local IndexedDB database and may reload sync state. The app will reload.";
+  if (env === "development") {
+    msg =
+      "Switch to Development?\n\n" +
+      "This moves to the separate local development database with cloud sync disabled. " +
+      'Use "Rebuild with sample data" afterward to load test data. The app will reload.';
+  } else if (env === "staging") {
+    msg =
+      "Switch to Staging?\n\n" +
+      "This moves to the separate staging database and uses stage_-prefixed collections " +
+      "in the Mandela Firebase project. It will not write to production collections. The app will reload.";
+  } else {
+    msg =
+      "Switch to Production?\n\n" +
+      "This moves to the live shop database and unprefixed Firestore collections. The app will reload.";
+  }
   if (!confirm(msg)) return;
   localStorage.setItem(KEY_FIREBASE_ENV, env);
   location.reload();
@@ -13906,10 +14200,7 @@ function _forgetDeletedSale(sale) {
   const sig = _saleSignature(sale);
   const markers = _saleDeleteMarkers().filter(
     (m) =>
-      !(
-        (fbId && m.fbId === fbId && m.sig === sig) ||
-        (sig && m.sig === sig)
-      ),
+      !((fbId && m.fbId === fbId && m.sig === sig) || (sig && m.sig === sig)),
   );
   localStorage.setItem(KEY_DELETED_SALE, JSON.stringify(markers));
 }
@@ -13962,7 +14253,9 @@ async function deduplicateSales() {
         const byTimestamp = _saleTimestampKey(left).localeCompare(
           _saleTimestampKey(right),
         );
-        return byTimestamp || (left.id > right.id ? 1 : left.id < right.id ? -1 : 0);
+        return (
+          byTimestamp || (left.id > right.id ? 1 : left.id < right.id ? -1 : 0)
+        );
       });
       protectedIds.add(fbId);
       console.warn(
@@ -13974,9 +14267,7 @@ async function deduplicateSales() {
         if (index > 0) {
           const timestamp = _fbSlug(_saleTimestampKey(sale), "unknown");
           const itemCode = _fbSlug(sale.itemCode, "x").slice(0, 50);
-          const revenue = String(
-            Math.round(Number(sale.revenue || 0) * 100),
-          );
+          const revenue = String(Math.round(Number(sale.revenue || 0) * 100));
           const newIdBase =
             "sale_" +
             _fbSlug(fbId, "legacy").slice(0, 40) +
@@ -14848,7 +15139,9 @@ function todayDateStr() {
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
   return `${values.year}-${values.month}-${values.day}`;
 }
 function fmtTime(iso) {
@@ -14869,10 +15162,105 @@ function fmtFullDate(dateStr) {
 function isDayOpen() {
   return !!activeDay && activeDay.status === "OPEN";
 }
-function requireOpenDay() {
-  if (isDayOpen()) return true;
-  toast("Open the business day before recording sales", "err");
-  return false;
+async function requireCurrentOpenDay() {
+  const today = todayDateStr();
+  const activeDate = activeDay
+    ? activeDay.businessDate || activeDay.business_date
+    : null;
+  if (activeDate !== today) await loadActiveDay();
+  if (
+    !activeDay ||
+    (activeDay.businessDate || activeDay.business_date) !== today ||
+    activeDay.status !== "OPEN"
+  ) {
+    toast("Open today's business day before recording sales", "err");
+    return null;
+  }
+  return today;
+}
+
+function _businessDaySalesTotals(sales) {
+  const totals = {
+    revenue: 0,
+    profit: 0,
+    itemsSold: 0,
+    unknownRevenue: 0,
+    unknownProfit: 0,
+  };
+  for (const sale of sales) {
+    const rawQty = sale.qty;
+    const qty =
+      rawQty == null || rawQty === ""
+        ? 1
+        : Number.isFinite(Number(rawQty)) && Number(rawQty) >= 0
+          ? Number(rawQty)
+          : 0;
+    const unitPrice = [
+      sale.actualPrice,
+      sale.priceUsed,
+      sale.sellPrice,
+      sale.sell,
+    ]
+      .map((value) => (value == null || value === "" ? NaN : Number(value)))
+      .find((value) => Number.isFinite(value) && value >= 0);
+    const recordedRevenue =
+      sale.revenue == null || sale.revenue === "" ? NaN : Number(sale.revenue);
+    const revenue = Number.isFinite(recordedRevenue)
+      ? recordedRevenue
+      : Number.isFinite(unitPrice)
+        ? unitPrice * qty
+        : NaN;
+    if (Number.isFinite(revenue)) totals.revenue += revenue;
+    else totals.unknownRevenue++;
+
+    const recordedProfit =
+      sale.profit == null || sale.profit === "" ? NaN : Number(sale.profit);
+    const rawBuyPrice = sale.buyPrice ?? sale.buy;
+    const buyPrice =
+      rawBuyPrice == null || rawBuyPrice === "" ? NaN : Number(rawBuyPrice);
+    const profit = Number.isFinite(recordedProfit)
+      ? recordedProfit
+      : Number.isFinite(unitPrice) && Number.isFinite(buyPrice) && buyPrice >= 0
+        ? qty * (unitPrice - buyPrice)
+        : NaN;
+    if (Number.isFinite(profit)) totals.profit += profit;
+    else totals.unknownProfit++;
+    totals.itemsSold += qty;
+  }
+  return totals;
+}
+
+function _saleHasPaymentMethod(sale, method) {
+  if (Array.isArray(sale.paymentBreakdown))
+    return sale.paymentBreakdown.some(
+      (entry) => entry.method === method && Number(entry.amount) > 0,
+    );
+  return (sale.paymentMethod || "cash") === method;
+}
+
+function _businessDayPaymentTotals(sales, method) {
+  const totals = { revenue: 0, unknownRevenue: 0 };
+  for (const sale of sales) {
+    if (Array.isArray(sale.paymentBreakdown)) {
+      const amount = sale.paymentBreakdown
+        .filter((entry) => entry && entry.method === method)
+        .reduce((sum, entry) => {
+          const value = Number(entry.amount);
+          return Number.isFinite(value) && value >= 0 ? sum + value : sum;
+        }, 0);
+      totals.revenue += amount;
+      continue;
+    }
+    if ((sale.paymentMethod || "cash") !== method) continue;
+    const total = _businessDaySalesTotals([sale]);
+    totals.revenue += total.revenue;
+    totals.unknownRevenue += total.unknownRevenue;
+  }
+  return totals;
+}
+
+function _unknownSalesLabel(count) {
+  return `Unavailable for ${count} sale${count === 1 ? "" : "s"}`;
 }
 
 // ── LOAD ACTIVE DAY ON APP START ─────────────────────────────────────
@@ -14980,6 +15368,13 @@ async function openDay() {
 
 // ── CLOSE DAY ────────────────────────────────────────────────────────
 async function closeDay() {
+  const today = todayDateStr();
+  if ((activeDay?.businessDate || activeDay?.business_date) !== today) {
+    await loadActiveDay();
+    renderDayState();
+    toast("The business date changed. Review today's closing details.", "err");
+    return;
+  }
   if (!activeDay || activeDay.status !== "OPEN") {
     toast("No open day to close.", "err");
     return;
@@ -14987,12 +15382,11 @@ async function closeDay() {
 
   const sales = await dbAll("sales");
   const _dayDate = activeDay.businessDate || activeDay.business_date;
-  const daySales = sales.filter(
-    (s) => (s.businessDate || s.business_date) === _dayDate,
-  );
-  const revenue = daySales.reduce((s, x) => s + x.revenue, 0);
-  const profit = daySales.reduce((s, x) => s + x.profit, 0);
-  const itemsSold = daySales.reduce((s, x) => s + x.qty, 0);
+  const daySales = sales.filter((s) => _historySaleDate(s) === _dayDate);
+  const totals = _businessDaySalesTotals(daySales);
+  const revenue = totals.revenue;
+  const profit = totals.profit;
+  const itemsSold = totals.itemsSold;
   // Note: tracks NEW items added today (by createdAt).
   // Restocks to existing items are not separately tracked - a future
   // 'stock_events' log store would capture this properly.
@@ -15006,8 +15400,25 @@ async function closeDay() {
     (s, i) => s + (i.buyPrice || i.buy || 0) * (i.qty || 0),
     0,
   );
-  const margin = revenue > 0 ? ((profit / revenue) * 100).toFixed(1) : 0;
-  const avgSale = daySales.length > 0 ? revenue / daySales.length : 0;
+  if (todayDateStr() !== _dayDate) {
+    await loadActiveDay();
+    renderDayState();
+    toast("The business date changed. Review today's closing details.", "err");
+    return;
+  }
+  const totalsUnavailable =
+    totals.unknownRevenue > 0 || totals.unknownProfit > 0;
+  const margin = totalsUnavailable
+    ? "N/A"
+    : revenue > 0
+      ? ((profit / revenue) * 100).toFixed(1)
+      : "0";
+  const avgSale =
+    totals.unknownRevenue > 0
+      ? null
+      : daySales.length > 0
+        ? revenue / daySales.length
+        : 0;
   const openT = activeDay.opened_at ? fmtTime(activeDay.opened_at) : "?";
   const nowT = new Date().toLocaleTimeString("en-GB", {
     hour: "2-digit",
@@ -15024,10 +15435,20 @@ async function closeDay() {
     fmtFullDate(activeDay.businessDate || activeDay.business_date),
   );
   set("ds-time-range", openT + " to " + nowT);
-  set("ds-revenue", fmt(revenue));
-  set("ds-profit", fmt(profit));
-  set("ds-margin", margin + "%");
-  set("ds-avg-sale", fmt(avgSale));
+  set(
+    "ds-revenue",
+    totals.unknownRevenue
+      ? _unknownSalesLabel(totals.unknownRevenue)
+      : fmt(revenue),
+  );
+  set(
+    "ds-profit",
+    totals.unknownProfit
+      ? _unknownSalesLabel(totals.unknownProfit)
+      : fmt(profit),
+  );
+  set("ds-margin", totalsUnavailable ? "N/A" : margin + "%");
+  set("ds-avg-sale", avgSale == null ? "N/A" : fmt(avgSale));
   set("ds-sales", daySales.length);
   set("ds-items-sold", itemsSold);
   set("ds-custom-price", daySales.filter((s) => s.overridden).length);
@@ -15056,10 +15477,12 @@ async function closeDay() {
   // Verdict
   const verdictEl = document.getElementById("ds-verdict");
   if (verdictEl) {
-    let verdict = "Quiet day. " + daySales.length + " sales.";
+    let verdict = totalsUnavailable
+      ? "Profit margin unavailable because some sales lack cost or price data."
+      : "Quiet day. " + daySales.length + " sales.";
     let vBg = "var(--surface2)",
       vColor = "var(--muted)";
-    if (daySales.length > 0) {
+    if (!totalsUnavailable && daySales.length > 0) {
       const m = parseFloat(margin);
       if (m >= 30) {
         verdict = "Excellent! " + margin + "% margin.";
@@ -15105,13 +15528,20 @@ async function closeDay() {
 
 // ── CONFIRM CLOSE ────────────────────────────────────────────────────
 async function confirmCloseDay() {
+  const today = todayDateStr();
+  if ((activeDay?.businessDate || activeDay?.business_date) !== today) {
+    await loadActiveDay();
+    document.getElementById("day-summary-sheet")?.classList.remove("open");
+    renderDayState();
+    toast("The business date changed. Review today's closing details.", "err");
+    return;
+  }
   const notes = (document.getElementById("ds-notes") || {}).value || "";
   const now = new Date();
   const sales = await dbAll("sales");
   const _dayDate = activeDay.businessDate || activeDay.business_date;
-  const daySales = sales.filter(
-    (s) => (s.businessDate || s.business_date) === _dayDate,
-  );
+  const daySales = sales.filter((s) => _historySaleDate(s) === _dayDate);
+  const totals = _businessDaySalesTotals(daySales);
   const items = await dbAll("items");
   const todayStart2 =
     (activeDay.businessDate || activeDay.business_date) + "T00:00:00";
@@ -15119,13 +15549,22 @@ async function confirmCloseDay() {
     (i) => i.createdAt && i.createdAt >= todayStart2,
   );
 
+  if (todayDateStr() !== _dayDate) {
+    await loadActiveDay();
+    document.getElementById("day-summary-sheet")?.classList.remove("open");
+    renderDayState();
+    toast("The business date changed. Review today's closing details.", "err");
+    return;
+  }
   activeDay.status = "CLOSED";
   activeDay.closed_at = now.toISOString();
   activeDay.notes = notes;
   activeDay.salesCount = daySales.length;
-  activeDay.revenue = daySales.reduce((s, x) => s + x.revenue, 0);
-  activeDay.profit = daySales.reduce((s, x) => s + x.profit, 0);
-  activeDay.itemsSold = daySales.reduce((s, x) => s + x.qty, 0);
+  activeDay.revenue = totals.revenue;
+  activeDay.profit = totals.profit;
+  activeDay.itemsSold = totals.itemsSold;
+  activeDay.unknownRevenueCount = totals.unknownRevenue;
+  activeDay.unknownProfitCount = totals.unknownProfit;
   activeDay.purchasesCount = purchases.length;
   activeDay.purchaseCost = purchases.reduce(
     (s, i) => s + (i.buyPrice || i.buy || 0) * (i.qty || 0),
@@ -15212,18 +15651,18 @@ async function voidSale(saleId) {
       fmt(sale.revenue || 0) +
       "?\n\nStock will be restored.";
     if (!confirm(message)) return;
-    const lockId =
-      sale.itemId == null ? "unlinked:" + sale.id : sale.itemId;
+    const lockId = sale.itemId == null ? "unlinked:" + sale.id : sale.itemId;
     const saleRevision =
       sale._syncMutationId ||
       sale.updatedAt ||
       JSON.stringify([sale.qty, sale.actualPrice, sale.revenue, sale.itemId]);
-    await withSaleLock(lockId, () =>
-      _voidSaleUnlocked(saleId, saleRevision),
-    );
+    await withSaleLock(lockId, () => _voidSaleUnlocked(saleId, saleRevision));
   } catch (error) {
     console.error("[voidSale]", error);
-    toast("Sale could not be voided: " + (error.message || "Unknown error"), "err");
+    toast(
+      "Sale could not be voided: " + (error.message || "Unknown error"),
+      "err",
+    );
   }
 }
 
@@ -15253,8 +15692,7 @@ async function _voidSaleUnlocked(saleId, expectedRevision) {
       toast("Sale changed while confirming. Reopen it and try again.", "err");
       return;
     }
-    const item =
-      sale.itemId == null ? null : await dbGet("items", sale.itemId);
+    const item = sale.itemId == null ? null : await dbGet("items", sale.itemId);
     if (sale.itemId != null && !item) {
       toast("Cannot void sale: original inventory item is missing", "err");
       return;
@@ -15475,25 +15913,32 @@ async function updateDayLiveStats() {
   const fins = await dbAll("finances");
 
   // Filter to today
-  const daySales = sales.filter(
-    (s) =>
-      (s.businessDate || s.business_date || (s.date || "").split("T")[0]) ===
-      today,
-  );
+  const daySales = sales.filter((s) => _historySaleDate(s) === today);
   const dayFins = fins.filter(
     (e) => (e.date || (e.createdAt || "").split("T")[0]) === today,
   );
 
   // ── Sales split by payment method ──────────────────────────
-  const cashSales = daySales.filter(
-    (s) => !s.paymentMethod || s.paymentMethod === "cash",
-  );
-  const mpesaSales = daySales.filter((s) => s.paymentMethod === "mpesa");
-  const cashRev = cashSales.reduce((a, s) => a + (s.revenue || 0), 0);
-  const mpesaRev = mpesaSales.reduce((a, s) => a + (s.revenue || 0), 0);
-  const totalRev = daySales.reduce((a, s) => a + (s.revenue || 0), 0);
-  const totalProf = daySales.reduce((a, s) => a + (s.profit || 0), 0);
-  const margin = totalRev > 0 ? (totalProf / totalRev) * 100 : 0;
+  const cashSales = daySales.filter((s) => _saleHasPaymentMethod(s, "cash"));
+  const mpesaSales = daySales.filter((s) => _saleHasPaymentMethod(s, "mpesa"));
+  const dayTotals = _businessDaySalesTotals(daySales);
+  const cashTotals = _businessDayPaymentTotals(daySales, "cash");
+  const mpesaTotals = _businessDayPaymentTotals(daySales, "mpesa");
+  const tillTotals = _businessDayPaymentTotals(daySales, "till");
+  const tillSales = daySales.filter((s) => _saleHasPaymentMethod(s, "till"));
+  const cashRev = cashTotals.revenue;
+  const mpesaRev = mpesaTotals.revenue;
+  const tillRev = tillTotals.revenue;
+  const totalRev = dayTotals.revenue;
+  const totalProf = dayTotals.profit;
+  const revenueUnavailable = dayTotals.unknownRevenue > 0;
+  const profitUnavailable = dayTotals.unknownProfit > 0;
+  const margin =
+    revenueUnavailable || profitUnavailable
+      ? null
+      : totalRev > 0
+        ? (totalProf / totalRev) * 100
+        : 0;
   const salesCount = daySales.length;
 
   // ── Finance entries today ──────────────────────────────────
@@ -15515,7 +15960,7 @@ async function updateDayLiveStats() {
   const cashAtHand = cashRev + injected - withdrawn - expenses - stockBought;
   const mpesaBal = mpesaRev;
   const netFlow = totalRev + injected - withdrawn - expenses - stockBought;
-  const totalIn = cashRev + mpesaRev + injected;
+  const totalIn = cashRev + mpesaRev + tillRev + injected;
   const totalOut = stockBought + expenses + withdrawn;
 
   // ── Populate UI ────────────────────────────────────────────
@@ -15529,15 +15974,35 @@ async function updateDayLiveStats() {
   };
 
   // Money In
-  set("day-cash-sales", fmt(cashRev));
+  set(
+    "day-cash-sales",
+    cashTotals.unknownRevenue
+      ? _unknownSalesLabel(cashTotals.unknownRevenue)
+      : fmt(cashRev),
+  );
   set(
     "day-cash-sales-count",
     cashSales.length + " sale" + (cashSales.length !== 1 ? "s" : ""),
   );
-  set("day-mpesa-sales", fmt(mpesaRev));
+  set(
+    "day-mpesa-sales",
+    mpesaTotals.unknownRevenue
+      ? _unknownSalesLabel(mpesaTotals.unknownRevenue)
+      : fmt(mpesaRev),
+  );
   set(
     "day-mpesa-sales-count",
     mpesaSales.length + " sale" + (mpesaSales.length !== 1 ? "s" : ""),
+  );
+  set(
+    "day-till-sales",
+    tillTotals.unknownRevenue
+      ? _unknownSalesLabel(tillTotals.unknownRevenue)
+      : fmt(tillRev),
+  );
+  set(
+    "day-till-sales-count",
+    tillSales.length + " sale" + (tillSales.length !== 1 ? "s" : ""),
   );
   set("day-injected", fmt(injected));
   const injEntries = dayFins.filter(
@@ -15552,7 +16017,12 @@ async function updateDayLiveStats() {
           .join(", ")
       : "no injections today",
   );
-  set("day-total-in", fmt(totalIn));
+  set(
+    "day-total-in",
+    revenueUnavailable
+      ? _unknownSalesLabel(dayTotals.unknownRevenue)
+      : fmt(totalIn),
+  );
 
   // Money Out
   set("day-stock-purchased", fmt(stockBought));
@@ -15586,10 +16056,22 @@ async function updateDayLiveStats() {
   // Cash position
   set(
     "day-cash-at-hand",
-    (cashAtHand >= 0 ? "" : "-") + fmt(Math.abs(cashAtHand)),
+    revenueUnavailable
+      ? _unknownSalesLabel(dayTotals.unknownRevenue)
+      : (cashAtHand >= 0 ? "" : "-") + fmt(Math.abs(cashAtHand)),
   );
-  set("day-mpesa-balance", fmt(mpesaBal));
-  set("day-net-flow", (netFlow >= 0 ? "+" : "") + fmt(netFlow));
+  set(
+    "day-mpesa-balance",
+    mpesaTotals.unknownRevenue
+      ? _unknownSalesLabel(mpesaTotals.unknownRevenue)
+      : fmt(mpesaBal),
+  );
+  set(
+    "day-net-flow",
+    revenueUnavailable
+      ? _unknownSalesLabel(dayTotals.unknownRevenue)
+      : (netFlow >= 0 ? "+" : "") + fmt(netFlow),
+  );
   setColor(
     "day-cash-at-hand",
     cashAtHand >= 0 ? "var(--accent)" : "var(--red)",
@@ -15605,12 +16087,28 @@ async function updateDayLiveStats() {
 
   // Sales breakdown
   set("day-sales-count", salesCount);
-  set("day-revenue", fmt(totalRev));
-  set("day-profit", fmt(totalProf));
-  set("day-margin-pct", margin.toFixed(1) + "%");
+  set(
+    "day-revenue",
+    revenueUnavailable
+      ? _unknownSalesLabel(dayTotals.unknownRevenue)
+      : fmt(totalRev),
+  );
+  set(
+    "day-profit",
+    profitUnavailable
+      ? _unknownSalesLabel(dayTotals.unknownProfit)
+      : fmt(totalProf),
+  );
+  set("day-margin-pct", margin == null ? "N/A" : margin.toFixed(1) + "%");
   setColor(
     "day-margin-pct",
-    margin >= 20 ? "var(--green)" : margin >= 10 ? "#d97706" : "var(--red)",
+    margin == null
+      ? "var(--muted)"
+      : margin >= 20
+        ? "var(--green)"
+        : margin >= 10
+          ? "#d97706"
+          : "var(--red)",
   );
 
   // ── Sales + Finance transactions list ─────────────────────
@@ -15705,7 +16203,25 @@ async function renderDaySessionsList() {
 
   list.innerHTML = past
     .map((s) => {
-      const profitColor = (s.profit || 0) >= 0 ? "var(--green)" : "var(--red)";
+      const revenueUnavailable =
+        s.unknownRevenueCount > 0 ||
+        (s.salesCount > 0 &&
+          (s.revenue == null || !Number.isFinite(Number(s.revenue))));
+      const profitUnavailable =
+        s.unknownProfitCount > 0 ||
+        (s.salesCount > 0 &&
+          (s.profit == null || !Number.isFinite(Number(s.profit))));
+      const profitColor = profitUnavailable
+        ? "var(--muted)"
+        : (s.profit || 0) >= 0
+          ? "var(--green)"
+          : "var(--red)";
+      const revenueLabel = revenueUnavailable
+        ? _unknownSalesLabel(s.unknownRevenueCount || 1)
+        : fmt(s.revenue || 0);
+      const profitLabel = profitUnavailable
+        ? _unknownSalesLabel(s.unknownProfitCount || 1)
+        : fmt(s.profit || 0);
       const locked = s.status === "LOCKED";
       return (
         '<div class="card" style="margin-bottom:8px;padding:14px;cursor:pointer;" onclick="viewPastSession(' +
@@ -15733,12 +16249,12 @@ async function renderDaySessionsList() {
         "</div>" +
         '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">' +
         '<div style="text-align:center;background:var(--surface2);border-radius:8px;padding:8px 4px;"><div style="font-size:14px;font-weight:800;font-family:var(--mono);color:var(--accent2);">' +
-        fmt(s.revenue || 0) +
+        revenueLabel +
         '</div><div style="font-size:10px;color:var(--muted);">Revenue</div></div>' +
         '<div style="text-align:center;background:var(--surface2);border-radius:8px;padding:8px 4px;"><div style="font-size:14px;font-weight:800;font-family:var(--mono);color:' +
         profitColor +
         ';">' +
-        fmt(s.profit || 0) +
+        profitLabel +
         '</div><div style="font-size:10px;color:var(--muted);">Profit</div></div>' +
         '<div style="text-align:center;background:var(--surface2);border-radius:8px;padding:8px 4px;"><div style="font-size:14px;font-weight:800;font-family:var(--mono);color:var(--accent);">' +
         (s.salesCount || 0) +
@@ -15927,7 +16443,11 @@ let deferredInstallPrompt = null;
 // Register service worker
 const _skipServiceWorkerOnLocal =
   location.hostname === "localhost" || location.hostname === "127.0.0.1";
-if ("serviceWorker" in navigator && !_skipServiceWorkerOnLocal) {
+if (
+  "serviceWorker" in navigator &&
+  !_skipServiceWorkerOnLocal &&
+  !location.pathname.replace(/\/+/g, "/").includes("/staging/")
+) {
   navigator.serviceWorker
     .register("./sw.js")
     .then((reg) => {
@@ -16560,7 +17080,9 @@ function initializeAppDom() {
   });
 }
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initializeAppDom, { once: true });
+  document.addEventListener("DOMContentLoaded", initializeAppDom, {
+    once: true,
+  });
 } else {
   setTimeout(initializeAppDom, 0);
 }
@@ -16613,6 +17135,16 @@ async function hashPin(pin) {
   } catch (e) {}
   return null;
 }
+
+async function verifyManagerPin(pin) {
+  const hash = await hashPin(pin);
+  if (!hash) return null;
+  const manager = USERS.find(
+    (user) => ["super", "user"].includes(user.role) && user.pinHash === hash,
+  );
+  return manager ? manager.username : null;
+}
+window.verifyManagerPin = verifyManagerPin;
 
 let currentUser = null;
 let _appDbReady = false;
@@ -18777,13 +19309,7 @@ function _gscScore(item, q) {
   const code = normalize(item.code);
   const type = normalize(item.type);
   const variant = normalize(item.variant || item.size);
-  const fields = [
-    code,
-    name,
-    type,
-    variant,
-    normalize(item.category),
-  ];
+  const fields = [code, name, type, variant, normalize(item.category)];
   let s = 0;
   if (code === normalizedQuery) s += 120;
   if (name === normalizedQuery) s += 100;
@@ -18981,9 +19507,12 @@ window.gscViewAll = gscViewAll;
 
 // ── Inventory search wrapper (adds clear button, re-uses renderList) ─
 function onInventorySearch(val, source) {
+  if (typeof _inventoryPage !== "undefined") _inventoryPage = 1;
   document.querySelectorAll("[data-stocklist]").forEach((component) => {
     const search = component.querySelector("[data-stocklist-search]");
-    const clearButton = component.querySelector("[data-stocklist-search-clear]");
+    const clearButton = component.querySelector(
+      "[data-stocklist-search-clear]",
+    );
     if (search && search !== source) search.value = val;
     if (clearButton) clearButton.style.display = val ? "flex" : "none";
   });
@@ -19150,7 +19679,10 @@ function _getDayRecon(date) {
           _dayReconMigrationStarted.add(date);
           dbPut("business_days", activeDay).catch((error) => {
             console.error("[day-reconciliation] migration failed", error);
-            toast("Reconciliation is saved locally; cloud sync migration failed", "err");
+            toast(
+              "Reconciliation is saved locally; cloud sync migration failed",
+              "err",
+            );
           });
         }
       }
@@ -19208,10 +19740,18 @@ openDay = async function () {
 window.openDay = openDay;
 
 // ── initCloseDay: show closing form ─────────────────────────────
-function initCloseDay() {
-  const today = activeDay
-    ? activeDay.businessDate || activeDay.business_date
-    : todayDateStr();
+async function initCloseDay() {
+  const today = todayDateStr();
+  if ((activeDay?.businessDate || activeDay?.business_date) !== today)
+    await loadActiveDay();
+  if (
+    !activeDay ||
+    (activeDay.businessDate || activeDay.business_date) !== today ||
+    activeDay.status !== "OPEN"
+  ) {
+    toast("Today's business day is not open.", "err");
+    return;
+  }
   const data = _getDayRecon(today) || {};
   _saveDayRecon(today, { ...data, step: "closing_form" });
   renderDayState(); // resets the closing form to 0 as part of showing it
@@ -19230,23 +19770,43 @@ function cancelCloseDay() {
 window.cancelCloseDay = cancelCloseDay;
 
 // ── Internal: close the business day record ──────────────────────
-async function _doCloseDay() {
-  if (!activeDay) return;
+async function _doCloseDay(expectedDate) {
+  if (
+    !activeDay ||
+    (activeDay.businessDate || activeDay.business_date) !== expectedDate ||
+    todayDateStr() !== expectedDate
+  ) {
+    await loadActiveDay();
+    renderDayState();
+    toast("The business date changed. Review today's closing details.", "err");
+    return false;
+  }
   const now = new Date();
   const today = activeDay.businessDate || activeDay.business_date;
+  if (today !== expectedDate) return false;
   const allSales = await dbAll("sales");
-  const daySales = allSales.filter(
-    (s) => (s.businessDate || s.business_date) === today,
-  );
+  const daySales = allSales.filter((s) => _historySaleDate(s) === today);
   const items = await dbAll("items");
+  if (
+    todayDateStr() !== expectedDate ||
+    (activeDay.businessDate || activeDay.business_date) !== expectedDate
+  ) {
+    await loadActiveDay();
+    renderDayState();
+    toast("The business date changed. Review today's closing details.", "err");
+    return false;
+  }
+  const totals = _businessDaySalesTotals(daySales);
   activeDay.status = "CLOSED";
   activeDay.reconciliation = _getDayRecon(today);
   activeDay.reconciliationUpdatedAt = new Date().toISOString();
   activeDay.closed_at = now.toISOString();
   activeDay.salesCount = daySales.length;
-  activeDay.revenue = daySales.reduce((s, x) => s + x.revenue, 0);
-  activeDay.profit = daySales.reduce((s, x) => s + x.profit, 0);
-  activeDay.itemsSold = daySales.reduce((s, x) => s + x.qty, 0);
+  activeDay.revenue = totals.revenue;
+  activeDay.profit = totals.profit;
+  activeDay.itemsSold = totals.itemsSold;
+  activeDay.unknownRevenueCount = totals.unknownRevenue;
+  activeDay.unknownProfitCount = totals.unknownProfit;
   activeDay.closingStockCost = items.reduce(
     (s, i) => s + (i.buyPrice || i.buy || 0) * (i.qty || 0),
     0,
@@ -19254,6 +19814,7 @@ async function _doCloseDay() {
   await dbPut("business_days", activeDay);
   clearDayTabLocks();
   renderDashboard();
+  return true;
 }
 
 // ── Render locked opening summary ───────────────────────────────
@@ -19295,6 +19856,10 @@ function _renderReconcileInsights(data, today) {
   const cl = data.closing;
   const sy = data.system;
   const an = data.analysis || {};
+  const profitLabel = sy.unknownProfitCount
+    ? _unknownSalesLabel(sy.unknownProfitCount)
+    : fmt(sy.sysTotalProf);
+  const marginLabel = sy.margin == null ? "N/A" : sy.margin.toFixed(1) + "%";
   if (an.correctDay == null && an.correct != null) an.correctDay = an.correct;
   if (an.actualDay == null && an.exact != null) an.actualDay = an.exact;
   if (an.variance == null && an.correctDay != null)
@@ -19390,13 +19955,13 @@ function _renderReconcileInsights(data, today) {
         ((cl.expenses / sy.sysTotalRev) * 100).toFixed(0) +
         "% of revenue - high for today.",
     });
-  if (sy.margin < 10 && sy.sysTotalRev > 0)
+  if (sy.margin != null && sy.margin < 10 && sy.sysTotalRev > 0)
     ins.push({
       i: "",
       c: "rc-warn",
       t: "Low margin: " + sy.margin.toFixed(1) + "%. Review prices or costs.",
     });
-  else if (sy.margin >= 30 && sy.sysTotalRev > 0)
+  else if (sy.margin != null && sy.margin >= 30 && sy.sysTotalRev > 0)
     ins.push({
       i: "",
       c: "rc-ok",
@@ -19426,11 +19991,11 @@ function _renderReconcileInsights(data, today) {
     fmt(sy.sysTotalRev) +
     '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Revenue</div></div>' +
     '<div style="padding:10px 4px;border-right:1px solid var(--border);"><div style="font-size:13px;font-weight:900;font-family:var(--mono);color:var(--green);">' +
-    fmt(sy.sysTotalProf) +
+    profitLabel +
     '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Profit</div></div>' +
     '<div style="padding:10px 4px;"><div style="font-size:13px;font-weight:900;font-family:var(--mono);color:var(--accent);">' +
-    sy.margin.toFixed(1) +
-    '%</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Margin</div></div>' +
+    marginLabel +
+    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Margin</div></div>' +
     "</div>" +
     (cl.injected > 0
       ? '<div style="display:flex;justify-content:space-between;padding:7px 12px;border-top:1px solid var(--border);font-size:11px;background:var(--surface);"><span>Injected</span><span style="font-weight:800;color:var(--green);">+' +
@@ -19660,9 +20225,20 @@ window.lockOpeningBalances = lockOpeningBalances;
 
 let reconcileDay;
 reconcileDay = async function () {
-  const today = activeDay
-    ? activeDay.businessDate || activeDay.business_date
-    : todayDateStr();
+  const today = todayDateStr();
+  if ((activeDay?.businessDate || activeDay?.business_date) !== today) {
+    await loadActiveDay();
+    renderDayState();
+    toast(
+      "The business date changed. Review today's closing details and retry.",
+      "err",
+    );
+    return;
+  }
+  if (!activeDay || activeDay.status !== "OPEN") {
+    toast("Today's business day is not open.", "err");
+    return;
+  }
   const data = _getDayRecon(today);
   if (!data || !data.opening) {
     toast("Record opening balances first", "err");
@@ -19723,22 +20299,28 @@ reconcileDay = async function () {
   }
 
   const allSales = await dbAll("sales");
-  const daySales = allSales.filter(
-    (s) =>
-      (s.businessDate || s.business_date || (s.date || "").split("T")[0]) ===
-      today,
-  );
+  const daySales = allSales.filter((s) => _historySaleDate(s) === today);
 
-  const sysCashRev = daySales
-    .filter((s) => !s.paymentMethod || s.paymentMethod === "cash")
-    .reduce((a, s) => a + (s.revenue || 0), 0);
-  const sysMpesaRev = daySales
-    .filter((s) => s.paymentMethod === "mpesa")
-    .reduce((a, s) => a + (s.revenue || 0), 0);
-  const sysTotalRev = daySales.reduce((a, s) => a + (s.revenue || 0), 0);
-  const sysTotalProf = daySales.reduce((a, s) => a + (s.profit || 0), 0);
+  const dayTotals = _businessDaySalesTotals(daySales);
+  if (dayTotals.unknownRevenue > 0) {
+    toast(
+      `Cannot reconcile: ${_unknownSalesLabel(dayTotals.unknownRevenue)}. Add a sale price or revenue first.`,
+      "err",
+    );
+    return;
+  }
+  const sysCashRev = _businessDayPaymentTotals(daySales, "cash").revenue;
+  const sysMpesaRev = _businessDayPaymentTotals(daySales, "mpesa").revenue;
+  const sysTillRev = _businessDayPaymentTotals(daySales, "till").revenue;
+  const sysTotalRev = dayTotals.revenue;
+  const sysTotalProf = dayTotals.profit;
   const salesCount = daySales.length;
-  const margin = sysTotalRev > 0 ? (sysTotalProf / sysTotalRev) * 100 : 0;
+  const margin =
+    dayTotals.unknownProfit > 0
+      ? null
+      : sysTotalRev > 0
+        ? (sysTotalProf / sysTotalRev) * 100
+        : 0;
 
   // Expected total = Opening + Revenue only. Reconciliation checks the
   // day's TOTAL money, not per-pocket - cash/till/mpesa balances shift
@@ -19756,6 +20338,18 @@ reconcileDay = async function () {
   const variance = actualDay - correctDay;
   const netMove = sysTotalRev + useInjected - useExpenses - useWithdrawn;
 
+  if (
+    todayDateStr() !== today ||
+    (activeDay.businessDate || activeDay.business_date) !== today
+  ) {
+    await loadActiveDay();
+    renderDayState();
+    toast(
+      "The business date changed. Review today's closing details and retry.",
+      "err",
+    );
+    return;
+  }
   _saveDayRecon(today, {
     step: "reconciled",
     date: today,
@@ -19773,15 +20367,17 @@ reconcileDay = async function () {
     system: {
       sysCashRev,
       sysMpesaRev,
+      sysTillRev,
       sysTotalRev,
       sysTotalProf,
+      unknownProfitCount: dayTotals.unknownProfit,
       salesCount,
       margin,
     },
     analysis: { opTotal, correctDay, actualDay, variance, netMove },
   });
 
-  await _doCloseDay();
+  if (!(await _doCloseDay(today))) return;
   await _cleanupFinanceCoherence(true);
   scheduleSync();
   toast("Day closed and reconciled", "ok");
@@ -20001,7 +20597,10 @@ function renderShoeSizeButtons() {
     return;
   }
   wrap.hidden = false;
-  const sizes = Array.from({ length: max - min + 1 }, (_, index) => min + index);
+  const sizes = Array.from(
+    { length: max - min + 1 },
+    (_, index) => min + index,
+  );
   container.replaceChildren();
   container.hidden = false;
   sizes.forEach((size) => {
@@ -20422,14 +21021,14 @@ function getShoeSizeRange() {
         };
       }
     }
-    return range &&
-      range.min >= 1 &&
-      range.max <= 60 &&
-      range.min <= range.max
+    return range && range.min >= 1 && range.max <= 60 && range.min <= range.max
       ? range
       : defaults;
   } catch (e) {
-    console.warn("[getShoeSizeRange] Invalid saved shoe range; using defaults", e);
+    console.warn(
+      "[getShoeSizeRange] Invalid saved shoe range; using defaults",
+      e,
+    );
     return defaults;
   }
 }
@@ -21064,7 +21663,9 @@ function customerRecycleExpiry(customer) {
 
 async function permanentlyDeleteRecycledCustomer(customer) {
   if (!customer || !customer.isDeleted)
-    throw new Error("Only customers in the recycle bin can be permanently deleted");
+    throw new Error(
+      "Only customers in the recycle bin can be permanently deleted",
+    );
 
   const transactions = (await dbAll("customer_txns")).filter(
     (txn) => txn.customerId === customer.customerId,
@@ -21074,13 +21675,7 @@ async function permanentlyDeleteRecycledCustomer(customer) {
       const ts = (txn.createdAt || new Date().toISOString())
         .replace(/[^0-9]/g, "")
         .slice(0, 14);
-      txn.fbId =
-        "ctxn_" +
-        (txn.customerId || "x") +
-        "_" +
-        ts +
-        "_" +
-        txn.id;
+      txn.fbId = "ctxn_" + (txn.customerId || "x") + "_" + ts + "_" + txn.id;
       await dbPut("customer_txns", txn);
     }
     await cascadeDeleteRecord("customer_txns", txn.id, txn);
@@ -21125,7 +21720,10 @@ async function renderCustomerList(query) {
   try {
     await purgeExpiredRecycledCustomers();
   } catch (error) {
-    console.error("[CUST] Could not purge expired recycle-bin customers:", error);
+    console.error(
+      "[CUST] Could not purge expired recycle-bin customers:",
+      error,
+    );
     toast(
       "Could not remove expired recycled customers: " +
         (error.message || "Unknown error"),
@@ -21159,22 +21757,22 @@ async function renderCustomerList(query) {
   } else {
     customerListHtml = customers
       .map((c) => {
-      const initials = (c.name || "?")
-        .split(" ")
-        .map((w) => w[0])
-        .join("")
-        .slice(0, 2)
-        .toUpperCase();
-      const bal = c.balance || 0;
-      const balNum = fmt(Math.abs(bal));
-      const balColor =
-        bal > 0 ? "#dc2626" : bal < 0 ? "#16a34a" : "var(--muted)";
-      const balLabel = bal > 0 ? "Owes" : bal < 0 ? "Credit" : "Clear";
-      const balVal = bal !== 0 ? balNum : "";
-      const avatarBg =
-        bal > 0 ? "#dc2626" : bal < 0 ? "#16a34a" : "var(--accent)";
-      const lastTxt = c.lastDate ? c.lastDate : "";
-      return `<div class="cust-card" onclick="openCustomerDetail('${escapeHtml(c.customerId)}')">
+        const initials = (c.name || "?")
+          .split(" ")
+          .map((w) => w[0])
+          .join("")
+          .slice(0, 2)
+          .toUpperCase();
+        const bal = c.balance || 0;
+        const balNum = fmt(Math.abs(bal));
+        const balColor =
+          bal > 0 ? "#dc2626" : bal < 0 ? "#16a34a" : "var(--muted)";
+        const balLabel = bal > 0 ? "Owes" : bal < 0 ? "Credit" : "Clear";
+        const balVal = bal !== 0 ? balNum : "";
+        const avatarBg =
+          bal > 0 ? "#dc2626" : bal < 0 ? "#16a34a" : "var(--accent)";
+        const lastTxt = c.lastDate ? c.lastDate : "";
+        return `<div class="cust-card" onclick="openCustomerDetail('${escapeHtml(c.customerId)}')">
       <div class="cust-avatar" style="background:${avatarBg};">${escapeHtml(initials)}</div>
       <div class="cust-info">
         <div class="cust-name">${escapeHtml(c.name || "")}</div>

@@ -45,10 +45,22 @@
       rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
     />
+    <!-- Material 3 template typography/icons -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap"
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0"
+    />
     <!-- App styles -->
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261021.12" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261123.09" />
+    <link rel="stylesheet" href="material3-template.css?v=20261123.24" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -952,6 +964,17 @@
         style="display: none"
       ></div>
 
+      <header class="dash-page-heading">
+        <div>
+          <p class="dash-page-eyebrow">Mandela General Stores</p>
+          <h1>Dashboard</h1>
+        </div>
+        <div class="dash-page-heading-meta">
+          <i class="fa-solid fa-bell" aria-hidden="true"></i>
+          <span class="dash-profile-dot" aria-hidden="true"></span>
+        </div>
+      </header>
+
       <!-- ── Period selector ──────────────────────────────────────── -->
       <div class="dash-period-bar">
         <button
@@ -1808,9 +1831,10 @@
       <!-- ── Cloud sync ─────────────────────────────────────────── -->
       <div class="sec-label" style="margin-top: 16px">Cloud sync</div>
       <p class="settings-hint">
-        Production syncs to the live cloud database. Development runs on its own
-        local database only - cloud sync is disabled, so nothing done in
-        Development can ever reach production.
+        Production syncs to the live cloud database. Staging uses a separate
+        local database and stage_-prefixed Firestore collections in the same
+        Firebase project. Development runs on its own local database only -
+        cloud sync is disabled.
       </p>
 
       <div class="card settings-card" id="firebase-setup-card">
@@ -1829,6 +1853,14 @@
               onclick="setFirebaseEnvironment('production')"
             >
               Production
+            </button>
+            <button
+              type="button"
+              id="fb-env-stage"
+              class="fb-env-btn"
+              onclick="setFirebaseEnvironment('staging')"
+            >
+              Staging
             </button>
             <button
               type="button"
@@ -2065,9 +2097,7 @@
         <div id="categories-list"></div>
       </div>
 
-      <div class="sec-label" style="margin-top: 14px">
-        Shoe size range
-      </div>
+      <div class="sec-label" style="margin-top: 14px">Shoe size range</div>
       <div class="card" style="margin-bottom: 4px">
         <div
           style="
@@ -2077,8 +2107,8 @@
             line-height: 1.4;
           "
         >
-          Enter the minimum and maximum shoe sizes, then generate the
-          selectable size buttons.
+          Enter the minimum and maximum shoe sizes, then generate the selectable
+          size buttons.
         </div>
         <div class="shoe-size-range-settings">
           <label class="shoe-size-range-field" for="shoe-size-range-min">
@@ -2188,7 +2218,6 @@
     <!-- /page-settings -->
 
     <div id="sales-page-mount"></div>
-
 
     <div id="sales-sheets-mount"></div>
 
@@ -2402,55 +2431,74 @@
      showSplash(name, sell, profit) in app.js animates this.
      ============================================================== -->
     <div class="splash" id="splash">
-      <button
-        type="button"
-        class="splash-close"
-        onclick="closeSuccessSplash()"
-        aria-label="Close success message"
-        title="Close"
-      >
-        <i class="fa-solid fa-xmark"></i>
-      </button>
-      <div class="splash-circle" id="splash-circle">
-        <svg viewBox="0 0 60 60" width="70" height="70">
-          <!-- Animated tick drawn via stroke-dashoffset -->
-          <polyline
-            id="splash-tick"
-            points="10,32 24,46 50,18"
-            fill="none"
-            stroke="#1e7a3e"
-            stroke-width="5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-dasharray="65"
-            stroke-dashoffset="65"
-            style="transition: stroke-dashoffset 0.4s ease 0.3s"
-          />
-        </svg>
-      </div>
-      <div class="splash-msg" id="splash-msg">Item Saved!</div>
-      <div class="splash-sub" id="splash-sub"></div>
-      <div class="splash-profit-wrap" id="splash-profit-wrap">
-        <div class="splash-profit-lbl">Selling Price</div>
-        <div>
-          <span class="splash-profit-unit" id="splash-cur">KES</span>
-          <span class="splash-profit-val" id="splash-val"></span>
+      <div class="splash-card">
+        <button
+          type="button"
+          class="splash-close"
+          onclick="closeSuccessSplash()"
+          aria-label="Close success message"
+          title="Close"
+        >
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+        <div class="splash-circle" id="splash-circle">
+          <svg viewBox="0 0 60 60" width="70" height="70">
+            <!-- Animated tick drawn via stroke-dashoffset -->
+            <polyline
+              id="splash-tick"
+              points="10,32 24,46 50,18"
+              fill="none"
+              stroke="#1e7a3e"
+              stroke-width="5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-dasharray="65"
+              stroke-dashoffset="65"
+              style="transition: stroke-dashoffset 0.4s ease 0.3s"
+            />
+          </svg>
+        </div>
+        <div class="splash-msg" id="splash-msg">Item Saved!</div>
+        <div class="splash-sub" id="splash-sub"></div>
+        <div class="splash-profit-wrap" id="splash-profit-wrap">
+          <div class="splash-profit-lbl">Selling Price</div>
+          <div>
+            <span class="splash-profit-unit" id="splash-cur">KES</span>
+            <span class="splash-profit-val" id="splash-val"></span>
+          </div>
+          <div
+            id="splash-profit-insight"
+            style="
+              font-size: 14px;
+              font-family: var(--mono);
+              margin-top: 6px;
+              font-weight: 600;
+            "
+          ></div>
         </div>
         <div
-          id="splash-profit-insight"
-          style="
-            font-size: 14px;
-            font-family: var(--mono);
-            margin-top: 6px;
-            font-weight: 600;
-          "
+          id="splash-motivation"
+          class="splash-motivation"
+          aria-live="polite"
         ></div>
+        <div id="splash-sale-actions" class="splash-sale-actions" hidden>
+          <button
+            type="button"
+            class="add-cancel-btn"
+            onclick="cancelSuccessToSalesHistory()"
+          >
+            Cancel
+          </button>
+          <button
+            id="splash-receipt-btn"
+            type="button"
+            class="btn-primary"
+            onclick="printSalesReceipt()"
+          >
+            <i class="fa-solid fa-print" aria-hidden="true"></i> Print receipt
+          </button>
+        </div>
       </div>
-      <div
-        id="splash-motivation"
-        class="splash-motivation"
-        aria-live="polite"
-      ></div>
     </div>
     <!-- /splash -->
 
@@ -3097,6 +3145,8 @@
       <span id="day-cash-sales-count" style="display: none"></span>
       <span id="day-mpesa-sales" style="display: none"></span>
       <span id="day-mpesa-sales-count" style="display: none"></span>
+      <span id="day-till-sales" style="display: none"></span>
+      <span id="day-till-sales-count" style="display: none"></span>
       <span id="day-total-in" style="display: none"></span>
       <span id="day-injected" style="display: none"></span>
       <span id="day-injected-desc" style="display: none"></span>
@@ -4008,7 +4058,9 @@
       (async function loadInventoryAndApp() {
         const response = await fetch("Inventory/inventory.html");
         if (!response.ok) {
-          throw new Error("Inventory markup request failed: " + response.status);
+          throw new Error(
+            "Inventory markup request failed: " + response.status,
+          );
         }
 
         const fragment = document.createElement("template");
@@ -4029,20 +4081,28 @@
           mount.replaceWith(document.importNode(template.content, true));
         });
 
-        const stocklistResponse = await fetch("Inventory/stocklist.html?v=20261021.12");
+        const stocklistResponse = await fetch(
+          "Inventory/stocklist.html?v=20261123.09",
+        );
         if (!stocklistResponse.ok) {
-          throw new Error("Stock list markup request failed: " + stocklistResponse.status);
+          throw new Error(
+            "Stock list markup request failed: " + stocklistResponse.status,
+          );
         }
         const stocklistFragment = document.createElement("template");
         stocklistFragment.innerHTML = await stocklistResponse.text();
-        const stocklistTemplate = stocklistFragment.content.querySelector("#stocklist-template");
+        const stocklistTemplate = stocklistFragment.content.querySelector(
+          "#stocklist-template",
+        );
         if (!stocklistTemplate) {
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261021.12");
+        const salesResponse = await fetch("Sales/sales.html?v=20261123.09");
         if (!salesResponse.ok) {
-          throw new Error("Sales markup request failed: " + salesResponse.status);
+          throw new Error(
+            "Sales markup request failed: " + salesResponse.status,
+          );
         }
         const salesFragment = document.createElement("template");
         salesFragment.innerHTML = await salesResponse.text();
@@ -4052,7 +4112,9 @@
           ["sales-detail-sheet-template", "sales-detail-sheet-mount"],
         ];
         salesMounts.forEach(([templateId, mountId]) => {
-          const template = salesFragment.content.querySelector("#" + templateId);
+          const template = salesFragment.content.querySelector(
+            "#" + templateId,
+          );
           const mount = document.getElementById(mountId);
           if (!template || !mount) {
             throw new Error("Unable to mount sales markup: " + templateId);
@@ -4060,34 +4122,45 @@
           mount.replaceWith(document.importNode(template.content, true));
         });
 
-        ["stocklist-inventory-mount", "stocklist-sales-mount"].forEach((mountId) => {
-          const mount = document.getElementById(mountId);
-          if (!mount) {
-            throw new Error("Unable to mount shared stock list: " + mountId);
-          }
-          const stocklist = document.importNode(stocklistTemplate.content, true);
-          if (mountId === "stocklist-sales-mount") {
-            const component = stocklist.querySelector("[data-stocklist]");
-            const search = stocklist.querySelector("[data-stocklist-search]");
-            const results = stocklist.querySelector("[data-stocklist-sell-results]");
-            const status = stocklist.querySelector("[data-stocklist-sell-status]");
-            if (!component || !search || !results || !status) {
-              throw new Error("Sales stock list is missing its unified search controls");
+        ["stocklist-inventory-mount", "stocklist-sales-mount"].forEach(
+          (mountId) => {
+            const mount = document.getElementById(mountId);
+            if (!mount) {
+              throw new Error("Unable to mount shared stock list: " + mountId);
             }
-            component.setAttribute("data-stocklist-sales", "");
-            search.id = "sell-search";
-            search.classList.add("sell-search-input");
-            search.setAttribute("role", "combobox");
-            search.setAttribute("aria-autocomplete", "list");
-            search.setAttribute("aria-haspopup", "listbox");
-            search.setAttribute("aria-expanded", "false");
-            search.setAttribute("aria-controls", "sell-results");
-            search.setAttribute("aria-describedby", "sell-search-status");
-            results.id = "sell-results";
-            status.id = "sell-search-status";
-          }
-          mount.replaceWith(stocklist);
-        });
+            const stocklist = document.importNode(
+              stocklistTemplate.content,
+              true,
+            );
+            if (mountId === "stocklist-sales-mount") {
+              const component = stocklist.querySelector("[data-stocklist]");
+              const search = stocklist.querySelector("[data-stocklist-search]");
+              const results = stocklist.querySelector(
+                "[data-stocklist-sell-results]",
+              );
+              const status = stocklist.querySelector(
+                "[data-stocklist-sell-status]",
+              );
+              if (!component || !search || !results || !status) {
+                throw new Error(
+                  "Sales stock list is missing its unified search controls",
+                );
+              }
+              component.setAttribute("data-stocklist-sales", "");
+              search.id = "sell-search";
+              search.classList.add("sell-search-input");
+              search.setAttribute("role", "combobox");
+              search.setAttribute("aria-autocomplete", "list");
+              search.setAttribute("aria-haspopup", "listbox");
+              search.setAttribute("aria-expanded", "false");
+              search.setAttribute("aria-controls", "sell-results");
+              search.setAttribute("aria-describedby", "sell-search-status");
+              results.id = "sell-results";
+              status.id = "sell-search-status";
+            }
+            mount.replaceWith(stocklist);
+          },
+        );
 
         const scripts = [
           "Inventory/navigation.js",
@@ -4099,7 +4172,7 @@
         for (const path of scripts) {
           await new Promise((resolve, reject) => {
             const script = document.createElement("script");
-            script.src = path + "?v=20261021.12";
+            script.src = path + "?v=20261123.24";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);
