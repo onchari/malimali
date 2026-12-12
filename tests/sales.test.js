@@ -6,6 +6,7 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const appCssSource = fs.readFileSync(path.join(root, "app.css"), "utf8");
 const salesSource = fs.readFileSync(
   path.join(root, "Sales", "sales.js"),
   "utf8",
@@ -1769,20 +1770,29 @@ test("sync progress is indeterminate when the work total is unknown", () => {
   );
 });
 
-test("every completed sync stage triggers a three-second success splash", () => {
+test("sync stage success and failure splashes show the relevant status", () => {
   assert.match(
     appSource,
     /status === "completed"[\s\S]*?typeof _showSyncStageSuccess === "function"[\s\S]*?_showSyncStageSuccess\(stage\.name\)/,
   );
   assert.match(
     appSource,
+    /status === "failed" \|\| status === "interrupted"[\s\S]*?_showSyncStageFailure\(/,
+  );
+  assert.match(
+    appSource,
     /_syncStageSplashTimer = setTimeout\(\(\) => \{[\s\S]*?\}, 3000\);/,
   );
-  assert.match(appSource, /msg\.textContent = "Stage Complete!"/);
+  assert.match(appSource, /msg\.textContent = title/);
+  assert.match(
+    appCssSource,
+    /splash-sync-failure \.splash-msg\s*\{\s*color: #b91c1c;/,
+  );
 });
 
 test("sync stages persist run identity, sequence, counts and failed attempts", async () => {
   const events = [];
+  const stageSplashEvents = [];
   const context = createContext(
     [
       extractFunction(appSource, "_safeSyncLogText"),
@@ -1797,7 +1807,14 @@ test("sync stages persist run identity, sequence, counts and failed attempts", a
         events.push(event);
         return true;
       },
-      _showSyncStageSuccess: () => {},
+      _showSyncStageSuccess: (name) =>
+        stageSplashEvents.push({ status: "completed", name }),
+      _showSyncStageFailure: (name, message, interrupted) =>
+        stageSplashEvents.push({
+          status: interrupted ? "interrupted" : "failed",
+          name,
+          message,
+        }),
     },
   );
   const session = {
@@ -1827,6 +1844,10 @@ test("sync stages persist run identity, sequence, counts and failed attempts", a
   assert.equal(session.stages[0].processedCount, 3);
   assert.equal(events[0].stageId, "UPLOAD_CHANGES");
   assert.equal(events[0].syncRunId, "run-1");
+  assert.deepEqual(stageSplashEvents[0], {
+    status: "completed",
+    name: "Upload queued changes",
+  });
 
   await assert.rejects(
     context._runSyncStage(session, descriptor, async () => {
@@ -1837,6 +1858,47 @@ test("sync stages persist run identity, sequence, counts and failed attempts", a
   assert.equal(session.stages[1].attempt, 2);
   assert.equal(session.stages[1].status, "failed");
   assert.equal(session.stages[1].errorMessage, "Write failed");
+  assert.deepEqual(stageSplashEvents[1], {
+    status: "failed",
+    name: "Upload queued changes",
+    message: "Write failed",
+  });
+});
+
+test("sync failure splash still appears when saving the failed stage exceeds quota", async () => {
+  const failures = [];
+  const context = createContext(
+    [
+      extractFunction(appSource, "_safeSyncLogText"),
+      extractFunction(appSource, "_finishSyncStage"),
+    ],
+    {
+      _saveSyncSession: async () => false,
+      _recordSyncEvent: async () => true,
+      _showSyncStageFailure: (...args) => failures.push(args),
+    },
+  );
+  const session = {
+    currentStageId: "DOWNLOAD_CHANGES",
+    currentStageName: "Download changes",
+    stages: [],
+  };
+  const stage = {
+    stageId: "DOWNLOAD_CHANGES",
+    name: "Download changes",
+    sequence: 4,
+    status: "running",
+    startedAt: Date.now(),
+  };
+
+  await assert.rejects(
+    context._finishSyncStage(session, stage, "failed", {
+      errorMessage: "Quota exceeded",
+      reason: "Quota exceeded",
+    }),
+    /Could not persist synchronization stage completion/,
+  );
+  assert.deepEqual(failures, [["Download changes", "Quota exceeded", false]]);
 });
 
 test("full cloud reconciliation reports stock drift without mutating records", async () => {

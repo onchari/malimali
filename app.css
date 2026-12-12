@@ -6628,6 +6628,32 @@ body[data-firebase-env="development"] #dev-regression-link {
   padding: 16px;
   background: rgba(15, 23, 42, 0.46);
 }
+.splash-sync-failure {
+  background: #fff1f2;
+}
+.splash-sync-failure .splash-circle {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: #dc2626;
+}
+.splash-sync-failure .splash-circle svg {
+  display: none;
+}
+.splash-sync-failure .splash-circle::after {
+  content: "!";
+  color: #dc2626;
+  font-size: 64px;
+  font-weight: 700;
+}
+.splash-sync-failure .splash-msg {
+  color: #b91c1c;
+}
+.splash-sync-failure .splash-sub {
+  max-width: min(88vw, 560px);
+  color: #7f1d1d;
+  text-align: center;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .splash-sale-success .splash-card {
   position: relative;
   width: min(440px, 100%);
