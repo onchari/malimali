@@ -109,6 +109,7 @@
         deleteDoc,
         getDocs,
         getDocsFromServer,
+        getCountFromServer,
         onSnapshot,
         writeBatch,
         serverTimestamp,
@@ -132,6 +133,7 @@
         deleteDoc,
         getDocs,
         getDocsFromServer,
+        getCountFromServer,
         onSnapshot,
         writeBatch,
         serverTimestamp,
@@ -4246,7 +4248,7 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=bfcc7ecabfc9"
+                ? "app.js?v=246b36c4e2ba"
                 : path + "?v=20261123.24";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));

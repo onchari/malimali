@@ -12853,20 +12853,37 @@ function _updateFirstSyncStatus(state) {
   const label = document.getElementById("sync-progress-label");
   const count = document.getElementById("sync-progress-count");
   const activity = document.getElementById("sync-progress-activity");
+  const fill = document.getElementById("sync-progress-fill");
+  const percentElement = document.getElementById("sync-progress-percent");
+  const track = progress?.querySelector(".sync-progress-track");
   if (!progress || !label || !count || !activity) return;
 
+  const syncProgress = _firstSyncProgress(state);
   const complete = state?.status === "completed" || _firstSyncCompleted;
+  const counting =
+    state?.status === "in_progress" && state.phase === "counting";
   let title = "First sync required";
-  let countText = "Not started";
+  let countText = "Waiting to start";
   let message =
     "Downloading business data before normal sync starts. Local progress will be saved.";
   let barText = "First sync required";
 
   if (complete) {
     title = "First sync complete";
-    countText = "All records verified";
+    countText = syncProgress.totalRecords
+      ? syncProgress.totalRecords + " of " + syncProgress.totalRecords + " records"
+      : "All records verified";
     message = "Business data is verified. Normal synchronization is active.";
     barText = "First sync complete";
+  } else if (counting) {
+    const phase = state.countingPhase === "catchup" ? "catch-up" : "initial";
+    title = "First sync · Counting records";
+    countText = "Preparing exact totals";
+    message =
+      "Counting cloud records for the " +
+      phase +
+      " download. The percentage will appear when totals are ready.";
+    barText = "First sync · Counting total records";
   } else if (state?.status === "in_progress") {
     const entity = (state.currentEntity || "business data").replace(/_/g, " ");
     const phase =
@@ -12883,8 +12900,16 @@ function _updateFirstSyncStatus(state) {
     title = "First sync · " + phase;
     countText =
       state.phase === "validation"
-        ? "Checking downloaded data"
-        : entity + " · " + downloaded + " records";
+        ? syncProgress.downloadedRecords +
+          " of " +
+          syncProgress.totalRecords +
+          " records"
+        : syncProgress.totalsReady
+          ? syncProgress.downloadedRecords +
+            " of " +
+            syncProgress.totalRecords +
+            " records"
+          : "Counting total records";
     message =
       state.phase === "validation"
         ? "Checking downloaded records and their item/customer links. Normal sync remains paused until verification passes."
@@ -12894,18 +12919,30 @@ function _updateFirstSyncStatus(state) {
           (FIREBASE_ENVIRONMENTS[getFirebaseEnv()]?.label || "Firebase") +
           ". " +
           downloaded +
-          " records saved in this phase; progress is checkpointed for resume.";
+          " of " +
+          (checkpoint?.totalCount || 0) +
+          " records in this collection; progress is checkpointed for resume.";
     barText = "First sync · " + phase + ": " + entity;
   } else if (state?.status === "interrupted") {
     title = "First sync paused";
-    countText = "Saved progress will resume";
+    countText = syncProgress.totalsReady
+      ? syncProgress.downloadedRecords +
+        " of " +
+        syncProgress.totalRecords +
+        " records"
+      : "Saved progress preserved";
     message =
       (state.error || "The connection was interrupted.") +
       " Reconnect to continue from the last saved checkpoint.";
     barText = "First sync paused · Reconnect to resume";
   } else if (state?.status === "failed") {
     title = "First sync needs attention";
-    countText = "Saved progress is preserved";
+    countText = syncProgress.totalsReady
+      ? syncProgress.downloadedRecords +
+        " of " +
+        syncProgress.totalRecords +
+        " records"
+      : "Saved progress preserved";
     message =
       (state.error || "The download could not be completed.") +
       " Retry to resume from the last saved checkpoint.";
@@ -12913,10 +12950,14 @@ function _updateFirstSyncStatus(state) {
   }
 
   progress.hidden = false;
-  progress.dataset.mode = "first-sync";
+  progress.dataset.mode = counting ? "first-sync-counting" : "first-sync";
   label.textContent = title;
   count.textContent = countText;
   activity.textContent = message;
+  const percent = complete ? 100 : syncProgress.percent;
+  if (fill) fill.style.width = percent + "%";
+  if (percentElement) percentElement.textContent = percent + "%";
+  if (track) track.setAttribute("aria-valuenow", String(percent));
   const barTextElement = document.getElementById("sync-bar-text");
   if (barTextElement) barTextElement.textContent = barText;
 }
@@ -12949,6 +12990,11 @@ function updateFirstSyncUI(state = null) {
     if (complete) {
       detail.textContent =
         "Business data is downloaded and verified on this device. Normal synchronization is active.";
+    } else if (state?.phase === "counting") {
+      detail.textContent =
+        "Counting cloud records for the " +
+        (state.countingPhase === "catchup" ? "catch-up" : "initial") +
+        " download before showing the percentage.";
     } else if (state?.status === "in_progress") {
       const current = state.currentEntity || "preparing";
       const phase = state.phase === "catchup" ? "catch-up" : "initial";
@@ -13063,6 +13109,76 @@ function _firstSyncLocalHasDocument(store, identities, snapshot) {
   if (identities.has("fb:" + snapshot.id)) return true;
   const identity = _firstSyncDocumentIdentity(store, data);
   return Boolean(identity && identities.has(identity));
+}
+
+function _firstSyncProgress(state) {
+  let downloadedRecords = 0;
+  let totalRecords = 0;
+  for (const store of FIRST_SYNC_STORES) {
+    const checkpoints = state?.entities?.[store] || {};
+    const initial = checkpoints.initial || {};
+    const catchup = checkpoints.catchup || {};
+    const entityTotal = Math.max(
+      initial.totalCount || 0,
+      catchup.totalCount || 0,
+    );
+    const entityDownloaded = Math.max(
+      initial.downloadedCount || 0,
+      catchup.downloadedCount || 0,
+    );
+    totalRecords += entityTotal;
+    downloadedRecords += Math.min(entityDownloaded, entityTotal);
+  }
+  const totalsReadyFor = (phase) =>
+    FIRST_SYNC_STORES.every((store) =>
+      Number.isSafeInteger(state?.entities?.[store]?.[phase]?.totalCount),
+    );
+  const totalsReady =
+    state?.status === "completed" ||
+    (state?.phase !== "counting" &&
+      totalsReadyFor("initial") &&
+      (state?.phase !== "catchup" && state?.phase !== "validation"
+        ? true
+        : totalsReadyFor("catchup")));
+  const percent =
+    totalRecords > 0
+      ? Math.min(100, Math.floor((downloadedRecords / totalRecords) * 100))
+      : state?.status === "completed"
+        ? 100
+        : 0;
+  return { downloadedRecords, totalRecords, percent, totalsReady };
+}
+
+async function _firstSyncPrepareTotals(state, phase) {
+  const missingTotals = FIRST_SYNC_STORES.filter(
+    (store) =>
+      !Number.isSafeInteger(state.entities[store][phase].totalCount) ||
+      state.entities[store][phase].totalCount < 0,
+  );
+  if (!missingTotals.length) return;
+
+  const { collection, getCountFromServer } = window._fbImports;
+  state.phase = "counting";
+  state.countingPhase = phase;
+  state.currentEntity = null;
+  await _saveFirstSyncState(state);
+
+  const results = await Promise.all(
+    missingTotals.map(async (store) => {
+      const collectionRef = collection(fbDb, fbColName(store));
+      const snapshot = await getCountFromServer(collectionRef);
+      const count = snapshot.data().count;
+      if (!Number.isSafeInteger(count) || count < 0)
+        throw new Error("Could not read the total record count for " + store);
+      return [store, count];
+    }),
+  );
+  for (const [store, count] of results)
+    state.entities[store][phase].totalCount = count;
+
+  state.phase = phase;
+  state.countingPhase = null;
+  await _saveFirstSyncState(state);
 }
 
 async function _firstSyncDownloadEntity(state, store, phase) {
@@ -13251,6 +13367,10 @@ async function ensureFirstSync() {
     setFbStatus("syncing");
     try {
       for (const phase of ["initial", "catchup"]) {
+        if (!navigator.onLine) throw new Error("Internet connection was lost");
+        state.phase = phase;
+        state.currentEntity = null;
+        await _firstSyncPrepareTotals(state, phase);
         for (const store of FIRST_SYNC_STORES) {
           if (!navigator.onLine) throw new Error("Internet connection was lost");
           state.currentEntity = store;
