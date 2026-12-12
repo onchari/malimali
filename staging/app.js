@@ -15345,6 +15345,20 @@ async function ensureFirstSync() {
           };
         },
       );
+      await _runSyncStage(
+        syncSession,
+        {
+          stageId: "DEVICE_READY_FOR_USE",
+          name: "Device ready for use",
+          sequence: 33,
+        },
+        async () => ({
+          processedCount: 1,
+          successCount: 1,
+          outcome:
+            "First Sync is verified and normal synchronization is enabled",
+        }),
+      );
       sessionStatus = "completed";
       showFirstSyncCompletionDialog();
       if (_syncChannel)
