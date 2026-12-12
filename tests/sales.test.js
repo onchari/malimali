@@ -3552,6 +3552,81 @@ test("first-sync percentage uses counted cloud records without double-counting c
   assert.equal(context._firstSyncProgress(emptyState).percent, 100);
 });
 
+test("first-sync collection counts are serialized, checkpointed, and retried on quota throttling", async () => {
+  const calls = [];
+  const savedCounts = [];
+  let activeRequests = 0;
+  let maxActiveRequests = 0;
+  let salesAttempts = 0;
+  const context = createContext(
+    [
+      extractFunction(appSource, "_syncRetryDelay"),
+      extractFunction(appSource, "_firstSyncPrepareTotals"),
+    ],
+    {
+      FIRST_SYNC_STORES: ["items", "sales"],
+      window: {
+        _fbImports: {
+          collection: (_db, name) => name,
+          getCountFromServer: async (name) => {
+            calls.push(name);
+            activeRequests++;
+            maxActiveRequests = Math.max(maxActiveRequests, activeRequests);
+            await Promise.resolve();
+            activeRequests--;
+            if (name === "sales" && salesAttempts++ === 0) {
+              const error = new Error("Quota exceeded");
+              error.code = "resource-exhausted";
+              throw error;
+            }
+            return { data: () => ({ count: name === "items" ? 10 : 20 }) };
+          },
+        },
+      },
+      fbDb: {},
+      fbColName: (store) => store,
+      navigator: { connection: null },
+      setTimeout: (callback) => {
+        callback();
+        return 1;
+      },
+      _saveFirstSyncState: async (state) => {
+        savedCounts.push({
+          items: state.entities.items.initial.totalCount || 0,
+          sales: state.entities.sales.initial.totalCount || 0,
+          checked: state.countingProgress.checkedCount,
+          retryAttempt: state.countingProgress.retryAttempt,
+        });
+      },
+    },
+  );
+  const state = {
+    status: "in_progress",
+    phase: "initial",
+    entities: Object.fromEntries(
+      ["items", "sales"].map((store) => [
+        store,
+        {
+          initial: { downloadedCount: 0 },
+          catchup: { downloadedCount: 0 },
+        },
+      ]),
+    ),
+  };
+
+  await context._firstSyncPrepareTotals(state, "initial");
+
+  assert.deepEqual(calls, ["items", "sales", "sales"]);
+  assert.equal(maxActiveRequests, 1);
+  assert.equal(state.entities.items.initial.totalCount, 10);
+  assert.equal(state.entities.sales.initial.totalCount, 20);
+  assert.equal(state.phase, "initial");
+  assert.equal(state.countingPhase, null);
+  assert.equal(state.countingProgress.checkedCount, 2);
+  assert.ok(savedCounts.some((snapshot) => snapshot.items === 10));
+  assert.ok(savedCounts.some((snapshot) => snapshot.retryAttempt === 1));
+});
+
 test("first-sync validation excludes tombstones from live-record counts", () => {
   const context = createContext(
     [extractFunction(appSource, "_firstSyncIsLiveDocument")],
