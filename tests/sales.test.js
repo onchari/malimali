@@ -18,6 +18,7 @@ const stagingHtml = fs.readFileSync(
   path.join(root, "staging", "index.html"),
   "utf8",
 );
+const indexHtml = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const stagingPublishWorkflow = fs.readFileSync(
   path.join(root, ".github", "workflows", "publish-staging.yml"),
   "utf8",
@@ -386,8 +387,51 @@ test("first-sync validation excludes tombstones from live-record counts", () => 
   );
 });
 
+test("first-sync status explains the active phase and saved progress", () => {
+  const elements = Object.fromEntries(
+    [
+      "sync-progress",
+      "sync-progress-label",
+      "sync-progress-count",
+      "sync-progress-activity",
+      "sync-bar-text",
+    ].map((id) => [id, { dataset: {}, style: {}, textContent: "" }]),
+  );
+  const context = createContext(
+    [extractFunction(appSource, "_updateFirstSyncStatus")],
+    {
+      currentUser: "onchari",
+      _firstSyncCompleted: false,
+      getFirebaseEnv: () => "staging",
+      FIREBASE_ENVIRONMENTS: { staging: { label: "Staging" } },
+      document: { getElementById: (id) => elements[id] || null },
+    },
+  );
+
+  context._updateFirstSyncStatus({
+    status: "in_progress",
+    phase: "catchup",
+    currentEntity: "sales",
+    entities: { sales: { catchup: { downloadedCount: 250 } } },
+  });
+  assert.equal(elements["sync-progress"].dataset.mode, "first-sync");
+  assert.match(elements["sync-progress-label"].textContent, /Catch-up download/);
+  assert.match(elements["sync-progress-count"].textContent, /sales · 250 records/);
+  assert.match(elements["sync-progress-activity"].textContent, /checkpointed for resume/);
+  assert.match(elements["sync-bar-text"].textContent, /sales/);
+
+  context._updateFirstSyncStatus({
+    status: "interrupted",
+    error: "Connection lost.",
+  });
+  assert.match(elements["sync-progress-label"].textContent, /paused/);
+  assert.match(elements["sync-progress-activity"].textContent, /last saved checkpoint/);
+});
+
 test("staging deployment uses an isolated app bundle under the staging path", () => {
   assert.match(stagingHtml, /<base href="\.\/"/);
+  assert.match(stagingHtml, /id="sync-progress-activity"/);
+  assert.match(indexHtml, /id="sync-progress-activity"/);
   assert.match(stagingHtml, /"app\.js\?v=__STAGING_BUILD_ID__/);
   assert.match(
     stagingPublishWorkflow,

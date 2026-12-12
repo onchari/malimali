@@ -7356,6 +7356,17 @@ body[data-firebase-env="development"] #dev-regression-link {
   font: 600 10px var(--mono);
   white-space: nowrap;
 }
+.sync-progress-activity {
+  display: none;
+  color: rgba(255, 255, 255, 0.76);
+  font: 600 10px/1.35 var(--mono);
+}
+.sync-progress[data-mode="first-sync"] .sync-progress-activity {
+  display: block;
+}
+.sync-progress[data-mode="first-sync"] .sync-progress-row {
+  display: none;
+}
 .sync-progress-track {
   width: 100%;
   height: 7px;
