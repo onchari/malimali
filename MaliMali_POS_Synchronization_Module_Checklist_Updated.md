@@ -78,7 +78,7 @@ implemented or add them to sync without confirming their data model.
 | `INITIAL_CATCH_UP` | Partial | After the one-time full initial download, a timestamp-cursor pass fetches records updated since First Sync began; it does not repeat a full collection download. |
 | `COMPLETE_INITIALIZATION` | Partial | Completion status and timestamp are saved locally and gate normal upload; no remote device/business initialization status is persisted. |
 | `HANDOVER_NORMAL_SYNC` | Partial | A recorded stage enables the normal-sync gate after local verification; automatic listener setup and initial queue drain occur after First Sync returns. |
-| `DEVICE_READY_FOR_USE` | Partial | Final recorded First Sync stage after handover; a blocking congratulations dialog requires OK before the user continues. Device readiness remains local, with no remote device registry. |
+| `DEVICE_READY_FOR_USE` | Partial | Final recorded First Sync stage after handover; completion is shown inline in the Sync window without a blocking popup. Device readiness remains local, with no remote device registry. |
 
 ### Normal synchronization runtime stages
 
