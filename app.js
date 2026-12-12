@@ -13328,6 +13328,69 @@ function fbDoc(name, id) {
   return window._fbImports.doc(fbDb, fbColName(name), id);
 }
 
+async function cloneProductionDataToStaging() {
+  if (getFirebaseEnv() !== "staging") {
+    toast("This action is available only in Staging.", "err");
+    return;
+  }
+  if (!fbReady || !fbDb || !window._fbImports) {
+    toast("Firebase is not ready.", "err");
+    return;
+  }
+  if (
+    !confirm(
+      "Replace all staging cloud data with an exact copy of the production collections?\n\n" +
+        "Production will not be changed.",
+    )
+  )
+    return;
+
+  const stores = [
+    "items",
+    "sales",
+    "shoe_sizes",
+    "stock_moves",
+    "finances",
+    "business_days",
+    "wishlist",
+    "purchase_budgets",
+    "customers",
+    "customer_txns",
+  ];
+  const { collection, doc, getDocs, setDoc, deleteDoc } = window._fbImports;
+  _overlay.show("Cloning production data to staging...");
+  const counts = {};
+  try {
+    for (const store of stores) {
+      const source = await getDocs(collection(fbDb, store));
+      const targetName = "stage_" + store;
+      const target = await getDocs(collection(fbDb, targetName));
+
+      const sourceIds = new Set(source.docs.map((snapshot) => snapshot.id));
+      for (const snapshot of target.docs) {
+        if (!sourceIds.has(snapshot.id)) {
+          await deleteDoc(doc(fbDb, targetName, snapshot.id));
+        }
+      }
+
+      for (const snapshot of source.docs) {
+        await setDoc(doc(fbDb, targetName, snapshot.id), snapshot.data(), {
+          merge: false,
+        });
+      }
+      counts[store] = source.size;
+    }
+    toast("Staging data cloned exactly from Production", "ok");
+    await pullFromFirebase(true, { full: true });
+  } catch (error) {
+    console.error("[STAGING CLONE]", error);
+    toast("Staging clone failed: " + error.message, "err");
+  } finally {
+    _overlay.hide();
+  }
+  return counts;
+}
+
 function updateFirebaseEnvUI() {
   const env = getFirebaseEnv();
   const cfg = FIREBASE_ENVIRONMENTS[env];
@@ -13379,6 +13442,8 @@ function updateFirebaseEnvUI() {
   if (syncActions) syncActions.style.display = isDev ? "none" : "";
   const diagnostics = document.getElementById("fb-diagnostics-wrap");
   if (diagnostics) diagnostics.style.display = isDev ? "none" : "";
+  const stagingClone = document.getElementById("staging-clone-wrap");
+  if (stagingClone) stagingClone.style.display = isStaging ? "" : "none";
 }
 
 async function setFirebaseEnvironment(env) {
@@ -20484,6 +20549,7 @@ window.dismissAppUpdate = dismissAppUpdate;
 window.dismissInstall = dismissInstall;
 window.editItem = editItem;
 window.filterFinance = filterFinance;
+window.cloneProductionDataToStaging = cloneProductionDataToStaging;
 window.forcePushToFirebase = forcePushToFirebase;
 window.installAppUpdate = installAppUpdate;
 window.checkForAppUpdate = checkForAppUpdate;
