@@ -13357,7 +13357,7 @@ async function cloneProductionDataToStaging() {
     "customers",
     "customer_txns",
   ];
-  const { collection, doc, getDocs, setDoc, deleteDoc } = window._fbImports;
+  const { collection, doc, getDocs, writeBatch } = window._fbImports;
   _overlay.show("Cloning production data to staging...");
   const counts = {};
   try {
@@ -13367,16 +13367,31 @@ async function cloneProductionDataToStaging() {
       const target = await getDocs(collection(fbDb, targetName));
 
       const sourceIds = new Set(source.docs.map((snapshot) => snapshot.id));
+      let batch = writeBatch(fbDb);
+      let pending = 0;
       for (const snapshot of target.docs) {
         if (!sourceIds.has(snapshot.id)) {
-          await deleteDoc(doc(fbDb, targetName, snapshot.id));
+          batch.delete(doc(fbDb, targetName, snapshot.id));
+          pending++;
+          if (pending === 400) {
+            await batch.commit();
+            batch = writeBatch(fbDb);
+            pending = 0;
+          }
         }
       }
 
       for (const snapshot of source.docs) {
-        await setDoc(doc(fbDb, targetName, snapshot.id), snapshot.data(), {
-          merge: false,
-        });
+        batch.set(doc(fbDb, targetName, snapshot.id), snapshot.data());
+        pending++;
+        if (pending === 400) {
+          await batch.commit();
+          batch = writeBatch(fbDb);
+          pending = 0;
+        }
+      }
+      if (pending > 0) {
+        await batch.commit();
       }
       counts[store] = source.size;
     }
@@ -13427,7 +13442,7 @@ async function deployStagingDataToProduction() {
     "customers",
     "customer_txns",
   ];
-  const { collection, doc, getDocs, setDoc, deleteDoc } = window._fbImports;
+  const { collection, doc, getDocs, writeBatch } = window._fbImports;
   _overlay.show("Deploying staging data to production...");
   const counts = {};
   try {
@@ -13437,16 +13452,31 @@ async function deployStagingDataToProduction() {
       const target = await getDocs(collection(fbDb, store));
 
       const sourceIds = new Set(source.docs.map((snapshot) => snapshot.id));
+      let batch = writeBatch(fbDb);
+      let pending = 0;
       for (const snapshot of target.docs) {
         if (!sourceIds.has(snapshot.id)) {
-          await deleteDoc(doc(fbDb, store, snapshot.id));
+          batch.delete(doc(fbDb, store, snapshot.id));
+          pending++;
+          if (pending === 400) {
+            await batch.commit();
+            batch = writeBatch(fbDb);
+            pending = 0;
+          }
         }
       }
 
       for (const snapshot of source.docs) {
-        await setDoc(doc(fbDb, store, snapshot.id), snapshot.data(), {
-          merge: false,
-        });
+        batch.set(doc(fbDb, store, snapshot.id), snapshot.data());
+        pending++;
+        if (pending === 400) {
+          await batch.commit();
+          batch = writeBatch(fbDb);
+          pending = 0;
+        }
+      }
+      if (pending > 0) {
+        await batch.commit();
       }
       counts[store] = source.size;
     }
