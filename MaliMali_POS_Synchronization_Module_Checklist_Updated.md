@@ -76,6 +76,7 @@ implemented or add them to sync without confirming their data model.
 | `INITIAL_CATCH_UP` | Partial | A second paginated pass runs, but it does not use a captured server snapshot boundary. |
 | `COMPLETE_INITIALIZATION` | Partial | Completion status and timestamp are saved locally and gate normal upload; no remote device/business initialization status is persisted. |
 | `HANDOVER_NORMAL_SYNC` | Partial | A recorded stage enables the normal-sync gate after local verification; automatic listener setup and initial queue drain occur after First Sync returns. |
+| `DEVICE_READY_FOR_USE` | Partial | Final recorded First Sync stage after handover; a blocking congratulations dialog requires OK before the user continues. Device readiness remains local, with no remote device registry. |
 
 ### Normal synchronization runtime stages
 
@@ -113,7 +114,7 @@ implemented or add them to sync without confirming their data model.
 | Attachments | Not applicable | User chose to keep photos local-only; no Firebase Storage metadata, transfer queue or access policy is required. |
 | Reconciliation | Partial | Every successful pull performs a read-only comparison using full cloud snapshots for items, footwear sizes and stock movements; Sync Management displays bounded findings. No automatic repair is performed. |
 | Sync Management | Partial | The page shows this browser's actual queues, blocked counts, errors, conflict events, sessions, local device health, First Sync, stage history and latest stock report; remote devices, manual conflict resolution and attachments are not available. |
-| QA/release | Partial | `node --test tests/sales.test.js` passes locally (122/122); syntax checks and `node reconcile.js` report no errors or drift. Live Firestore, multi-device, full-scale performance, browser/offline and release acceptance remain unverified. |
+| QA/release | Partial | `node --test tests/sales.test.js` passes locally (124/124); syntax checks and `node reconcile.js` report no errors or drift. Live Firestore, multi-device, full-scale performance, browser/offline and release acceptance remain unverified. |
 
 ### Implementation evidence
 

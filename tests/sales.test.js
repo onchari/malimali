@@ -3945,6 +3945,8 @@ test("first-sync gates run before preparation and data downloads", () => {
     'stageId: "VALIDATE_INITIAL_DATA"',
     'stageId: "COMPLETE_INITIALIZATION"',
     'stageId: "HANDOVER_NORMAL_SYNC"',
+    'stageId: "DEVICE_READY_FOR_USE"',
+    "showFirstSyncCompletionDialog();",
   ];
   const positions = orderedStages.map((stage) => source.indexOf(stage));
   assert.ok(positions.every((position) => position >= 0));
