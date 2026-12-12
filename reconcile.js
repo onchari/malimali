@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const StockReconciliation = require('./stock-reconciliation');
 
 function toNumber(value, fallback = 0) {
   const n = Number(value ?? fallback);
@@ -20,60 +21,7 @@ function normalizeArray(value) {
 }
 
 function computeDrift(data) {
-  const items = normalizeArray(data.items);
-  const shoeSizes = normalizeArray(data.shoe_sizes || data.shoeSizes);
-  const stockMoves = normalizeArray(data.stock_moves || data.stockMoves);
-  const movementQtyByItem = new Map();
-
-  const shoeQtyByItem = new Map();
-  for (const size of shoeSizes) {
-    const itemIdRaw = size.itemId ?? size.item_id ?? size.itemCode ?? size.item_code;
-    const itemKey = String(itemIdRaw ?? 'unknown');
-    shoeQtyByItem.set(itemKey, (shoeQtyByItem.get(itemKey) || 0) + toNumber(size.qty, 0));
-  }
-
-  for (const move of stockMoves) {
-    const itemIdRaw = move.itemId ?? move.item_id ?? move.itemCode ?? move.item_code;
-    const itemKey = String(itemIdRaw ?? 'unknown');
-    movementQtyByItem.set(
-      itemKey,
-      (movementQtyByItem.get(itemKey) || 0) + toNumber(move.delta, 0),
-    );
-  }
-
-  const rows = [];
-  for (const item of items) {
-    const itemIdRaw = item.id ?? item.itemId ?? item.code;
-    const itemKey = String(itemIdRaw ?? 'unknown');
-    const currentQty = item.isShoe
-      ? shoeQtyByItem.get(itemKey) || toNumber(item.qty, 0)
-      : toNumber(item.qty, 0);
-    const hasMovements = movementQtyByItem.has(itemKey);
-    const ledgerQty = hasMovements ? movementQtyByItem.get(itemKey) : null;
-    const delta = hasMovements ? ledgerQty - currentQty : null;
-    rows.push({
-      itemId: item.id ?? item.itemId ?? item.code ?? itemKey,
-      code: item.code || item.name || itemKey,
-      name: item.name || item.code || itemKey,
-      isShoe: !!item.isShoe,
-      currentQty,
-      ledgerQty,
-      comparable: hasMovements,
-      delta,
-    });
-  }
-
-  const comparableRows = rows.filter((row) => row.comparable);
-  const totalDrift =
-    comparableRows.length === rows.length
-      ? comparableRows.reduce((sum, row) => sum + row.delta, 0)
-      : null;
-  return {
-    rows,
-    totalDrift,
-    comparable: comparableRows.length,
-    notComparable: rows.length - comparableRows.length,
-  };
+  return StockReconciliation.createLedgerReport(data);
 }
 
 function loadDataFromFile(filePath) {

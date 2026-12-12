@@ -2368,6 +2368,10 @@
         <div id="sync-manager-history">Loading session history…</div>
       </section>
       <section class="card sync-manager-section">
+        <h2>Latest stock reconciliation</h2>
+        <div id="sync-manager-reconciliation">Loading reconciliation report…</div>
+      </section>
+      <section class="card sync-manager-section">
         <h2>Recent activity</h2>
         <div id="sync-manager-events">Loading sync activity…</div>
       </section>
@@ -4327,14 +4331,15 @@
           "Inventory/inventory-items.js",
           "Inventory/inventory-planning.js",
           "Sales/sales.js",
+          "stock-reconciliation.js",
           "app.js",
         ];
         for (const path of scripts) {
           await new Promise((resolve, reject) => {
             const script = document.createElement("script");
             script.src =
-              path === "app.js"
-                ? "app.js?v=__STAGING_BUILD_ID__"
+              path === "app.js" || path === "stock-reconciliation.js"
+                ? path + "?v=__STAGING_BUILD_ID__"
                 : path + "?v=20261123.24";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));

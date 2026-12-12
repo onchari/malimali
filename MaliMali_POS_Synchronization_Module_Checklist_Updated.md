@@ -32,6 +32,109 @@ missing or incomplete. 5. Add or update automated tests. 6. Mark an item
 -   [ ] Blocked
 -   [ ] Not applicable
 
+## Repository implementation assessment -- 2026-12-12
+
+This is a static repository assessment plus the focused local test suite.
+It is not a live Firebase, multi-device, or production acceptance result.
+The status labels below classify implementation state; the unchecked
+acceptance boxes remain unchecked until their stated behaviour is tested.
+
+User decisions recorded 2026-12-12: stock reconciliation is a read-only
+report after each successful pull and may read full Firestore snapshots
+for `items`, `shoe_sizes`, and `stock_moves`; photos remain local-only;
+tombstones are retained indefinitely; the current entity schema is the
+scope; Firebase Authentication and server-side business isolation are not
+part of the current scope. The existing client-side PIN login remains.
+Authentication/business-isolation requirements in the detailed reference
+checklist below are not current acceptance criteria.
+
+The application currently synchronizes these stores:
+`items`, `sales`, `shoe_sizes`, `stock_moves`, `finances`,
+`business_days`, `wishlist`, `purchase_budgets`, `customers`, and
+`customer_txns`. `types` and `photos` are local-only. Do not treat
+checklist entities that are absent from this schema (for example
+suppliers, purchases, payments, units, or business settings) as
+implemented or add them to sync without confirming their data model.
+
+### First Sync runtime stages
+
+| Checklist stage | Status | Evidence / remaining work |
+|---|---|---|
+| `AUTHENTICATE` | Not applicable | Firebase Authentication is not part of the current scope; the existing client-side PIN login remains. |
+| `RESOLVE_BUSINESS` | Not applicable | The app currently serves one business; environment/project prefixes continue to separate production and development data. |
+| `REGISTER_DEVICE` | Partial | First Sync registers a stable device ID and completion timestamp in local `sync_meta`; a remote device registry is unavailable without an authorized server-side design. |
+| `CHECK_INITIALIZATION` | Partial | The saved local initialization status and resumable checkpoints are checked under the sync lease; completed local state skips First Sync. There is no remote initialization record or full local-vs-cloud validity proof. |
+| `VALIDATE_CONNECTIVITY` | Partial | Before downloading, `getDocsFromServer` probes every supported collection and reports per-collection progress; read access is verified, but write permission and server-side authorization are not. |
+| `PREPARE_INITIAL_SYNC` | Partial | A local run, lease, counts and resumable cursors are prepared. There is no consistent server snapshot/version boundary. |
+| `DOWNLOAD_SETTINGS` | Not applicable | No synchronized business-settings collection exists in the current app schema. |
+| `DOWNLOAD_MASTER_DATA` | Partial | Existing supported collections are downloaded; types/categories are local-only and the checklist's units/suppliers are not sync entities. |
+| `DOWNLOAD_TRANSACTIONS` | Partial | Sales and customer transactions are supported; purchases and payments are not current sync entities. |
+| `DOWNLOAD_INVENTORY` | Partial | Footwear sizes and stock movements sync; no authoritative stock-balance rebuild/reconciliation stage exists. |
+| `DOWNLOAD_ATTACHMENTS` | Not applicable | Photos are intentionally local-only by user decision; Firebase Storage transfer is out of scope. |
+| `PERSIST_LOCAL_DATA` | Partial | Each page's live records are checked in IndexedDB before its cursor advances; a final gate verifies both phases' checkpoints and counters. Record and cursor writes are not one atomic transaction. |
+| `VALIDATE_INITIAL_DATA` | Partial | Count, footwear/customer relationship, and local stock-ledger checks run with record-based progress. Stock variances are reported without changing inventory; payment/supplier entities and a consistent cloud snapshot are unavailable. |
+| `INITIAL_CATCH_UP` | Partial | A second paginated pass runs, but it does not use a captured server snapshot boundary. |
+| `COMPLETE_INITIALIZATION` | Partial | Completion status and timestamp are saved locally and gate normal upload; no remote device/business initialization status is persisted. |
+| `HANDOVER_NORMAL_SYNC` | Partial | A recorded stage enables the normal-sync gate after local verification; automatic listener setup and initial queue drain occur after First Sync returns. |
+
+### Normal synchronization runtime stages
+
+| Checklist stage | Status | Evidence / remaining work |
+|---|---|---|
+| `TRIGGER_SYNC` | Implemented | Local writes, startup, online/visibility recovery, heartbeat, listener retry, service-worker messages and manual actions use one same-tab coalescing coordinator. Requests arriving during an active run are queued for a follow-up run. |
+| `PRECHECK_SYNC` | Partial | Checks network, Firebase readiness, First Sync completion, local queue availability and exact local DB version. Firebase Auth/business isolation and remote schema/device capability negotiation remain out of scope; payload-version validation is covered below. |
+| `ACQUIRE_SYNC_LOCK` | Implemented | The coordinator holds `navigator.locks` and the IndexedDB device lease across push, pull, validation and checkpoint commit; it renews the lease while active. |
+| `PREPARE_QUEUE` | Implemented | The existing durable outbox validates records, recovers stale processing entries and compacts superseded safe updates. Invalid entries are retained for review. |
+| `RESOLVE_DEPENDENCIES` | Implemented | Shared dependency rules order parent upserts before child operations and retain blocked/cyclic children while unrelated eligible work continues. |
+| `UPLOAD_CHANGES` | Existing | The outbox uses deterministic Firestore document IDs, retry handling and tombstones. |
+| `VERIFY_UPLOADS` | Partial | Firestore write acknowledgement and local queue removal are checked; there is no independent remote read-back verification. |
+| `DOWNLOAD_CHANGES` | Partial | Pulls use per-collection cursors and fall back when an incremental query fails; documents missing `_syncUpdatedAt` may be excluded without making that query fail. Realtime listeners merge supported collections. |
+| `APPLY_LOCAL_CHANGES` | Existing | Remote changes use conflict-aware IndexedDB upserts and surface persistence failures. |
+| `APPLY_DELETIONS` | Partial | Coordinated pulls apply remote `_syncDeleted` markers in a separate stage; local sale/finance deletion markers are honored. Retention and safe tombstone garbage collection are not implemented. |
+| `SYNC_ATTACHMENTS` | Not applicable | Photos are intentionally local-only by user decision; no cloud attachment service will be added. |
+| `RECONCILE_DATA` | Partial | After every successful pull, full Firestore snapshots of items, footwear sizes and stock movements are read in resumable-size pages, compared with local data, and stored as a read-only report in the sync session and Sync Management. This adds full-collection reads; no inventory is changed and automatic repair remains out of scope. |
+| `VALIDATE_SYNC_RESULT` | Partial | The coordinator validates requested pull results and stage outcomes before cursor commit. It does not yet run comprehensive entity-level or business-invariant validation after every normal sync. |
+| `COMMIT_CHECKPOINTS` | Partial | Coordinated pulls defer cursor writes until validation succeeds. Each cursor is persisted separately, not atomically with every affected IndexedDB record. |
+| `COMPLETE_SYNC` | Implemented | Push/pull share one session and report completed, partial or failed outcomes; direction-specific stages are explicitly skipped with reasons. |
+| `RELEASE_SYNC_LOCK` | Implemented | The coordinator releases the lease in `finally`, renews it during long runs and surfaces renewal/release errors. Abrupt tab termination relies on lease expiry rather than cleanup. |
+
+### Cross-cutting implementation status
+
+| Area | Status | Evidence / remaining work |
+|---|---|---|
+| Run and stage observability | Partial | Local sessions carry run IDs and bounded stage attempts; the coordinator records trigger, precheck, lock, validation, completion and release stages. Conflict outcomes are logged. Comprehensive result invariants and remote device health are not implemented. |
+| Error classification and retries | Implemented | Errors are classified, retryable failures use bounded jittered backoff adapted for slow/data-saving connections, and dead letters retain failed operations for review. |
+| Conflict management | Partial | HLC ordering is applied; ignored local/remote conflicts are logged, and queued local writes superseded by newer remote versions are retained in dead letters. There is no authorized conflict-resolution/retry workflow or complete entity-specific merge policy. |
+| Schema compatibility | Partial | The local IndexedDB version is checked before normal sync; new outbox payloads carry a schema marker, and unknown future local/remote payload versions are rejected while unmarked legacy records remain accepted. Per-device remote capability negotiation and a compatibility matrix are not implemented. |
+| Network adaptation | Partial | Initial page sizes, measured download page sizes and retry delays adapt to browser connection quality. Upload concurrency, Firebase service-quality detection, and pause/resume controls are not adapted. |
+| Device health | Partial | Per-environment local metadata records this browser's last-seen time, last sync status, last success and latest error; Sync Management displays it. No remote device registry or cross-device health exists. |
+| Tombstone lifecycle | Partial | By user decision, tombstones are retained indefinitely. Acknowledgement-based garbage collection is intentionally not implemented without a remote device registry. |
+| Security/business isolation | Not applicable | Firebase Authentication and server-side business isolation are outside the current scope; the existing client-side PIN login remains unchanged. |
+| Attachments | Not applicable | User chose to keep photos local-only; no Firebase Storage metadata, transfer queue or access policy is required. |
+| Reconciliation | Partial | Every successful pull performs a read-only comparison using full cloud snapshots for items, footwear sizes and stock movements; Sync Management displays bounded findings. No automatic repair is performed. |
+| Sync Management | Partial | The page shows this browser's actual queues, blocked counts, errors, conflict events, sessions, local device health, First Sync, stage history and latest stock report; remote devices, manual conflict resolution and attachments are not available. |
+| QA/release | Partial | `node --test tests/sales.test.js` passes locally (117/117); syntax checks and `node reconcile.js` report no errors or drift. Live Firestore, multi-device, full-scale performance, browser/offline and release acceptance remain unverified. |
+
+### Implementation evidence
+
+-   `app.js`: `ensureFirstSync`, `_firstSyncDownloadEntity`,
+    `_validateFirstSync`, `_beginSyncSession`, `_beginSyncStage`,
+    `_finishSyncStage`, `_runSyncStage`, `processSyncQueue`,
+    `pullFromFirebase`, `runNormalSync`, and `runForceSync`.
+-   `app.js`: `refreshSyncManagementPage` renders the current/last stage
+    and completed-stage count in local session history.
+-   `tests/sales.test.js`: focused stage persistence, First Sync preflight
+    ordering/connectivity, local device registration, persistence gates,
+    relationship and stock-ledger validation, checkpoint, validation-progress,
+    failure, and report-only cloud reconciliation tests.
+-   `stock-reconciliation.js`: shared stock/ledger comparison used by the
+    sync report and standalone `reconcile.js` diagnostic.
+-   `ARCHITECTURE.md`: documents the current stores and explicit limits
+    (no remote device registry, periodic cross-device reconciliation,
+    tombstone garbage collection, or Firebase Storage attachment sync).
+-   No live Firestore or multi-device test has been performed for this
+    assessment.
+
 ------------------------------------------------------------------------
 
 
@@ -98,11 +201,11 @@ First Sync is a device initialization workflow. Firebase supplies the existing b
 - [ ] Stage 6 must establish a recoverable run and a consistent initialization boundary.
 - [ ] Data download stages must follow the actual collection dependency graph.
 - [ ] A failed entity must not erase or invalidate successfully committed entities.
-- [ ] A stage checkpoint must advance only after the corresponding local batch is committed.
+- [x] A stage checkpoint advances only after the corresponding local batch is committed and its live-record identity is present locally (covered by First Sync persistence/resume tests).
 - [ ] Stage 13 must block completion if required relationships or stock integrity checks fail.
 - [ ] Stage 14 must account for cloud changes made while the initial download was in progress.
 - [ ] Stage 15 must not run when required stages are failed, interrupted or incomplete.
-- [ ] Stage 16 must not enable normal upload processing before Stage 15 succeeds.
+- [x] Stage 16 does not enable normal upload processing before Stage 15 succeeds (covered by the normal-sync First Sync gate test).
 - [ ] Local sales or other writes made during First Sync must remain intact and be queued for normal sync after handover.
 
 ## C. Normal synchronization stages
@@ -130,19 +233,20 @@ Normal synchronization is the recurring workflow after a device has been initial
 
 ### Normal sync stage gates
 
-- [ ] Stage 2 blocks synchronization when authentication, business scope, initialization or schema checks fail.
-- [ ] Stage 3 prevents concurrent processing by multiple tabs/workers on the same device.
-- [ ] Stage 4 uses the existing queue and does not duplicate queued operations.
-- [ ] Stage 5 blocks only operations whose required dependencies are unavailable; unrelated work can proceed when safe.
-- [ ] Stage 6 never uploads an uninitialized local dataset as authoritative cloud state.
-- [ ] Stage 7 acknowledges only confirmed cloud writes.
-- [ ] Stages 8–10 use existing download cursors and deletion rules.
-- [ ] Stage 11 transfers attachments only when eligible and does not block unrelated record sync unless the parent record requires the attachment.
-- [ ] Stage 12 runs only when due or requested and does not duplicate normal pull/push processing.
+- [x] Stage 1 accepts configured triggers and coalesces overlapping requests into the active/follow-up coordinator runs.
+- [ ] Stage 2 checks local readiness, network, Firebase, First Sync and local DB version; Firebase Auth, business authorization and remote device capability negotiation remain deferred.
+- [x] Stage 3 prevents concurrent processing by multiple tabs through the shared Web Lock and renewable IndexedDB lease.
+- [x] Stage 4 uses the existing outbox, recovers stale processing records, validates entries and avoids re-queueing unchanged data.
+- [x] Stage 5 blocks operations whose dependencies are queued, failed or cyclic; unrelated eligible operations continue.
+- [x] Stage 6 blocks production uploads until First Sync completes. Development retains its documented environment exception.
+- [x] Stage 7 requires Firestore write acknowledgement and confirms uploaded queue entries were removed locally; independent remote read-back remains unavailable.
+- [x] Stages 8–10 use per-collection cursors, conflict-aware local application and a distinct cloud tombstone stage. Legacy documents without `_syncUpdatedAt` remain a known gap for successful incremental queries.
+- [x] Stage 11 is explicitly skipped with a reason because attachments/photos are intentionally local-only.
+- [ ] Stage 12 currently runs a report-only full stock comparison after every successful pull; due-based scheduling and automatic repair are not implemented.
 - [ ] Stage 13 checks the affected data and critical business invariants.
-- [ ] Stage 14 never advances a checkpoint past uncommitted data.
-- [ ] Stage 15 distinguishes full success, partial success and failure.
-- [ ] Stage 16 releases the lock even after exceptions, cancellation or tab shutdown recovery.
+- [x] Stage 14 advances coordinated pull cursors only after record application and result validation succeed; cursor writes are separate transactions.
+- [x] Stage 15 distinguishes full success, partial upload completion and failure in session outcomes.
+- [x] Stage 16 releases the lease in `finally` and surfaces release/renewal errors. A process killed before cleanup is recovered by lease expiry.
 
 ## D. Supporting processes that can run across stages
 

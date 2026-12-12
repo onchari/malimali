@@ -13,6 +13,7 @@ Offline-first inventory & point-of-sale PWA for Mandela General Stores (a small 
 |------|---------|
 | `index.html` | Shared SPA shell, navigation, and component mount points |
 | `app.js` | Shared application logic and services |
+| `stock-reconciliation.js` | Shared local/cloud stock and stock-ledger report logic |
 | `app.css` | Shared application styles |
 | `Inventory/inventory.html` | Inventory pages and inventory-specific sheets, loaded by the shell |
 | `Inventory/navigation.js` | Inventory page and tab navigation |
@@ -40,8 +41,8 @@ Offline-first inventory & point-of-sale PWA for Mandela General Stores (a small 
 | `sync_queue` | Durable, idempotent Firebase outbox |
 | `sync_meta` | Lamport clock, cross-tab lease, and incremental pull cursors |
 | `sync_dead_letters` | Failed operations retained for diagnosis |
-| `sync_sessions` | Bounded local synchronization session history |
-| `sync_events` | Bounded, redacted local sync activity log |
+| `sync_sessions` | Bounded local synchronization run/stage history |
+| `sync_events` | Bounded, redacted activity log with run/stage correlation |
 
 Development uses a separate DB: `InventoryApp_dev`. Switch via Settings → Firebase Environment.
 
@@ -53,9 +54,12 @@ Development uses a separate DB: `InventoryApp_dev`. Switch via Settings → Fire
 - `types` and `photos` are **not** synced to Firestore.
 - Local CRUD writes atomically update IndexedDB and the durable `sync_queue`; retries use deterministic document IDs and tombstones. Startup identity normalization never queues uploads.
 - Records carry `_syncVersion`, `_syncClient`, `_syncUpdatedAt`, and `_syncMutationId` for conflict-safe merges and idempotent replay.
-- Cross-tab coordination uses `navigator.locks` plus an IndexedDB lease/BroadcastChannel; `forcePushToFirebase()` / `pullFromFirebase()` remain available.
-- Pulls use `_syncUpdatedAt` cursors when available and safely fall back to a full pull for older collections.
+- Normal synchronization uses `runNormalSync()` to coalesce same-tab triggers and hold `navigator.locks` plus a renewable IndexedDB lease across push/pull, validation, cursor commit and cleanup. Startup, local-change, online/visibility recovery, listener retry, service-worker and manual sync triggers use this coordinator; `forcePushToFirebase()` / `pullFromFirebase()` remain lower-level helpers.
+- Coordinated pulls apply remote deletion markers in a separate stage and defer cursor writes until the run validates successfully. Cursor writes remain separate IndexedDB transactions; full entity/business-invariant validation is not yet implemented.
+- Pulls use `_syncUpdatedAt` cursors when available and fall back to a full pull when an incremental query fails; legacy documents missing `_syncUpdatedAt` can be excluded by a successful incremental query.
 - Dead-letter archival atomically stores a failed operation before removing its outbox entry. Error categories and jittered retries are shown in Sync Management alongside live first-sync, queue, failure, session, and event data.
+- First Sync records local device initialization, probes server reads for every supported collection, verifies each persisted page before advancing its cursor, and reports relationship/stock-ledger checks; outbox, pull, and manual full-sync also record their implemented stage attempts. Sync Management shows the current/last stage and completed-stage count plus local-only device health. New queued payloads carry a sync schema version, unsupported future payloads are rejected, and normal sync checks the local IndexedDB version. Pull pages and retry delays adapt to browser network quality; superseded queued writes are retained for review. There is still no remote device/init registry, manual conflict-resolution workflow, or consistent multi-collection snapshot boundary.
+- Each successful pull also reads full Firestore snapshots for `items`, `shoe_sizes`, and `stock_moves` and stores a bounded read-only stock comparison in the session history. This adds reads on every pull and does not repair inventory; photos remain local-only by decision.
 - Sync history is local to each browser and bounded; no remote device registry, periodic cross-device reconciliation, tombstone garbage collection, or Firebase Storage attachment sync is configured.
 - Settings exposes `restoreLocalFromCloud()` (destructive local replacement) and `syncRebuildOutbox()` (explicit non-destructive queue recovery for legacy data).
 - `_localWriting` flag prevents echo-back from `onSnapshot` listeners.

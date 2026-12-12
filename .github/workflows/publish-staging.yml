@@ -6,6 +6,7 @@ on:
       - staging
     paths:
       - app.js
+      - stock-reconciliation.js
       - app.css
       - version.json
       - icon-192.png
@@ -47,6 +48,7 @@ jobs:
           cp source/staging/index.html site/staging/index.html
           cp source/staging/manifest.json site/staging/manifest.json
           cp source/app.js site/staging/app.js
+          cp source/stock-reconciliation.js site/staging/stock-reconciliation.js
           cp source/app.css site/staging/app.css
           cp source/version.json site/staging/version.json
           cp source/icon-192.png site/staging/icon-192.png

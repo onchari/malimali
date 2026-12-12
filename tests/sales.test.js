@@ -19,6 +19,8 @@ const stagingHtml = fs.readFileSync(
   "utf8",
 );
 const indexHtml = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const serviceWorkerSource = fs.readFileSync(path.join(root, "sw.js"), "utf8");
+const StockReconciliation = require("../stock-reconciliation");
 const stagingPublishWorkflow = fs.readFileSync(
   path.join(root, ".github", "workflows", "publish-staging.yml"),
   "utf8",
@@ -78,9 +80,462 @@ function extractFunction(source, name) {
 }
 
 function createContext(functionSources, globals = {}) {
-  const context = vm.createContext(globals);
-  vm.runInContext(functionSources.join("\n"), context);
+  const context = vm.createContext({
+    _SYNCABLE_STORES: [
+      "items",
+      "sales",
+      "shoe_sizes",
+      "stock_moves",
+      "finances",
+      "business_days",
+      "wishlist",
+      "purchase_budgets",
+      "customers",
+      "customer_txns",
+    ],
+    SYNC_PAYLOAD_SCHEMA_VERSION: 2,
+    _syncMetaGet: async () => null,
+    _updateLocalDeviceHealth: async () => {},
+    ...globals,
+  });
+  vm.runInContext(
+    [
+      extractFunction(appSource, "_syncNetworkInfo"),
+      extractFunction(appSource, "_initialSyncPageSize"),
+      extractFunction(appSource, "_adaptSyncPageSize"),
+      extractFunction(appSource, "_validateRemoteSyncRecord"),
+      ...functionSources,
+    ].join("\n"),
+    context,
+  );
   return context;
+}
+
+function createTransactionalDb(seed, options = {}) {
+  const records = Object.fromEntries(
+    Object.entries(seed).map(([store, rows]) => [
+      store,
+      rows.map((row) => ({ ...row })),
+    ]),
+  );
+  const transactionCalls = [];
+  const counters = {};
+  const objectStoreNames = {
+    contains: (store) => Object.prototype.hasOwnProperty.call(records, store),
+  };
+
+  return {
+    records,
+    transactionCalls,
+    objectStoreNames,
+    transaction(names) {
+      const stores = Array.isArray(names) ? names : [names];
+      transactionCalls.push(stores.slice());
+      const working = Object.fromEntries(
+        stores.map((store) => [
+          store,
+          (records[store] || []).map((row) => ({ ...row })),
+        ]),
+      );
+      const callbacks = [];
+      let draining = false;
+      let scheduled = false;
+      let aborted = false;
+      let finished = false;
+      const tx = {
+        error: null,
+        objectStore(name) {
+          if (!working[name]) throw new Error("Store not in transaction: " + name);
+          const keyOf = (value) => (name === "sync_meta" ? value.key : value.id);
+          const enqueue = (callback) => {
+            callbacks.push(callback);
+            if (!scheduled) {
+              scheduled = true;
+              queueMicrotask(drain);
+            }
+          };
+          return {
+            get(key) {
+              const request = {};
+              enqueue(() => {
+                const row = working[name].find((value) => keyOf(value) === key);
+                request.result = row ? { ...row } : undefined;
+                request.onsuccess?.({ target: request });
+              });
+              return request;
+            },
+            add(value) {
+              const request = {};
+              enqueue(() => {
+                if (
+                  options.abortOnQueueAdd &&
+                  name === "sync_queue"
+                ) {
+                  tx.error = new Error("Injected IndexedDB abort");
+                  tx.abort();
+                  return;
+                }
+                const row = { ...value };
+                if (name !== "sync_meta" && row.id == null) {
+                  counters[name] = (counters[name] || 0) + 1;
+                  row.id = counters[name];
+                }
+                working[name].push(row);
+                request.result = keyOf(row);
+                request.onsuccess?.({ target: request });
+              });
+              return request;
+            },
+            put(value) {
+              const request = {};
+              enqueue(() => {
+                const row = { ...value };
+                if (name !== "sync_meta" && row.id == null) {
+                  counters[name] = (counters[name] || 0) + 1;
+                  row.id = counters[name];
+                }
+                const key = keyOf(row);
+                const index = working[name].findIndex(
+                  (current) => keyOf(current) === key,
+                );
+                if (index === -1) working[name].push(row);
+                else working[name][index] = row;
+                request.result = key;
+                request.onsuccess?.({ target: request });
+              });
+              return request;
+            },
+            delete(key) {
+              enqueue(() => {
+                working[name] = working[name].filter(
+                  (row) => keyOf(row) !== key,
+                );
+              });
+            },
+            clear() {
+              enqueue(() => {
+                working[name] = [];
+              });
+            },
+          };
+        },
+        abort() {
+          if (finished || aborted) return;
+          aborted = true;
+          if (!scheduled) {
+            scheduled = true;
+            queueMicrotask(drain);
+          }
+        },
+      };
+      function drain() {
+        if (draining || finished) return;
+        scheduled = false;
+        draining = true;
+        while (callbacks.length && !aborted) callbacks.shift()();
+        draining = false;
+        if (aborted) {
+          finished = true;
+          tx.onabort?.({ target: tx });
+          return;
+        }
+        setTimeout(() => {
+          if (callbacks.length) {
+            drain();
+            return;
+          }
+          if (finished) return;
+          for (const store of stores) records[store] = working[store];
+          finished = true;
+          tx.oncomplete?.();
+        }, 0);
+      }
+      return tx;
+    },
+  };
+}
+
+function createQueueProcessorHarness(initialQueue, options = {}) {
+  const state = {
+    queue: initialQueue.map((entry) => ({ ...entry })),
+    deadLetters: [],
+    writes: [],
+    events: [],
+    timers: [],
+    queueWrites: [],
+    leaseChecks: 0,
+  };
+  const session = {
+    id: "queue-test",
+    syncRunId: "queue-test",
+    workflow: "normal_sync",
+    status: "in_progress",
+    startedAt: Date.now(),
+    uploadedRecords: 0,
+    downloadedRecords: 0,
+    failedRecords: 0,
+    stages: [],
+  };
+  const context = createContext(
+    [
+      extractFunction(appSource, "_safeSyncLogText"),
+      extractFunction(appSource, "_hlcCompare"),
+      extractFunction(appSource, "_beginSyncStage"),
+      extractFunction(appSource, "_finishSyncStage"),
+      extractFunction(appSource, "_validateSyncQueueEntry"),
+      extractFunction(appSource, "_syncDependencyIds"),
+      extractFunction(appSource, "_resolveSyncQueueDependencies"),
+      extractFunction(appSource, "_classifySyncError"),
+      extractFunction(appSource, "_syncRetryDelay"),
+      extractFunction(appSource, "processSyncQueue"),
+    ],
+    {
+      _SYNCABLE_STORES: [
+        "items",
+        "sales",
+        "stock_moves",
+        "finances",
+        "customers",
+        "customer_txns",
+      ],
+      _SYNC_DEPENDENCY_RULES: {
+        sales: [{ parent: "items", fields: ["itemId", "itemCode"] }],
+        customer_txns: [{ parent: "customers", fields: ["customerId"] }],
+      },
+      _SYNC_COMPACTABLE_STORES: new Set([
+        "items",
+        "customers",
+        "business_days",
+      ]),
+      _firstSyncCompleted: true,
+      getFirebaseEnv: () => "production",
+      fbReady: true,
+      fbDb: {},
+      navigator: { onLine: true },
+      _withSyncLock: (work) => work(),
+      _acquireSyncLease: async () => {
+        state.leaseChecks++;
+        return options.acquire
+          ? options.acquire(state.leaseChecks, state)
+          : true;
+      },
+      _releaseSyncLease: async () => {},
+      _syncProcessing: false,
+      _activeSyncSession: session,
+      _syncState: {},
+      _syncRetryTimer: null,
+      _syncDeadLetterLimit: options.deadLetterLimit || 8,
+      _pushFailCount: 0,
+      _lastSyncError: null,
+      _saveSyncSession: async () => true,
+      _recordSyncEvent: async (event) => {
+        state.events.push(event);
+        return true;
+      },
+      waitForFbImports: async () => ({
+        setDoc: async (reference, payload) => {
+          state.writes.push({ reference, payload });
+          if (options.setDoc) return options.setDoc(reference, payload, state);
+        },
+      }),
+      db: { objectStoreNames: { contains: () => true } },
+      dbAll: async (store) =>
+        store === "sync_queue"
+          ? state.queue.map((entry) => ({ ...entry }))
+          : [],
+      dbPut: async (store, entry) => {
+        if (store !== "sync_queue") return;
+        state.queueWrites.push({ ...entry });
+        const index = state.queue.findIndex((current) => current.id === entry.id);
+        if (index === -1) state.queue.push({ ...entry });
+        else state.queue[index] = { ...entry };
+      },
+      dbDelete: async (store, id) => {
+        if (store === "sync_queue")
+          state.queue = state.queue.filter((entry) => entry.id !== id);
+      },
+      _readDeadLetters: async () =>
+        state.deadLetters.map((entry) => ({ ...entry })),
+      _moveQueueEntryToDeadLetter: async (entry, error) => {
+        state.deadLetters.push({
+          ...entry,
+          id: "dead:" + entry.id,
+          errorCode: entry.errorCode || error.code || "unknown",
+          errorCategory:
+            entry.errorCategory ||
+            (error.code === "invalid-argument" ? "validation" : "unknown"),
+          retryable: entry.retryable !== false,
+          status: "dead-letter",
+        });
+        state.queue = state.queue.filter((current) => current.id !== entry.id);
+      },
+      fbDoc: (collection, id) => ({ collection, id }),
+      sanitiseForFirestore: (payload) => payload,
+      setFbStatus() {},
+      _broadcastSyncStatus() {},
+      _setSyncProgress() {},
+      _scheduleClearSyncProgress() {},
+      setTimeout: (callback, delay) => {
+        state.timers.push({ callback, delay });
+        return state.timers.length;
+      },
+      clearTimeout() {},
+      updateSyncDot() {},
+      console: { error() {}, warn() {}, log() {} },
+    },
+  );
+  return { context, session, state };
+}
+
+function createPullHarness(options = {}) {
+  const state = {
+    reads: [],
+    applied: [],
+    cursorWrites: [],
+    stages: [],
+    reconciliations: 0,
+  };
+  const session = {
+    id: "pull-test",
+    downloadedRecords: 0,
+    failedRecords: 0,
+    stages: [],
+  };
+  const documents = options.documents || [];
+  const snapshot = {
+    size: documents.length,
+    docs: documents.map((document) => ({
+      id: document.id,
+      data: () => ({ ...document.data }),
+    })),
+  };
+  const context = createContext(
+    [extractFunction(appSource, "pullFromFirebase")],
+    {
+      _firstSyncCompleted: true,
+      getFirebaseEnv: () => "staging",
+      fbReady: true,
+      fbDb: {},
+      navigator: { onLine: true },
+      _withSyncLock: (work) => work(),
+      _acquireSyncLease: async () => true,
+      _releaseSyncLease: async () => {},
+      _activeSyncSession: session,
+      _saveSyncSession: async () => true,
+      _syncMetaGet: async (key) =>
+        key === "cursor:staging:items" && options.cursor
+          ? { key, value: options.cursor }
+          : null,
+      _syncMetaPut: async (record) => state.cursorWrites.push(record),
+      _recordSyncEvent: async () => true,
+      _classifySyncError: (error) => ({
+        code: error.code || "unknown",
+        category: "unknown",
+        message: error.message,
+      }),
+      _syncState: {},
+      _lastSyncError: null,
+      _pushFailCount: 0,
+      db: {
+        objectStoreNames: {
+          contains: (store) => ["items", "sync_queue"].includes(store),
+        },
+      },
+      dbAll: async (store) =>
+        store === "items" ? options.localRows || [] : options.queue || [],
+      _createRemoteLocalCache: (rows) => ({ rows }),
+      window: {
+        _fbImports: {
+          getDocsFromServer: async (target) => {
+            state.reads.push(target);
+            if (target.isQuery && options.incrementalError)
+              throw options.incrementalError;
+            return snapshot;
+          },
+          query: (collection, ...constraints) => ({
+            isQuery: true,
+            collection,
+            constraints,
+          }),
+          where: (...args) => ({ where: args }),
+        },
+      },
+      fbCol: (store) => ({ collection: store }),
+      _isDeletedSaleRemote: () => false,
+      _isDeletedFinanceRemote: () => false,
+      _applyRemoteRecord: async (...args) => {
+        state.applied.push(args);
+        if (options.applyError) throw options.applyError;
+        return options.applyResult !== false;
+      },
+      _beginSyncStage: async (_session, descriptor) => {
+        const stage = { ...descriptor, status: "running" };
+        state.stages.push(stage);
+        return stage;
+      },
+      _finishSyncStage: async (_session, stage, status) => {
+        stage.status = status;
+      },
+      _skipSyncStage: async (_session, descriptor) => {
+        state.stages.push({ ...descriptor, status: "skipped" });
+      },
+      _runStockReconciliation: async () => {
+        state.reconciliations++;
+      },
+      _setSyncProgress() {},
+      _scheduleClearSyncProgress() {},
+      setFbStatus() {},
+      _broadcastSyncStatus() {},
+      updateSyncDot() {},
+      refreshUI: async () => {},
+      toast() {},
+    },
+  );
+  return { context, session, state };
+}
+
+function createRemoteMergeHarness(existing, options = {}) {
+  const state = {
+    events: [],
+    writes: [],
+    adds: [],
+    deletes: [],
+    archived: [],
+  };
+  const context = createContext(
+    [
+      extractFunction(appSource, "_syncValue"),
+      extractFunction(appSource, "_updateRemoteLocalCache"),
+      extractFunction(appSource, "_removeRemoteLocalCache"),
+      extractFunction(appSource, "_recordSyncConflict"),
+      extractFunction(appSource, "_acknowledgeMatchingQueue"),
+      extractFunction(appSource, "_applyRemoteRecord"),
+    ],
+    {
+      db: { objectStoreNames: { contains: () => true } },
+      _syncClock: 0,
+      _syncWriteContext: 0,
+      _compareSyncVersion: (left, right) =>
+        Number(left?._syncVersion || 0) - Number(right?._syncVersion || 0),
+      _findLocalForRemote: async () => existing || null,
+      _recordSyncEvent: async (event) => {
+        state.events.push(event);
+        return true;
+      },
+      _moveQueueEntryToDeadLetter: async (entry, error) => {
+        state.archived.push({ ...entry, errorCode: error.code });
+      },
+      dbAll: async (store) =>
+        store === "sync_queue" ? options.queue || [] : [],
+      dbPut: async (_store, record) => state.writes.push({ ...record }),
+      dbAdd: async (_store, record) => {
+        state.adds.push({ ...record });
+        return record.id || 100;
+      },
+      dbDelete: async (store, id) => state.deletes.push([store, id]),
+    },
+  );
+  return { context, state };
 }
 
 test("split tenders are allocated across cart lines without losing cents", () => {
@@ -271,6 +726,152 @@ test("development rebuild preserves existing sale and business-day snapshots", (
   assert.match(appSource, /await seedDevDatabase\(\{ preserveSales: true \}\)/);
 });
 
+test("syncable CRUD atomically persists local records and matching outbox entries", async (t) => {
+  const stores = [
+    "items",
+    "sales",
+    "shoe_sizes",
+    "stock_moves",
+    "finances",
+    "business_days",
+    "wishlist",
+    "purchase_budgets",
+    "customers",
+    "customer_txns",
+  ];
+  for (const store of stores) {
+    for (const operation of ["add", "put", "delete"]) {
+      await t.test(store + " " + operation, async () => {
+        let mutation = 0;
+        const existing = {
+          id: 1,
+          fbId: store + "-remote-1",
+          name: "before",
+        };
+        const db = createTransactionalDb(
+          {
+            [store]: operation === "add" ? [] : [existing],
+            sync_queue: [],
+            sync_meta: [{ key: "state", clock: 5, clientId: "test-device" }],
+          },
+        );
+        const notifications = [];
+        const context = createContext(
+          [
+            extractFunction(appSource, "_queueRecord"),
+            extractFunction(appSource, "_writeLocal"),
+          ],
+          {
+            SYNC_PAYLOAD_SCHEMA_VERSION: 1,
+            db,
+            _dbReady: () => true,
+            _appDbReady: true,
+            _syncClock: 0,
+            _syncWriteContext: 0,
+            _syncClient: () => "test-device",
+            _syncUuid: () => "mutation-" + ++mutation,
+            _nextHlc: () => ({
+              wall: mutation,
+              counter: 0,
+              clientId: "test-device",
+            }),
+            _syncIdentity: (collection, record) =>
+              record.fbId || collection + "-remote-" + (record.id || "new"),
+            _prepareSyncRecord(collection, record) {
+              if (!record.fbId)
+                record.fbId = collection + "-remote-" + (record.id || "new");
+              if (!record._syncMutationId)
+                record._syncMutationId = "mutation-" + ++mutation;
+            },
+            sanitiseForFirestore: (record) => ({ ...record }),
+            _notifySyncLocalChange: (collection) =>
+              notifications.push(collection),
+          },
+        );
+        const record = {
+          ...(operation === "add" ? {} : existing),
+          fbId: store + "-remote-1",
+          name: "after",
+        };
+        const result = await context._writeLocal(
+          store,
+          operation,
+          operation === "delete" ? null : record,
+          operation === "add" ? undefined : 1,
+        );
+
+        assert.deepEqual(
+          JSON.parse(JSON.stringify(db.transactionCalls[0])),
+          [store, "sync_queue", "sync_meta"],
+        );
+        assert.equal(db.records[store].length, operation === "delete" ? 0 : 1);
+        assert.equal(db.records.sync_queue.length, 1);
+        assert.equal(
+          db.records.sync_queue[0].operation,
+          operation === "delete" ? "delete" : "upsert",
+        );
+        assert.equal(db.records.sync_queue[0].payload._syncSchemaVersion, 1);
+        assert.equal(db.records.sync_meta[0].clock, 6);
+        assert.deepEqual(notifications, [store]);
+        if (operation === "delete") {
+          assert.equal(db.records.sync_queue[0].payload._syncDeleted, true);
+          assert.equal(result, undefined);
+        } else {
+          assert.equal(db.records[store][0].name, "after");
+          assert.equal(db.records[store][0]._syncVersion, 6);
+          assert.equal(db.records.sync_queue[0].recordKey, store + "-remote-1");
+          assert.equal(result, operation === "add" ? 1 : 1);
+        }
+      });
+    }
+  }
+});
+
+test("syncable local write abort leaves both business data and outbox unchanged", async () => {
+  const original = { id: 1, fbId: "item-1", name: "before" };
+  const db = createTransactionalDb(
+    {
+      items: [original],
+      sync_queue: [],
+      sync_meta: [{ key: "state", clock: 5, clientId: "test-device" }],
+    },
+    { abortOnQueueAdd: true },
+  );
+  const context = createContext(
+    [
+      extractFunction(appSource, "_queueRecord"),
+      extractFunction(appSource, "_writeLocal"),
+    ],
+    {
+      SYNC_PAYLOAD_SCHEMA_VERSION: 1,
+      db,
+      _dbReady: () => true,
+      _appDbReady: true,
+      _syncClock: 0,
+      _syncWriteContext: 0,
+      _syncClient: () => "test-device",
+      _syncUuid: () => "mutation-1",
+      _nextHlc: () => ({ wall: 1, counter: 0, clientId: "test-device" }),
+      _syncIdentity: () => "item-1",
+      _prepareSyncRecord(_store, record) {
+        record._syncMutationId = "mutation-1";
+      },
+      sanitiseForFirestore: (record) => ({ ...record }),
+      _notifySyncLocalChange() {
+        assert.fail("Aborted local writes must not notify sync");
+      },
+    },
+  );
+
+  await assert.rejects(
+    context._writeLocal("items", "put", { ...original, name: "after" }, 1),
+    /Injected IndexedDB abort/,
+  );
+  assert.deepEqual(db.records.items, [original]);
+  assert.deepEqual(db.records.sync_queue, []);
+  assert.equal(db.records.sync_meta[0].clock, 5);
+});
+
 test("normal sync stays blocked until first synchronization completes", async () => {
   const context = createContext(
     [extractFunction(appSource, "processSyncQueue")],
@@ -286,6 +887,507 @@ test("normal sync stays blocked until first synchronization completes", async ()
     failed: 0,
     blocked: true,
   });
+});
+
+test("normal sync rejects an incompatible local database version", async () => {
+  const session = { id: "schema-check", stages: [] };
+  const context = createContext(
+    [extractFunction(appSource, "_executeNormalSync")],
+    {
+      _activeSyncSession: null,
+      _firstSyncCompleted: true,
+      _firstSyncRunning: false,
+      _beginSyncSession: async () => session,
+      _finishSyncSession: async () => {},
+      _saveSyncSession: async () => {},
+      _runSyncStage: async (_session, _descriptor, work) => work(),
+      _skipSyncStage: async () => {},
+      _updateLocalDeviceHealth: async () => {},
+      _safeSyncLogText: String,
+      _setSyncProgress: () => {},
+      setFbStatus: () => {},
+      updateSyncDot: async () => {},
+      getFirebaseEnv: () => "production",
+      fbReady: true,
+      fbDb: {},
+      navigator: { onLine: true },
+      DB_VER: 19,
+      db: { version: 18, objectStoreNames: { contains: () => true } },
+    },
+  );
+  await assert.rejects(
+    context._executeNormalSync({
+      push: false,
+      pull: false,
+      silent: true,
+      reasons: ["schema-test"],
+    }),
+    /Local database schema 18 is not compatible with app schema 19/,
+  );
+});
+
+test("normal sync readiness failures stop before acquiring the shared lock", async (t) => {
+  const cases = [
+    {
+      name: "offline",
+      overrides: { navigator: { onLine: false } },
+      error: /No internet connection/,
+    },
+    {
+      name: "Firebase unavailable",
+      overrides: { fbReady: false },
+      error: /Firebase is not connected/,
+    },
+    {
+      name: "First Sync incomplete",
+      overrides: { _firstSyncCompleted: false },
+      error: /Complete First Sync/,
+    },
+    {
+      name: "First Sync already running",
+      overrides: { _firstSyncRunning: true },
+      error: /First Sync is active/,
+    },
+    {
+      name: "outbox store missing",
+      overrides: {
+        db: {
+          version: 19,
+          objectStoreNames: { contains: (name) => name !== "sync_queue" },
+        },
+      },
+      error: /local sync queue is unavailable/,
+    },
+  ];
+  for (const scenario of cases) {
+    await t.test(scenario.name, async () => {
+      let lockAttempts = 0;
+      const session = { id: "precheck", stages: [] };
+      const context = createContext(
+        [extractFunction(appSource, "_executeNormalSync")],
+        {
+          _activeSyncSession: null,
+          _firstSyncCompleted: true,
+          _firstSyncRunning: false,
+          _beginSyncSession: async () => session,
+          _finishSyncSession: async () => {},
+          _saveSyncSession: async () => true,
+          _runSyncStage: async (_session, _descriptor, work) => work(),
+          _skipSyncStage: async () => {},
+          _updateLocalDeviceHealth: async () => {},
+          _safeSyncLogText: String,
+          _setSyncProgress() {},
+          setFbStatus() {},
+          updateSyncDot: async () => {},
+          _withSyncLock: async (work) => {
+            lockAttempts++;
+            return work();
+          },
+          getFirebaseEnv: () => "production",
+          fbReady: true,
+          fbDb: {},
+          navigator: { onLine: true },
+          DB_VER: 19,
+          db: {
+            version: 19,
+            objectStoreNames: { contains: () => true },
+          },
+          ...scenario.overrides,
+        },
+      );
+      await assert.rejects(
+        context._executeNormalSync({
+          push: true,
+          pull: true,
+          silent: true,
+          reasons: [scenario.name],
+        }),
+        scenario.error,
+      );
+      assert.equal(lockAttempts, 0);
+    });
+  }
+});
+
+test("normal sync validates outbox schemas and orders parent records first", () => {
+  const context = createContext(
+    [
+      extractFunction(appSource, "_validateSyncQueueEntry"),
+      extractFunction(appSource, "_syncDependencyIds"),
+      extractFunction(appSource, "_resolveSyncQueueDependencies"),
+    ],
+    {
+      _SYNCABLE_STORES: ["items", "sales", "finances"],
+      _SYNC_DEPENDENCY_RULES: {
+        sales: [{ parent: "items", fields: ["itemId", "itemCode"] }],
+      },
+    },
+  );
+  const queue = [
+    {
+      id: 1,
+      collection: "sales",
+      recordKey: "sale-1",
+      operation: "upsert",
+      payload: { fbId: "sale-1", itemCode: "SKU-1" },
+    },
+    {
+      id: 2,
+      collection: "finances",
+      recordKey: "finance-1",
+      operation: "upsert",
+      payload: { fbId: "finance-1" },
+    },
+    {
+      id: 3,
+      collection: "items",
+      recordKey: "item-1",
+      operation: "upsert",
+      payload: { fbId: "item-1", code: "SKU-1" },
+    },
+  ];
+
+  assert.equal(context._validateSyncQueueEntry(queue[0]), "");
+  assert.equal(
+    context._validateSyncQueueEntry({
+      ...queue[0],
+      payload: { fbId: "sale-1", _syncSchemaVersion: 3 },
+    }).includes("unsupported payload schema"),
+    true,
+  );
+  assert.match(
+    context._validateSyncQueueEntry({
+      ...queue[0],
+      payload: { fbId: "some-other-record" },
+    }),
+    /does not match/,
+  );
+  const resolved = context._resolveSyncQueueDependencies(queue);
+
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(resolved.ordered.map((entry) => entry.id))),
+    [2, 3, 1],
+  );
+  assert.equal(resolved.cycles.length, 0);
+
+  const unavailable = context._resolveSyncQueueDependencies(
+    [queue[0]],
+    [queue[0], { ...queue[2], id: "dead-letter:3" }],
+  );
+  assert.equal(unavailable.ordered.length, 0);
+  assert.equal(unavailable.cycles[0].id, 1);
+});
+
+test("remote payload validation accepts legacy schemas but rejects future versions", () => {
+  const context = createContext([], {
+    SYNC_PAYLOAD_SCHEMA_VERSION: 2,
+  });
+  assert.equal(context._validateRemoteSyncRecord("items", {}), true);
+  assert.equal(
+    context._validateRemoteSyncRecord("items", { _syncSchemaVersion: 2 }),
+    true,
+  );
+  assert.throws(
+    () =>
+      context._validateRemoteSyncRecord("items", {
+        _syncSchemaVersion: 3,
+      }),
+    /requires schema version 3/,
+  );
+});
+
+test("new outbox records carry the supported payload schema marker", () => {
+  const context = createContext(
+    [extractFunction(appSource, "_queueRecord")],
+    {
+      SYNC_PAYLOAD_SCHEMA_VERSION: 2,
+      _nextHlc: () => ({ wall: 10, counter: 1, clientId: "device-1" }),
+      _syncClient: () => "device-1",
+      _syncUuid: () => "mutation-1",
+      _syncIdentity: (_store, record) => record.fbId || "item-1",
+      sanitiseForFirestore: (record) => ({ ...record }),
+    },
+  );
+  const entry = context._queueRecord(
+    "items",
+    { fbId: "item-1", code: "SKU-1" },
+    "upsert",
+    7,
+    "2026-12-13T10:00:00.000Z",
+  );
+  assert.equal(entry.payload._syncSchemaVersion, 2);
+  assert.equal(entry.payload._syncVersion, 7);
+  assert.equal(entry.recordKey, "item-1");
+});
+
+test("normal sync coalesces overlapping triggers and preserves requested directions", async () => {
+  let releaseFirstRun;
+  let markStarted;
+  const firstRunGate = new Promise((resolve) => {
+    releaseFirstRun = resolve;
+  });
+  const started = new Promise((resolve) => {
+    markStarted = resolve;
+  });
+  const calls = [];
+  const context = createContext(
+    [
+      extractFunction(appSource, "_mergeNormalSyncOptions"),
+      extractFunction(appSource, "runNormalSync"),
+    ],
+    {
+      _normalSyncPromise: null,
+      _normalSyncRerunOptions: null,
+      _executeNormalSync: async (options) => {
+        calls.push(options);
+        if (calls.length === 1) {
+          markStarted();
+          await firstRunGate;
+          return { status: "partial", pushError: "upload retained" };
+        }
+        return { status: "completed" };
+      },
+    },
+  );
+
+  const first = context.runNormalSync({
+    push: true,
+    pull: false,
+    reason: "local-change",
+  });
+  await started;
+  const overlapping = context.runNormalSync({
+    push: false,
+    pull: true,
+    reason: "visibility",
+  });
+  assert.equal(overlapping, first);
+  releaseFirstRun();
+  const result = await first;
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].push, true);
+  assert.equal(calls[0].pull, false);
+  assert.equal(calls[1].push, false);
+  assert.equal(calls[1].pull, true);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(calls[1].reasons)),
+    ["visibility"],
+  );
+  assert.equal(result.status, "partial");
+  assert.equal(result.pushError, "upload retained");
+});
+
+test("coalesced normal-sync options retain stronger recovery requests", () => {
+  const context = createContext([
+    extractFunction(appSource, "_mergeNormalSyncOptions"),
+  ]);
+  const merged = context._mergeNormalSyncOptions(
+    {
+      push: true,
+      pull: false,
+      fullPull: false,
+      pushAfterPull: false,
+      normalizeAfterPull: false,
+      silent: true,
+      reasons: ["local-change"],
+    },
+    {
+      push: false,
+      pull: true,
+      fullPull: true,
+      pushAfterPull: true,
+      normalizeAfterPull: true,
+      silent: false,
+      reasons: ["reconnect"],
+    },
+  );
+  assert.equal(merged.push, true);
+  assert.equal(merged.pull, true);
+  assert.equal(merged.fullPull, true);
+  assert.equal(merged.pushAfterPull, true);
+  assert.equal(merged.normalizeAfterPull, true);
+  assert.equal(merged.silent, false);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(merged.reasons)),
+    ["local-change", "reconnect"],
+  );
+});
+
+test("sync lease acquisition, renewal and release respect ownership and expiry", async (t) => {
+  const createLeaseContext = (lease) => {
+    const db = createTransactionalDb({ sync_meta: [lease] });
+    const context = createContext(
+      [
+        extractFunction(appSource, "_acquireSyncLease"),
+        extractFunction(appSource, "_renewSyncLease"),
+        extractFunction(appSource, "_releaseSyncLease"),
+      ],
+      { db, _syncLeaseOwner: "current-tab" },
+    );
+    return { context, db };
+  };
+
+  await t.test("active lease held by another tab cannot be acquired", async () => {
+    const { context } = createLeaseContext({
+      key: "lease",
+      owner: "other-tab",
+      until: Date.now() + 60_000,
+    });
+    assert.equal(await context._acquireSyncLease(), false);
+  });
+
+  await t.test("expired lease can be acquired by this tab", async () => {
+    const { context, db } = createLeaseContext({
+      key: "lease",
+      owner: "other-tab",
+      until: Date.now() - 1,
+    });
+    assert.equal(await context._acquireSyncLease(), true);
+    assert.equal(db.records.sync_meta[0].owner, "current-tab");
+  });
+
+  await t.test("renewal and release reject lost ownership", async () => {
+    const { context } = createLeaseContext({
+      key: "lease",
+      owner: "other-tab",
+      until: Date.now() + 60_000,
+    });
+    assert.equal(await context._renewSyncLease(), false);
+    await assert.rejects(
+      context._releaseSyncLease(),
+      /ownership was lost before release/,
+    );
+  });
+
+  await t.test("current owner releases its lease", async () => {
+    const { context, db } = createLeaseContext({
+      key: "lease",
+      owner: "current-tab",
+      until: Date.now() + 60_000,
+    });
+    await context._releaseSyncLease();
+    assert.deepEqual(db.records.sync_meta, []);
+  });
+});
+
+test("normal sync holds one shared lease across push, pull and checkpoint commit", async () => {
+  const events = [];
+  const session = { id: "normal-session", stages: [] };
+  let pushAttempts = 0;
+  let failNextPush = false;
+  const context = createContext(
+    [extractFunction(appSource, "_executeNormalSync")],
+    {
+      _activeSyncSession: null,
+      _firstSyncCompleted: true,
+      _firstSyncRunning: false,
+      _beginSyncSession: async () => session,
+      _finishSyncSession: async (...args) => events.push(["finish", ...args]),
+      _saveSyncSession: async () => true,
+      _runSyncStage: async (activeSession, descriptor, work) => {
+        const stage = { ...descriptor, status: "running", startedAt: Date.now() };
+        activeSession.stages.push(stage);
+        const result = await work(stage);
+        stage.status = "completed";
+        return result;
+      },
+      _skipSyncStage: async (activeSession, descriptor, reason) => {
+        activeSession.stages.push({
+          ...descriptor,
+          reason,
+          status: "skipped",
+          startedAt: Date.now(),
+        });
+      },
+      _withSyncLock: async (work) => {
+        events.push("lock-enter");
+        try {
+          return await work();
+        } finally {
+          events.push("lock-exit");
+        }
+      },
+      _acquireSyncLease: async () => {
+        events.push("lease-acquire");
+        return true;
+      },
+      _releaseSyncLease: async () => events.push("lease-release"),
+      setInterval: () => 1,
+      clearInterval: () => {},
+      deduplicateSales: async (options) => {
+        events.push(["deduplicate", options.coordinated]);
+        return 0;
+      },
+      forcePushToFirebase: async (_silent, options) => {
+        events.push(["push", options.coordinated]);
+        if (failNextPush) {
+          failNextPush = false;
+          throw new Error("forced upload failure");
+        }
+        if (++pushAttempts === 1) {
+          const error = new Error("upload remains queued");
+          error.syncPartial = true;
+          throw error;
+        }
+      },
+      pullFromFirebase: async (_silent, options) => {
+        events.push(["pull", options.coordinated]);
+        return {
+          changed: 1,
+          checkpoints: [{ key: "cursor:production:items", value: "stamp" }],
+        };
+      },
+      _syncMetaPut: async (checkpoint) => events.push(["checkpoint", checkpoint.key]),
+      _safeSyncLogText: (value) => String(value),
+      _setSyncProgress: () => {},
+      _clearSyncProgress: () => events.push("progress-clear"),
+      getFirebaseEnv: () => "production",
+      fbReady: true,
+      fbDb: {},
+      navigator: { onLine: true },
+      DB_VER: 19,
+      db: { version: 19, objectStoreNames: { contains: () => true } },
+      refreshUI: async () => {},
+      updateSyncDot: async () => {},
+      setFbStatus: () => {},
+      _pushFailCount: 0,
+      _lastSyncError: null,
+    },
+  );
+
+  const result = await context._executeNormalSync({
+    push: true,
+    pull: true,
+    pushAfterPull: true,
+    silent: true,
+    reasons: ["test"],
+  });
+
+  assert.equal(result.status, "completed");
+  assert.ok(events.indexOf("lock-enter") < events.indexOf("lease-acquire"));
+  assert.ok(events.indexOf("lease-acquire") < events.findIndex((event) => Array.isArray(event) && event[0] === "push"));
+  assert.ok(events.findIndex((event) => Array.isArray(event) && event[0] === "push") < events.findIndex((event) => Array.isArray(event) && event[0] === "pull"));
+  const pullIndex = events.findIndex((event) => Array.isArray(event) && event[0] === "pull");
+  const lastPushIndex = events.map((event) => Array.isArray(event) && event[0] === "push").lastIndexOf(true);
+  assert.ok(pullIndex < lastPushIndex);
+  assert.ok(lastPushIndex < events.findIndex((event) => Array.isArray(event) && event[0] === "checkpoint"));
+  assert.ok(events.indexOf("lease-release") < events.indexOf("lock-exit"));
+  assert.ok(session.stages.some((stage) => stage.stageId === "VALIDATE_SYNC_RESULT"));
+  assert.ok(session.stages.some((stage) => stage.stageId === "RELEASE_SYNC_LOCK"));
+
+  failNextPush = true;
+  await assert.rejects(
+    context._executeNormalSync({
+      push: true,
+      pull: false,
+      silent: true,
+      reasons: ["failure-test"],
+    }),
+    /forced upload failure/,
+  );
+  assert.equal(events.filter((event) => event === "lease-acquire").length, 2);
+  assert.equal(events.filter((event) => event === "lease-release").length, 2);
 });
 
 test("manual push does not claim success while work remains queued or retained", async () => {
@@ -331,7 +1433,12 @@ test("pull collection failures surface instead of being reported as a successful
     code: "not-found",
   });
   const context = createContext(
-    [extractFunction(appSource, "pullFromFirebase")],
+    [
+      extractFunction(appSource, "_safeSyncLogText"),
+      extractFunction(appSource, "_beginSyncStage"),
+      extractFunction(appSource, "_finishSyncStage"),
+      extractFunction(appSource, "pullFromFirebase"),
+    ],
     {
       _firstSyncCompleted: true,
       getFirebaseEnv: () => "development",
@@ -339,6 +1446,8 @@ test("pull collection failures surface instead of being reported as a successful
       fbDb: {},
       navigator: { onLine: true },
       _withSyncLock: (callback) => callback(),
+      _acquireSyncLease: async () => true,
+      _releaseSyncLease: async () => {},
       _activeSyncSession: session,
       _saveSyncSession: async () => true,
       _syncMetaGet: async () => null,
@@ -355,7 +1464,7 @@ test("pull collection failures surface instead of being reported as a successful
       db: { objectStoreNames: { contains: () => true } },
       window: {
         _fbImports: {
-          getDocs: async () => {
+          getDocsFromServer: async () => {
             throw missingCollection;
           },
         },
@@ -373,6 +1482,7 @@ test("pull collection failures surface instead of being reported as a successful
     /Collection read failed/,
   );
   assert.equal(session.failedRecords, 1);
+  assert.equal(session.stages[0].status, "failed");
 });
 
 test("pull reuses local caches and advances progress for skipped tombstones", async () => {
@@ -396,7 +1506,14 @@ test("pull reuses local caches and advances progress for skipped tombstones", as
   };
   const context = createContext(
     [
+      extractFunction(appSource, "_safeSyncLogText"),
+      extractFunction(appSource, "_beginSyncStage"),
+      extractFunction(appSource, "_finishSyncStage"),
+      extractFunction(appSource, "_runSyncStage"),
+      extractFunction(appSource, "_skipSyncStage"),
       extractFunction(appSource, "_createRemoteLocalCache"),
+      extractFunction(appSource, "_readFullSyncCollection"),
+      extractFunction(appSource, "_runStockReconciliation"),
       extractFunction(appSource, "pullFromFirebase"),
     ],
     {
@@ -406,6 +1523,8 @@ test("pull reuses local caches and advances progress for skipped tombstones", as
       fbDb: {},
       navigator: { onLine: true },
       _withSyncLock: (callback) => callback(),
+      _acquireSyncLease: async () => true,
+      _releaseSyncLease: async () => {},
       _activeSyncSession: session,
       _saveSyncSession: async () => true,
       _syncMetaGet: async () => null,
@@ -419,18 +1538,25 @@ test("pull reuses local caches and advances progress for skipped tombstones", as
       _syncState: {},
       _lastSyncError: null,
       _pushFailCount: 0,
+      FIRST_SYNC_BATCH_SIZE: 250,
       db: { objectStoreNames: { contains: () => true } },
       dbAll: async (store) => {
         reads[store] = (reads[store] || 0) + 1;
         return store === "sales" ? localRows : queueRows;
       },
       window: {
+        StockReconciliation,
         _fbImports: {
-          getDocs: async (collection) => ({
+          getDocsFromServer: async (collection) => ({
             size: collection === "sales" ? 2 : 0,
             docs:
               collection === "sales" ? [deletedSale, liveSale] : [],
           }),
+          query: (collection) => collection,
+          documentId: () => "_documentId",
+          orderBy: () => ({}),
+          startAfter: () => ({}),
+          limit: () => ({}),
         },
       },
       fbCol: (store) => store,
@@ -459,12 +1585,140 @@ test("pull reuses local caches and advances progress for skipped tombstones", as
   assert.equal(applied[0][3].rows, localRows);
   assert.equal(applied[0][4], queueRows);
   assert.equal(session.downloadedRecords, 2);
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        session.stages.map((stage) => [stage.stageId, stage.status]),
+      ),
+    ),
+    [
+      ["DOWNLOAD_CHANGES", "completed"],
+      ["APPLY_LOCAL_CHANGES", "completed"],
+      ["APPLY_DELETIONS", "completed"],
+      ["SYNC_ATTACHMENTS", "skipped"],
+      ["RECONCILE_DATA", "completed"],
+      ["COMMIT_CHECKPOINTS", "completed"],
+    ],
+  );
+  assert.ok(
+    progress.some(
+      ([mode, done, total, activity]) =>
+        mode === "pull" &&
+        done === 0 &&
+        total === 0 &&
+        activity.includes("full cloud stock snapshots"),
+    ),
+  );
   assert.ok(
     progress.some(
       ([mode, done, total]) =>
         mode === "pull" && done === 2 && total === 2,
     ),
   );
+});
+
+test("incremental pull falls back to full collection read and defers cursor commits", async () => {
+  const updatedAt = "2026-12-12T12:00:00.000Z";
+  const { context, state } = createPullHarness({
+    cursor: "2026-12-12T11:00:00.000Z",
+    incrementalError: new Error("index unavailable"),
+    documents: [
+      {
+        id: "item-1",
+        data: { code: "SKU-1", _syncUpdatedAt: updatedAt },
+      },
+    ],
+  });
+
+  const result = await context.pullFromFirebase(true, { coordinated: true });
+
+  assert.equal(state.reads.length, 2);
+  assert.equal(state.reads[0].isQuery, true);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(state.reads[1])),
+    { collection: "items" },
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(result.checkpoints)),
+    [{ key: "cursor:staging:items", value: updatedAt }],
+  );
+  assert.deepEqual(state.cursorWrites, []);
+});
+
+test("incremental pull queries the update cursor while full pull bypasses it", async (t) => {
+  await t.test("incremental query filters by the saved timestamp", async () => {
+    const cursor = "2026-12-12T11:00:00.000Z";
+    const { context, state } = createPullHarness({ cursor });
+    await context.pullFromFirebase(true, { coordinated: true });
+    assert.equal(state.reads.length, 1);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(state.reads[0].constraints)),
+      [{ where: ["_syncUpdatedAt", ">", cursor] }],
+    );
+  });
+
+  await t.test("full pull reads the collection even when a cursor exists", async () => {
+    const { context, state } = createPullHarness({
+      cursor: "2026-12-12T11:00:00.000Z",
+    });
+    await context.pullFromFirebase(true, {
+      coordinated: true,
+      full: true,
+    });
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(state.reads)),
+      [{ collection: "items" }],
+    );
+  });
+});
+
+test("coordinated pull applies deletion markers in their own stage", async () => {
+  const { context, state } = createPullHarness({
+    documents: [
+      {
+        id: "item-live",
+        data: { code: "LIVE", _syncUpdatedAt: "2026-12-12T11:00:00.000Z" },
+      },
+      {
+        id: "item-deleted",
+        data: {
+          code: "DELETED",
+          _syncDeleted: true,
+          _syncUpdatedAt: "2026-12-12T12:00:00.000Z",
+        },
+      },
+    ],
+  });
+
+  const result = await context.pullFromFirebase(true, { coordinated: true });
+
+  assert.equal(result.changed, 2);
+  assert.equal(state.applied.length, 2);
+  assert.equal(state.applied[0][1].code, "LIVE");
+  assert.equal(state.applied[1][1]._syncDeleted, true);
+  assert.equal(
+    state.stages.find((stage) => stage.stageId === "APPLY_DELETIONS").status,
+    "completed",
+  );
+});
+
+test("coordinated pull does not return a cursor after local application fails", async () => {
+  const { context, state } = createPullHarness({
+    documents: [
+      {
+        id: "item-fail",
+        data: { code: "FAIL", _syncUpdatedAt: "2026-12-12T12:00:00.000Z" },
+      },
+    ],
+    applyError: new Error("IndexedDB write failed"),
+  });
+
+  await assert.rejects(
+    context.pullFromFirebase(true, { coordinated: true }),
+    /IndexedDB write failed/,
+  );
+  assert.deepEqual(state.cursorWrites, []);
+  assert.equal(state.reconciliations, 0);
 });
 
 test("sync progress is indeterminate when the work total is unknown", () => {
@@ -513,6 +1767,655 @@ test("sync progress is indeterminate when the work total is unknown", () => {
     attributes["aria-valuetext"],
     "Preparing cloud download",
   );
+});
+
+test("sync stages persist run identity, sequence, counts and failed attempts", async () => {
+  const events = [];
+  const context = createContext(
+    [
+      extractFunction(appSource, "_safeSyncLogText"),
+      extractFunction(appSource, "_beginSyncStage"),
+      extractFunction(appSource, "_finishSyncStage"),
+      extractFunction(appSource, "_runSyncStage"),
+    ],
+    {
+      navigator: { onLine: true },
+      _saveSyncSession: async () => true,
+      _recordSyncEvent: async (event) => {
+        events.push(event);
+        return true;
+      },
+    },
+  );
+  const session = {
+    id: "run-1",
+    syncRunId: "run-1",
+    workflow: "normal_sync",
+    stages: [],
+  };
+  const descriptor = {
+    stageId: "UPLOAD_CHANGES",
+    name: "Upload queued changes",
+    sequence: 6,
+  };
+
+  const outcome = await context._runSyncStage(
+    session,
+    descriptor,
+    async () => ({
+      processedCount: 3,
+      successCount: 3,
+      outcome: "All writes acknowledged",
+    }),
+  );
+  assert.equal(outcome.successCount, 3);
+  assert.equal(session.currentStageId, null);
+  assert.equal(session.stages[0].status, "completed");
+  assert.equal(session.stages[0].processedCount, 3);
+  assert.equal(events[0].stageId, "UPLOAD_CHANGES");
+  assert.equal(events[0].syncRunId, "run-1");
+
+  await assert.rejects(
+    context._runSyncStage(session, descriptor, async () => {
+      throw new Error("Write failed");
+    }),
+    /Write failed/,
+  );
+  assert.equal(session.stages[1].attempt, 2);
+  assert.equal(session.stages[1].status, "failed");
+  assert.equal(session.stages[1].errorMessage, "Write failed");
+});
+
+test("full cloud reconciliation reports stock drift without mutating records", async () => {
+  const reads = [];
+  const stageDescriptors = [];
+  const localData = {
+    items: [{ id: 1, code: "SKU-1", name: "One", qty: 5 }],
+    shoe_sizes: [],
+    stock_moves: [{ id: "move-1", itemId: "1", delta: 5 }],
+  };
+  const cloudData = {
+    items: [{ id: 1, code: "SKU-1", name: "One", qty: 7 }],
+    shoe_sizes: [],
+    stock_moves: [{ id: "move-1", itemId: "1", delta: 7 }],
+  };
+  const context = createContext(
+    [
+      extractFunction(appSource, "_readFullSyncCollection"),
+      extractFunction(appSource, "_runStockReconciliation"),
+    ],
+    {
+      FIRST_SYNC_BATCH_SIZE: 250,
+      db: { objectStoreNames: { contains: () => true } },
+      dbAll: async (store) => localData[store],
+      fbCol: (store) => store,
+      window: {
+        StockReconciliation,
+        _fbImports: {
+          getDocsFromServer: async (store) => {
+            reads.push(store);
+            const docs = cloudData[store];
+            return {
+              size: docs.length,
+              docs: docs.map((data, index) => ({
+                id: store + "-" + index,
+                data: () => data,
+              })),
+            };
+          },
+          query: (collection) => collection,
+          documentId: () => "_documentId",
+          orderBy: () => ({}),
+          startAfter: () => ({}),
+          limit: () => ({}),
+        },
+      },
+      _runSyncStage: async (session, descriptor, work) => {
+        stageDescriptors.push(descriptor);
+        return work();
+      },
+    },
+  );
+
+  const result = await context._runStockReconciliation({ id: "run-1" });
+  assert.deepEqual(reads.sort(), ["items", "shoe_sizes", "stock_moves"]);
+  assert.equal(stageDescriptors[0].stageId, "RECONCILE_DATA");
+  assert.equal(result.report.stockMismatches, 1);
+  assert.equal(result.report.noChangesMade, true);
+  assert.equal(localData.items[0].qty, 5);
+  assert.equal(localData.stock_moves[0].delta, 5);
+});
+
+test("stock reconciliation excludes parent-level footwear movements", () => {
+  const data = {
+    items: [{ id: "shoe-1", code: "SHOE-1", isShoe: true, qty: 9 }],
+    shoe_sizes: [
+      { id: "size-39", itemId: "shoe-1", qty: 5 },
+      { id: "size-40", itemId: "shoe-1", qty: 4 },
+    ],
+    stock_moves: [
+      { id: "parent", itemId: "shoe-1", delta: 9 },
+      { id: "move-39", itemId: "shoe-1", sizeId: "size-39", delta: 5 },
+      { id: "move-40", itemId: "shoe-1", sizeId: "size-40", delta: 4 },
+    ],
+  };
+  const report = StockReconciliation.createReport(data, data);
+  assert.equal(report.summary.localLedgerMismatches, 0);
+  assert.equal(report.summary.cloudLedgerMismatches, 0);
+  assert.deepEqual(report.findings, []);
+});
+
+test("full stock snapshots are read in resumable-size document pages", async () => {
+  const cursors = [];
+  let page = 0;
+  const context = createContext(
+    [extractFunction(appSource, "_readFullSyncCollection")],
+    {
+      FIRST_SYNC_BATCH_SIZE: 2,
+      fbCol: (store) => store,
+      window: {
+        _fbImports: {
+          documentId: () => "_documentId",
+          getDocsFromServer: async () => {
+            const docs =
+              page++ === 0
+                ? [
+                    { id: "doc-1", data: () => ({}) },
+                    { id: "doc-2", data: () => ({}) },
+                  ]
+                : [{ id: "doc-3", data: () => ({}) }];
+            return { size: docs.length, docs };
+          },
+          limit: (size) => ({ limit: size }),
+          orderBy: (field) => ({ orderBy: field }),
+          query: (collection, ...constraints) => {
+            cursors.push(
+              constraints.find((constraint) => constraint.cursor)?.cursor ||
+                null,
+            );
+            return collection;
+          },
+          startAfter: (id) => ({ cursor: id }),
+        },
+      },
+    },
+  );
+  const rows = await context._readFullSyncCollection("items");
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(rows.map((row) => row.fbId))),
+    ["doc-1", "doc-2", "doc-3"],
+  );
+  assert.deepEqual(cursors, [null, "doc-2"]);
+});
+
+test("outbox compacts mutable records but preserves sales and stock-move operations", async () => {
+  const events = [];
+  const writes = [];
+  const session = {
+    id: "run-outbox",
+    syncRunId: "run-outbox",
+    workflow: "normal_sync",
+    status: "in_progress",
+    startedAt: Date.now(),
+    uploadedRecords: 0,
+    downloadedRecords: 0,
+    failedRecords: 0,
+    stages: [],
+  };
+  let queue = [
+    {
+      id: 1,
+      collection: "items",
+      recordKey: "item-1",
+      operation: "upsert",
+      payload: {
+        fbId: "item-1",
+        code: "old",
+        _hlc: { wall: 1, counter: 0, clientId: "a" },
+      },
+      status: "pending",
+      createdAt: 1,
+    },
+    {
+      id: 2,
+      collection: "items",
+      recordKey: "item-1",
+      operation: "upsert",
+      payload: {
+        fbId: "item-1",
+        code: "new",
+        _hlc: { wall: 2, counter: 0, clientId: "a" },
+      },
+      status: "pending",
+      createdAt: 2,
+    },
+    {
+      id: 3,
+      collection: "sales",
+      recordKey: "sale-1",
+      operation: "upsert",
+      payload: {
+        fbId: "sale-1",
+        qty: 1,
+        _hlc: { wall: 1, counter: 0, clientId: "a" },
+      },
+      status: "pending",
+      createdAt: 3,
+    },
+    {
+      id: 4,
+      collection: "sales",
+      recordKey: "sale-1",
+      operation: "upsert",
+      payload: {
+        fbId: "sale-1",
+        qty: 2,
+        _hlc: { wall: 2, counter: 0, clientId: "a" },
+      },
+      status: "pending",
+      createdAt: 4,
+    },
+    {
+      id: 5,
+      collection: "stock_moves",
+      recordKey: "move-1",
+      operation: "upsert",
+      payload: {
+        fbId: "move-1",
+        delta: 1,
+        _hlc: { wall: 1, counter: 0, clientId: "a" },
+      },
+      status: "pending",
+      createdAt: 5,
+    },
+    {
+      id: 6,
+      collection: "stock_moves",
+      recordKey: "move-1",
+      operation: "upsert",
+      payload: {
+        fbId: "move-1",
+        delta: 2,
+        _hlc: { wall: 2, counter: 0, clientId: "a" },
+      },
+      status: "pending",
+      createdAt: 6,
+    },
+  ];
+  const context = createContext(
+    [
+      extractFunction(appSource, "_safeSyncLogText"),
+      extractFunction(appSource, "_hlcCompare"),
+      extractFunction(appSource, "_beginSyncStage"),
+      extractFunction(appSource, "_finishSyncStage"),
+      extractFunction(appSource, "_validateSyncQueueEntry"),
+      extractFunction(appSource, "_syncDependencyIds"),
+      extractFunction(appSource, "_resolveSyncQueueDependencies"),
+      extractFunction(appSource, "processSyncQueue"),
+    ],
+    {
+      _SYNCABLE_STORES: ["items", "sales", "finances", "stock_moves"],
+      _SYNC_DEPENDENCY_RULES: {},
+      _SYNC_COMPACTABLE_STORES: new Set(["items"]),
+      _firstSyncCompleted: true,
+      fbReady: true,
+      fbDb: {},
+      navigator: { onLine: true },
+      _withSyncLock: (work) => work(),
+      _acquireSyncLease: async () => true,
+      _releaseSyncLease: async () => {},
+      _syncProcessing: false,
+      _activeSyncSession: session,
+      _syncState: {},
+      _syncRetryTimer: null,
+      _syncDeadLetterLimit: 5,
+      _pushFailCount: 0,
+      _lastSyncError: null,
+      _saveSyncSession: async () => true,
+      _recordSyncEvent: async (event) => {
+        events.push(event);
+        return true;
+      },
+      waitForFbImports: async () => ({
+        setDoc: async (reference, payload) => writes.push({ reference, payload }),
+      }),
+      db: { objectStoreNames: { contains: () => true } },
+      dbAll: async (store) =>
+        store === "sync_queue" ? queue.map((entry) => ({ ...entry })) : [],
+      dbPut: async (store, record) => {
+        if (store === "sync_queue") {
+          queue = queue.map((entry) =>
+            entry.id === record.id ? { ...record } : entry,
+          );
+        }
+      },
+      dbDelete: async (store, id) => {
+        if (store === "sync_queue")
+          queue = queue.filter((entry) => entry.id !== id);
+      },
+      _readDeadLetters: async () => [],
+      fbDoc: (collection, id) => ({ collection, id }),
+      sanitiseForFirestore: (payload) => payload,
+      setFbStatus() {},
+      _broadcastSyncStatus() {},
+      _setSyncProgress() {},
+      _scheduleClearSyncProgress() {},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      updateSyncDot() {},
+      console: { error() {}, warn() {}, log() {} },
+    },
+  );
+
+  const result = await context.processSyncQueue(true);
+
+  assert.equal(result.processed, 5);
+  assert.equal(queue.length, 0);
+  assert.deepEqual(
+    writes.map(({ reference }) => reference.id),
+    ["item-1", "sale-1", "sale-1", "move-1", "move-1"],
+  );
+  assert.deepEqual(
+    writes.map(({ payload }) => payload.code || payload.qty || payload.delta),
+    ["new", 1, 2, 1, 2],
+  );
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        session.stages.map((stage) => [stage.stageId, stage.status]),
+      ),
+    ),
+    [
+      ["PREPARE_QUEUE", "completed"],
+      ["RESOLVE_DEPENDENCIES", "completed"],
+      ["UPLOAD_CHANGES", "completed"],
+      ["VERIFY_UPLOADS", "completed"],
+    ],
+  );
+  assert.ok(events.some((event) => event.stageId === "VERIFY_UPLOADS"));
+});
+
+test("outbox lease loss leaves the processing entry untouched for later recovery", async () => {
+  const session = {
+    id: "run-lease-loss",
+    syncRunId: "run-lease-loss",
+    workflow: "normal_sync",
+    status: "in_progress",
+    startedAt: Date.now(),
+    uploadedRecords: 0,
+    downloadedRecords: 0,
+    failedRecords: 0,
+    stages: [],
+  };
+  let queue = [{
+    id: 8,
+    collection: "items",
+    recordKey: "item-8",
+    operation: "upsert",
+    payload: { fbId: "item-8", code: "SKU-8" },
+    status: "pending",
+    createdAt: 1,
+  }];
+  let leaseChecks = 0;
+  const queueWrites = [];
+  const context = createContext(
+    [
+      extractFunction(appSource, "_safeSyncLogText"),
+      extractFunction(appSource, "_hlcCompare"),
+      extractFunction(appSource, "_beginSyncStage"),
+      extractFunction(appSource, "_finishSyncStage"),
+      extractFunction(appSource, "_validateSyncQueueEntry"),
+      extractFunction(appSource, "_syncDependencyIds"),
+      extractFunction(appSource, "_resolveSyncQueueDependencies"),
+      extractFunction(appSource, "processSyncQueue"),
+    ],
+    {
+      _SYNCABLE_STORES: ["items", "sales", "finances"],
+      _SYNC_DEPENDENCY_RULES: {},
+      _SYNC_COMPACTABLE_STORES: new Set(["items"]),
+      _firstSyncCompleted: true,
+      getFirebaseEnv: () => "production",
+      fbReady: true,
+      fbDb: {},
+      navigator: { onLine: true },
+      _withSyncLock: (work) => work(),
+      _acquireSyncLease: async () => ++leaseChecks < 3,
+      _releaseSyncLease: async () => {},
+      _syncProcessing: false,
+      _activeSyncSession: session,
+      _syncState: {},
+      _syncRetryTimer: null,
+      _syncDeadLetterLimit: 5,
+      _pushFailCount: 0,
+      _lastSyncError: null,
+      _saveSyncSession: async () => true,
+      _recordSyncEvent: async () => true,
+      waitForFbImports: async () => ({
+        setDoc: async () => {},
+      }),
+      db: { objectStoreNames: { contains: () => true } },
+      dbAll: async (store) =>
+        store === "sync_queue" ? queue.map((entry) => ({ ...entry })) : [],
+      dbPut: async (store, record) => {
+        if (store === "sync_queue") {
+          queueWrites.push(record.status);
+          queue = queue.map((entry) =>
+            entry.id === record.id ? { ...record } : entry,
+          );
+        }
+      },
+      dbDelete: async (store, id) => {
+        if (store === "sync_queue")
+          queue = queue.filter((entry) => entry.id !== id);
+      },
+      _readDeadLetters: async () => [],
+      fbDoc: (collection, id) => ({ collection, id }),
+      sanitiseForFirestore: (payload) => payload,
+      setFbStatus() {},
+      _broadcastSyncStatus() {},
+      _setSyncProgress() {},
+      _scheduleClearSyncProgress() {},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      updateSyncDot() {},
+      console: { error() {}, warn() {}, log() {} },
+    },
+  );
+
+  await assert.rejects(
+    context.processSyncQueue(true),
+    /lease ownership was lost/i,
+  );
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].status, "processing");
+  assert.deepEqual(queueWrites, ["processing"]);
+});
+
+test("outbox recovers abandoned processing entries and ignores delayed retries", async (t) => {
+  await t.test("stale processing entry is retried and acknowledged", async () => {
+    const { context, state } = createQueueProcessorHarness([
+      {
+        id: 21,
+        collection: "items",
+        recordKey: "item-21",
+        operation: "upsert",
+        payload: { fbId: "item-21", code: "SKU-21" },
+        status: "processing",
+        processingAt: Date.now() - 3 * 60 * 1000,
+      },
+    ]);
+    const result = await context.processSyncQueue(true);
+    assert.equal(result.processed, 1);
+    assert.equal(state.queue.length, 0);
+    assert.deepEqual(
+      state.queueWrites.map((entry) => entry.status),
+      ["pending", "processing"],
+    );
+  });
+
+  await t.test("future retry is not uploaded early", async () => {
+    const nextAttemptAt = Date.now() + 60_000;
+    const { context, state } = createQueueProcessorHarness([
+      {
+        id: 22,
+        collection: "items",
+        recordKey: "item-22",
+        operation: "upsert",
+        payload: { fbId: "item-22", code: "SKU-22" },
+        status: "pending",
+        nextAttemptAt,
+      },
+    ]);
+    const result = await context.processSyncQueue(true);
+    assert.equal(result.processed, 0);
+    assert.equal(state.writes.length, 0);
+    assert.equal(state.queue[0].status, "pending");
+    assert.ok(state.timers.some((timer) => timer.delay > 0));
+  });
+});
+
+test("outbox retryable failure persists backoff and non-retryable failure is retained", async (t) => {
+  await t.test("temporary network failure remains pending with a scheduled retry", async () => {
+    const { context, state } = createQueueProcessorHarness(
+      [
+        {
+          id: 31,
+          collection: "items",
+          recordKey: "item-31",
+          operation: "upsert",
+          payload: { fbId: "item-31", code: "SKU-31" },
+          status: "pending",
+        },
+      ],
+      {
+        setDoc: async () => {
+          throw Object.assign(new Error("network down"), {
+            code: "unavailable",
+          });
+        },
+      },
+    );
+    const result = await context.processSyncQueue(true);
+    assert.equal(result.failed, 1);
+    assert.equal(result.pending, 1);
+    assert.equal(state.queue[0].status, "pending");
+    assert.equal(state.queue[0].errorCategory, "network");
+    assert.equal(state.queue[0].attempts, 1);
+    assert.ok(state.queue[0].nextAttemptAt > Date.now());
+    assert.ok(state.timers.length > 0);
+  });
+
+  await t.test("permission failure is moved to a non-retryable dead letter", async () => {
+    const { context, state } = createQueueProcessorHarness(
+      [
+        {
+          id: 32,
+          collection: "items",
+          recordKey: "item-32",
+          operation: "upsert",
+          payload: { fbId: "item-32", code: "SKU-32" },
+          status: "pending",
+        },
+      ],
+      {
+        setDoc: async () => {
+          throw Object.assign(new Error("write denied"), {
+            code: "permission-denied",
+          });
+        },
+      },
+    );
+    const result = await context.processSyncQueue(true);
+    assert.equal(result.retained, 1);
+    assert.equal(state.queue.length, 0);
+    assert.equal(state.deadLetters[0].errorCategory, "authorization");
+    assert.equal(state.deadLetters[0].retryable, false);
+  });
+});
+
+test("invalid outbox payload is archived as a permanent validation failure", async () => {
+  const { context, state } = createQueueProcessorHarness([
+    {
+      id: 33,
+      collection: "items",
+      recordKey: "item-33",
+      operation: "upsert",
+      payload: { fbId: "different-id", code: "SKU-33" },
+      status: "pending",
+    },
+  ]);
+  const result = await context.processSyncQueue(true);
+  assert.equal(result.processed, 0);
+  assert.equal(result.retained, 1);
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.deadLetters[0].errorCategory, "validation");
+  assert.equal(state.deadLetters[0].retryable, false);
+});
+
+test("outbox blocks a child with a dead-lettered parent but uploads independent work", async () => {
+  const { context, state } = createQueueProcessorHarness([
+    {
+      id: 41,
+      collection: "sales",
+      recordKey: "sale-41",
+      operation: "upsert",
+      payload: { fbId: "sale-41", itemCode: "SKU-41", qty: 1 },
+      status: "pending",
+    },
+    {
+      id: 42,
+      collection: "finances",
+      recordKey: "finance-42",
+      operation: "upsert",
+      payload: { fbId: "finance-42", amount: 10 },
+      status: "pending",
+    },
+  ]);
+  state.deadLetters.push({
+    id: 99,
+    collection: "items",
+    recordKey: "item-41",
+    payload: { fbId: "item-41", code: "SKU-41" },
+    status: "dead-letter",
+  });
+
+  const result = await context.processSyncQueue(true);
+
+  assert.equal(result.processed, 1);
+  assert.equal(result.blocked, 1);
+  assert.equal(state.writes.length, 1);
+  assert.equal(state.writes[0].reference.collection, "finances");
+  const blockedChild = state.queue.find((entry) => entry.id === 41);
+  assert.equal(blockedChild.status, "blocked");
+  assert.deepEqual(blockedChild.blockedBy, ["items:item-41"]);
+});
+
+test("outbox uploads queued parent before its dependent operation", async () => {
+  const { context, state } = createQueueProcessorHarness([
+    {
+      id: 51,
+      collection: "sales",
+      recordKey: "sale-51",
+      operation: "upsert",
+      payload: { fbId: "sale-51", itemCode: "SKU-51", qty: 1 },
+      status: "pending",
+    },
+    {
+      id: 52,
+      collection: "items",
+      recordKey: "item-51",
+      operation: "upsert",
+      payload: { fbId: "item-51", code: "SKU-51" },
+      status: "pending",
+    },
+  ]);
+  const result = await context.processSyncQueue(true);
+  assert.equal(result.processed, 2);
+  assert.deepEqual(
+    state.writes.map((write) => write.reference.collection),
+    ["items", "sales"],
+  );
+  assert.equal(state.queue.length, 0);
 });
 
 test("dead-letter archival stores the failed operation and removes its queue entry atomically", async () => {
@@ -637,9 +2540,82 @@ test("sync errors are classified and retry delays use bounded jitter", () => {
   });
   assert.equal(networkError.category, "network");
   assert.equal(networkError.retryable, true);
+  assert.equal(
+    context._classifySyncError({
+      code: "sync-conflict",
+      message: "Superseded by a remote update",
+    }).category,
+    "conflict",
+  );
+  assert.equal(
+    context._classifySyncError({
+      code: "sync-lease-lost",
+      message: "Lease ownership lost",
+    }).category,
+    "concurrency",
+  );
   assert.equal(context._syncRetryDelay(1, () => 0), 1000);
   assert.equal(context._syncRetryDelay(8, () => 0.5), 120000);
   assert.equal(context._syncRetryDelay(8, () => 1), 120000);
+  context.navigator = {
+    connection: { effectiveType: "2g", saveData: false },
+  };
+  assert.equal(context._syncRetryDelay(1, () => 0), 1500);
+  context.navigator.connection = {
+    effectiveType: "4g",
+    saveData: true,
+  };
+  assert.equal(context._syncRetryDelay(1, () => 0), 2000);
+});
+
+test("network quality adjusts sync page sizing within its bounds", () => {
+  const context = createContext([], {
+    navigator: { connection: { effectiveType: "4g", saveData: false } },
+  });
+  assert.equal(
+    context._initialSyncPageSize(250, { effectiveType: "slow-2g" }),
+    62,
+  );
+  assert.equal(
+    context._initialSyncPageSize(250, { effectiveType: "2g" }),
+    125,
+  );
+  assert.equal(context._adaptSyncPageSize(100, 6000, 250), 50);
+  assert.equal(context._adaptSyncPageSize(100, 500, 250), 125);
+  assert.equal(
+    context._adaptSyncPageSize(100, 500, 250, {
+      effectiveType: "2g",
+      saveData: false,
+    }),
+    100,
+  );
+});
+
+test("local device health retains last success and records the latest failure", async () => {
+  let saved = null;
+  const context = createContext(
+    [extractFunction(appSource, "_updateLocalDeviceHealth")],
+    {
+      _syncClient: () => "browser-1",
+      getFirebaseEnv: () => "staging",
+      _syncMetaGet: async () => saved,
+      _syncMetaPut: async (value) => {
+        saved = value;
+      },
+      _safeSyncLogText: (value) => String(value),
+    },
+  );
+  await context._updateLocalDeviceHealth("completed");
+  const successfulAt = saved.lastSuccessfulSyncAt;
+  await context._updateLocalDeviceHealth(
+    "failed",
+    Object.assign(new Error("network unavailable"), { code: "unavailable" }),
+  );
+  assert.equal(saved.key, "first_sync_device:staging:browser-1");
+  assert.equal(saved.lastSyncStatus, "failed");
+  assert.equal(saved.lastSuccessfulSyncAt, successfulAt);
+  assert.equal(saved.lastSyncError.code, "unavailable");
+  assert.equal(saved.lastSyncError.message, "network unavailable");
 });
 
 test("sync event persistence associates sessions and redacts credential-like text", async () => {
@@ -675,7 +2651,7 @@ test("sync event persistence associates sessions and redacts credential-like tex
           return transaction;
         },
       },
-      _activeSyncSession: { id: "session-9" },
+      _activeSyncSession: { id: "session-9", syncRunId: "run-9" },
       _syncClient: () => "device-1",
       _syncEventLimit: 1000,
       getFirebaseEnv: () => "staging",
@@ -688,6 +2664,8 @@ test("sync event persistence associates sessions and redacts credential-like tex
     await context._recordSyncEvent({
       type: "operation",
       status: "failed",
+      stageId: "UPLOAD_CHANGES",
+      sequence: 6,
       message:
         "Authorization: Bearer abc123 token=secret-value password=12345",
     }),
@@ -695,6 +2673,9 @@ test("sync event persistence associates sessions and redacts credential-like tex
   );
   const record = JSON.parse(JSON.stringify(savedEvent));
   assert.equal(record.sessionId, "session-9");
+  assert.equal(record.syncRunId, "run-9");
+  assert.equal(record.stageId, "UPLOAD_CHANGES");
+  assert.equal(record.sequence, 6);
   assert.equal(record.deviceId, "device-1");
   assert.equal(record.environment, "staging");
   assert.doesNotMatch(record.message, /abc123|secret-value|12345/);
@@ -710,6 +2691,7 @@ test("sync management reports actual local state and escapes stored errors", asy
       "sync-manager-collections",
       "sync-manager-failures",
       "sync-manager-history",
+      "sync-manager-reconciliation",
       "sync-manager-events",
       "sync-manager-device",
     ].map((id) => [id, { innerHTML: "" }]),
@@ -746,6 +2728,35 @@ test("sync management reports actual local state and escapes stored errors", asy
       uploadedRecords: 3,
       downloadedRecords: 4,
       failedRecords: 0,
+      currentStageName: "Apply downloaded changes locally",
+      stages: [
+        { stageId: "DOWNLOAD_CHANGES", status: "completed" },
+        { stageId: "APPLY_LOCAL_CHANGES", status: "running" },
+        {
+          stageId: "RECONCILE_DATA",
+          status: "completed",
+          completedAt: 150,
+          report: {
+            generatedAt: 150,
+            checkedItems: 1,
+            stockMismatches: 1,
+            localLedgerMismatches: 0,
+            cloudLedgerMismatches: 0,
+            onlyLocal: 0,
+            onlyCloud: 0,
+            findings: [
+              {
+                code: "<script>",
+                name: "One",
+                localQty: 4,
+                cloudQty: 5,
+                localLedgerDelta: 0,
+                cloudLedgerDelta: 0,
+              },
+            ],
+          },
+        },
+      ],
     },
   ];
   const events = [
@@ -782,6 +2793,12 @@ test("sync management reports actual local state and escapes stored errors", asy
             catchup: { totalCount: 10, downloadedCount: 0 },
           },
         },
+        validationReport: {
+          checkedCount: 12,
+          orphanShoeSizes: 0,
+          orphanCustomerTransactions: 0,
+          stockLedger: { driftCount: 2 },
+        },
       }),
       _firstSyncProgress: () => ({
         downloadedRecords: 4,
@@ -794,6 +2811,17 @@ test("sync management reports actual local state and escapes stored errors", asy
       _syncState: { phase: "idle", total: 0, done: 0, lastSuccessAt: 0 },
       _lastSyncError: null,
       _syncClient: () => "device-local",
+      _syncMetaGet: async (key) => {
+        assert.equal(
+          key,
+          "first_sync_device:staging:device-local",
+        );
+        return {
+          lastSeenAt: "2026-12-13T10:00:00.000Z",
+          lastSuccessfulSyncAt: "2026-12-13T09:00:00.000Z",
+          lastSyncStatus: "completed",
+        };
+      },
       escapeHtml: (value) =>
         String(value == null ? "" : value).replace(/[&<>"']/g, (character) => {
           const escaped = {
@@ -805,6 +2833,7 @@ test("sync management reports actual local state and escapes stored errors", asy
           };
           return escaped[character];
         }),
+      fmtN: (value) => String(value),
       getFirebaseEnv: () => "staging",
       getFirebaseEnvConfig: () => ({ label: "Staging" }),
       navigator: { onLine: true },
@@ -823,7 +2852,13 @@ test("sync management reports actual local state and escapes stored errors", asy
   assert.match(elements["sync-manager-collections"].innerHTML, /stage_sales/);
   assert.match(elements["sync-manager-collections"].innerHTML, /permission-denied/);
   assert.match(elements["sync-manager-first-sync"].innerHTML, /items/);
+  assert.match(elements["sync-manager-device"].innerHTML, /Last seen/);
+  assert.match(elements["sync-manager-device"].innerHTML, /completed/);
   assert.match(elements["sync-manager-first-sync"].innerHTML, /4 of 10/);
+  assert.match(
+    elements["sync-manager-first-sync"].innerHTML,
+    /2 report-only stock-ledger variance/,
+  );
   assert.match(elements["sync-manager-failures"].innerHTML, /&lt;script&gt;/);
   assert.match(
     elements["sync-manager-failures"].innerHTML,
@@ -835,6 +2870,19 @@ test("sync management reports actual local state and escapes stored errors", asy
   );
   assert.match(elements["sync-manager-history"].innerHTML, /session-1/);
   assert.match(elements["sync-manager-history"].innerHTML, /manual-full/);
+  assert.match(
+    elements["sync-manager-history"].innerHTML,
+    /Apply downloaded changes locally/,
+  );
+  assert.match(elements["sync-manager-history"].innerHTML, /2 of 3/);
+  assert.match(
+    elements["sync-manager-reconciliation"].innerHTML,
+    /&lt;script&gt;/,
+  );
+  assert.doesNotMatch(
+    elements["sync-manager-reconciliation"].innerHTML,
+    /<script>/,
+  );
   assert.match(elements["sync-manager-events"].innerHTML, /permission-denied/);
   assert.match(
     elements["sync-manager-events"].innerHTML,
@@ -842,16 +2890,28 @@ test("sync management reports actual local state and escapes stored errors", asy
   );
   assert.doesNotMatch(elements["sync-manager-events"].innerHTML, /<script>/);
   assert.match(elements["sync-manager-device"].innerHTML, /device-local/);
-  assert.match(elements["sync-manager-device"].innerHTML, /1970/);
+  assert.match(elements["sync-manager-device"].innerHTML, /Last successful sync/);
 });
 
 test("sync management page is present in production and isolated staging shells", () => {
   for (const html of [indexHtml, stagingHtml]) {
     assert.match(html, /id="page-sync-management"/);
     assert.match(html, /id="sync-manager-collections"/);
+    assert.match(html, /id="sync-manager-reconciliation"/);
     assert.match(html, /showPage\('sync-management'\)/);
     assert.match(html, /refreshSyncManagementPage\(\)/);
+    assert.ok(
+      html.indexOf("stock-reconciliation.js") <
+        html.indexOf('path === "app.js"'),
+    );
   }
+  assert.match(serviceWorkerSource, /"\.\/stock-reconciliation\.js"/);
+  assert.match(
+    serviceWorkerSource,
+    /\.\/stock-reconciliation\.js\?v=20261212\.01/,
+  );
+  assert.match(serviceWorkerSource, /\.\/app\.js\?v=20261212\.07/);
+  assert.match(stagingPublishWorkflow, /stock-reconciliation\.js/);
   assert.match(appSource, /if \(id === "sync-management"\) return "settings"/);
 });
 
@@ -1080,7 +3140,7 @@ test("first-sync loads local records once per cloud page", async () => {
 
   await context._firstSyncDownloadEntity(state, "items", "initial");
 
-  assert.equal(localReadCount, 2);
+  assert.equal(localReadCount, 1);
   assert.equal(applyArgs.length, documents.length);
   assert.ok(applyArgs.every((args) => args[2].rows === cachedRows));
   assert.equal(checkpoint.downloadedCount, documents.length);
@@ -1094,6 +3154,7 @@ test("remote merge reuses and updates the first-sync local row cache", async () 
       extractFunction(appSource, "_syncValue"),
       extractFunction(appSource, "_updateRemoteLocalCache"),
       extractFunction(appSource, "_findLocalForRemote"),
+      extractFunction(appSource, "_recordSyncConflict"),
       extractFunction(appSource, "_applyRemoteRecord"),
     ],
     {
@@ -1133,6 +3194,175 @@ test("remote merge reuses and updates the first-sync local row cache", async () 
   assert.equal(saved[0].record.id, 7);
   assert.equal(localRows[0]._syncVersion, 2);
   assert.equal(localCache.byFbId.get("item-doc"), localRows[0]);
+});
+
+test("remote HLC conflicts report outcomes and retain superseded writes", async () => {
+  const existing = {
+    id: 7,
+    fbId: "item-doc",
+    code: "local",
+    _syncVersion: 1,
+  };
+  const queue = [
+    {
+      id: 12,
+      collection: "items",
+      recordKey: "item-doc",
+      operation: "upsert",
+      payload: { fbId: "item-doc", code: "queued", _syncVersion: 1 },
+      status: "pending",
+    },
+  ];
+  const archived = [];
+  const events = [];
+  const saved = [];
+  const context = createContext(
+    [
+      extractFunction(appSource, "_recordSyncConflict"),
+      extractFunction(appSource, "_applyRemoteRecord"),
+    ],
+    {
+      db: { objectStoreNames: { contains: () => true } },
+      _syncClock: 0,
+      _syncWriteContext: 0,
+      _syncValue: (record) => JSON.stringify(record),
+      _compareSyncVersion: (left, right) =>
+        Number(left?._syncVersion || 0) - Number(right?._syncVersion || 0),
+      _findLocalForRemote: async () => existing,
+      _acknowledgeMatchingQueue: async () => {},
+      _updateRemoteLocalCache: () => {},
+      _recordSyncEvent: async (event) => events.push(event),
+      _moveQueueEntryToDeadLetter: async (entry, error) => {
+        archived.push({ ...entry, errorCode: error.code });
+      },
+      dbAll: async () => queue,
+      dbPut: async (_store, record) => saved.push(record),
+      dbDelete: async () => {},
+    },
+  );
+
+  const changed = await context._applyRemoteRecord(
+    "items",
+    { code: "remote", _syncVersion: 2 },
+    "item-doc",
+    null,
+    queue,
+  );
+
+  assert.equal(changed, true);
+  assert.equal(saved[0].code, "remote");
+  assert.equal(archived.length, 1);
+  assert.equal(archived[0].errorCode, "sync-conflict");
+  assert.equal(queue.length, 0);
+  assert.equal(events.at(-1).status, "remote-wins");
+
+  const newerQueue = [
+    {
+      id: 13,
+      collection: "items",
+      recordKey: "item-doc",
+      operation: "upsert",
+      payload: { fbId: "item-doc", code: "newer local", _syncVersion: 3 },
+      status: "pending",
+    },
+  ];
+  const before = saved.length;
+  const applied = await context._applyRemoteRecord(
+    "items",
+    { code: "remote", _syncVersion: 2 },
+    "item-doc",
+    null,
+    newerQueue,
+  );
+  assert.equal(applied, false);
+  assert.equal(saved.length, before);
+  assert.equal(newerQueue.length, 1);
+  assert.equal(events.at(-1).status, "local-pending");
+});
+
+test("remote merge preserves newer local state, acknowledges exact matches, and applies deletes", async (t) => {
+  await t.test("older remote version does not overwrite local data", async () => {
+    const { context, state } = createRemoteMergeHarness({
+      id: 5,
+      fbId: "item-5",
+      code: "LOCAL",
+      _syncVersion: 4,
+    });
+    const changed = await context._applyRemoteRecord(
+      "items",
+      { code: "REMOTE", _syncVersion: 3 },
+      "item-5",
+    );
+    assert.equal(changed, false);
+    assert.equal(state.writes.length, 0);
+    assert.equal(state.events[0].status, "local-wins");
+  });
+
+  await t.test("identical remote content acknowledges its matching queued write", async () => {
+    const payload = {
+      fbId: "item-6",
+      code: "SAME",
+      _syncVersion: 6,
+      _syncClient: "device-1",
+    };
+    const queue = [
+      {
+        id: 60,
+        collection: "items",
+        recordKey: "item-6",
+        operation: "upsert",
+        payload,
+        status: "pending",
+      },
+    ];
+    const { context, state } = createRemoteMergeHarness(
+      { id: 6, ...payload },
+      { queue },
+    );
+    const changed = await context._applyRemoteRecord(
+      "items",
+      payload,
+      "item-6",
+      null,
+      queue,
+    );
+    assert.equal(changed, false);
+    assert.deepEqual(state.deletes, [["sync_queue", 60]]);
+    assert.equal(queue.length, 0);
+  });
+
+  await t.test("remote tombstone deletes an existing row but not a missing row", async () => {
+    const remoteTombstone = {
+      fbId: "item-7",
+      _syncDeleted: true,
+      _syncVersion: 2,
+    };
+    const existing = createRemoteMergeHarness({
+      id: 7,
+      fbId: "item-7",
+      _syncVersion: 1,
+    });
+    assert.equal(
+      await existing.context._applyRemoteRecord(
+        "items",
+        remoteTombstone,
+        "item-7",
+      ),
+      true,
+    );
+    assert.deepEqual(existing.state.deletes, [["items", 7]]);
+
+    const missing = createRemoteMergeHarness(null);
+    assert.equal(
+      await missing.context._applyRemoteRecord(
+        "items",
+        remoteTombstone,
+        "item-7",
+      ),
+      false,
+    );
+    assert.deepEqual(missing.state.deletes, []);
+  });
 });
 
 test("remote persistence failures surface so pull cannot checkpoint them", async () => {
@@ -1272,6 +3502,186 @@ test("first-sync validation excludes tombstones from live-record counts", () => 
   );
 });
 
+test("first-sync device registration is stable and records local completion", async () => {
+  const records = new Map();
+  const context = createContext(
+    [
+      extractFunction(appSource, "_registerLocalFirstSyncDevice"),
+      extractFunction(appSource, "_markLocalFirstSyncDeviceComplete"),
+    ],
+    {
+      _syncClient: () => "device-1",
+      getFirebaseEnv: () => "staging",
+      _syncMetaGet: async (key) => records.get(key),
+      _syncMetaPut: async (record) => records.set(record.key, record),
+      Date,
+    },
+  );
+  const first = await context._registerLocalFirstSyncDevice();
+  const second = await context._registerLocalFirstSyncDevice();
+
+  assert.equal(first.deviceId, "device-1");
+  assert.equal(second.registeredAt, first.registeredAt);
+  assert.notEqual(second.lastSeenAt, undefined);
+  await context._markLocalFirstSyncDeviceComplete();
+  assert.ok(records.get(first.key).lastFirstSyncCompletedAt);
+});
+
+test("first-sync connectivity probes every supported collection and reports failures", async () => {
+  const calls = [];
+  const progress = [];
+  const context = createContext(
+    [extractFunction(appSource, "_probeFirstSyncConnectivity")],
+    {
+      FIRST_SYNC_STORES: ["items", "customers"],
+      fbCol: (store) => ({ store }),
+      window: {
+        _fbImports: {
+          getDocsFromServer: async (query) => {
+            calls.push(query.store);
+            return { docs: [] };
+          },
+          limit: (count) => ({ count }),
+          query: (collection) => collection,
+        },
+      },
+    },
+  );
+
+  const result = await context._probeFirstSyncConnectivity((update) =>
+    progress.push(update),
+  );
+  assert.deepEqual(calls, ["items", "customers"]);
+  assert.equal(result.successCount, 2);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(progress)),
+    [
+      { checkedCount: 1, totalCount: 2 },
+      { checkedCount: 2, totalCount: 2 },
+    ],
+  );
+
+  context.window._fbImports.getDocsFromServer = async () => {
+    throw new Error("permission-denied");
+  };
+  await assert.rejects(
+    context._probeFirstSyncConnectivity(),
+    /permission-denied/,
+  );
+});
+
+test("first-sync gates run before preparation and data downloads", () => {
+  const source = extractFunction(appSource, "ensureFirstSync");
+  const orderedStages = [
+    'stageId: "REGISTER_DEVICE"',
+    'stageId: "CHECK_INITIALIZATION"',
+    'stageId: "VALIDATE_CONNECTIVITY"',
+    'stageId: "PREPARE_INITIAL_SYNC"',
+    'stageId: "PERSIST_LOCAL_DATA"',
+    'stageId: "VALIDATE_INITIAL_DATA"',
+    'stageId: "COMPLETE_INITIALIZATION"',
+    'stageId: "HANDOVER_NORMAL_SYNC"',
+  ];
+  const positions = orderedStages.map((stage) => source.indexOf(stage));
+  assert.ok(positions.every((position) => position >= 0));
+  assert.deepEqual(
+    positions,
+    [...positions].sort((left, right) => left - right),
+  );
+});
+
+test("first-sync requeues legacy completed checkpoints without persistence counts", async () => {
+  const context = createContext(
+    [extractFunction(appSource, "_firstSyncPrepareTotals")],
+    {
+      FIRST_SYNC_STORES: ["items"],
+      window: {
+        _fbImports: {
+          collection: (_db, name) => name,
+          getCountFromServer: async () => ({ data: () => ({ count: 2 }) }),
+        },
+      },
+      fbDb: {},
+      fbColName: (store) => store,
+      _saveFirstSyncState: async () => {},
+    },
+  );
+  const checkpoint = {
+    status: "completed",
+    totalCount: 1,
+    downloadedCount: 1,
+    lastDocumentId: "old-last-id",
+  };
+  const state = {
+    entities: {
+      items: {
+        initial: { ...checkpoint },
+        catchup: {
+          status: "pending",
+          totalCount: 0,
+          downloadedCount: 0,
+        },
+      },
+    },
+  };
+
+  await context._firstSyncPrepareTotals(state, "initial");
+
+  assert.equal(state.entities.items.initial.status, "pending");
+  assert.equal(state.entities.items.initial.downloadedCount, 0);
+  assert.equal(state.entities.items.initial.totalCount, 2);
+  assert.equal(state.entities.items.initial.lastDocumentId, null);
+});
+
+test("first-sync persistence gate rejects incomplete or mismatched checkpoints", () => {
+  const context = createContext(
+    [extractFunction(appSource, "_verifyFirstSyncPersistence")],
+    { FIRST_SYNC_STORES: ["items"] },
+  );
+  const state = {
+    entities: {
+      items: {
+        initial: {
+          status: "completed",
+          downloadedCount: 3,
+          liveCount: 2,
+          validatedCount: 2,
+        },
+        catchup: {
+          status: "completed",
+          downloadedCount: 1,
+          liveCount: 1,
+          validatedCount: 1,
+        },
+      },
+    },
+  };
+  const progress = [];
+  const result = context._verifyFirstSyncPersistence(state, (update) =>
+    progress.push(update),
+  );
+  assert.equal(result.processedCount, 2);
+  assert.equal(result.successCount, 2);
+  assert.equal(result.totalCount, 2);
+  assert.equal(progress[progress.length - 1].checkedCount, 2);
+  assert.throws(
+    () =>
+      context._verifyFirstSyncPersistence({
+        entities: {
+          items: {
+            initial: { status: "pending" },
+            catchup: {
+              status: "completed",
+              liveCount: 1,
+              validatedCount: 0,
+            },
+          },
+        },
+      }),
+    /incomplete local persistence/,
+  );
+});
+
 test("first-sync status explains the active phase and saved progress", () => {
   const track = {
     setAttribute(name, value) {
@@ -1310,6 +3720,28 @@ test("first-sync status explains the active phase and saved progress", () => {
       document: { getElementById: (id) => elements[id] || null },
     },
   );
+
+  context._updateFirstSyncStatus({
+    status: "in_progress",
+    phase: "preflight",
+    preflightProgress: { checkedCount: 2, totalCount: 10 },
+  });
+  assert.equal(
+    elements["sync-progress-count"].textContent,
+    "2 of 10 Firestore checks",
+  );
+  assert.equal(elements["sync-progress-percent"].textContent, "20%");
+
+  context._updateFirstSyncStatus({
+    status: "in_progress",
+    phase: "persistence",
+    persistenceProgress: { checkedCount: 1, totalCount: 20 },
+  });
+  assert.equal(
+    elements["sync-progress-count"].textContent,
+    "1 of 20 checkpoints verified",
+  );
+  assert.equal(elements["sync-progress-percent"].textContent, "5%");
 
   context._updateFirstSyncStatus({
     status: "in_progress",
@@ -1403,12 +3835,14 @@ test("first-sync validation reports progress over the records it checks", async 
     shoe_sizes: [{ itemCode: "SKU-1" }],
     customers: [{ id: "customer-1" }],
     customer_txns: [{ customerId: "customer-1" }],
+    stock_moves: [],
   };
   const context = createContext(
     [extractFunction(appSource, "_validateFirstSync")],
     {
       FIRST_SYNC_STORES: [],
       dbAll: async (store) => stores[store],
+      window: { StockReconciliation },
     },
   );
 
@@ -1428,17 +3862,57 @@ test("first-sync validation reports progress over the records it checks", async 
   assert.equal(progress[progress.length - 1].totalCount, 5);
 });
 
+test("first-sync validation accepts footwear itemId links and reports ledger variance", async () => {
+  const stores = {
+    items: [{ id: "item-1", code: "SHOE-1", isShoe: true }],
+    shoe_sizes: [
+      { id: "size-42", itemId: "item-1", size: "42", qty: 6 },
+    ],
+    customers: [{ id: "customer-1" }],
+    customer_txns: [{ customerId: "customer-1" }],
+    stock_moves: [
+      { itemId: "item-1", sizeId: "size-42", delta: 5 },
+    ],
+  };
+  const context = createContext(
+    [extractFunction(appSource, "_validateFirstSync")],
+    {
+      FIRST_SYNC_STORES: [],
+      dbAll: async (store) => stores[store],
+      window: { StockReconciliation },
+    },
+  );
+  const state = {};
+
+  const errors = await context._validateFirstSync(state);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(errors)), []);
+  assert.equal(state.validationReport.orphanShoeSizes, 0);
+  assert.equal(state.validationReport.orphanCustomerTransactions, 0);
+  assert.equal(state.validationReport.stockLedger.driftCount, 1);
+  assert.equal(
+    state.validationReport.stockLedger.findings[0].delta,
+    -1,
+  );
+});
+
 test("staging deployment uses an isolated app bundle under the staging path", () => {
   assert.match(stagingHtml, /<base href="\.\/"/);
   assert.match(stagingHtml, /id="sync-progress-activity"/);
   assert.match(stagingHtml, /getCountFromServer/);
   assert.match(indexHtml, /getCountFromServer/);
   assert.match(indexHtml, /id="sync-progress-activity"/);
-  assert.match(stagingHtml, /"app\.js\?v=__STAGING_BUILD_ID__/);
+  assert.match(stagingHtml, /"app\.js"/);
+  assert.match(stagingHtml, /"stock-reconciliation\.js"/);
+  assert.match(stagingHtml, /path \+ "\?v=__STAGING_BUILD_ID__/);
   assert.match(stagingHtml, /app\.css\?v=__STAGING_BUILD_ID__/);
   assert.match(
     stagingPublishWorkflow,
     /cp source\/app\.js site\/staging\/app\.js/,
+  );
+  assert.match(
+    stagingPublishWorkflow,
+    /cp source\/stock-reconciliation\.js site\/staging\/stock-reconciliation\.js/,
   );
   assert.match(
     stagingPublishWorkflow,
