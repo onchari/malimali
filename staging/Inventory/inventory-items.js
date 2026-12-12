@@ -1427,10 +1427,6 @@ async function renderInventoryStockTable() {
       filtered.length + " of " + allItems.length + " items";
 
   _inventoryPage = Math.max(1, _inventoryPage);
-  _inventoryPage = Math.min(
-    _inventoryPage,
-    Math.max(1, Math.ceil(rows.length / _INVENTORY_PAGE_SIZE)),
-  );
   const lists = document.querySelectorAll("[data-stocklist-items]");
   if (!lists.length) return;
 
