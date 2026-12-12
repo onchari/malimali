@@ -3,53 +3,55 @@
 <!-- ==============================================================
      PAGE: INVENTORY
      ============================================================== -->
-    <div class="page" id="page-inventory" style="padding: 12px 12px 0">
-      <div class="ops-tabs inventory-section-tabs" role="tablist" aria-label="Inventory sections">
-        <button
-          class="ops-tab active"
-          id="inventory-tab-stock"
-          role="tab"
-          aria-selected="true"
-          onclick="showInventoryTab('stock')"
-        >
-          <i class="fa-solid fa-boxes-stacked"></i> Stock List
-        </button>
-        <button
-          class="ops-tab"
-          id="inventory-tab-stock-control"
-          role="tab"
-          aria-selected="false"
-          onclick="showInventoryTab('stock-control')"
-        >
-          <i class="fa-solid fa-display"></i> Stock Control
-        </button>
-        <button
-          class="ops-tab"
-          id="inventory-tab-wishlist"
-          role="tab"
-          aria-selected="false"
-          onclick="showInventoryTab('wishlist')"
-        >
-          <i class="fa-solid fa-clipboard-list"></i> Stock Wishlist
-        </button>
-      </div>
-      <div id="inventory-stock-slot" class="ops-slot active"></div>
-      <div id="inventory-stock-control-slot" class="ops-slot">
-        <div id="inventory-monitor-slot">
-          <div id="inventory-monitor-counts" class="stock-monitor-counts"></div>
-          <div id="inventory-monitor-list"></div>
+    <div class="page" id="page-inventory" style="padding: 8px 8px 0">
+      <div class="inventory-main-card">
+        <div class="ops-tabs inventory-section-tabs" role="tablist" aria-label="Inventory sections">
+          <button
+            class="ops-tab active"
+            id="inventory-tab-stock"
+            role="tab"
+            aria-selected="true"
+            onclick="showInventoryTab('stock')"
+          >
+            <i class="fa-solid fa-boxes-stacked"></i> Stock List
+          </button>
+          <button
+            class="ops-tab"
+            id="inventory-tab-stock-control"
+            role="tab"
+            aria-selected="false"
+            onclick="showInventoryTab('stock-control')"
+          >
+            <i class="fa-solid fa-display"></i> Stock Control
+          </button>
+          <button
+            class="ops-tab"
+            id="inventory-tab-wishlist"
+            role="tab"
+            aria-selected="false"
+            onclick="showInventoryTab('wishlist')"
+          >
+            <i class="fa-solid fa-clipboard-list"></i> Stock Wishlist
+          </button>
         </div>
+        <div id="inventory-stock-slot" class="ops-slot active"></div>
+        <div id="inventory-stock-control-slot" class="ops-slot">
+          <div id="inventory-monitor-slot">
+            <div id="inventory-monitor-counts" class="stock-monitor-counts"></div>
+            <div id="inventory-monitor-list"></div>
+          </div>
+        </div>
+        <div id="inventory-wishlist-slot" class="ops-slot"></div>
+        <div id="inventory-add-slot" class="ops-slot"></div>
       </div>
-      <div id="inventory-wishlist-slot" class="ops-slot"></div>
-      <div id="inventory-add-slot" class="ops-slot"></div>
     </div>
 
     <!-- ==============================================================
      PAGE: STOCK LIST  (id="page-list")
-     Shows all items as compact clickable cards.
+     Shows all items in a paginated, clickable table.
      renderList() fills the shared Stocklist component mounted below.
-     Cards sorted newest-first (by createdAt).
-     Clicking a card calls openSheet(item.id).
+     Rows sorted newest-first (by createdAt).
+     Clicking a row calls openSheet(item.id).
      ============================================================== -->
      <div class="page" id="page-list" style="padding: 12px 12px 0">
        <div class="stock-toolbar inventory-stock-toolbar">
@@ -58,8 +60,10 @@
             type="button"
             class="import-photo-btn inventory-photo-import-btn"
             onclick="openPhotoImport()"
+            aria-label="Add stock from photo"
+            title="Add stock from photo"
           >
-            <i class="fa-solid fa-camera"></i> Add Stock from Photo
+            <i class="fa-solid fa-camera"></i> Add Photo
           </button>
           <button
             type="button"

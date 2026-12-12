@@ -838,7 +838,7 @@ function persistQuickSaleWithoutInventory(sale) {
 function persistQuickSellAtomically({
   item,
   sale,
-  addToInventory = true,
+  addToInventory = false,
 } = {}) {
   if (!addToInventory && item.id == null) {
     Object.assign(sale, {
@@ -3766,9 +3766,7 @@ async function refreshSyncManagementPage() {
         ? firstSync?.catchupIncrementalOnly &&
           firstSync.phase === "catchup"
           ? "Incremental catch-up; exact total not counted"
-          : firstSync?.countTotalsUnavailable
-          ? "Cloud total unavailable"
-          : "Determining total records"
+          : "Calculating total from downloaded records"
         : "No measurable transfer is currently running"
       : progressPercent + "%";
   const progressDetails =
@@ -3784,9 +3782,12 @@ async function refreshSyncManagementPage() {
           !firstSyncComplete
         ? firstSyncCatchupDownloaded +
           " changed record(s) downloaded since First Sync began"
-      : firstSync?.countTotalsUnavailable && !firstSyncComplete
+      : firstSyncStatus === "in_progress" &&
+         firstSync.phase === "initial" &&
+         !firstSyncProgress?.totalsReady &&
+         !firstSyncComplete
       ? firstSyncProgress.downloadedRecords +
-       " records downloaded; cloud total unavailable"
+       " records downloaded; total is calculated from downloaded pages"
       : _syncState.total > 0 && activePhase
         ? _syncState.done + " of " + _syncState.total + " queued changes"
         : firstSyncComplete
@@ -4087,10 +4088,11 @@ async function refreshSyncManagementPage() {
                 firstSync.phase === "catchup"
               ? firstSyncCatchupDownloaded +
                 " changed records downloaded since First Sync began"
-            : firstSync?.countTotalsUnavailable &&
-                firstSyncStatus === "in_progress"
+            : firstSyncStatus === "in_progress" &&
+                firstSync.phase === "initial" &&
+                !firstSyncProgress?.totalsReady
               ? firstSyncProgress.downloadedRecords +
-                " records downloaded; cloud total unavailable"
+                " records downloaded; total is calculated from downloaded pages"
               : firstSyncProgress?.totalsReady
       ? firstSyncProgress.downloadedRecords +
         " of " +
@@ -4101,7 +4103,7 @@ async function refreshSyncManagementPage() {
       : firstSyncStatus === "completed"
         ? "All initial records verified"
         : firstSyncStatus === "in_progress"
-          ? "Counting total records; percentage not available yet"
+          ? "Total is calculated from downloaded pages; percentage appears when the total is known"
           : "No saved first-sync progress";
     const stockLedger = firstSync?.validationReport?.stockLedger;
     const validationSummary = firstSync?.validationReport
@@ -4140,7 +4142,7 @@ async function refreshSyncManagementPage() {
                   ? "Downloaded; verification pending"
                   : total > 0
                     ? "Pending"
-                    : "Counting records";
+                    : "Total from download pages";
           const progress =
             total > 0 ? downloaded + " of " + total : "Total not known";
           return (
@@ -5395,37 +5397,10 @@ function renderTypeSelect() {
 
 function renderTypeChips() {
   const chipContainers = document.querySelectorAll("[data-stocklist-chips]");
-  if (!chipContainers.length) return;
-  const topActive = types
-    .filter((t) => t.parentId == null && isCategoryActive(t))
-    .sort(_sortTypes);
-  const typeCount = (name) =>
-    allItems.filter((item) => itemMatchesTypeFilter(item, name)).length;
-  const markup = `
-    <button type="button" class="chip ${activeTypeFilter === "all" ? "active" : ""}"
-      onclick="setTypeFilter('all', this)" aria-pressed="${activeTypeFilter === "all"}">
-      <i class="fa-solid fa-grip" aria-hidden="true"></i> All
-      <span class="chip-count">${allItems.length}</span>
-    </button>
-    <button type="button" class="chip ${activeTypeFilter === "incomplete" ? "active" : ""}"
-      onclick="setTypeFilter('incomplete', this)" aria-pressed="${activeTypeFilter === "incomplete"}">
-      <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> Incomplete
-      <span class="chip-count">${allItems.filter((item) => item.incomplete).length}</span>
-    </button>
-    ${topActive
-      .map((type) => {
-        const selected = activeTypeFilter === type.name;
-        const safeName = escapeHtml(type.name).replace(/'/g, "\\'");
-        return `<button type="button" class="chip ${selected ? "active" : ""}"
-          onclick="setTypeFilter('${safeName}', this)" aria-pressed="${selected}">
-          <span aria-hidden="true">${escapeHtml(type.emoji || "📦")}</span>
-          ${escapeHtml(type.name)}
-          <span class="chip-count">${typeCount(type.name)}</span>
-        </button>`;
-      })
-      .join("")}`;
+  activeTypeFilter = "all";
   chipContainers.forEach((chips) => {
-    chips.innerHTML = markup;
+    chips.innerHTML = "";
+    chips.hidden = true;
   });
 }
 
@@ -9448,21 +9423,20 @@ async function renderList() {
             <i class="fa-solid fa-box-open"></i>
             <span><i class="fa-solid fa-plus"></i></span>
           </div>
-          <h2>Your stock list is ready!</h2>
-          <p>Search for a product or choose a category,<br class="desktop-break"> or add a new item to get started.</p>
+          <h2>No items to display</h2>
           <div class="inventory-empty-actions">
-            <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()">
-              <i class="fa-solid fa-camera"></i> Add Stock from Photo
+            <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()" aria-label="Add stock from photo" title="Add stock from photo">
+              <i class="fa-solid fa-camera"></i> Add Photo
             </button>
             <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
-              <i class="fa-solid fa-plus"></i> Add Item
+              <i class="fa-solid fa-plus"></i> Add items
             </button>
           </div>
         </div>`
       : `<div class="inventory-empty-state inventory-empty-no-match">
           <div class="inventory-empty-art" aria-hidden="true"><i class="fa-solid fa-magnifying-glass"></i></div>
           <h2>No matching products</h2>
-          <p>Try another search or choose a different category.</p>
+          <p>Try another search.</p>
         </div>`;
     lists.forEach((list) => {
       list.style.border = "none";
@@ -13903,7 +13877,8 @@ function _syncParentStageDefinitions(workflow) {
       {
         id: "FS_INITIAL_DATA_ASSESSMENT",
         name: "Initial Data Assessment",
-        description: "Determine the initial record workload where counts are available.",
+        description:
+          "Prepare the paginated download and derive record totals from its pages without aggregate count reads.",
         operationIds: ["FIRST_SYNC_COUNT_INITIAL"],
       },
       {
@@ -14731,23 +14706,20 @@ function _updateFirstSyncStatus(state) {
     },
     { downloaded: 0, total: 0 },
   );
-  const catchupPercent =
-    state?.catchupIncrementalOnly
-      ? null
-      : catchupProgress.total > 0 && !state?.countTotalsUnavailable
+  const catchupPercent = state?.catchupIncrementalOnly
+    ? null
+    : catchupProgress.total > 0
       ? Math.min(
           100,
           Math.floor(
             (catchupProgress.downloaded / catchupProgress.total) * 100,
           ),
         )
-      : state?.countTotalsUnavailable
-        ? null
-        : 100;
+      : 100;
   const complete = state?.status === "completed" || _firstSyncCompleted;
   const savedProgress =
     syncProgress.downloadedRecords +
-    " records downloaded; cloud total unavailable";
+    " records downloaded; total is calculated from downloaded pages";
   const counting =
     state?.status === "in_progress" && state.phase === "counting";
   let title = "First sync required";
@@ -14764,14 +14736,11 @@ function _updateFirstSyncStatus(state) {
     message = "Business data is verified. Normal synchronization is active.";
     barText = "First sync complete";
   } else if (counting) {
-    const phase = state.countingPhase === "catchup" ? "catch-up" : "initial";
-    title = "First sync · Counting records";
-    countText = "Preparing exact totals";
+    title = "First sync · Preparing initial download";
+    countText = savedProgress;
     message =
-      "Counting cloud records for the " +
-      phase +
-      " download. The percentage will appear when totals are ready.";
-    barText = "First sync · Counting total records";
+      "Initial record totals are calculated from downloaded pages; no separate cloud count is requested.";
+    barText = "First sync · Preparing download";
   } else if (state?.status === "in_progress") {
     const entity = (state.currentEntity || "business data").replace(/_/g, " ");
     const phase =
@@ -14840,32 +14809,14 @@ function _updateFirstSyncStatus(state) {
     } else if (state.phase === "catchup") {
       countText =
         catchupProgress.downloaded +
-        (state.catchupIncrementalOnly
-          ? " changed records downloaded since First Sync started"
-          : state.countTotalsUnavailable
-            ? " catch-up records downloaded; total unavailable"
-            : " of " + catchupProgress.total + " catch-up records");
+        " changed records downloaded since First Sync started";
       message =
-        (state.catchupIncrementalOnly
-          ? "Initial download is complete. Catch-up reads only records whose update timestamp is later than the First Sync start; unchanged records are not downloaded again. "
-          : state.countTotalsUnavailable
-          ? "Initial download is complete. Cloud count requests were rate-limited; catch-up is continuing with an unknown total. "
-          : "Initial download is complete. Catch-up work across collections: " +
-            catchupProgress.downloaded +
-            " of " +
-            catchupProgress.total +
-            " records (" +
-            catchupPercent +
-            "%). ") +
+        "Initial download is complete. Catch-up reads only records whose update timestamp is later than the First Sync start; unchanged records are not downloaded again. " +
         "Current collection: " +
         entity +
         " " +
         downloaded +
-        (state.catchupIncrementalOnly
-          ? " changed record(s) downloaded."
-          : state.countTotalsUnavailable
-          ? " records downloaded."
-          : " of " + (checkpoint?.totalCount || 0) + " records.") +
+        " changed record(s) downloaded." +
         " Normal sync remains paused until verification passes.";
       barText = "First sync · " + phase + ": " + entity;
     } else {
@@ -14874,9 +14825,8 @@ function _updateFirstSyncStatus(state) {
           " of " +
           syncProgress.totalRecords +
           " records"
-        : state.countTotalsUnavailable
-          ? savedProgress
-          : "Counting total records";
+        : downloaded +
+          " records downloaded; total is calculated from downloaded pages";
       message =
         "Downloading " +
         entity +
@@ -14884,11 +14834,10 @@ function _updateFirstSyncStatus(state) {
         (FIREBASE_ENVIRONMENTS[getFirebaseEnv()]?.label || "Firebase") +
         ". " +
         downloaded +
-        (state.countTotalsUnavailable
-          ? " records in this collection; exact cloud totals were rate-limited. Progress is checkpointed for resume."
-          : " of " +
-            (checkpoint?.totalCount || 0) +
-            " records in this collection; progress is checkpointed for resume.");
+        (Number.isSafeInteger(checkpoint?.totalCount)
+          ? " of " + checkpoint.totalCount + " records in this collection."
+          : " records in this collection; its total will be known when the paginated download completes.") +
+        " Progress is checkpointed for resume.";
       barText = "First sync · " + phase + ": " + entity;
     }
   } else if (state?.status === "interrupted") {
@@ -14898,9 +14847,7 @@ function _updateFirstSyncStatus(state) {
         " of " +
         syncProgress.totalRecords +
         " records"
-      : state.countTotalsUnavailable
-        ? savedProgress
-        : "Saved progress preserved";
+      : savedProgress;
     message =
       (state.error || "The connection was interrupted.") +
       " Reconnect to continue from the last saved checkpoint.";
@@ -14912,9 +14859,7 @@ function _updateFirstSyncStatus(state) {
         " of " +
         syncProgress.totalRecords +
         " records"
-      : state.countTotalsUnavailable
-        ? savedProgress
-        : "Saved progress preserved";
+      : savedProgress;
     message =
       (state.error || "The download could not be completed.") +
       " Retry to resume from the last saved checkpoint.";
@@ -14967,11 +14912,7 @@ function _updateFirstSyncStatus(state) {
               ),
             )
           : null;
-  else
-    percent =
-      state?.countTotalsUnavailable && !syncProgress.totalsReady
-        ? null
-        : syncProgress.percent;
+  else percent = syncProgress.totalsReady ? syncProgress.percent : null;
   if (percent === null) {
     progress.dataset.indeterminate = "true";
     if (fill) fill.style.width = "30%";
@@ -15027,24 +14968,8 @@ function updateFirstSyncUI(state = null) {
       detail.textContent =
         "Business data is downloaded and verified on this device. Normal synchronization is active.";
     } else if (state?.phase === "counting") {
-      const progress = state.countingProgress || {};
-      detail.textContent = progress.retryAttempt
-        ? "Firestore is rate-limiting count requests. Retrying " +
-          (progress.currentStore || "the current collection") +
-          " (attempt " +
-          progress.retryAttempt +
-          "). " +
-          (progress.checkedCount || 0) +
-          " of " +
-          (progress.totalCount || FIRST_SYNC_STORES.length) +
-          " collection counts completed."
-        : "Counting cloud records for the " +
-          (state.countingPhase === "catchup" ? "catch-up" : "initial") +
-          " download: " +
-          (progress.checkedCount || 0) +
-          " of " +
-          (progress.totalCount || FIRST_SYNC_STORES.length) +
-          " collection counts.";
+      detail.textContent =
+        "Initial record totals are calculated from downloaded pages; no separate cloud count is requested.";
     } else if (state?.status === "in_progress") {
       if (state.phase === "preflight") {
         const preflight = state.preflightProgress || {};
@@ -15306,7 +15231,8 @@ async function _firstSyncPrepareTotals(state, phase) {
     const checkpoint = state.entities[store][phase];
     if (
       checkpoint.status === "completed" &&
-      (!Number.isSafeInteger(checkpoint.liveCount) ||
+      (!Number.isSafeInteger(checkpoint.downloadedCount) ||
+        !Number.isSafeInteger(checkpoint.liveCount) ||
         !Number.isSafeInteger(checkpoint.validatedCount))
     ) {
       checkpoint.status = "pending";
@@ -15315,98 +15241,29 @@ async function _firstSyncPrepareTotals(state, phase) {
       checkpoint.liveCount = 0;
       checkpoint.validatedCount = 0;
       checkpoint.lastDocumentId = null;
+    } else if (checkpoint.status === "completed") {
+      checkpoint.totalCount = checkpoint.downloadedCount || 0;
+    } else {
+      checkpoint.totalCount = null;
     }
   }
-  const missingTotals = FIRST_SYNC_STORES.filter(
-    (store) =>
-      !Number.isSafeInteger(state.entities[store][phase].totalCount) ||
-      state.entities[store][phase].totalCount < 0,
-  );
-
-  if (state.countTotalsUnavailable) {
-    state.phase = phase;
-    state.countingPhase = null;
-    state.countingProgress = {
-      checkedCount: FIRST_SYNC_STORES.length - missingTotals.length,
-      totalCount: FIRST_SYNC_STORES.length,
-      currentStore: null,
-      retryAttempt: 0,
-      unavailable: true,
-    };
-    await _saveFirstSyncState(state);
-    return {
-      warning:
-        "Cloud record totals are unavailable; download continues with indeterminate progress.",
-    };
-  }
-
-  const { collection, getCountFromServer } = window._fbImports;
-  state.phase = "counting";
-  state.countingPhase = phase;
+  state.phase = phase;
+  state.countingPhase = null;
   state.currentEntity = null;
   state.countingProgress = {
-    checkedCount: FIRST_SYNC_STORES.length - missingTotals.length,
+    checkedCount: 0,
     totalCount: FIRST_SYNC_STORES.length,
     currentStore: null,
     retryAttempt: 0,
+    derivedFromDownload: true,
   };
+  delete state.countTotalsUnavailable;
+  delete state.countTotalsUnavailableReason;
   await _saveFirstSyncState(state);
-
-  for (const store of missingTotals) {
-    const collectionRef = collection(fbDb, fbColName(store));
-    let retryAttempt = 0;
-    state.countingProgress.currentStore = store;
-    state.countingProgress.retryAttempt = retryAttempt;
-    await _saveFirstSyncState(state);
-
-    while (true) {
-      try {
-        const snapshot = await getCountFromServer(collectionRef);
-        const count = snapshot.data().count;
-        if (!Number.isSafeInteger(count) || count < 0)
-          throw new Error("Could not read the total record count for " + store);
-        state.entities[store][phase].totalCount = count;
-        state.countingProgress.checkedCount++;
-        state.countingProgress.currentStore = null;
-        state.countingProgress.retryAttempt = 0;
-        await _saveFirstSyncState(state);
-        break;
-      } catch (error) {
-        const code = String(error?.code || error?.name || "")
-          .toLowerCase()
-          .replace(/^firestore\//, "");
-        if (code !== "resource-exhausted") throw error;
-        if (retryAttempt >= 2) {
-          state.countTotalsUnavailable = true;
-          state.countTotalsUnavailableReason = "resource-exhausted";
-          state.countingProgress.currentStore = null;
-          state.countingProgress.retryAttempt = 0;
-          state.countingProgress.unavailable = true;
-          await _saveFirstSyncState(state);
-          break;
-        }
-
-        retryAttempt++;
-        state.countingProgress.retryAttempt = retryAttempt;
-        await _saveFirstSyncState(state);
-        await new Promise((resolve) =>
-          setTimeout(resolve, _syncRetryDelay(retryAttempt)),
-        );
-      }
-    }
-    if (state.countTotalsUnavailable) break;
-  }
-
-  state.phase = phase;
-  state.countingPhase = null;
-  state.countingProgress.currentStore = null;
-  await _saveFirstSyncState(state);
-  return state.countTotalsUnavailable
-    ? {
-        warning:
-          "Cloud record totals are unavailable; download continues with indeterminate progress.",
-      }
-    : { outcome: "Cloud record totals are available." };
+  return {
+    outcome:
+      "Initial record totals will be derived from paginated download results; no separate count query is needed",
+  };
 }
 
 async function _firstSyncDownloadEntity(state, store, phase) {
@@ -15425,7 +15282,8 @@ async function _firstSyncDownloadEntity(state, store, phase) {
   const checkpoint = state.entities[store][phase];
   if (
     checkpoint.status === "completed" &&
-    (!Number.isSafeInteger(checkpoint.liveCount) ||
+    (!Number.isSafeInteger(checkpoint.downloadedCount) ||
+      !Number.isSafeInteger(checkpoint.liveCount) ||
       !Number.isSafeInteger(checkpoint.validatedCount))
   ) {
     checkpoint.status = "pending";
@@ -15523,11 +15381,7 @@ async function _firstSyncDownloadEntity(state, store, phase) {
     }
     if (snap.size < pageSize) {
       checkpoint.status = "completed";
-      if (
-        phase !== "catchup" &&
-        state.countTotalsUnavailable &&
-        !Number.isSafeInteger(checkpoint.totalCount)
-      )
+      if (phase !== "catchup")
         checkpoint.totalCount = checkpoint.downloadedCount || 0;
     }
     await _saveFirstSyncState(state);
@@ -15856,7 +15710,10 @@ async function ensureFirstSync() {
           syncSession,
           {
             stageId: "FIRST_SYNC_COUNT_" + phase.toUpperCase(),
-            name: "Count " + phase + " records",
+            name:
+              phase === "initial"
+                ? "Prepare initial download totals"
+                : "Prepare incremental catch-up",
             sequence: 7 + phaseIndex * (FIRST_SYNC_STORES.length + 1),
           },
           () => _firstSyncPrepareTotals(state, phase),
@@ -16575,13 +16432,15 @@ async function retryConnection() {
 }
 window.retryConnection = retryConnection;
 
-/** Open the sync bar visibly (for badge tap) */
+/** Toggle the sync panel from the header badge. */
 function openSyncPanel() {
   const bar = document.getElementById("sync-bar");
-  if (bar) {
-    bar.style.display = "flex";
-    updateSyncDot();
-  }
+  if (!bar) return;
+  const isOpening = bar.style.display !== "flex";
+  bar.style.display = isOpening ? "flex" : "none";
+  const badge = document.getElementById("sync-dot");
+  if (badge) badge.setAttribute("aria-expanded", String(isOpening));
+  if (isOpening) updateSyncDot();
 }
 window.openSyncPanel = openSyncPanel;
 
@@ -17290,7 +17149,6 @@ function setFbStatus(status) {
   };
   if (status === "syncing")
     _setSyncProgress("sync", 0, 0, "Preparing synchronization");
-  bar.style.display = "flex";
   if (barDot) barDot.style.background = barColors[status] || "#888";
   if (barTxt) barTxt.textContent = barLabels[status] || status;
   if (barTime && (status === "on" || status === "syncing"))
@@ -22702,8 +22560,9 @@ function finishAuthUI(user) {
   const pill = document.getElementById("user-pill");
   if (pill) {
     pill.style.display = "inline-flex";
-    pill.innerHTML =
-      '<i class="fa-solid fa-user" style="font-size:12px;"></i> ' + user.name;
+    pill.innerHTML = '<i class="fa-solid fa-user" aria-hidden="true"></i>';
+    pill.setAttribute("aria-label", "Open profile menu for " + user.name);
+    pill.title = user.name + " profile";
   }
   const wrap = document.getElementById("user-menu-wrap");
   if (wrap) wrap.style.display = "block";
@@ -22745,6 +22604,12 @@ function applyRoleRestrictions(user) {
     }
     btn.style.display = user.tabs.includes(tab) ? "" : "none";
   });
+
+  const headerSettingsButton = document.getElementById("header-settings-btn");
+  if (headerSettingsButton)
+    headerSettingsButton.style.display = user.tabs.includes("settings")
+      ? "inline-flex"
+      : "none";
 
   const header = document.querySelector(".header-title");
   if (header) {
@@ -22792,6 +22657,8 @@ function logout() {
   if (wrap2) wrap2.style.display = "none";
   const pill2 = document.getElementById("user-pill");
   if (pill2) pill2.style.display = "none";
+  const headerSettingsButton = document.getElementById("header-settings-btn");
+  if (headerSettingsButton) headerSettingsButton.style.display = "none";
   closeUserMenu();
   // Clear inputs and show login
   document.getElementById("login-user").value = "";
