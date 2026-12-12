@@ -65,7 +65,7 @@ implemented or add them to sync without confirming their data model.
 | `REGISTER_DEVICE` | Partial | First Sync registers a stable device ID and completion timestamp in local `sync_meta`; a remote device registry is unavailable without an authorized server-side design. |
 | `CHECK_INITIALIZATION` | Partial | The saved local initialization status and resumable checkpoints are checked under the sync lease; completed local state skips First Sync. There is no remote initialization record or full local-vs-cloud validity proof. |
 | `VALIDATE_CONNECTIVITY` | Partial | Before downloading, `getDocsFromServer` probes every supported collection and reports per-collection progress; read access is verified, but write permission and server-side authorization are not. |
-| `PREPARE_INITIAL_SYNC` | Partial | A local run, lease, counts and resumable cursors are prepared. Firestore count aggregations run sequentially, checkpoint individually, and retry transient `resource-exhausted` responses with bounded backoff. There is no consistent server snapshot/version boundary. |
+| `PREPARE_INITIAL_SYNC` | Partial | A local run, lease, counts and resumable cursors are prepared. Firestore count aggregations run sequentially and checkpoint individually; after bounded `resource-exhausted` retries, First Sync continues with indeterminate progress and learns exact totals from completed download pages. There is no consistent server snapshot/version boundary. |
 | `DOWNLOAD_SETTINGS` | Not applicable | No synchronized business-settings collection exists in the current app schema. |
 | `DOWNLOAD_MASTER_DATA` | Partial | Existing supported collections are downloaded; types/categories are local-only and the checklist's units/suppliers are not sync entities. |
 | `DOWNLOAD_TRANSACTIONS` | Partial | Sales and customer transactions are supported; purchases and payments are not current sync entities. |
@@ -113,7 +113,7 @@ implemented or add them to sync without confirming their data model.
 | Attachments | Not applicable | User chose to keep photos local-only; no Firebase Storage metadata, transfer queue or access policy is required. |
 | Reconciliation | Partial | Every successful pull performs a read-only comparison using full cloud snapshots for items, footwear sizes and stock movements; Sync Management displays bounded findings. No automatic repair is performed. |
 | Sync Management | Partial | The page shows this browser's actual queues, blocked counts, errors, conflict events, sessions, local device health, First Sync, stage history and latest stock report; remote devices, manual conflict resolution and attachments are not available. |
-| QA/release | Partial | `node --test tests/sales.test.js` passes locally (120/120); syntax checks and `node reconcile.js` report no errors or drift. Live Firestore, multi-device, full-scale performance, browser/offline and release acceptance remain unverified. |
+| QA/release | Partial | `node --test tests/sales.test.js` passes locally (122/122); syntax checks and `node reconcile.js` report no errors or drift. Live Firestore, multi-device, full-scale performance, browser/offline and release acceptance remain unverified. |
 
 ### Implementation evidence
 

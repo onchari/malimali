@@ -3550,6 +3550,31 @@ test("first-sync percentage uses counted cloud records without double-counting c
   assert.equal(context._firstSyncProgress(emptyState).percent, 0);
   emptyState.status = "completed";
   assert.equal(context._firstSyncProgress(emptyState).percent, 100);
+
+  const unavailableCounts = {
+    status: "in_progress",
+    phase: "initial",
+    countTotalsUnavailable: true,
+    entities: {
+      items: {
+        initial: { downloadedCount: 5 },
+        catchup: { downloadedCount: 0 },
+      },
+      sales: {
+        initial: { downloadedCount: 3 },
+        catchup: { downloadedCount: 0 },
+      },
+    },
+  };
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(context._firstSyncProgress(unavailableCounts))),
+    {
+      downloadedRecords: 8,
+      totalRecords: 0,
+      percent: 0,
+      totalsReady: false,
+    },
+  );
 });
 
 test("first-sync collection counts are serialized, checkpointed, and retried on quota throttling", async () => {
@@ -3625,6 +3650,118 @@ test("first-sync collection counts are serialized, checkpointed, and retried on 
   assert.equal(state.countingProgress.checkedCount, 2);
   assert.ok(savedCounts.some((snapshot) => snapshot.items === 10));
   assert.ok(savedCounts.some((snapshot) => snapshot.retryAttempt === 1));
+});
+
+test("first-sync continues without aggregate counts after repeated quota throttling", async () => {
+  const calls = [];
+  const context = createContext(
+    [
+      extractFunction(appSource, "_syncRetryDelay"),
+      extractFunction(appSource, "_firstSyncPrepareTotals"),
+    ],
+    {
+      FIRST_SYNC_STORES: ["items", "sales"],
+      window: {
+        _fbImports: {
+          collection: (_db, name) => name,
+          getCountFromServer: async (name) => {
+            calls.push(name);
+            const error = new Error("Quota exceeded");
+            error.code = "resource-exhausted";
+            throw error;
+          },
+        },
+      },
+      fbDb: {},
+      fbColName: (store) => store,
+      navigator: { connection: null },
+      setTimeout: (callback) => {
+        callback();
+        return 1;
+      },
+      _saveFirstSyncState: async () => {},
+    },
+  );
+  const state = {
+    status: "in_progress",
+    phase: "initial",
+    entities: Object.fromEntries(
+      ["items", "sales"].map((store) => [
+        store,
+        {
+          initial: { downloadedCount: 0 },
+          catchup: { downloadedCount: 0 },
+        },
+      ]),
+    ),
+  };
+
+  await context._firstSyncPrepareTotals(state, "initial");
+  assert.deepEqual(calls, ["items", "items", "items"]);
+  assert.equal(state.countTotalsUnavailable, true);
+  assert.equal(state.countTotalsUnavailableReason, "resource-exhausted");
+  assert.equal(state.phase, "initial");
+  assert.equal(state.countingPhase, null);
+
+  await context._firstSyncPrepareTotals(state, "catchup");
+  assert.deepEqual(calls, ["items", "items", "items"]);
+  assert.equal(state.phase, "catchup");
+});
+
+test("first-sync derives a missing cloud total from the completed page count", async () => {
+  const remote = {
+    id: "move-1",
+    data: () => ({ itemId: "item-1", delta: 1 }),
+  };
+  const context = createContext(
+    [
+      extractFunction(appSource, "_firstSyncDocumentIdentity"),
+      extractFunction(appSource, "_firstSyncLocalIndex"),
+      extractFunction(appSource, "_firstSyncLocalHasDocument"),
+      extractFunction(appSource, "_firstSyncIsLiveDocument"),
+      extractFunction(appSource, "_firstSyncDownloadEntity"),
+    ],
+    {
+      FIRST_SYNC_BATCH_SIZE: 250,
+      window: {
+        _fbImports: {
+          collection: (_db, name) => name,
+          documentId: () => "document-id",
+          orderBy: (field) => ({ field }),
+          limit: (size) => ({ size }),
+          query: (_collection, ...constraints) => constraints,
+          getDocsFromServer: async () => ({ docs: [remote], size: 1 }),
+        },
+      },
+      fbDb: {},
+      fbColName: (store) => store,
+      navigator: { onLine: true },
+      db: { objectStoreNames: { contains: () => false } },
+      dbAll: async () => [],
+      _createRemoteLocalCache: (rows) => ({ rows, byFbId: new Map() }),
+      _firstSyncApplyDocument: async (_store, snapshot, cache) => {
+        cache.rows.push({
+          ...snapshot.data(),
+          id: snapshot.id,
+          fbId: snapshot.id,
+        });
+      },
+      _saveFirstSyncState: async () => {},
+    },
+  );
+  const state = {
+    countTotalsUnavailable: true,
+    entities: {
+      stock_moves: {
+        initial: { status: "pending", downloadedCount: 0, totalCount: null },
+      },
+    },
+  };
+
+  await context._firstSyncDownloadEntity(state, "stock_moves", "initial");
+  assert.equal(state.entities.stock_moves.initial.status, "completed");
+  assert.equal(state.entities.stock_moves.initial.downloadedCount, 1);
+  assert.equal(state.entities.stock_moves.initial.totalCount, 1);
 });
 
 test("first-sync validation excludes tombstones from live-record counts", () => {
