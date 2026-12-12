@@ -262,6 +262,122 @@ test("development rebuild preserves existing sale and business-day snapshots", (
   assert.match(appSource, /await seedDevDatabase\(\{ preserveSales: true \}\)/);
 });
 
+test("normal sync stays blocked until first synchronization completes", async () => {
+  const context = createContext(
+    [extractFunction(appSource, "processSyncQueue")],
+    {
+      _firstSyncCompleted: false,
+      getFirebaseEnv: () => "production",
+      navigator: { onLine: true },
+    },
+  );
+  const result = await context.processSyncQueue();
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+    processed: 0,
+    failed: 0,
+    blocked: true,
+  });
+});
+
+test("first-sync validation matches existing local records without fbIds", () => {
+  const context = createContext(
+    [
+      extractFunction(appSource, "_firstSyncDocumentIdentity"),
+      extractFunction(appSource, "_firstSyncLocalIndex"),
+      extractFunction(appSource, "_firstSyncLocalHasDocument"),
+    ],
+  );
+  const localIndex = context._firstSyncLocalIndex("items", [
+    { code: "SKU-1", name: "Local edit", sellPrice: 42 },
+  ]);
+  const remote = { id: "cloud-id-1", data: () => ({ code: "SKU-1" }) };
+  assert.equal(
+    context._firstSyncLocalHasDocument("items", localIndex, remote),
+    true,
+  );
+  assert.equal(
+    context._firstSyncLocalHasDocument("items", localIndex, {
+      id: "cloud-id-2",
+      data: () => ({ code: "SKU-2" }),
+    }),
+    false,
+  );
+});
+
+test("first-sync resumes an entity from its last saved document cursor", async () => {
+  const queryCalls = [];
+  const imports = {
+    collection: (_db, name) => ({ name }),
+    documentId: () => "document-id",
+    orderBy: (field) => ({ orderBy: field }),
+    startAfter: (documentId) => ({ startAfter: documentId }),
+    limit: (size) => ({ limit: size }),
+    query: (collection, ...constraints) => ({ collection, constraints }),
+    getDocsFromServer: async (query) => {
+      queryCalls.push(query);
+      return { docs: [], size: 0 };
+    },
+  };
+  const context = createContext(
+    [
+      extractFunction(appSource, "_firstSyncDownloadEntity"),
+      extractFunction(appSource, "_firstSyncLocalIndex"),
+      extractFunction(appSource, "_firstSyncLocalHasDocument"),
+    ],
+    {
+      window: { _fbImports: imports },
+      fbDb: {},
+      fbColName: (store) => store,
+      navigator: { onLine: true },
+      dbAll: async () => [],
+      _saveFirstSyncState: async () => {},
+      _firstSyncApplyDocument: async () => {},
+      _firstSyncIsLiveDocument: () => true,
+      FIRST_SYNC_BATCH_SIZE: 250,
+    },
+  );
+  const checkpoint = {
+    status: "downloading",
+    downloadedCount: 250,
+    lastDocumentId: "item-250",
+  };
+  const state = { entities: { items: { initial: checkpoint } } };
+  await context._firstSyncDownloadEntity(state, "items", "initial");
+  assert.equal(queryCalls.length, 1);
+  assert.ok(
+    queryCalls[0].constraints.some(
+      (constraint) => constraint.startAfter === "item-250",
+    ),
+  );
+  assert.equal(checkpoint.status, "completed");
+  assert.equal(checkpoint.downloadedCount, 250);
+});
+
+test("first-sync validation excludes tombstones from live-record counts", () => {
+  const context = createContext(
+    [extractFunction(appSource, "_firstSyncIsLiveDocument")],
+    {
+      _isDeletedSaleRemote: (_id, record) => Boolean(record.saleTombstone),
+      _isDeletedFinanceRemote: (_id, record) =>
+        Boolean(record.financeTombstone),
+    },
+  );
+  assert.equal(
+    context._firstSyncIsLiveDocument("items", {
+      id: "deleted",
+      data: () => ({ _syncDeleted: true }),
+    }),
+    false,
+  );
+  assert.equal(
+    context._firstSyncIsLiveDocument("sales", {
+      id: "deleted-sale",
+      data: () => ({ saleTombstone: true }),
+    }),
+    false,
+  );
+});
+
 test("quick sale without inventory writes only the sale and its sync record", async () => {
   const transactionStores = [];
   const records = { sales: [], sync_queue: [], sync_meta: [] };

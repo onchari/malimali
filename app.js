@@ -304,6 +304,9 @@ function initDB() {
               localStorage.getItem(KEY_LAST_PAGE),
             ),
           );
+          initFirebase().catch((syncError) =>
+            console.error("[FIRST SYNC] session restore:", syncError),
+          );
         }
       })
       .catch((err) => {
@@ -334,6 +337,18 @@ const _SYNCABLE_STORES = Object.freeze([
   "wishlist",
   "purchase_budgets",
   "customers",
+  "customer_txns",
+]);
+const FIRST_SYNC_STORES = Object.freeze([
+  "items",
+  "customers",
+  "shoe_sizes",
+  "sales",
+  "finances",
+  "business_days",
+  "wishlist",
+  "purchase_budgets",
+  "stock_moves",
   "customer_txns",
 ]);
 let _syncWriteContext = 0;
@@ -12729,6 +12744,7 @@ let fbApp = null,
   fbDb = null,
   fbUnsub = null;
 let fbReady = false;
+let _firebaseInitPromise = null;
 let _pushFailCount = 0;
 let _lastSyncError = null;
 let _syncRetryTimer = null;
@@ -12745,6 +12761,10 @@ let _syncState = {
   lastError: null,
   lastSuccessAt: 0,
 };
+let _firstSyncRunning = false;
+let _firstSyncCompleted = false;
+const FIRST_SYNC_VERSION = 1;
+const FIRST_SYNC_BATCH_SIZE = 250;
 
 function _notifySyncLocalChange(store) {
   try {
@@ -12759,6 +12779,18 @@ function _notifySyncLocalChange(store) {
           if (msg.type === "sync-local-change" || msg.type === "sync-request") {
             updateSyncDot();
             if (navigator.onLine && fbReady && fbDb) scheduleSync(100);
+          } else if (msg.type === "first-sync-completed") {
+            _firstSyncState().then((state) => {
+              if (state?.status !== "completed") return;
+              _firstSyncCompleted = true;
+              updateFirstSyncUI(state);
+              if (currentUser && fbReady && fbDb)
+                initFirebase().catch((syncError) =>
+                  console.error("[FIRST SYNC] cross-tab handoff:", syncError),
+                );
+            }).catch((syncError) =>
+              console.error("[FIRST SYNC] cross-tab state:", syncError),
+            );
           } else if (msg.type === "sync-status") {
             if (msg.state) _syncState = { ..._syncState, ...msg.state };
             updateSyncDot();
@@ -12800,6 +12832,410 @@ function _syncMetaGet(key) {
 
 function _syncMetaPut(value) {
   return dbPut("sync_meta", value);
+}
+
+function _firstSyncKey() {
+  const env = getFirebaseEnv();
+  const businessId =
+    getFirebaseEnvConfig().projectId +
+    ":" +
+    (getFirebaseEnvConfig().collectionPrefix || "production");
+  return "first_sync:" + businessId + ":" + env + ":" + _syncClient();
+}
+
+async function _firstSyncState() {
+  return (await _syncMetaGet(_firstSyncKey())) || null;
+}
+
+function updateFirstSyncUI(state = null) {
+  const panel = document.getElementById("first-sync-panel");
+  if (!panel) return;
+  const env = getFirebaseEnv();
+  const isDev = env === "development";
+  panel.style.display = isDev ? "none" : "";
+  if (isDev) return;
+
+  const title = document.getElementById("first-sync-title");
+  const detail = document.getElementById("first-sync-detail");
+  const action = document.getElementById("first-sync-action");
+  const complete = state?.status === "completed" || _firstSyncCompleted;
+  if (title)
+    title.textContent = complete
+      ? "Initial synchronization completed"
+      : state?.status === "in_progress"
+        ? "Downloading business data"
+        : state?.status === "interrupted"
+          ? "Synchronization interrupted"
+          : state?.status === "failed"
+            ? "Synchronization failed"
+            : "Initial synchronization required";
+
+  if (detail) {
+    if (complete) {
+      detail.textContent =
+        "Business data is downloaded and verified on this device. Normal synchronization is active.";
+    } else if (state?.status === "in_progress") {
+      const current = state.currentEntity || "preparing";
+      const phase = state.phase === "catchup" ? "catch-up" : "initial";
+      const checkpoint =
+        state.entities?.[current]?.[
+          state.phase === "catchup" ? "catchup" : "initial"
+        ];
+      detail.textContent =
+        "Running " +
+        phase +
+        " download for " +
+        current +
+        (checkpoint
+          ? " (" + (checkpoint.downloadedCount || 0) + " records)"
+          : "") +
+        ". Progress is saved on this device.";
+    } else if (state?.error) {
+      detail.textContent =
+        (state.currentEntity ? state.currentEntity + ": " : "") +
+        state.error +
+        " Progress is preserved; retry to resume.";
+    } else if (!navigator.onLine) {
+      detail.textContent =
+        "An internet connection is required before initial synchronization can start.";
+    } else {
+      detail.textContent =
+        "Download and verify the business data from Firebase before normal sync starts.";
+    }
+  }
+  if (action) {
+    action.style.display = complete ? "none" : "";
+    action.disabled = _firstSyncRunning || !navigator.onLine;
+    action.textContent =
+      state?.status === "interrupted" || state?.status === "failed"
+        ? "Resume / Retry Initial Synchronization"
+        : state?.status === "in_progress"
+          ? "Resume Initial Synchronization"
+          : "Start Initial Synchronization";
+  }
+}
+
+async function _saveFirstSyncState(state) {
+  state.updatedAt = new Date().toISOString();
+  await _syncMetaPut({ ...state, key: _firstSyncKey() });
+  updateFirstSyncUI(state);
+}
+
+async function _firstSyncApplyDocument(store, snapshot) {
+  const data = { ...snapshot.data(), fbId: snapshot.id };
+  if (store === "sales" && _isDeletedSaleRemote(snapshot.id, data))
+    return false;
+  if (store === "finances" && _isDeletedFinanceRemote(snapshot.id, data))
+    return false;
+  return _applyRemoteRecord(store, data, snapshot.id);
+}
+
+function _firstSyncIsLiveDocument(store, snapshot) {
+  const data = snapshot.data();
+  if (data._syncDeleted) return false;
+  if (store === "sales" && _isDeletedSaleRemote(snapshot.id, data)) return false;
+  if (store === "finances" && _isDeletedFinanceRemote(snapshot.id, data))
+    return false;
+  return true;
+}
+
+function _firstSyncDocumentIdentity(store, record) {
+  if (store === "items" && record.code) return "code:" + record.code;
+  if (store === "shoe_sizes" && record.codeSize)
+    return "codeSize:" + record.codeSize;
+  if (store === "business_days") {
+    const date = record.businessDate || record.business_date;
+    if (date) return "businessDate:" + date;
+  }
+  if (store === "customers" && record.customerId != null)
+    return "customerId:" + record.customerId;
+  if (store === "wishlist" && typeof stableWishFbId === "function") {
+    return "wishlist:" + stableWishFbId({ ...record, fbId: "" });
+  }
+  if (store === "customer_txns") {
+    return (
+      "customerTxn:" +
+      JSON.stringify([
+        record.customerId,
+        record.type,
+        Number(record.amount || 0),
+        Number(record.qty || 0),
+        Number(record.unitPrice || 0),
+        Number(record.totalValue || 0),
+        record.itemName || "",
+        record.paymentMethod || "",
+        record.note || "",
+        record.date,
+        record.createdAt,
+      ])
+    );
+  }
+  return "";
+}
+
+function _firstSyncLocalIndex(store, rows) {
+  const identities = new Set();
+  for (const record of rows) {
+    if (record.fbId) identities.add("fb:" + record.fbId);
+    const identity = _firstSyncDocumentIdentity(store, record);
+    if (identity) identities.add(identity);
+  }
+  return identities;
+}
+
+function _firstSyncLocalHasDocument(store, identities, snapshot) {
+  const data = { ...snapshot.data(), fbId: snapshot.id };
+  if (identities.has("fb:" + snapshot.id)) return true;
+  const identity = _firstSyncDocumentIdentity(store, data);
+  return Boolean(identity && identities.has(identity));
+}
+
+async function _firstSyncDownloadEntity(state, store, phase) {
+  const {
+    collection,
+    documentId,
+    getDocsFromServer,
+    limit,
+    orderBy,
+    query,
+    startAfter,
+  } = window._fbImports;
+  const collectionName = fbColName(store);
+  const collectionRef = collection(fbDb, collectionName);
+  const checkpoint = state.entities[store][phase];
+  if (checkpoint.status === "completed") return checkpoint;
+
+  checkpoint.status = "downloading";
+  await _saveFirstSyncState(state);
+  while (navigator.onLine) {
+    const constraints = [orderBy(documentId())];
+    if (checkpoint.lastDocumentId)
+      constraints.push(startAfter(checkpoint.lastDocumentId));
+    constraints.push(limit(FIRST_SYNC_BATCH_SIZE));
+    const snap = await getDocsFromServer(query(collectionRef, ...constraints));
+    for (const remote of snap.docs) {
+      await _firstSyncApplyDocument(store, remote);
+    }
+    const liveDocs = snap.docs.filter((remote) =>
+      _firstSyncIsLiveDocument(store, remote),
+    );
+    if (liveDocs.length) {
+      const localIndex = _firstSyncLocalIndex(store, await dbAll(store));
+      const missing = liveDocs.find(
+        (remote) => !_firstSyncLocalHasDocument(store, localIndex, remote),
+      );
+      if (missing)
+        throw new Error(
+          store + " record " + missing.id + " was not persisted locally",
+        );
+    }
+    checkpoint.downloadedCount =
+      (checkpoint.downloadedCount || 0) + snap.size;
+    if (phase === "catchup") {
+      checkpoint.liveCount =
+        (checkpoint.liveCount || 0) +
+        liveDocs.length;
+      checkpoint.validatedCount =
+        (checkpoint.validatedCount || 0) + liveDocs.length;
+    }
+    if (snap.size) checkpoint.lastDocumentId = snap.docs[snap.size - 1].id;
+    if (snap.size < FIRST_SYNC_BATCH_SIZE) checkpoint.status = "completed";
+    await _saveFirstSyncState(state);
+    if (checkpoint.status === "completed") break;
+  }
+  if (!navigator.onLine) throw new Error("Internet connection was lost");
+  return checkpoint;
+}
+
+async function _validateFirstSync(state) {
+  const errors = [];
+  for (const store of FIRST_SYNC_STORES) {
+    const checkpoint = state.entities[store].catchup;
+    const remoteCount = checkpoint.liveCount || 0;
+    if ((checkpoint.validatedCount || 0) !== remoteCount) {
+      errors.push(
+        store + " count mismatch (cloud " + remoteCount + ", verified locally " +
+          (checkpoint.validatedCount || 0) + ")",
+      );
+    }
+  }
+
+  const items = await dbAll("items");
+  const itemCodes = new Set(items.map((item) => String(item.code || "")));
+  const shoeSizes = await dbAll("shoe_sizes");
+  const orphanSizes = shoeSizes.filter(
+    (size) => size.itemCode && !itemCodes.has(String(size.itemCode)),
+  );
+  if (orphanSizes.length)
+    errors.push("shoe_sizes has " + orphanSizes.length + " missing item link(s)");
+
+  const customers = await dbAll("customers");
+  const customerIds = new Set(
+    customers.flatMap((customer) =>
+      [customer.id, customer.customerId, customer.fbId]
+        .filter((id) => id != null)
+        .map(String),
+    ),
+  );
+  const customerTxns = await dbAll("customer_txns");
+  const orphanTransactions = customerTxns.filter(
+    (txn) =>
+      txn.customerId != null &&
+      !customerIds.has(String(txn.customerId)),
+  );
+  if (orphanTransactions.length)
+    errors.push(
+      "customer_txns has " +
+        orphanTransactions.length +
+        " missing customer link(s)",
+    );
+  return errors;
+}
+
+async function ensureFirstSync() {
+  if (getFirebaseEnv() === "development") return true;
+  if (!fbReady || !fbDb) return false;
+  if (_firstSyncCompleted) return true;
+  let state = await _firstSyncState();
+  if (state && state.syncVersion !== FIRST_SYNC_VERSION) state = null;
+  if (state?.status === "completed") {
+    _firstSyncCompleted = true;
+    updateFirstSyncUI(state);
+    return true;
+  }
+  if (!navigator.onLine) {
+    state = state || {
+      deviceId: _syncClient(),
+      businessId:
+        getFirebaseEnvConfig().projectId +
+        ":" +
+        (getFirebaseEnvConfig().collectionPrefix || "production"),
+      syncVersion: FIRST_SYNC_VERSION,
+      entities: Object.fromEntries(
+        FIRST_SYNC_STORES.map((store) => [
+          store,
+          {
+            initial: { status: "pending", downloadedCount: 0 },
+            catchup: { status: "pending", downloadedCount: 0, liveCount: 0 },
+          },
+        ]),
+      ),
+    };
+    state.status = "interrupted";
+    state.error = "Internet connection is unavailable";
+    await _saveFirstSyncState(state);
+    return false;
+  }
+
+  return _withSyncLock(async () => {
+    state = await _firstSyncState();
+    if (state && state.syncVersion !== FIRST_SYNC_VERSION) state = null;
+    if (state?.status === "completed") {
+      _firstSyncCompleted = true;
+      updateFirstSyncUI(state);
+      return true;
+    }
+    if (!(await _acquireSyncLease())) {
+      state = await _firstSyncState();
+      updateFirstSyncUI(state);
+      toast("Initial synchronization is active in another tab.", "");
+      return false;
+    }
+    if (!state) {
+      state = {
+        deviceId: _syncClient(),
+        businessId:
+          getFirebaseEnvConfig().projectId +
+          ":" +
+          (getFirebaseEnvConfig().collectionPrefix || "production"),
+        syncVersion: FIRST_SYNC_VERSION,
+        status: "not_started",
+        startedAt: null,
+        completedAt: null,
+        currentEntity: null,
+        entities: Object.fromEntries(
+          FIRST_SYNC_STORES.map((store) => [
+            store,
+            {
+              initial: { status: "pending", downloadedCount: 0 },
+              catchup: {
+                status: "pending",
+                downloadedCount: 0,
+                liveCount: 0,
+              },
+            },
+          ]),
+        ),
+      };
+    }
+    _firstSyncRunning = true;
+    state.status = "in_progress";
+    state.error = null;
+    state.startedAt = state.startedAt || new Date().toISOString();
+    updateFirstSyncUI(state);
+    setFbStatus("syncing");
+    try {
+      for (const phase of ["initial", "catchup"]) {
+        for (const store of FIRST_SYNC_STORES) {
+          if (!navigator.onLine) throw new Error("Internet connection was lost");
+          state.currentEntity = store;
+          state.phase = phase;
+          await _saveFirstSyncState(state);
+          await _firstSyncDownloadEntity(state, store, phase);
+        }
+      }
+
+      state.currentEntity = "validation";
+      state.phase = "validation";
+      await _saveFirstSyncState(state);
+      const validationErrors = await _validateFirstSync(state);
+      if (validationErrors.length)
+        throw new Error(validationErrors.join("; "));
+
+      state.status = "completed";
+      state.completedAt = new Date().toISOString();
+      state.currentEntity = null;
+      state.phase = "completed";
+      await _saveFirstSyncState(state);
+      _firstSyncCompleted = true;
+      if (_syncChannel)
+        _syncChannel.postMessage({ type: "first-sync-completed" });
+      toast("Initial synchronization completed and verified", "ok");
+      return true;
+    } catch (error) {
+      state.status = navigator.onLine ? "failed" : "interrupted";
+      state.error = error.message || String(error);
+      await _saveFirstSyncState(state);
+      setFbStatus(navigator.onLine ? "error" : "off");
+      console.error("[FIRST SYNC]", error);
+      return false;
+    } finally {
+      _firstSyncRunning = false;
+      await _releaseSyncLease();
+      updateFirstSyncUI(state);
+    }
+  });
+}
+
+async function startFirstSync() {
+  if (getFirebaseEnv() === "development") return;
+  if (!navigator.onLine) {
+    toast("Connect to the internet before starting initial synchronization.", "err");
+    updateFirstSyncUI(await _firstSyncState());
+    return;
+  }
+  if (!fbReady || !fbDb) {
+    await initFirebase();
+    return;
+  }
+  try {
+    const completed = await ensureFirstSync();
+    if (completed) await initFirebase();
+  } catch (error) {
+    console.error("[FIRST SYNC] could not start:", error);
+    toast("Initial synchronization could not start: " + error.message, "err");
+    updateFirstSyncUI(await _firstSyncState());
+  }
 }
 
 function _setSyncProgress(mode, done, total) {
@@ -13010,6 +13446,10 @@ async function syncPushOnly() {
     toast("Not connected", "err");
     return;
   }
+  if (!_firstSyncCompleted && getFirebaseEnv() !== "development") {
+    toast("Complete initial synchronization before uploading changes.", "err");
+    return;
+  }
   setFbStatus("syncing");
   try {
     await forcePushToFirebase(true);
@@ -13030,6 +13470,10 @@ window.syncPushOnly = syncPushOnly;
 async function syncPullOnly() {
   if (!navigator.onLine || !fbReady || !fbDb) {
     toast("Not connected", "err");
+    return;
+  }
+  if (!_firstSyncCompleted && getFirebaseEnv() !== "development") {
+    toast("Complete initial synchronization before downloading changes.", "err");
     return;
   }
   setFbStatus("syncing");
@@ -13068,6 +13512,11 @@ window.openSyncPanel = openSyncPanel;
 
 /** Manual force-sync: push ALL local data to cloud then pull, with diagnostics */
 async function runForceSync(silent = false) {
+  if (!_firstSyncCompleted && getFirebaseEnv() !== "development") {
+    if (!silent)
+      toast("Complete initial synchronization before running normal sync.", "err");
+    return;
+  }
   if (!navigator.onLine) {
     toast("No internet connection", "err");
     return;
@@ -13203,6 +13652,11 @@ async function _onComeOnline() {
     } catch (_) {}
     return;
   }
+  if (!_firstSyncCompleted && getFirebaseEnv() !== "development") {
+    if (!currentUser) return;
+    if (await ensureFirstSync()) await initFirebase();
+    return;
+  }
   setFbStatus("syncing");
   try {
     await forcePushToFirebase(true);
@@ -13226,6 +13680,10 @@ window.addEventListener("offline", () => {
 async function _onVisibilityChange() {
   if (document.visibilityState !== "visible") return;
   if (!fbReady || !fbDb || !navigator.onLine) return;
+  if (!_firstSyncCompleted && getFirebaseEnv() !== "development") {
+    if (currentUser && (await ensureFirstSync())) await initFirebase();
+    return;
+  }
   try {
     await processSyncQueue(true);
     await pullFromFirebase(true);
@@ -13634,6 +14092,16 @@ async function setFirebaseEnvironment(env) {
 }
 
 async function initFirebase() {
+  if (_firebaseInitPromise) return _firebaseInitPromise;
+  _firebaseInitPromise = _initFirebase();
+  try {
+    return await _firebaseInitPromise;
+  } finally {
+    _firebaseInitPromise = null;
+  }
+}
+
+async function _initFirebase() {
   try {
     updateFirebaseEnvUI();
     _notifySyncLocalChange("init");
@@ -13662,6 +14130,12 @@ async function initFirebase() {
       initializeApp(FIREBASE_CONFIG, envCfg.appName);
     fbDb = getFirestore(fbApp);
     fbReady = true;
+    if (!currentUser) {
+      setFbStatus("off");
+      updateFirstSyncUI(await _firstSyncState());
+      return;
+    }
+    if (!(await ensureFirstSync())) return;
 
     // Unsub old listeners before creating new ones
     if (typeof fbUnsub === "function") {
@@ -14794,6 +15268,8 @@ async function _releaseSyncLease() {
 }
 
 async function processSyncQueue(silent = false, onProgress = null) {
+  if (!_firstSyncCompleted && getFirebaseEnv() !== "development")
+    return { processed: 0, failed: 0, blocked: true };
   if (!fbReady || !fbDb || !navigator.onLine)
     return { processed: 0, failed: 0 };
   return _withSyncLock(async () => {
@@ -14998,6 +15474,11 @@ async function processSyncQueue(silent = false, onProgress = null) {
 }
 
 async function forcePushToFirebase(silent = false) {
+  if (!_firstSyncCompleted && getFirebaseEnv() !== "development") {
+    if (!silent)
+      toast("Complete initial synchronization before uploading changes.", "err");
+    return;
+  }
   if (!fbReady || !fbDb) {
     if (!silent) toast("Warning: Connect Firebase first", "err");
     return;
@@ -15019,6 +15500,11 @@ async function forcePushToFirebase(silent = false) {
 }
 
 async function pullFromFirebase(silent = false, options = {}) {
+  if (!_firstSyncCompleted && getFirebaseEnv() !== "development") {
+    if (!silent)
+      toast("Complete initial synchronization before downloading changes.", "err");
+    return;
+  }
   if (!fbReady || !fbDb) {
     if (!silent) toast("Warning: Not connected to Firebase", "err");
     return;
@@ -17616,6 +18102,9 @@ async function attemptLogin() {
   finishAuthUI(user);
   _origShowPage(resolveLandingPage(user, localStorage.getItem(KEY_LAST_PAGE)));
   toast("Welcome, " + user.name + "!", "ok");
+  initFirebase().catch((syncError) =>
+    console.error("[FIRST SYNC] login:", syncError),
+  );
 }
 
 function checkSession() {
@@ -20656,6 +21145,7 @@ setTimeout(updateSyncDot, 3000);
 let _autoSyncTimer = null;
 let _syncRunning = false;
 function scheduleSync(delay = 1200) {
+  if (!_firstSyncCompleted && getFirebaseEnv() !== "development") return;
   if (!navigator.onLine || !fbReady || !fbDb) return;
   clearTimeout(_autoSyncTimer);
   _autoSyncTimer = setTimeout(async () => {
@@ -20698,6 +21188,7 @@ window.editItem = editItem;
 window.filterFinance = filterFinance;
 window.cloneProductionDataToStaging = cloneProductionDataToStaging;
 window.deployStagingDataToProduction = deployStagingDataToProduction;
+window.startFirstSync = startFirstSync;
 window.forcePushToFirebase = forcePushToFirebase;
 window.installAppUpdate = installAppUpdate;
 window.checkForAppUpdate = checkForAppUpdate;

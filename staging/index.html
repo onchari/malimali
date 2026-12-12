@@ -108,11 +108,16 @@
         setDoc,
         deleteDoc,
         getDocs,
+        getDocsFromServer,
         onSnapshot,
         writeBatch,
         serverTimestamp,
         query,
         where,
+        documentId,
+        orderBy,
+        startAfter,
+        limit,
         runTransaction,
       } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
@@ -126,11 +131,16 @@
         setDoc,
         deleteDoc,
         getDocs,
+        getDocsFromServer,
         onSnapshot,
         writeBatch,
         serverTimestamp,
         query,
         where,
+        documentId,
+        orderBy,
+        startAfter,
+        limit,
         runTransaction,
       };
     </script>
@@ -1867,6 +1877,20 @@
       </p>
 
       <div class="card settings-card" id="firebase-setup-card">
+        <div id="first-sync-panel" class="settings-hint">
+          <strong id="first-sync-title">Initial synchronization required</strong>
+          <div id="first-sync-detail">
+            Connect to the internet to download this business's data before normal sync starts.
+          </div>
+          <button
+            type="button"
+            class="settings-btn settings-btn--purple"
+            id="first-sync-action"
+            onclick="startFirstSync()"
+          >
+            Start Initial Synchronization
+          </button>
+        </div>
         <div id="fb-status-bar" class="fb-status-bar">
           <span id="fb-status-dot" class="fb-status-dot"></span>
           <span id="fb-status-text" class="fb-status-text">Not configured</span>
