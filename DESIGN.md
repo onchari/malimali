@@ -631,8 +631,10 @@ It is a full retail management app for inventory, sales, finance, and business-d
 ## 21. Minimal Technical Summary
 
 - Frontend: HTML, CSS, vanilla JS (ES2020)
-- Storage: IndexedDB v14
+- Storage: IndexedDB v19
 - Cloud sync: Firebase Firestore v10 modular SDK
+- Sync diagnostics: local bounded session/event history, durable outbox, dead-letter archive, and a Sync Management page
+- Sync limits: no remote device registry or Firebase Storage attachment sync
 - PWA: Service Worker + Cache API
 - Hosting: GitHub Pages
 - Auth: local SHA-256 PIN validation

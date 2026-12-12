@@ -2064,6 +2064,23 @@
         </div>
       </div>
 
+      <div class="sec-label" style="margin-top: 16px">
+        Synchronization management
+      </div>
+      <div class="card settings-card">
+        <p class="settings-hint">
+          Review this device's live sync state, queued changes and retained
+          failures.
+        </p>
+        <button
+          type="button"
+          class="settings-btn settings-btn--primary"
+          onclick="showPage('sync-management')"
+        >
+          Open Sync Management
+        </button>
+      </div>
+
       <!-- ── Shop setup ─────────────────────────────────────────── -->
       <div class="sec-label" style="margin-top: 16px">Shop setup</div>
       <p class="settings-hint">
@@ -2260,6 +2277,75 @@
       </div>
     </div>
     <!-- /page-settings -->
+
+    <div class="page" id="page-sync-management">
+      <div class="sync-manager-header">
+        <div>
+          <div class="sec-label">Sync Management</div>
+          <p class="settings-hint">
+            Live synchronization state for this browser and its local outbox.
+          </p>
+        </div>
+        <div class="sync-manager-actions">
+          <button
+            type="button"
+            class="settings-btn"
+            onclick="showPage('settings')"
+          >
+            Back to Settings
+          </button>
+          <button
+            type="button"
+            class="settings-btn"
+            onclick="refreshSyncManagementPage()"
+          >
+            Refresh
+          </button>
+          <button
+            type="button"
+            class="settings-btn settings-btn--primary"
+            onclick="runForceSync()"
+          >
+            Sync now
+          </button>
+        </div>
+      </div>
+      <div
+        id="sync-manager-overview"
+        class="sync-manager-overview"
+        aria-live="polite"
+      >
+        Loading live sync state…
+      </div>
+      <section class="card sync-manager-section">
+        <h2>First synchronization</h2>
+        <div id="sync-manager-first-sync">Loading first-sync state…</div>
+      </section>
+      <section class="card sync-manager-section">
+        <h2>Outstanding operations</h2>
+        <div id="sync-manager-queue">Loading queued operations…</div>
+      </section>
+      <section class="card sync-manager-section">
+        <h2>Latest activity by collection</h2>
+        <div id="sync-manager-collections">Loading collection activity…</div>
+      </section>
+      <section class="card sync-manager-section">
+        <h2>Failed operations</h2>
+        <div id="sync-manager-failures">Loading retained failures…</div>
+      </section>
+      <section class="card sync-manager-section">
+        <h2>Recent sync sessions</h2>
+        <div id="sync-manager-history">Loading session history…</div>
+      </section>
+      <section class="card sync-manager-section">
+        <h2>Recent activity</h2>
+        <div id="sync-manager-events">Loading sync activity…</div>
+      </section>
+      <section class="card sync-manager-section">
+        <h2>Device coverage</h2>
+        <div id="sync-manager-device"></div>
+      </section>
+    </div>
 
     <div id="sales-page-mount"></div>
 

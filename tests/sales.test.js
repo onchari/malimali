@@ -288,6 +288,469 @@ test("normal sync stays blocked until first synchronization completes", async ()
   });
 });
 
+test("manual push does not claim success while work remains queued or retained", async () => {
+  for (const result of [
+    { processed: 0, failed: 0, pending: 1, retained: 0 },
+    { processed: 0, failed: 0, pending: 0, retained: 1 },
+    { processed: 0, failed: 0, busy: true },
+  ]) {
+    const messages = [];
+    const context = createContext(
+      [extractFunction(appSource, "forcePushToFirebase")],
+      {
+        _firstSyncCompleted: true,
+        getFirebaseEnv: () => "production",
+        fbReady: true,
+        fbDb: {},
+        navigator: { onLine: true },
+        setFbStatus: () => {},
+        deduplicateSales: async () => 0,
+        processSyncQueue: async () => result,
+        toast: (message, kind) => messages.push({ message, kind }),
+      },
+    );
+
+    await assert.rejects(context.forcePushToFirebase(), (error) => {
+      assert.equal(error.syncPartial, true, error.message);
+      return true;
+    });
+    assert.equal(
+      messages.some(({ message }) => message.includes("All local changes pushed")),
+      false,
+    );
+  }
+});
+
+test("pull collection failures surface instead of being reported as a successful partial pull", async () => {
+  const session = {
+    id: "session-1",
+    downloadedRecords: 0,
+    failedRecords: 0,
+  };
+  const missingCollection = Object.assign(new Error("Collection read failed"), {
+    code: "not-found",
+  });
+  const context = createContext(
+    [extractFunction(appSource, "pullFromFirebase")],
+    {
+      _firstSyncCompleted: true,
+      getFirebaseEnv: () => "development",
+      fbReady: true,
+      fbDb: {},
+      navigator: { onLine: true },
+      _withSyncLock: (callback) => callback(),
+      _activeSyncSession: session,
+      _saveSyncSession: async () => true,
+      _syncMetaGet: async () => null,
+      _recordSyncEvent: async () => true,
+      _classifySyncError: (error) => ({
+        code: error.code,
+        category: "missing-dependency",
+        message: error.message,
+      }),
+      _syncState: {},
+      _lastSyncError: null,
+      _pushFailCount: 0,
+      db: { objectStoreNames: { contains: () => true } },
+      window: {
+        _fbImports: {
+          getDocs: async () => {
+            throw missingCollection;
+          },
+        },
+      },
+      fbCol: (store) => store,
+      setFbStatus() {},
+      _broadcastSyncStatus() {},
+      _clearSyncProgress() {},
+      toast() {},
+    },
+  );
+
+  await assert.rejects(
+    context.pullFromFirebase(true),
+    /Collection read failed/,
+  );
+  assert.equal(session.failedRecords, 1);
+});
+
+test("dead-letter archival stores the failed operation and removes its queue entry atomically", async () => {
+  const operations = [];
+  const transactionCalls = [];
+  const transaction = {
+    error: null,
+    objectStore(name) {
+      return {
+        add(record) {
+          operations.push({ store: name, operation: "add", record });
+        },
+        delete(id) {
+          operations.push({ store: name, operation: "delete", id });
+        },
+      };
+    },
+  };
+  const fakeDb = {
+    objectStoreNames: { contains: () => true },
+    transaction(stores, mode) {
+      transactionCalls.push({ stores, mode });
+      setTimeout(() => transaction.oncomplete(), 0);
+      return transaction;
+    },
+  };
+  const context = createContext(
+    [
+      extractFunction(appSource, "_safeSyncLogText"),
+      extractFunction(appSource, "_moveQueueEntryToDeadLetter"),
+    ],
+    { db: fakeDb },
+  );
+  await context._moveQueueEntryToDeadLetter(
+    {
+      id: 17,
+      opId: "op-17",
+      collection: "items",
+      recordKey: "item-17",
+      operation: "put",
+      payload: { name: "Example" },
+      attempts: 8,
+    },
+    new Error("permission-denied"),
+  );
+
+  assert.deepEqual(JSON.parse(JSON.stringify(transactionCalls)), [
+    { stores: ["sync_dead_letters", "sync_queue"], mode: "readwrite" },
+  ]);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(operations)).map(({ store, operation, id }) => {
+      const result = { store, operation };
+      if (id !== undefined) result.id = id;
+      return result;
+    }),
+    [
+      { store: "sync_dead_letters", operation: "add" },
+      { store: "sync_queue", operation: "delete", id: 17 },
+    ],
+  );
+  const deadLetter = operations[0].record;
+  assert.equal(deadLetter.opId, "op-17");
+  assert.equal(deadLetter.lastError, "permission-denied");
+  assert.equal(deadLetter.recordKey, "item-17");
+});
+
+test("dead-letter archival surfaces transaction failures", async () => {
+  const transaction = {
+    error: new Error("Quota exceeded"),
+    objectStore() {
+      return { add() {}, delete() {} };
+    },
+  };
+  const fakeDb = {
+    objectStoreNames: { contains: () => true },
+    transaction() {
+      setTimeout(() => transaction.onerror(), 0);
+      return transaction;
+    },
+  };
+  const context = createContext(
+    [
+      extractFunction(appSource, "_safeSyncLogText"),
+      extractFunction(appSource, "_moveQueueEntryToDeadLetter"),
+    ],
+    { db: fakeDb },
+  );
+
+  await assert.rejects(
+    context._moveQueueEntryToDeadLetter({ id: 4 }, new Error("failed")),
+    /Quota exceeded/,
+  );
+});
+
+test("sync errors are classified and retry delays use bounded jitter", () => {
+  const context = createContext([
+    extractFunction(appSource, "_safeSyncLogText"),
+    extractFunction(appSource, "_classifySyncError"),
+    extractFunction(appSource, "_syncRetryDelay"),
+  ]);
+  const permissionError = context._classifySyncError({
+    code: "firestore/permission-denied",
+    message: "Writes are not allowed",
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(permissionError)), {
+    code: "permission-denied",
+    category: "authorization",
+    retryable: false,
+    blocksQueue: true,
+    message: "Writes are not allowed",
+  });
+  const validationError = context._classifySyncError({
+    code: "invalid-argument",
+    message: "Invalid record",
+  });
+  assert.equal(validationError.category, "validation");
+  assert.equal(validationError.retryable, false);
+  assert.equal(validationError.blocksQueue, false);
+  const networkError = context._classifySyncError({
+    code: "unavailable",
+    message: "Temporarily unavailable",
+  });
+  assert.equal(networkError.category, "network");
+  assert.equal(networkError.retryable, true);
+  assert.equal(context._syncRetryDelay(1, () => 0), 1000);
+  assert.equal(context._syncRetryDelay(8, () => 0.5), 120000);
+  assert.equal(context._syncRetryDelay(8, () => 1), 120000);
+});
+
+test("sync event persistence associates sessions and redacts credential-like text", async () => {
+  let savedEvent = null;
+  const countRequest = { result: 1 };
+  const store = {
+    add(event) {
+      savedEvent = event;
+    },
+    count() {
+      return countRequest;
+    },
+  };
+  const transaction = {
+    objectStore: () => store,
+    oncomplete: null,
+    onerror: null,
+    onabort: null,
+  };
+  const context = createContext(
+    [
+      extractFunction(appSource, "_safeSyncLogText"),
+      extractFunction(appSource, "_recordSyncEvent"),
+    ],
+    {
+      db: {
+        objectStoreNames: { contains: () => true },
+        transaction: () => {
+          setTimeout(() => {
+            countRequest.onsuccess({ target: countRequest });
+            transaction.oncomplete();
+          }, 0);
+          return transaction;
+        },
+      },
+      _activeSyncSession: { id: "session-9" },
+      _syncClient: () => "device-1",
+      _syncEventLimit: 1000,
+      getFirebaseEnv: () => "staging",
+      _scheduleSyncManagementRefresh() {},
+      console,
+    },
+  );
+
+  assert.equal(
+    await context._recordSyncEvent({
+      type: "operation",
+      status: "failed",
+      message:
+        "Authorization: Bearer abc123 token=secret-value password=12345",
+    }),
+    true,
+  );
+  const record = JSON.parse(JSON.stringify(savedEvent));
+  assert.equal(record.sessionId, "session-9");
+  assert.equal(record.deviceId, "device-1");
+  assert.equal(record.environment, "staging");
+  assert.doesNotMatch(record.message, /abc123|secret-value|12345/);
+  assert.equal(Object.prototype.hasOwnProperty.call(record, "payload"), false);
+});
+
+test("sync management reports actual local state and escapes stored errors", async () => {
+  const elements = Object.fromEntries(
+    [
+      "sync-manager-overview",
+      "sync-manager-first-sync",
+      "sync-manager-queue",
+      "sync-manager-collections",
+      "sync-manager-failures",
+      "sync-manager-history",
+      "sync-manager-events",
+      "sync-manager-device",
+    ].map((id) => [id, { innerHTML: "" }]),
+  );
+  const queueRecords = [
+    {
+      collection: "stage_items",
+      status: "pending",
+      nextAttemptAt: 0,
+    },
+    {
+      collection: "stage_items",
+      status: "processing",
+      nextAttemptAt: 123,
+    },
+  ];
+  const deadLetters = [
+    {
+      collection: "stage_sales",
+      recordKey: "<script>",
+      attempts: 8,
+      failedAt: 123,
+      lastError: "<img src=x onerror=alert(1)>",
+    },
+  ];
+  const sessions = [
+    {
+      id: "session-1",
+      type: "manual-full",
+      status: "completed",
+      startedAt: 100,
+      endedAt: 200,
+      durationMs: 100,
+      uploadedRecords: 3,
+      downloadedRecords: 4,
+      failedRecords: 0,
+    },
+  ];
+  const events = [
+    {
+      type: "operation",
+      status: "failed",
+      direction: "upload",
+      timestamp: 123,
+      collection: "stage_sales",
+      recordKey: "sale-1",
+      errorCode: "permission-denied",
+      errorCategory: "authorization",
+      message: "<script>alert(1)</script>",
+    },
+  ];
+  const context = createContext(
+    [extractFunction(appSource, "refreshSyncManagementPage")],
+    {
+      db: { objectStoreNames: { contains: () => true } },
+      dbAll: async (store) =>
+        store === "sync_queue"
+          ? queueRecords
+          : store === "sync_sessions"
+            ? sessions
+            : events,
+      _readDeadLetters: async () => deadLetters,
+      _firstSyncState: async () => ({
+        status: "in_progress",
+        phase: "initial",
+        currentEntity: "items",
+        entities: {
+          items: {
+            initial: { totalCount: 10, downloadedCount: 4 },
+            catchup: { totalCount: 10, downloadedCount: 0 },
+          },
+        },
+      }),
+      _firstSyncProgress: () => ({
+        downloadedRecords: 4,
+        totalRecords: 10,
+        percent: 40,
+        totalsReady: true,
+      }),
+      _firstSyncCompleted: false,
+      _activeSyncSession: null,
+      _syncState: { phase: "idle", total: 0, done: 0, lastSuccessAt: 0 },
+      _lastSyncError: null,
+      _syncClient: () => "device-local",
+      escapeHtml: (value) =>
+        String(value == null ? "" : value).replace(/[&<>"']/g, (character) => {
+          const escaped = {
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;",
+          };
+          return escaped[character];
+        }),
+      getFirebaseEnv: () => "staging",
+      getFirebaseEnvConfig: () => ({ label: "Staging" }),
+      navigator: { onLine: true },
+      fbReady: true,
+      fbDb: {},
+      document: { getElementById: (id) => elements[id] || null },
+    },
+  );
+
+  await context.refreshSyncManagementPage();
+
+  assert.match(elements["sync-manager-overview"].innerHTML, /Initial synchronization in progress/);
+  assert.match(elements["sync-manager-overview"].innerHTML, /40%/);
+  assert.match(elements["sync-manager-queue"].innerHTML, /stage_items/);
+  assert.match(elements["sync-manager-queue"].innerHTML, /Processing/);
+  assert.match(elements["sync-manager-collections"].innerHTML, /stage_sales/);
+  assert.match(elements["sync-manager-collections"].innerHTML, /permission-denied/);
+  assert.match(elements["sync-manager-first-sync"].innerHTML, /items/);
+  assert.match(elements["sync-manager-first-sync"].innerHTML, /4 of 10/);
+  assert.match(elements["sync-manager-failures"].innerHTML, /&lt;script&gt;/);
+  assert.match(
+    elements["sync-manager-failures"].innerHTML,
+    /&lt;img src=x onerror=alert\(1\)&gt;/,
+  );
+  assert.doesNotMatch(
+    elements["sync-manager-failures"].innerHTML,
+    /<script>|<img/,
+  );
+  assert.match(elements["sync-manager-history"].innerHTML, /session-1/);
+  assert.match(elements["sync-manager-history"].innerHTML, /manual-full/);
+  assert.match(elements["sync-manager-events"].innerHTML, /permission-denied/);
+  assert.match(
+    elements["sync-manager-events"].innerHTML,
+    /&lt;script&gt;alert\(1\)&lt;\/script&gt;/,
+  );
+  assert.doesNotMatch(elements["sync-manager-events"].innerHTML, /<script>/);
+  assert.match(elements["sync-manager-device"].innerHTML, /device-local/);
+  assert.match(elements["sync-manager-device"].innerHTML, /1970/);
+});
+
+test("sync management page is present in production and isolated staging shells", () => {
+  for (const html of [indexHtml, stagingHtml]) {
+    assert.match(html, /id="page-sync-management"/);
+    assert.match(html, /id="sync-manager-collections"/);
+    assert.match(html, /showPage\('sync-management'\)/);
+    assert.match(html, /refreshSyncManagementPage\(\)/);
+  }
+  assert.match(appSource, /if \(id === "sync-management"\) return "settings"/);
+});
+
+test("sync status directs retained failures to management instead of retrying upload", async () => {
+  const ids = [
+    "sync-dot",
+    "sync-badge-label",
+    "sync-bar-dot",
+    "sync-bar-text",
+    "ssb-btn-push",
+    "ssb-btn-pull",
+    "ssb-btn-sync",
+    "ssb-btn-offline",
+  ];
+  const elements = Object.fromEntries(
+    ids.map((id) => [id, { dataset: {}, style: {}, textContent: "" }]),
+  );
+  const context = createContext(
+    [extractFunction(appSource, "updateSyncDot")],
+    {
+      _scheduleSyncManagementRefresh() {},
+      navigator: { onLine: true },
+      fbReady: true,
+      fbDb: {},
+      db: { objectStoreNames: { contains: () => true } },
+      dbAll: async () => [],
+      _readDeadLetters: async () => [{ id: 1 }],
+      document: { getElementById: (id) => elements[id] || null },
+    },
+  );
+
+  await context.updateSyncDot();
+
+  assert.equal(elements["sync-bar-dot"].dataset.state, "error");
+  assert.match(elements["sync-bar-text"].textContent, /retained for review/);
+  assert.match(elements["sync-bar-text"].textContent, /Sync Management/);
+  assert.equal(elements["ssb-btn-push"].style.display, "none");
+  assert.equal(elements["ssb-btn-sync"].style.display, "flex");
+});
+
 test("first-sync validation matches existing local records without fbIds", () => {
   const context = createContext(
     [
@@ -563,6 +1026,7 @@ test("staging deployment uses an isolated app bundle under the staging path", ()
   assert.match(indexHtml, /getCountFromServer/);
   assert.match(indexHtml, /id="sync-progress-activity"/);
   assert.match(stagingHtml, /"app\.js\?v=__STAGING_BUILD_ID__/);
+  assert.match(stagingHtml, /app\.css\?v=__STAGING_BUILD_ID__/);
   assert.match(
     stagingPublishWorkflow,
     /cp source\/app\.js site\/staging\/app\.js/,

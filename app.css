@@ -7426,6 +7426,135 @@ body[data-firebase-env="development"] #dev-regression-link {
   }
 }
 
+.sync-manager-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.sync-manager-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.sync-manager-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+.sync-manager-stat,
+.sync-manager-progress {
+  min-width: 0;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+.sync-manager-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sync-manager-stat span,
+.sync-manager-progress-heading span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.sync-manager-stat strong,
+.sync-manager-progress-heading strong {
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sync-manager-progress {
+  grid-column: 1 / -1;
+}
+.sync-manager-progress-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 9px;
+}
+.sync-manager-progress-track {
+  height: 8px;
+  overflow: hidden;
+  background: var(--surface2);
+  border-radius: 999px;
+}
+.sync-manager-progress-track > div {
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 0.25s ease;
+}
+.sync-manager-error {
+  grid-column: 1 / -1;
+  padding: 10px 12px;
+  color: #991b1b;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: var(--r);
+  overflow-wrap: anywhere;
+}
+.sync-manager-section {
+  margin-top: 12px;
+  padding: 14px;
+}
+.sync-manager-section h2 {
+  margin: 0 0 10px;
+  color: var(--text);
+  font-size: 14px;
+}
+.sync-manager-section p {
+  margin: 6px 0;
+  color: var(--text2);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.sync-manager-table-wrap {
+  overflow-x: auto;
+}
+.sync-manager-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+.sync-manager-table th,
+.sync-manager-table td {
+  padding: 9px 7px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.sync-manager-table th {
+  color: var(--muted);
+  font-weight: 700;
+}
+.sync-manager-failure {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.sync-manager-failure:last-child {
+  border-bottom: 0;
+}
+.sync-manager-failure strong {
+  color: var(--text);
+}
+
+@media (max-width: 620px) {
+  .sync-manager-header {
+    flex-direction: column;
+  }
+  .sync-manager-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
 .user-pill {
   display: inline-flex;
   align-items: center;

@@ -11,7 +11,7 @@ let db;
 // DB_NAME is resolved per-environment in initDB() - production, staging, and
 // development use separate local IndexedDB databases.
 let DB_NAME = "InventoryApp";
-const DB_VER = 18;
+const DB_VER = 19;
 
 const KEY_SESSION = "mg_session";
 const KEY_LAST_PAGE = "mg_last_page";
@@ -204,6 +204,21 @@ function initDB() {
       dl.createIndex("idx_record", "recordKey", { unique: false });
       dl.createIndex("idx_created", "createdAt", { unique: false });
       dl.createIndex("idx_failed_at", "failedAt", { unique: false });
+    }
+    if (!d.objectStoreNames.contains("sync_sessions")) {
+      const sessions = d.createObjectStore("sync_sessions", { keyPath: "id" });
+      sessions.createIndex("idx_started_at", "startedAt", { unique: false });
+      sessions.createIndex("idx_status", "status", { unique: false });
+    }
+    if (!d.objectStoreNames.contains("sync_events")) {
+      const events = d.createObjectStore("sync_events", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      events.createIndex("idx_session", "sessionId", { unique: false });
+      events.createIndex("idx_timestamp", "timestamp", { unique: false });
+      events.createIndex("idx_collection", "collection", { unique: false });
+      events.createIndex("idx_status", "status", { unique: false });
     }
     if (old >= 13 && d.objectStoreNames.contains("sync_queue")) {
       const sq = req.transaction.objectStore("sync_queue");
@@ -3530,6 +3545,8 @@ function showPage(id) {
       ? navAccessKey(window._detailReturnPage || "inventory")
       : id === "sell-form"
         ? "sell"
+        : id === "sync-management"
+          ? "settings"
         : id;
   const tabEl = document.getElementById("tab-" + tabId);
   if (tabEl) tabEl.classList.add("active");
@@ -3558,6 +3575,12 @@ function showPage(id) {
   if (id === "customer-detail") {
     /* content already populated by openCustomerDetail */
   }
+  if (id === "sync-management") {
+    refreshSyncManagementPage().catch((error) => {
+      console.error("[SYNC] management view failed:", error);
+      toast("Could not load synchronization details.", "err");
+    });
+  }
 }
 
 // Guard: wrap showPage to enforce tab access by role
@@ -3574,6 +3597,452 @@ showPage = function (id) {
   clearDayTabLocks();
   _origShowPage(id);
 };
+
+let _syncManagementRefreshTimer = null;
+
+function _scheduleSyncManagementRefresh() {
+  const page = document.getElementById("page-sync-management");
+  if (!page || !page.classList.contains("active")) return;
+  clearTimeout(_syncManagementRefreshTimer);
+  _syncManagementRefreshTimer = setTimeout(() => {
+    _syncManagementRefreshTimer = null;
+    refreshSyncManagementPage().catch((error) => {
+      console.error("[SYNC] management refresh failed:", error);
+    });
+  }, 400);
+}
+
+async function refreshSyncManagementPage() {
+  const overview = document.getElementById("sync-manager-overview");
+  if (!overview) return;
+  if (!db) throw new Error("Local database is not ready");
+
+  const [queueRecords, deadLetters, firstSync, sessions, events] =
+    await Promise.all([
+    db.objectStoreNames.contains("sync_queue") ? dbAll("sync_queue") : [],
+    _readDeadLetters(),
+    _firstSyncState(),
+    db.objectStoreNames.contains("sync_sessions")
+      ? dbAll("sync_sessions")
+      : [],
+    db.objectStoreNames.contains("sync_events") ? dbAll("sync_events") : [],
+  ]);
+  const archiveFailures = queueRecords.filter(
+    (record) => record.status === "dead-letter",
+  );
+  const retainedFailures = deadLetters.concat(archiveFailures);
+  const pending = queueRecords.filter(
+    (record) =>
+      record.status !== "done" && record.status !== "dead-letter",
+  );
+  const pendingByCollection = new Map();
+  for (const record of pending) {
+    const collection = record.collection || "Unknown collection";
+    const counts = pendingByCollection.get(collection) || {
+      pending: 0,
+      processing: 0,
+      nextAttemptAt: 0,
+    };
+    if (record.status === "processing") counts.processing++;
+    else counts.pending++;
+    if (
+      record.nextAttemptAt &&
+      (!counts.nextAttemptAt || record.nextAttemptAt < counts.nextAttemptAt)
+    )
+      counts.nextAttemptAt = record.nextAttemptAt;
+    pendingByCollection.set(collection, counts);
+  }
+
+  const escape = (value) => escapeHtml(value == null ? "" : String(value));
+  const formatTime = (value) => {
+    const timestamp = Number(value);
+    return Number.isFinite(timestamp) && timestamp > 0
+      ? new Date(timestamp).toLocaleString()
+      : "Not recorded";
+  };
+  const environment = getFirebaseEnv();
+  const environmentLabel =
+    getFirebaseEnvConfig().label || environment || "Unknown";
+  const firstSyncStatus =
+    firstSync?.status || (_firstSyncCompleted ? "completed" : "not started");
+  const firstSyncProgress = firstSync ? _firstSyncProgress(firstSync) : null;
+  const firstSyncComplete =
+    firstSyncStatus === "completed" || _firstSyncCompleted;
+  const recentSessions = sessions
+    .slice()
+    .sort((left, right) => (right.startedAt || 0) - (left.startedAt || 0))
+    .slice(0, 20);
+  const recentEvents = events
+    .slice()
+    .sort((left, right) => (right.timestamp || 0) - (left.timestamp || 0))
+    .slice(0, 30);
+  const lastSuccessfulSession = sessions
+    .filter((session) => session.status === "completed")
+    .sort((left, right) => (right.endedAt || 0) - (left.endedAt || 0))[0];
+  const connected =
+    environment !== "development" &&
+    navigator.onLine &&
+    fbReady &&
+    Boolean(fbDb);
+  const activePhase = ["push", "pull", "sync"].includes(_syncState.phase);
+  let overallStatus = "Idle";
+  if (environment === "development") {
+    overallStatus = "Development mode — cloud sync disabled";
+  } else if (!navigator.onLine) {
+    overallStatus = "Waiting for network";
+  } else if (!fbReady || !fbDb) {
+    overallStatus = "Not connected to Firebase";
+  } else if (!firstSyncComplete) {
+    overallStatus =
+      firstSyncStatus === "in_progress"
+        ? "Initial synchronization in progress"
+        : firstSyncStatus === "interrupted" || firstSyncStatus === "failed"
+          ? "Initial synchronization needs attention"
+          : "Initial synchronization required";
+  } else if (_syncState.phase === "error" || retainedFailures.length) {
+    overallStatus = "Needs attention";
+  } else if (activePhase) {
+    overallStatus = "In progress";
+  } else if (pending.length) {
+    overallStatus = "Waiting to upload";
+  } else if (_syncState.lastSuccessAt) {
+    overallStatus = "Up to date";
+  }
+
+  const progressPercent =
+    firstSyncProgress?.totalsReady && !firstSyncComplete
+      ? firstSyncProgress.percent
+      : _syncState.total > 0 && activePhase
+        ? Math.min(
+            100,
+            Math.floor((_syncState.done / _syncState.total) * 100),
+          )
+        : firstSyncComplete
+          ? 100
+          : null;
+  const progressLabel =
+    environment === "development"
+      ? "Not applicable"
+      : progressPercent === null
+      ? firstSyncStatus === "in_progress"
+        ? "Determining total records"
+        : "No measurable transfer is currently running"
+      : progressPercent + "%";
+  const progressDetails =
+    environment === "development"
+      ? "Cloud synchronization is disabled in Development"
+      : firstSyncProgress?.totalsReady && !firstSyncComplete
+      ? firstSyncProgress.downloadedRecords +
+        " of " +
+        firstSyncProgress.totalRecords +
+        " records downloaded"
+      : _syncState.total > 0 && activePhase
+        ? _syncState.done + " of " + _syncState.total + " queued changes"
+        : firstSyncComplete
+          ? "Initial records downloaded and verified"
+          : "Progress will appear when the workload is known";
+  const syncError =
+    firstSync?.error || _syncState.lastError || _lastSyncError || "";
+
+  overview.innerHTML =
+    '<div class="sync-manager-stat"><span>Overall status</span><strong>' +
+    escape(overallStatus) +
+    '</strong></div><div class="sync-manager-stat"><span>Environment</span><strong>' +
+    escape(environmentLabel) +
+    '</strong></div><div class="sync-manager-stat"><span>Connection</span><strong>' +
+    (environment === "development"
+      ? "Disabled"
+      : navigator.onLine
+        ? connected
+          ? "Connected"
+          : "Not connected"
+        : "Offline") +
+    '</strong></div><div class="sync-manager-stat"><span>Outstanding changes</span><strong>' +
+    pending.length +
+    '</strong></div><div class="sync-manager-stat"><span>Retained failures</span><strong>' +
+    retainedFailures.length +
+    '</strong></div><div class="sync-manager-stat"><span>Active session</span><strong>' +
+    escape(_activeSyncSession?.id || "No session running") +
+    '</strong></div><div class="sync-manager-progress"><div class="sync-manager-progress-heading"><strong>' +
+    escape(progressLabel) +
+    '</strong><span>' +
+    escape(progressDetails) +
+    '</span></div><div class="sync-manager-progress-track" role="progressbar" aria-label="Synchronization progress"' +
+    (progressPercent === null
+      ? ' aria-valuetext="Progress not available"'
+      : ' aria-valuemin="0" aria-valuemax="100" aria-valuenow="' +
+        progressPercent +
+        '"') +
+    '><div style="width:' +
+    (progressPercent === null ? 0 : progressPercent) +
+    '%"></div></div></div>' +
+    (syncError
+      ? '<div class="sync-manager-error"><strong>Latest error:</strong> ' +
+        escape(syncError) +
+        "</div>"
+      : "");
+
+  const firstSyncEl = document.getElementById("sync-manager-first-sync");
+  if (firstSyncEl && environment === "development") {
+    firstSyncEl.innerHTML =
+      "<p>Not applicable. Cloud synchronization is disabled in Development.</p>";
+  } else if (firstSyncEl) {
+    const phase = firstSync?.phase || "not started";
+    const currentEntity = firstSync?.currentEntity
+      ? " · " + firstSync.currentEntity
+      : "";
+    const firstSyncCount = firstSyncProgress?.totalsReady
+      ? firstSyncProgress.downloadedRecords +
+        " of " +
+        firstSyncProgress.totalRecords +
+        " records (" +
+        firstSyncProgress.percent +
+        "%)"
+      : firstSyncStatus === "completed"
+        ? "All initial records verified"
+        : firstSyncStatus === "in_progress"
+          ? "Counting total records; percentage not available yet"
+          : "No saved first-sync progress";
+    const firstSyncRows = Object.entries(firstSync?.entities || {})
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([store, checkpoints]) => {
+          const initial = checkpoints.initial || {};
+          const catchup = checkpoints.catchup || {};
+          const total = Math.max(
+            Number(initial.totalCount) || 0,
+            Number(catchup.totalCount) || 0,
+          );
+          const downloaded = Math.min(
+            total,
+            Math.max(
+              Number(initial.downloadedCount) || 0,
+              Number(catchup.downloadedCount) || 0,
+            ),
+          );
+          const status =
+            firstSyncStatus === "completed"
+              ? "Verified"
+              : firstSync.currentEntity === store
+                ? "Running · " + (firstSync.phase || "download")
+                : total > 0 && downloaded >= total
+                  ? "Downloaded; verification pending"
+                  : total > 0
+                    ? "Pending"
+                    : "Counting records";
+          const progress =
+            total > 0 ? downloaded + " of " + total : "Total not known";
+          return (
+            "<tr><td>" +
+            escape(store) +
+            "</td><td>" +
+            escape(status) +
+            "</td><td>" +
+            escape(progress) +
+            "</td></tr>"
+          );
+      });
+    firstSyncEl.innerHTML =
+      '<p><strong>Status:</strong> ' +
+      escape(firstSyncStatus) +
+      '</p><p><strong>Stage:</strong> ' +
+      escape(phase + currentEntity) +
+      '</p><p><strong>Progress:</strong> ' +
+      escape(firstSyncCount) +
+      "</p>" +
+      (firstSyncRows.length
+        ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Collection</th><th>Status</th><th>Records</th></tr></thead><tbody>' +
+          firstSyncRows.join("") +
+          "</tbody></table></div>"
+        : "") +
+      (firstSync?.error
+        ? '<p class="sync-manager-error">' +
+          escape(firstSync.error) +
+          "</p>"
+        : "");
+  }
+
+  const queueEl = document.getElementById("sync-manager-queue");
+  if (queueEl) {
+    const rows = Array.from(pendingByCollection.entries())
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(
+        ([collection, counts]) =>
+          "<tr><td>" +
+          escape(collection) +
+          "</td><td>" +
+          (counts.pending + counts.processing) +
+          "</td><td>" +
+          counts.pending +
+          "</td><td>" +
+          counts.processing +
+          "</td><td>" +
+          (counts.nextAttemptAt ? escape(formatTime(counts.nextAttemptAt)) : "—") +
+          "</td></tr>",
+      );
+    queueEl.innerHTML = rows.length
+      ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Collection</th><th>Total</th><th>Waiting</th><th>Processing</th><th>Next retry</th></tr></thead><tbody>' +
+        rows.join("") +
+        "</tbody></table></div>"
+      : "<p>No outstanding queue operations.</p>";
+  }
+
+  const collectionsEl = document.getElementById("sync-manager-collections");
+  if (collectionsEl) {
+    const latestByCollection = new Map();
+    for (const event of recentEvents) {
+      if (!event.collection || latestByCollection.has(event.collection))
+        continue;
+      latestByCollection.set(event.collection, event);
+    }
+    const rows = Array.from(latestByCollection.entries())
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(
+        ([collection, event]) =>
+          "<tr><td>" +
+          escape(collection) +
+          "</td><td>" +
+          escape(event.direction || event.stage || "local") +
+          "</td><td>" +
+          escape(event.status || "unknown") +
+          "</td><td>" +
+          escape(formatTime(event.timestamp)) +
+          "</td><td>" +
+          escape(event.errorCode || event.message || "—") +
+          "</td></tr>",
+      );
+    collectionsEl.innerHTML = rows.length
+      ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Collection</th><th>Direction</th><th>Latest result</th><th>Last activity</th><th>Latest detail</th></tr></thead><tbody>' +
+        rows.join("") +
+        "</tbody></table></div>"
+      : "<p>No collection-level activity has been recorded on this device.</p>";
+  }
+
+  const failuresEl = document.getElementById("sync-manager-failures");
+  if (failuresEl) {
+    const rows = retainedFailures
+      .slice()
+      .sort((left, right) => (right.failedAt || 0) - (left.failedAt || 0))
+      .map((failure) => {
+        const retryability =
+          failure.retryable === false
+            ? "Permanent; review required"
+            : failure.retryable === true
+              ? "Retry limit reached"
+              : "Retryability unknown";
+        return (
+          '<article class="sync-manager-failure"><div><strong>' +
+          escape(failure.collection || "Unknown collection") +
+          "</strong> · " +
+          escape(failure.recordKey || "Unknown record") +
+          "</div><div>Attempts: " +
+          Number(failure.attempts || 0) +
+          " · Category: " +
+          escape(failure.errorCategory || "unknown") +
+          " · Code: " +
+          escape(failure.errorCode || "unknown") +
+          " · " +
+          escape(retryability) +
+          " · Failed: " +
+          escape(formatTime(failure.failedAt)) +
+          "</div><p>" +
+          escape(failure.lastError || "No error details were saved") +
+          "</p>" +
+          (failure.archiveError
+            ? "<p>Dead-letter store unavailable: " +
+              escape(failure.archiveError) +
+              ". The operation remains retained in the sync queue.</p>"
+            : "") +
+          "</article>"
+        );
+      });
+    failuresEl.innerHTML = rows.length
+      ? rows.join("")
+      : "<p>No failed operations are retained.</p>";
+  }
+
+  const deviceEl = document.getElementById("sync-manager-device");
+  if (deviceEl) {
+    deviceEl.innerHTML =
+      "<p><strong>This browser profile:</strong> " +
+      escape(_syncClient()) +
+      "</p><p><strong>Last successful sync:</strong> " +
+      escape(formatTime(lastSuccessfulSession?.endedAt)) +
+      "</p><p>Only this browser's local health is available. The project does not have a Firebase device registry, so other devices cannot be listed or health-checked.</p>";
+  }
+
+  const historyEl = document.getElementById("sync-manager-history");
+  if (historyEl) {
+    const formatDuration = (milliseconds) => {
+      const seconds = Math.floor(Math.max(0, milliseconds || 0) / 1000);
+      return seconds < 60
+        ? seconds + "s"
+        : Math.floor(seconds / 60) + "m " + (seconds % 60) + "s";
+    };
+    const rows = recentSessions.map((session) => {
+      const elapsed =
+        session.durationMs ||
+        (session.status === "in_progress"
+          ? Date.now() - session.startedAt
+          : 0);
+      return (
+        "<tr><td>" +
+        escape(session.id) +
+        "</td><td>" +
+        escape(session.type) +
+        "</td><td>" +
+        escape(session.status) +
+        "</td><td>" +
+        escape(formatTime(session.startedAt)) +
+        "</td><td>" +
+        escape(formatDuration(elapsed)) +
+        "</td><td>" +
+        Number(session.uploadedRecords || 0) +
+        "</td><td>" +
+        Number(session.downloadedRecords || 0) +
+        "</td><td>" +
+        Number(session.failedRecords || 0) +
+        "</td></tr>"
+      );
+    });
+    historyEl.innerHTML = rows.length
+      ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Session ID</th><th>Type</th><th>Status</th><th>Started</th><th>Duration</th><th>Uploaded</th><th>Downloaded</th><th>Failed</th></tr></thead><tbody>' +
+        rows.join("") +
+        "</tbody></table></div>"
+      : "<p>No synchronization sessions have been recorded on this device.</p>";
+  }
+
+  const eventsEl = document.getElementById("sync-manager-events");
+  if (eventsEl) {
+    const rows = recentEvents.map(
+      (event) =>
+        '<article class="sync-manager-failure"><div><strong>' +
+        escape(event.type) +
+        "</strong> · " +
+        escape(event.status) +
+        " · " +
+        escape(event.direction || event.stage || "local") +
+        "</div><div>" +
+        escape(formatTime(event.timestamp)) +
+        (event.collection
+          ? " · " + escape(event.collection) + " / " + escape(event.recordKey)
+          : "") +
+        (event.errorCode
+          ? " · " +
+            escape(event.errorCategory) +
+            " (" +
+            escape(event.errorCode) +
+            ")"
+          : "") +
+        "</div><p>" +
+        escape(event.message) +
+        "</p></article>",
+    );
+    eventsEl.innerHTML = rows.length
+      ? rows.join("")
+      : "<p>No synchronization activity has been recorded on this device.</p>";
+  }
+}
+window.refreshSyncManagementPage = refreshSyncManagementPage;
 
 function navigateToStock() {
   goDashNav("stock");
@@ -12761,10 +13230,140 @@ let _syncState = {
   lastError: null,
   lastSuccessAt: 0,
 };
+let _activeSyncSession = null;
+const _syncSessionLimit = 100;
+const _syncEventLimit = 1000;
 let _firstSyncRunning = false;
 let _firstSyncCompleted = false;
 const FIRST_SYNC_VERSION = 1;
 const FIRST_SYNC_BATCH_SIZE = 250;
+
+function _safeSyncLogText(value) {
+  return String(value == null ? "" : value)
+    .replace(/(bearer\s+)[^\s]+/gi, "$1[redacted]")
+    .replace(
+      /((?:api[_-]?key|token|password)\s*[:=]\s*)[^,\s]+/gi,
+      "$1[redacted]",
+    )
+    .slice(0, 500);
+}
+
+async function _recordSyncEvent(event) {
+  if (!db || !db.objectStoreNames.contains("sync_events")) {
+    console.error("[SYNC] Sync event store is unavailable");
+    return false;
+  }
+  const record = {
+    sessionId: (event && event.sessionId) || _activeSyncSession?.id || null,
+    deviceId: _syncClient(),
+    environment: getFirebaseEnv(),
+    timestamp: Date.now(),
+    type: (event && event.type) || "activity",
+    status: (event && event.status) || "info",
+    stage: (event && event.stage) || "",
+    direction: (event && event.direction) || "",
+    collection: (event && event.collection) || "",
+    recordKey:
+      event && event.recordKey != null ? String(event.recordKey) : "",
+    operation: (event && event.operation) || "",
+    errorCode: (event && event.errorCode) || "",
+    errorCategory: (event && event.errorCategory) || "",
+    message: _safeSyncLogText(event && event.message),
+  };
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("sync_events", "readwrite");
+      const store = tx.objectStore("sync_events");
+      store.add(record);
+      const countRequest = store.count();
+      countRequest.onsuccess = () => {
+        let excess = countRequest.result - _syncEventLimit;
+        if (excess <= 0) return;
+        const cursorRequest = store.openCursor();
+        cursorRequest.onsuccess = (event) => {
+          const cursor = event.target.result;
+          if (!cursor || excess <= 0) return;
+          cursor.delete();
+          excess--;
+          cursor.continue();
+        };
+      };
+      tx.oncomplete = resolve;
+      tx.onerror = () =>
+        reject(tx.error || new Error("Could not save synchronization event"));
+      tx.onabort = () =>
+        reject(tx.error || new Error("Synchronization event transaction aborted"));
+    });
+    _scheduleSyncManagementRefresh();
+    return true;
+  } catch (error) {
+    console.error("[SYNC] Could not persist synchronization event:", error);
+    return false;
+  }
+}
+
+async function _saveSyncSession(session) {
+  if (!session || !db || !db.objectStoreNames.contains("sync_sessions")) {
+    console.error("[SYNC] Sync session store is unavailable");
+    return false;
+  }
+  try {
+    await dbPut("sync_sessions", session);
+    const sessions = (await dbAll("sync_sessions")).sort(
+      (left, right) => (left.startedAt || 0) - (right.startedAt || 0),
+    );
+    for (const oldSession of sessions.slice(
+      0,
+      Math.max(0, sessions.length - _syncSessionLimit),
+    ))
+      await dbDelete("sync_sessions", oldSession.id);
+    return true;
+  } catch (error) {
+    console.error("[SYNC] Could not persist synchronization session:", error);
+    return false;
+  }
+}
+
+async function _beginSyncSession(type) {
+  const session = {
+    id: _syncUuid(),
+    deviceId: _syncClient(),
+    environment: getFirebaseEnv(),
+    type,
+    status: "in_progress",
+    startedAt: Date.now(),
+    endedAt: 0,
+    durationMs: 0,
+    uploadedRecords: 0,
+    downloadedRecords: 0,
+    failedRecords: 0,
+  };
+  _activeSyncSession = session;
+  await _saveSyncSession(session);
+  await _recordSyncEvent({
+    type: "session-started",
+    status: "in_progress",
+    stage: type,
+    message: "Synchronization session started",
+  });
+  return session;
+}
+
+async function _finishSyncSession(session, status, message = "") {
+  if (!session) return;
+  session.status = status;
+  session.endedAt = Date.now();
+  session.durationMs = Math.max(0, session.endedAt - session.startedAt);
+  await _saveSyncSession(session);
+  await _recordSyncEvent({
+    sessionId: session.id,
+    type: "session-finished",
+    status,
+    stage: session.type,
+    message: message || "Synchronization session " + status,
+  });
+  if (_activeSyncSession === session) _activeSyncSession = null;
+}
 
 function _notifySyncLocalChange(store) {
   try {
@@ -12824,6 +13423,7 @@ function _broadcastSyncStatus() {
         state: { ..._syncState },
       });
   } catch (_) {}
+  _scheduleSyncManagementRefresh();
 }
 
 function _syncMetaGet(key) {
@@ -13044,6 +13644,20 @@ function updateFirstSyncUI(state = null) {
 async function _saveFirstSyncState(state) {
   state.updatedAt = new Date().toISOString();
   await _syncMetaPut({ ...state, key: _firstSyncKey() });
+  const progress = _firstSyncProgress(state);
+  await _recordSyncEvent({
+    type: "checkpoint",
+    status: state.status || "in_progress",
+    stage: state.phase || "initial",
+    direction: "download",
+    collection: state.currentEntity || "",
+    message: progress.totalsReady
+      ? progress.downloadedRecords +
+        " of " +
+        progress.totalRecords +
+        " initial records checkpointed"
+      : "Initial-sync checkpoint saved; total record count is not known yet",
+  });
   updateFirstSyncUI(state);
 }
 
@@ -13364,6 +13978,18 @@ async function ensureFirstSync() {
         ),
       };
     }
+    const resumed =
+      state.status === "in_progress" ||
+      state.status === "interrupted" ||
+      state.status === "failed";
+    const ownsSession = !_activeSyncSession;
+    const syncSession =
+      _activeSyncSession ||
+      (await _beginSyncSession(
+        resumed ? "first-sync-resumed" : "first-sync",
+      ));
+    const downloadedBefore = _firstSyncProgress(state).downloadedRecords;
+    let sessionStatus = "failed";
     _firstSyncRunning = true;
     state.status = "in_progress";
     state.error = null;
@@ -13398,20 +14024,34 @@ async function ensureFirstSync() {
       state.phase = "completed";
       await _saveFirstSyncState(state);
       _firstSyncCompleted = true;
+      sessionStatus = "completed";
       if (_syncChannel)
         _syncChannel.postMessage({ type: "first-sync-completed" });
       toast("Initial synchronization completed and verified", "ok");
       return true;
     } catch (error) {
       state.status = navigator.onLine ? "failed" : "interrupted";
+      sessionStatus = state.status;
       state.error = error.message || String(error);
       await _saveFirstSyncState(state);
       setFbStatus(navigator.onLine ? "error" : "off");
       console.error("[FIRST SYNC]", error);
       return false;
     } finally {
+      syncSession.downloadedRecords += Math.max(
+        0,
+        _firstSyncProgress(state).downloadedRecords - downloadedBefore,
+      );
+      if (sessionStatus !== "completed") syncSession.failedRecords++;
       _firstSyncRunning = false;
       await _releaseSyncLease();
+      if (ownsSession)
+        await _finishSyncSession(
+          syncSession,
+          sessionStatus,
+          sessionStatus === "completed" ? "" : state.error || "",
+        );
+      else await _saveSyncSession(syncSession);
       updateFirstSyncUI(state);
     }
   });
@@ -13479,8 +14119,15 @@ function _clearSyncProgress() {
 }
 
 async function _moveQueueEntryToDeadLetter(entry, error) {
-  if (!entry || !db.objectStoreNames.contains("sync_dead_letters")) return;
+  if (
+    !entry ||
+    !db ||
+    !db.objectStoreNames.contains("sync_dead_letters") ||
+    !db.objectStoreNames.contains("sync_queue")
+  )
+    throw new Error("Sync queue or dead-letter storage is unavailable");
   const deadLetter = {
+    opId: entry.opId || null,
     collection: entry.collection,
     recordKey: entry.recordKey,
     operation: entry.operation,
@@ -13488,15 +14135,112 @@ async function _moveQueueEntryToDeadLetter(entry, error) {
     attempts: entry.attempts || 0,
     createdAt: entry.createdAt || Date.now(),
     failedAt: Date.now(),
-    lastError: error && (error.message || String(error)),
+    lastError: _safeSyncLogText(error && (error.message || String(error))),
+    errorCode: entry.errorCode || (error && error.code) || "unknown",
+    errorCategory: entry.errorCategory || "unknown",
+    retryable: entry.retryable !== false,
     status: "dead-letter",
   };
-  try {
-    await dbAdd("sync_dead_letters", deadLetter);
-  } catch (_) {
-    // Ignore record-store-write errors; the queue item is still marked failed
-    // and should be retained in sync_queue until manual recovery.
-  }
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(["sync_dead_letters", "sync_queue"], "readwrite");
+    tx.objectStore("sync_dead_letters").add(deadLetter);
+    tx.objectStore("sync_queue").delete(entry.id);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () =>
+      reject(tx.error || new Error("Could not persist failed sync operation"));
+    tx.onabort = () =>
+      reject(tx.error || new Error("Failed sync operation was not archived"));
+  });
+}
+
+function _classifySyncError(error) {
+  const rawCode = String(
+    (error && (error.code || error.name)) || "unknown",
+  ).toLowerCase();
+  const code = rawCode.replace(/^firestore\//, "");
+  const message = _safeSyncLogText(
+    (error && error.message) || String(error || "Unknown error"),
+  );
+
+  if (
+    [
+      "unavailable",
+      "deadline-exceeded",
+      "network-request-failed",
+      "timeout",
+      "timeouterror",
+      "aborted",
+      "internal",
+    ].includes(code)
+  )
+    return { code, category: "network", retryable: true, blocksQueue: true, message };
+  if (code === "resource-exhausted")
+    return { code, category: "quota", retryable: true, blocksQueue: true, message };
+  if (code === "permission-denied" || code === "unauthenticated")
+    return {
+      code,
+      category: "authorization",
+      retryable: false,
+      blocksQueue: true,
+      message,
+    };
+  if (code === "failed-precondition")
+    return {
+      code,
+      category: "schema",
+      retryable: false,
+      blocksQueue: true,
+      message,
+    };
+  if (
+    ["invalid-argument", "dataerror", "datacloneerror"].includes(code)
+  )
+    return {
+      code,
+      category: "validation",
+      retryable: false,
+      blocksQueue: false,
+      message,
+    };
+  if (code === "not-found")
+    return {
+      code,
+      category: "missing-dependency",
+      retryable: false,
+      blocksQueue: false,
+      message,
+    };
+  if (["already-exists", "constrainterror"].includes(code))
+    return {
+      code,
+      category: "duplicate",
+      retryable: false,
+      blocksQueue: false,
+      message,
+    };
+  if (["quotaexceedederror", "invalidstateerror"].includes(code))
+    return {
+      code,
+      category: "storage",
+      retryable: false,
+      blocksQueue: true,
+      message,
+    };
+  return {
+    code,
+    category: "unknown",
+    retryable: true,
+    blocksQueue: true,
+    message,
+  };
+}
+
+function _syncRetryDelay(attempt, random = Math.random) {
+  const base = Math.min(
+    120000,
+    2000 * Math.pow(2, Math.min(Math.max(Number(attempt) - 1, 0), 6)),
+  );
+  return Math.min(120000, Math.round(base * (0.5 + random())));
 }
 
 async function _readDeadLetters() {
@@ -13518,6 +14262,7 @@ window._readDeadLetters = _readDeadLetters;
  * red=offline  orange=local ahead  yellow=cloud ahead  purple=in sync
  */
 async function updateSyncDot() {
+  _scheduleSyncManagementRefresh();
   const badge = document.getElementById("sync-dot");
   const badgeLbl = document.getElementById("sync-badge-label");
   const barDot = document.getElementById("sync-bar-dot");
@@ -13566,6 +14311,23 @@ async function updateSyncDot() {
   }
 
   try {
+    const deadLetters = await _readDeadLetters();
+    const queuedFailures = db.objectStoreNames.contains("sync_queue")
+      ? (await dbAll("sync_queue")).filter(
+          (entry) => entry.status === "dead-letter",
+        )
+      : [];
+    const retainedFailureCount = deadLetters.length + queuedFailures.length;
+    if (retainedFailureCount) {
+      _applySyncState(
+        "error",
+        "Failed operation retained",
+        retainedFailureCount +
+          " failed operation(s) retained for review — open Sync Management",
+      );
+      return;
+    }
+
     // 1. Push failures
     if (_pushFailCount > 0) {
       const errMsg = _lastSyncError ? _lastSyncError : "unknown error";
@@ -13725,6 +14487,10 @@ async function runForceSync(silent = false) {
     toast("Firebase not connected — check Settings", "err");
     return;
   }
+  const ownsSession = !_activeSyncSession;
+  const syncSession =
+    _activeSyncSession || (await _beginSyncSession("manual-full"));
+  let sessionStatus = "completed";
   if (!silent) {
     setFbStatus("syncing");
     toast("Syncing…", "");
@@ -13739,18 +14505,34 @@ async function runForceSync(silent = false) {
       );
     // Push offline work first so the user's local changes reach the cloud
     // before remote data is merged into this device.
-    await forcePushToFirebase(true);
+    let pushIssue = null;
+    try {
+      await forcePushToFirebase(true);
+    } catch (e) {
+      if (!e.syncPartial) throw e;
+      pushIssue = e;
+    }
     await pullFromFirebase(true);
+    if (pushIssue) throw pushIssue;
     _pushFailCount = 0;
     _lastSyncError = null;
     await refreshUI({ sync: false });
     setFbStatus("on");
     if (!silent) toast("Sync complete ✓", "ok");
   } catch (e) {
-    _lastSyncError = e.message;
+    sessionStatus = e.syncPartial ? "partial" : "failed";
+    _lastSyncError = _safeSyncLogText(e.message || String(e));
     setFbStatus("error");
-    if (!silent) toast("Sync failed: " + e.message, "err");
+    if (!silent)
+      toast(
+        (e.syncPartial ? "Sync partially completed: " : "Sync failed: ") +
+          e.message,
+        "err",
+      );
     console.error("[SYNC] runForceSync failed:", e);
+  } finally {
+    if (ownsSession)
+      await _finishSyncSession(syncSession, sessionStatus, _lastSyncError || "");
   }
   await updateSyncDot();
 }
@@ -15473,12 +16255,17 @@ async function processSyncQueue(silent = false, onProgress = null) {
   if (!fbReady || !fbDb || !navigator.onLine)
     return { processed: 0, failed: 0 };
   return _withSyncLock(async () => {
-    if (_syncProcessing) return { processed: 0, failed: 0 };
+    if (_syncProcessing) return { processed: 0, failed: 0, busy: true };
     if (!(await _acquireSyncLease()))
       return { processed: 0, failed: 0, busy: true };
     _syncProcessing = true;
+    const ownsSession = !_activeSyncSession;
+    const syncSession =
+      _activeSyncSession || (await _beginSyncSession("outbox"));
     let queue = [];
+    let processed = 0;
     let failed = 0;
+    let sessionStatus = "completed";
     try {
       setFbStatus("syncing");
       const { setDoc } = await waitForFbImports();
@@ -15499,6 +16286,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
         .filter(
           (q) =>
             q.status !== "done" &&
+            q.status !== "dead-letter" &&
             (!q.nextAttemptAt || q.nextAttemptAt <= Date.now()),
         )
         .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -15537,7 +16325,6 @@ async function processSyncQueue(silent = false, onProgress = null) {
         }
       }
       queue = queue.filter((entry) => latestQueueIds.has(entry.id));
-      let processed = 0;
       _syncState = {
         ..._syncState,
         phase: "push",
@@ -15564,6 +16351,16 @@ async function processSyncQueue(silent = false, onProgress = null) {
               _syncDeleted: q.operation === "delete",
             },
           );
+          await _recordSyncEvent({
+            type: "operation",
+            status: "started",
+            stage: "upload",
+            direction: "upload",
+            collection: q.collection,
+            recordKey: q.recordKey,
+            operation: q.operation || "upsert",
+            message: "Uploading queued change",
+          });
           // Deterministic document IDs make retries idempotent. Avoid a
           // read-before-write transaction here: every queued record would
           // otherwise consume an extra BatchGet read and can exhaust the
@@ -15571,23 +16368,101 @@ async function processSyncQueue(silent = false, onProgress = null) {
           await setDoc(ref, payload);
           await dbDelete("sync_queue", q.id);
           processed++;
+          await _recordSyncEvent({
+            type: "operation",
+            status: "completed",
+            stage: "upload",
+            direction: "upload",
+            collection: q.collection,
+            recordKey: q.recordKey,
+            operation: q.operation || "upsert",
+            message: "Queued change uploaded",
+          });
           if (onProgress) onProgress(processed, queue.length);
           else _setSyncProgress("push", processed, queue.length);
         } catch (e) {
           failed++;
           q.status = "pending";
           delete q.processingAt;
-          q.lastError = e.message || String(e);
-          q.nextAttemptAt =
-            Date.now() +
-            Math.min(
-              120000,
-              2000 * Math.pow(2, Math.min((q.attempts || 1) - 1, 6)),
-            );
-          if ((q.attempts || 0) >= _syncDeadLetterLimit) {
+          const errorInfo = _classifySyncError(e);
+          q.lastError = errorInfo.message;
+          q.errorCode = errorInfo.code;
+          q.errorCategory = errorInfo.category;
+          q.retryable = errorInfo.retryable;
+          q.nextAttemptAt = Date.now() + _syncRetryDelay(q.attempts || 1);
+          await _recordSyncEvent({
+            type: "operation",
+            status: "failed",
+            stage: "upload",
+            direction: "upload",
+            collection: q.collection,
+            recordKey: q.recordKey,
+            operation: q.operation || "upsert",
+            errorCode: errorInfo.code,
+            errorCategory: errorInfo.category,
+            message: errorInfo.message,
+          });
+          if (
+            !errorInfo.retryable ||
+            (q.attempts || 0) >= _syncDeadLetterLimit
+          ) {
             q.status = "dead-letter";
-            await _moveQueueEntryToDeadLetter(q, q.lastError);
-            await dbDelete("sync_queue", q.id).catch(() => {});
+            try {
+              await _moveQueueEntryToDeadLetter(q, q.lastError);
+            } catch (archiveError) {
+              q.status = "dead-letter";
+              delete q.processingAt;
+              q.archiveError = _safeSyncLogText(
+                archiveError.message || String(archiveError),
+              );
+              q.failedAt = Date.now();
+              q.nextAttemptAt = 0;
+              await dbPut("sync_queue", q);
+              _lastSyncError =
+                "Could not retain failed operation: " +
+                q.archiveError +
+                " (original sync error: " +
+                q.lastError +
+                ")";
+              _syncState = {
+                ..._syncState,
+                phase: "error",
+                failed,
+                lastError: _lastSyncError,
+              };
+              _broadcastSyncStatus();
+              setFbStatus("error");
+              clearTimeout(_syncRetryTimer);
+              console.error(
+                "[SYNC] failed operation could not be archived:",
+                archiveError,
+              );
+              await _recordSyncEvent({
+                type: "dead-letter-archive",
+                status: "failed",
+                stage: "recovery",
+                direction: "local",
+                collection: q.collection,
+                recordKey: q.recordKey,
+                operation: q.operation || "upsert",
+                errorCode: "storage-error",
+                errorCategory: "storage",
+                message: q.archiveError,
+              });
+              break;
+            }
+            await _recordSyncEvent({
+              type: "dead-letter",
+              status: "retained",
+              stage: "recovery",
+              direction: "local",
+              collection: q.collection,
+              recordKey: q.recordKey,
+              operation: q.operation || "upsert",
+              errorCode: errorInfo.code,
+              errorCategory: errorInfo.category,
+              message: q.lastError,
+            });
             _lastSyncError = q.lastError;
             _syncState = {
               ..._syncState,
@@ -15607,52 +16482,103 @@ async function processSyncQueue(silent = false, onProgress = null) {
                 "err",
               );
             }
-            break;
+            if (errorInfo.blocksQueue) break;
+            continue;
           }
-          await dbPut("sync_queue", q).catch(() => {});
+          await dbPut("sync_queue", q);
           _lastSyncError = q.lastError;
           // Keep retrying automatically. Previously a failed queue item was
           // left in `pending` with no guaranteed future drain, so the UI could
           // remain stuck on "Pending" indefinitely.
           clearTimeout(_syncRetryTimer);
-          const retryDelay = Math.min(
-            30000,
-            2000 * Math.pow(2, Math.min((q.attempts || 1) - 1, 4)),
-          );
+          const retryDelay = Math.max(0, q.nextAttemptAt - Date.now());
+          await _recordSyncEvent({
+            type: "retry-scheduled",
+            status: "waiting",
+            stage: "upload",
+            direction: "upload",
+            collection: q.collection,
+            recordKey: q.recordKey,
+            operation: q.operation || "upsert",
+            errorCode: errorInfo.code,
+            errorCategory: errorInfo.category,
+            message: "Retry scheduled in " + retryDelay + "ms",
+          });
           _syncRetryTimer = setTimeout(() => {
             if (navigator.onLine && fbReady && fbDb) scheduleSync(0);
           }, retryDelay);
           break; // preserve order; retry from the failed operation
         }
       }
+      const queueAfterSync = await dbAll("sync_queue");
+      const pendingCount = queueAfterSync.filter(
+        (entry) =>
+          entry.status !== "done" && entry.status !== "dead-letter",
+      ).length;
+      const retainedCount =
+        queueAfterSync.filter((entry) => entry.status === "dead-letter")
+          .length + (await _readDeadLetters()).length;
+      if (pendingCount || retainedCount) sessionStatus = "partial";
       _pushFailCount = failed;
-      _syncState = { ..._syncState, failed, lastError: _lastSyncError };
+      _syncState = {
+        ..._syncState,
+        phase: failed ? "error" : "idle",
+        done: processed,
+        total: queue.length,
+        failed,
+        lastError: _lastSyncError,
+      };
+      if (pendingCount) {
+        const nextRetryAt = queueAfterSync
+          .filter(
+            (entry) =>
+              entry.status !== "done" && entry.status !== "dead-letter",
+          )
+          .reduce(
+            (earliest, entry) =>
+              Math.min(earliest, entry.nextAttemptAt || Date.now()),
+            Infinity,
+          );
+        clearTimeout(_syncRetryTimer);
+        _syncRetryTimer = setTimeout(() => {
+          if (navigator.onLine && fbReady && fbDb) scheduleSync(0);
+        }, Math.max(0, nextRetryAt - Date.now()));
+      } else {
+        clearTimeout(_syncRetryTimer);
+        _syncRetryTimer = null;
+      }
       if (!failed) {
         _lastSyncError = null;
         _syncState = {
           ..._syncState,
           failed: 0,
           lastError: null,
-          lastSuccessAt: Date.now(),
+          ...(pendingCount || retainedCount
+            ? {}
+            : { lastSuccessAt: Date.now() }),
         };
         _pushFailCount = 0;
-        clearTimeout(_syncRetryTimer);
-        _syncRetryTimer = null;
         setFbStatus("on");
         if (queue.length) _setSyncProgress("push", queue.length, queue.length);
       } else {
         setFbStatus("error");
       }
-      if (!silent && !failed)
+      if (!silent && !failed && !pendingCount && !retainedCount)
         toast(
           processed
             ? `Synced ${processed} change(s) ✓`
             : "Already synchronized ✓",
           "ok",
         );
-      return { processed, failed };
+      return {
+        processed,
+        failed,
+        pending: pendingCount,
+        retained: retainedCount,
+      };
     } catch (e) {
-      _lastSyncError = e.message || String(e);
+      sessionStatus = "failed";
+      _lastSyncError = _safeSyncLogText(e.message || String(e));
       _pushFailCount = Math.max(1, _pushFailCount);
       _syncState = {
         ..._syncState,
@@ -15665,6 +16591,17 @@ async function processSyncQueue(silent = false, onProgress = null) {
       console.error("[SYNC] queue processing failed:", e);
       throw e;
     } finally {
+      if (syncSession) {
+        syncSession.uploadedRecords += processed;
+        syncSession.failedRecords += failed;
+        if (ownsSession)
+          await _finishSyncSession(
+            syncSession,
+            failed || sessionStatus === "failed" ? "failed" : sessionStatus,
+            _lastSyncError || "",
+          );
+        else await _saveSyncSession(syncSession);
+      }
       _syncProcessing = false;
       await _releaseSyncLease();
       updateSyncDot();
@@ -15683,16 +16620,41 @@ async function forcePushToFirebase(silent = false) {
     if (!silent) toast("Warning: Connect Firebase first", "err");
     return;
   }
+  if (!navigator.onLine) {
+    if (!silent) toast("No internet connection — changes remain queued", "err");
+    throw new Error("Offline; queued changes were not uploaded");
+  }
   await deduplicateSales();
   if (!silent) setFbStatus("syncing");
   // Local writes are queued at the point of change. Do not scan and requeue
   // every local record here, otherwise each manual push creates a full upload.
   const result = await processSyncQueue(true);
+  if (result.busy) {
+    const error = new Error(
+      "Another sync worker is active; changes remain queued",
+    );
+    error.syncPartial = true;
+    throw error;
+  }
   if (result.failed > 0) {
     _lastSyncError = _lastSyncError || `${result.failed} upload(s) failed`;
-    throw new Error(
-      `${result.failed} change(s) failed to upload; queued changes were kept for retry`,
+    const error = new Error(
+      `${result.failed} change(s) failed or were retained for review`,
     );
+    error.syncPartial = true;
+    if (!silent) toast(error.message + " — open Sync Management", "err");
+    throw error;
+  }
+  if (result.pending > 0 || result.retained > 0) {
+    const error = new Error(
+      result.pending +
+        " change(s) remain queued and " +
+        result.retained +
+        " failed operation(s) are retained for review",
+    );
+    error.syncPartial = true;
+    if (!silent) toast(error.message + " — open Sync Management", "err");
+    throw error;
   }
   if (!silent) {
     toast("All local changes pushed ✓", "ok");
@@ -15710,6 +16672,12 @@ async function pullFromFirebase(silent = false, options = {}) {
     return;
   }
   return _withSyncLock(async () => {
+    const ownsSession = !_activeSyncSession;
+    const syncSession =
+      _activeSyncSession || (await _beginSyncSession("download"));
+    let sessionStatus = "completed";
+    let changed = 0;
+    let completed = 0;
     if (!silent) setFbStatus("syncing");
     try {
       const stores = [
@@ -15726,8 +16694,6 @@ async function pullFromFirebase(silent = false, options = {}) {
       ];
       const env = getFirebaseEnv();
       const { query, where } = window._fbImports;
-      let changed = 0;
-      let completed = 0;
       let total = 0;
       const sizes = {};
       const snapshots = [];
@@ -15737,61 +16703,70 @@ async function pullFromFirebase(silent = false, options = {}) {
         const cursorRec = options.full ? null : await _syncMetaGet(cursorKey);
         const cursor = cursorRec && cursorRec.value;
         let incremental = !!cursor;
-        try {
-          let snap;
-          if (incremental && query && where) {
-            try {
-              snap = await window._fbImports.getDocs(
-                query(fbCol(store), where("_syncUpdatedAt", ">", cursor)),
-              );
-            } catch (incrementalError) {
-              // Older documents may not have metadata or the project may not
-              // have the composite index yet. A full pull is the safe fallback.
-              console.warn(
-                "[SYNC] incremental pull unavailable for " + store + ":",
-                incrementalError.message,
-              );
-              incremental = false;
-              snap = await window._fbImports.getDocs(fbCol(store));
-            }
-          } else {
+        let snap;
+        if (incremental && query && where) {
+          try {
+            snap = await window._fbImports.getDocs(
+              query(fbCol(store), where("_syncUpdatedAt", ">", cursor)),
+            );
+          } catch (incrementalError) {
+            // Older documents may lack metadata or the composite index. A
+            // full pull is the safe fallback; its errors must still surface.
+            console.warn(
+              "[SYNC] incremental pull unavailable for " + store + ":",
+              incrementalError.message,
+            );
+            incremental = false;
             snap = await window._fbImports.getDocs(fbCol(store));
           }
-          sizes[store] = snap.size;
-          total += snap.size;
-          snapshots.push([store, snap, cursorKey, incremental]);
-        } catch (e) {
-          // An absent Firestore collection is valid, but permission/network
-          // failures must surface instead of falsely reporting a full pull.
-          if (
-            e &&
-            (e.code === "not-found" || e.code === "failed-precondition")
-          ) {
-            console.warn(
-              "[SYNC] optional collection unavailable:",
-              store,
-              e.message,
-            );
-          } else {
-            throw e;
-          }
+        } else {
+          snap = await window._fbImports.getDocs(fbCol(store));
         }
+        sizes[store] = snap.size;
+        total += snap.size;
+        snapshots.push([store, snap, cursorKey, incremental]);
       }
       _setSyncProgress("pull", 0, total || 1);
       const newCursors = [];
       for (const [store, snap, cursorKey] of snapshots) {
         let maxCursor = "";
+        let collectionCompleted = 0;
+        let collectionChanged = 0;
+        let collectionSkipped = 0;
         for (const d of snap.docs) {
           const data = { ...d.data(), fbId: d.id };
           if (data._syncUpdatedAt && data._syncUpdatedAt > maxCursor)
             maxCursor = data._syncUpdatedAt;
-          if (store === "sales" && _isDeletedSaleRemote(d.id, data)) continue;
-          if (store === "finances" && _isDeletedFinanceRemote(d.id, data))
+          if (store === "sales" && _isDeletedSaleRemote(d.id, data)) {
+            collectionSkipped++;
             continue;
-          if (await _applyRemoteRecord(store, data, d.id)) changed++;
+          }
+          if (store === "finances" && _isDeletedFinanceRemote(d.id, data)) {
+            collectionSkipped++;
+            continue;
+          }
+          if (await _applyRemoteRecord(store, data, d.id)) {
+            changed++;
+            collectionChanged++;
+          }
           completed++;
+          collectionCompleted++;
           _setSyncProgress("pull", completed, total || 1);
         }
+        await _recordSyncEvent({
+          type: "collection-pull",
+          status: "completed",
+          stage: "download",
+          direction: "download",
+          collection: store,
+          message:
+            collectionCompleted +
+            " records inspected; " +
+            collectionChanged +
+            " local records changed; " +
+            collectionSkipped +
+            " tombstones skipped",
+        });
         if (maxCursor) newCursors.push({ key: cursorKey, value: maxCursor });
       }
       for (const c of newCursors) await _syncMetaPut(c);
@@ -15803,7 +16778,9 @@ async function pullFromFirebase(silent = false, options = {}) {
       if (!silent) toast(`Pulled ${changed} cloud change(s) ✓`, "ok");
       return { changed, sizes };
     } catch (e) {
-      _lastSyncError = e.message;
+      sessionStatus = "failed";
+      const errorInfo = _classifySyncError(e);
+      _lastSyncError = errorInfo.message;
       _pushFailCount = Math.max(1, _pushFailCount);
       _syncState = {
         ..._syncState,
@@ -15814,8 +16791,27 @@ async function pullFromFirebase(silent = false, options = {}) {
       _broadcastSyncStatus();
       setFbStatus("error");
       _clearSyncProgress();
+      await _recordSyncEvent({
+        type: "pull",
+        status: "failed",
+        stage: "download",
+        direction: "download",
+        errorCode: errorInfo.code,
+        errorCategory: errorInfo.category,
+        message: errorInfo.message,
+      });
       if (!silent) toast("Pull failed: " + e.message, "err");
       throw e;
+    } finally {
+      syncSession.downloadedRecords += completed;
+      if (sessionStatus === "failed") syncSession.failedRecords++;
+      if (ownsSession)
+        await _finishSyncSession(
+          syncSession,
+          sessionStatus,
+          sessionStatus === "failed" ? _lastSyncError || "" : "",
+        );
+      else await _saveSyncSession(syncSession);
     }
   });
 }
@@ -18051,6 +19047,7 @@ let _appDataBootstrapped = false;
 function navAccessKey(id) {
   if (id === "item-detail")
     return navAccessKey(window._detailReturnPage || "inventory");
+  if (id === "sync-management") return "settings";
   if (id === "sell-form") return "sell";
   if (id === "list" || id === "wishlist" || id === "add" || id === "monitor")
     return "inventory";
