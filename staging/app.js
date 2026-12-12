@@ -3756,7 +3756,9 @@ async function refreshSyncManagementPage() {
       ? "Not applicable"
       : progressPercent === null
       ? firstSyncStatus === "in_progress"
-        ? "Determining total records"
+        ? firstSync?.countTotalsUnavailable
+          ? "Cloud total unavailable"
+          : "Determining total records"
         : "No measurable transfer is currently running"
       : progressPercent + "%";
   const progressDetails =
@@ -3767,6 +3769,9 @@ async function refreshSyncManagementPage() {
         " of " +
         firstSyncProgress.totalRecords +
         " records downloaded"
+      : firstSync?.countTotalsUnavailable && !firstSyncComplete
+      ? firstSyncProgress.downloadedRecords +
+       " records downloaded; cloud total unavailable"
       : _syncState.total > 0 && activePhase
         ? _syncState.done + " of " + _syncState.total + " queued changes"
         : firstSyncComplete
@@ -3843,7 +3848,11 @@ async function refreshSyncManagementPage() {
               " of " +
               (firstSync.validationProgress?.totalCount || 0) +
               " local records checked"
-            : firstSyncProgress?.totalsReady
+            : firstSync?.countTotalsUnavailable &&
+                firstSyncStatus === "in_progress"
+              ? firstSyncProgress.downloadedRecords +
+                " records downloaded; cloud total unavailable"
+              : firstSyncProgress?.totalsReady
       ? firstSyncProgress.downloadedRecords +
         " of " +
         firstSyncProgress.totalRecords +
@@ -14143,15 +14152,20 @@ function _updateFirstSyncStatus(state) {
     { downloaded: 0, total: 0 },
   );
   const catchupPercent =
-    catchupProgress.total > 0
+    catchupProgress.total > 0 && !state?.countTotalsUnavailable
       ? Math.min(
           100,
           Math.floor(
             (catchupProgress.downloaded / catchupProgress.total) * 100,
           ),
         )
-      : 100;
+      : state?.countTotalsUnavailable
+        ? null
+        : 100;
   const complete = state?.status === "completed" || _firstSyncCompleted;
+  const savedProgress =
+    syncProgress.downloadedRecords +
+    " records downloaded; cloud total unavailable";
   const counting =
     state?.status === "in_progress" && state.phase === "counting";
   let title = "First sync required";
@@ -14244,23 +14258,27 @@ function _updateFirstSyncStatus(state) {
     } else if (state.phase === "catchup") {
       countText =
         catchupProgress.downloaded +
-        " of " +
-        catchupProgress.total +
-        " catch-up records";
+        (state.countTotalsUnavailable
+          ? " catch-up records downloaded; total unavailable"
+          : " of " + catchupProgress.total + " catch-up records");
       message =
-        "Initial download is complete. Catch-up work across collections: " +
-        catchupProgress.downloaded +
-        " of " +
-        catchupProgress.total +
-        " records (" +
-        catchupPercent +
-        "%). Current collection: " +
+        (state.countTotalsUnavailable
+          ? "Initial download is complete. Cloud count requests were rate-limited; catch-up is continuing with an unknown total. "
+          : "Initial download is complete. Catch-up work across collections: " +
+            catchupProgress.downloaded +
+            " of " +
+            catchupProgress.total +
+            " records (" +
+            catchupPercent +
+            "%). ") +
+        "Current collection: " +
         entity +
         " " +
         downloaded +
-        " of " +
-        (checkpoint?.totalCount || 0) +
-        " records. Normal sync remains paused until verification passes.";
+        (state.countTotalsUnavailable
+          ? " records downloaded."
+          : " of " + (checkpoint?.totalCount || 0) + " records.") +
+        " Normal sync remains paused until verification passes.";
       barText = "First sync · " + phase + ": " + entity;
     } else {
       countText = syncProgress.totalsReady
@@ -14268,7 +14286,9 @@ function _updateFirstSyncStatus(state) {
           " of " +
           syncProgress.totalRecords +
           " records"
-        : "Counting total records";
+        : state.countTotalsUnavailable
+          ? savedProgress
+          : "Counting total records";
       message =
         "Downloading " +
         entity +
@@ -14276,9 +14296,11 @@ function _updateFirstSyncStatus(state) {
         (FIREBASE_ENVIRONMENTS[getFirebaseEnv()]?.label || "Firebase") +
         ". " +
         downloaded +
-        " of " +
-        (checkpoint?.totalCount || 0) +
-        " records in this collection; progress is checkpointed for resume.";
+        (state.countTotalsUnavailable
+          ? " records in this collection; exact cloud totals were rate-limited. Progress is checkpointed for resume."
+          : " of " +
+            (checkpoint?.totalCount || 0) +
+            " records in this collection; progress is checkpointed for resume.");
       barText = "First sync · " + phase + ": " + entity;
     }
   } else if (state?.status === "interrupted") {
@@ -14288,7 +14310,9 @@ function _updateFirstSyncStatus(state) {
         " of " +
         syncProgress.totalRecords +
         " records"
-      : "Saved progress preserved";
+      : state.countTotalsUnavailable
+        ? savedProgress
+        : "Saved progress preserved";
     message =
       (state.error || "The connection was interrupted.") +
       " Reconnect to continue from the last saved checkpoint.";
@@ -14300,7 +14324,9 @@ function _updateFirstSyncStatus(state) {
         " of " +
         syncProgress.totalRecords +
         " records"
-      : "Saved progress preserved";
+      : state.countTotalsUnavailable
+        ? savedProgress
+        : "Saved progress preserved";
     message =
       (state.error || "The download could not be completed.") +
       " Retry to resume from the last saved checkpoint.";
@@ -14337,7 +14363,8 @@ function _updateFirstSyncStatus(state) {
             ),
           )
         : null;
-  else if (state?.phase === "catchup") percent = catchupPercent;
+  else if (state?.phase === "catchup")
+    percent = Number.isFinite(catchupPercent) ? catchupPercent : null;
   else if (state?.phase === "validation")
     percent =
       validationProgress.status === "completed"
@@ -14352,7 +14379,11 @@ function _updateFirstSyncStatus(state) {
               ),
             )
           : null;
-  else percent = syncProgress.percent;
+  else
+    percent =
+      state?.countTotalsUnavailable && !syncProgress.totalsReady
+        ? null
+        : syncProgress.percent;
   if (percent === null) {
     progress.dataset.indeterminate = "true";
     if (fill) fill.style.width = "30%";
@@ -14618,8 +14649,13 @@ function _firstSyncProgress(state) {
       initial.downloadedCount || 0,
       catchup.downloadedCount || 0,
     );
+    const hasEntityTotal =
+      Number.isSafeInteger(initial.totalCount) ||
+      Number.isSafeInteger(catchup.totalCount);
     totalRecords += entityTotal;
-    downloadedRecords += Math.min(entityDownloaded, entityTotal);
+    downloadedRecords += hasEntityTotal
+      ? Math.min(entityDownloaded, entityTotal)
+      : entityDownloaded;
   }
   const totalsReadyFor = (phase) =>
     FIRST_SYNC_STORES.every((store) =>
@@ -14663,6 +14699,20 @@ async function _firstSyncPrepareTotals(state, phase) {
       state.entities[store][phase].totalCount < 0,
   );
 
+  if (state.countTotalsUnavailable) {
+    state.phase = phase;
+    state.countingPhase = null;
+    state.countingProgress = {
+      checkedCount: FIRST_SYNC_STORES.length - missingTotals.length,
+      totalCount: FIRST_SYNC_STORES.length,
+      currentStore: null,
+      retryAttempt: 0,
+      unavailable: true,
+    };
+    await _saveFirstSyncState(state);
+    return;
+  }
+
   const { collection, getCountFromServer } = window._fbImports;
   state.phase = "counting";
   state.countingPhase = phase;
@@ -14698,7 +14748,16 @@ async function _firstSyncPrepareTotals(state, phase) {
         const code = String(error?.code || error?.name || "")
           .toLowerCase()
           .replace(/^firestore\//, "");
-        if (code !== "resource-exhausted" || retryAttempt >= 4) throw error;
+        if (code !== "resource-exhausted") throw error;
+        if (retryAttempt >= 2) {
+          state.countTotalsUnavailable = true;
+          state.countTotalsUnavailableReason = "resource-exhausted";
+          state.countingProgress.currentStore = null;
+          state.countingProgress.retryAttempt = 0;
+          state.countingProgress.unavailable = true;
+          await _saveFirstSyncState(state);
+          break;
+        }
 
         retryAttempt++;
         state.countingProgress.retryAttempt = retryAttempt;
@@ -14708,6 +14767,7 @@ async function _firstSyncPrepareTotals(state, phase) {
         );
       }
     }
+    if (state.countTotalsUnavailable) break;
   }
 
   state.phase = phase;
@@ -14789,7 +14849,14 @@ async function _firstSyncDownloadEntity(state, store, phase) {
     checkpoint.validatedCount =
       (checkpoint.validatedCount || 0) + liveDocs.length;
     if (snap.size) checkpoint.lastDocumentId = snap.docs[snap.size - 1].id;
-    if (snap.size < pageSize) checkpoint.status = "completed";
+    if (snap.size < pageSize) {
+      checkpoint.status = "completed";
+      if (
+        state.countTotalsUnavailable &&
+        !Number.isSafeInteger(checkpoint.totalCount)
+      )
+        checkpoint.totalCount = checkpoint.downloadedCount || 0;
+    }
     await _saveFirstSyncState(state);
     if (checkpoint.status === "completed") break;
     batchSize = _adaptSyncPageSize(
