@@ -13391,6 +13391,75 @@ async function cloneProductionDataToStaging() {
   return counts;
 }
 
+async function deployStagingDataToProduction() {
+  if (getFirebaseEnv() !== "staging") {
+    toast("Database deployment is available only from Staging.", "err");
+    return;
+  }
+  if (!fbReady || !fbDb || !window._fbImports) {
+    toast("Firebase is not ready.", "err");
+    return;
+  }
+  if (
+    !confirm(
+      "DEPLOY STAGING DATA TO PRODUCTION?\n\n" +
+        "This replaces production synced collections with the staging replica.\n" +
+        "Production documents not present in staging will be deleted.",
+    )
+  )
+    return;
+  if (
+    !confirm(
+      "Final confirmation: deploy staging to live production now?",
+    )
+  )
+    return;
+
+  const stores = [
+    "items",
+    "sales",
+    "shoe_sizes",
+    "stock_moves",
+    "finances",
+    "business_days",
+    "wishlist",
+    "purchase_budgets",
+    "customers",
+    "customer_txns",
+  ];
+  const { collection, doc, getDocs, setDoc, deleteDoc } = window._fbImports;
+  _overlay.show("Deploying staging data to production...");
+  const counts = {};
+  try {
+    for (const store of stores) {
+      const sourceName = "stage_" + store;
+      const source = await getDocs(collection(fbDb, sourceName));
+      const target = await getDocs(collection(fbDb, store));
+
+      const sourceIds = new Set(source.docs.map((snapshot) => snapshot.id));
+      for (const snapshot of target.docs) {
+        if (!sourceIds.has(snapshot.id)) {
+          await deleteDoc(doc(fbDb, store, snapshot.id));
+        }
+      }
+
+      for (const snapshot of source.docs) {
+        await setDoc(doc(fbDb, store, snapshot.id), snapshot.data(), {
+          merge: false,
+        });
+      }
+      counts[store] = source.size;
+    }
+    toast("Staging data deployed to Production", "ok");
+  } catch (error) {
+    console.error("[STAGING DEPLOY]", error);
+    toast("Production deployment failed: " + error.message, "err");
+  } finally {
+    _overlay.hide();
+  }
+  return counts;
+}
+
 function updateFirebaseEnvUI() {
   const env = getFirebaseEnv();
   const cfg = FIREBASE_ENVIRONMENTS[env];
@@ -20550,6 +20619,7 @@ window.dismissInstall = dismissInstall;
 window.editItem = editItem;
 window.filterFinance = filterFinance;
 window.cloneProductionDataToStaging = cloneProductionDataToStaging;
+window.deployStagingDataToProduction = deployStagingDataToProduction;
 window.forcePushToFirebase = forcePushToFirebase;
 window.installAppUpdate = installAppUpdate;
 window.checkForAppUpdate = checkForAppUpdate;
