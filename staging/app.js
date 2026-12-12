@@ -13578,6 +13578,18 @@ async function _finishSyncSession(session, status, message = "") {
 let _syncStageSplashTimer = 0;
 
 function _showSyncStageSuccess(stageName) {
+  _showSyncStageSplash("Stage Complete!", stageName, false);
+}
+
+function _showSyncStageFailure(stageName, message, interrupted) {
+  _showSyncStageSplash(
+    interrupted ? "Sync Interrupted" : "Stage Failed",
+    [stageName, message].filter(Boolean).join(": "),
+    true,
+  );
+}
+
+function _showSyncStageSplash(title, subtitle, isFailure) {
   const splash = document.getElementById("splash");
   if (!splash) return;
   const circle = document.getElementById("splash-circle");
@@ -13591,11 +13603,12 @@ function _showSyncStageSuccess(stageName) {
 
   if (_syncStageSplashTimer) clearTimeout(_syncStageSplashTimer);
   splash.classList.remove("splash-sale-success");
+  splash.classList.toggle("splash-sync-failure", isFailure);
   if (closeBtn) closeBtn.style.display = "none";
   if (profitWrap) profitWrap.style.display = "none";
   if (motivation) motivation.style.display = "none";
-  msg.textContent = "Stage Complete!";
-  sub.textContent = stageName || "Synchronization";
+  msg.textContent = title;
+  sub.textContent = subtitle || "Synchronization";
 
   circle.style.transform = "scale(0)";
   tick.style.strokeDashoffset = "65";
@@ -13696,6 +13709,16 @@ async function _finishSyncStage(session, stage, status, details = {}) {
   if (details.report) {
     stage.report = details.report;
     stage.totalCount = Number(details.report.checkedItems || stage.totalCount || 0);
+  }
+  if (
+    (status === "failed" || status === "interrupted") &&
+    typeof _showSyncStageFailure === "function"
+  ) {
+    _showSyncStageFailure(
+      stage.name,
+      stage.reason || stage.errorMessage,
+      status === "interrupted",
+    );
   }
   if (session.currentStageId === stage.stageId) {
     session.lastStageId = stage.stageId;
