@@ -774,6 +774,70 @@ test("first-sync validation matches existing local records without fbIds", () =>
     }),
     false,
   );
+  const localMoves = context._firstSyncLocalIndex("stock_moves", [
+    { id: "receive:initial:568:568:_" },
+  ]);
+  assert.equal(
+    context._firstSyncLocalHasDocument("stock_moves", localMoves, {
+      id: "receive:initial:568:568:_",
+      data: () => ({ itemId: "568" }),
+    }),
+    true,
+  );
+});
+
+test("remote stock moves retain their Firestore ID as the local primary key", async () => {
+  const persisted = [];
+  const context = createContext(
+    [
+      extractFunction(appSource, "_findLocalForRemote"),
+      extractFunction(appSource, "_applyRemoteRecord"),
+    ],
+    {
+      _syncClock: 0,
+      _syncWriteContext: 0,
+      _syncValue: (record) =>
+        JSON.stringify(
+          Object.keys(record)
+            .filter((key) => key !== "id")
+            .sort()
+            .map((key) => [key, record[key]]),
+        ),
+      _compareSyncVersion: () => 1,
+      _hasPendingSync: async () => false,
+      _acknowledgeMatchingQueue: async () => {},
+      dbAll: async () => persisted,
+      dbAdd: async (_store, record) => {
+        persisted.push({ ...record });
+        return record.id;
+      },
+      dbPut: async (_store, record) => {
+        const index = persisted.findIndex((entry) => entry.id === record.id);
+        if (index >= 0) persisted[index] = { ...record };
+      },
+      dbDelete: async () => {},
+    },
+  );
+  const documentId = "receive:initial:568:568:_";
+
+  await context._applyRemoteRecord(
+    "stock_moves",
+    { itemId: "568", delta: 1, reason: "receive" },
+    documentId,
+  );
+
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0].id, documentId);
+  const legacyRecord = { ...persisted[0], fbId: undefined };
+  persisted[0] = legacyRecord;
+  assert.equal(
+    await context._findLocalForRemote(
+      "stock_moves",
+      { fbId: documentId },
+      documentId,
+    ),
+    legacyRecord,
+  );
 });
 
 test("first-sync resumes an entity from its last saved document cursor", async () => {

@@ -13683,6 +13683,10 @@ function _firstSyncDocumentIdentity(store, record) {
   if (store === "items" && record.code) return "code:" + record.code;
   if (store === "shoe_sizes" && record.codeSize)
     return "codeSize:" + record.codeSize;
+  if (store === "stock_moves") {
+    const moveId = record.fbId || record.id;
+    if (moveId != null) return "stockMove:" + moveId;
+  }
   if (store === "business_days") {
     const date = record.businessDate || record.business_date;
     if (date) return "businessDate:" + date;
@@ -16086,6 +16090,10 @@ async function _findLocalForRemote(store, data, fbId) {
     return rows.find((r) => r.code === data.code);
   if (store === "shoe_sizes" && data.codeSize)
     return rows.find((r) => r.codeSize === data.codeSize);
+  if (store === "stock_moves") {
+    const moveId = String(fbId || data.id || "");
+    if (moveId) return rows.find((r) => String(r.id) === moveId);
+  }
   if (store === "business_days") {
     const date = data.businessDate || data.business_date;
     if (date)
@@ -16149,7 +16157,13 @@ async function _acknowledgeMatchingQueue(store, fbId, remote) {
 
 async function _applyRemoteRecord(store, data, fbId) {
   const remote = { ...data, fbId };
-  delete remote.id;
+  if (store === "stock_moves") {
+    remote.id = String(fbId || data.id || "");
+    if (!remote.id)
+      throw new Error("Cannot apply a stock move without a stable Firestore ID");
+  } else {
+    delete remote.id;
+  }
   _syncClock = Math.max(_syncClock, Number(remote._syncVersion) || 0);
   const existing = await _findLocalForRemote(store, remote, fbId);
   if (existing && _syncValue(existing) === _syncValue(remote)) {
