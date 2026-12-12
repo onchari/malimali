@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.12.01";
+const APP_VERSION = "2026.12.12.06";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -2947,6 +2947,37 @@ async function refreshUI(opts = {}) {
   if (sync) scheduleSync();
 }
 
+function _saleNumericFigureSnapshot(sale) {
+  const fields = [
+    "qty",
+    "buyPrice",
+    "sellPrice",
+    "priceUsed",
+    "actualPrice",
+    "revenue",
+    "profit",
+  ];
+  const snapshot = {};
+  fields.forEach((field) => {
+    snapshot[field] = Object.prototype.hasOwnProperty.call(sale, field)
+      ? sale[field]
+      : undefined;
+  });
+  return snapshot;
+}
+
+function _assertSaleFiguresPreserved(before, sale) {
+  const after = _saleNumericFigureSnapshot(sale);
+  for (const field of Object.keys(before)) {
+    if (!Object.is(before[field], after[field])) {
+      throw new Error(
+        `Sale migration attempted to change ${field}: ` +
+          `${String(before[field])} -> ${String(after[field])}`,
+      );
+    }
+  }
+}
+
 async function migrateData() {
   // ── v9 migrations ────────────────────────────────────────────────
   // Runs on every startup; idempotent - safe to run multiple times.
@@ -3093,34 +3124,13 @@ async function migrateData() {
         console.log(`[MIGRATE] wishlist vendorQuotes: ${wFixed} initialized`);
     }
 
-    // ── 3. sales: normalize businessDate field ─────────────────────
+    // ── 3. sales: normalize metadata only; never alter financial figures ─
     const sales = await dbAll("sales");
     let sFixed = 0;
+    const salesChanges = [];
     for (const s of sales) {
+      const figureBefore = _saleNumericFigureSnapshot(s);
       let changed = false;
-      for (const field of [
-        "qty",
-        "buyPrice",
-        "sellPrice",
-        "actualPrice",
-        "revenue",
-        "profit",
-      ]) {
-        if (s[field] == null || s[field] === "") continue;
-        const value = Number(s[field]);
-        if (Number.isFinite(value) && s[field] !== value) {
-          s[field] = value;
-          changed = true;
-        }
-      }
-      if (Number.isFinite(s.qty) && s.qty < 1) {
-        s.qty = 1;
-        changed = true;
-      }
-      if (Number.isFinite(s.qty) && !Number.isInteger(s.qty)) {
-        s.qty = Math.floor(s.qty);
-        changed = true;
-      }
       // Normalize business_date to businessDate
       if (s.business_date && !s.businessDate) {
         s.businessDate = s.business_date;
@@ -3144,18 +3154,21 @@ async function migrateData() {
         s.itemName = s.name;
         changed = true;
       }
-      if (!s.buyPrice && s.buyPrice !== 0) {
-        s.buyPrice = s.buy || 0;
-        changed = true;
-      }
-      if (!s.sellPrice && s.sellPrice !== 0) {
-        s.sellPrice = s.sell || s.price || 0;
-        changed = true;
-      }
+      // Do not recalculate or coerce qty, cost, price, revenue, or profit.
       if (changed) {
-        await dbPut("sales", s);
+        _assertSaleFiguresPreserved(figureBefore, s);
+        salesChanges.push(s);
         sFixed++;
       }
+    }
+    if (salesChanges.length) {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("sales", "readwrite");
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        const store = tx.objectStore("sales");
+        salesChanges.forEach((sale) => store.put(sale));
+      });
     }
     console.log(`[MIGRATE v9] sales: ${sFixed} updated`);
 
@@ -11097,6 +11110,13 @@ function closePastSessionSheet() {
 // "Pull cloud to local" in Settings. Only accessible to Super User.
 // ═══════════════════════════════════════════════════════════════
 async function resetAndRebuildDB() {
+  if (getFirebaseEnv() === "development") {
+    toast(
+      "Development reset is disabled: use Rebuild with sample data, which preserves sales.",
+      "err",
+    );
+    return;
+  }
   const msg =
     "FULL SCHEMA REBUILD\n\n" +
     "This will:\n" +
@@ -11462,7 +11482,8 @@ function _seedLocalDateStr(d) {
   return y + "-" + m + "-" + day;
 }
 
-async function seedDevDatabase() {
+async function seedDevDatabase(options = {}) {
+  const preserveSales = options.preserveSales === true;
   const now = new Date();
   const soldItems = []; // flattened sellable lines: standard items + each shoe size
   const seedDate = (daysAgo) => {
@@ -11603,7 +11624,7 @@ async function seedDevDatabase() {
   const paymentCycle = ["cash", "cash", "cash", "mpesa"];
   let saleSeq = 0;
   const salesByBusinessDate = new Map();
-  for (let dayOffset = 20; dayOffset >= 0; dayOffset--) {
+  if (!preserveSales) for (let dayOffset = 20; dayOffset >= 0; dayOffset--) {
     const d = new Date(now);
     d.setDate(d.getDate() - dayOffset);
     const businessDate = _seedLocalDateStr(d);
@@ -11662,7 +11683,7 @@ async function seedDevDatabase() {
   }
 
   // ── Business day history with one currently open development day ──
-  for (let dayOffset = 20; dayOffset >= 0; dayOffset--) {
+  if (!preserveSales) for (let dayOffset = 20; dayOffset >= 0; dayOffset--) {
     const date = seedDate(dayOffset);
     const businessDate = _seedLocalDateStr(date);
     const isToday = dayOffset === 0;
@@ -12293,12 +12314,13 @@ async function rebuildDevDatabaseWithSeed() {
   try {
     toast("Rebuilding development database...", "");
 
+    const preservedSales = await dbAll(STORES.SALES);
+    const preservedBusinessDays = await dbAll(STORES.BDAYS);
+
     await DB.clearAll([
       STORES.ITEMS,
-      STORES.SALES,
       STORES.SIZES,
       STORES.FINANCES,
-      STORES.BDAYS,
       STORES.TYPES,
       STORES.WISHLIST,
       STORES.PURCHASE_BUDGETS,
@@ -12324,7 +12346,26 @@ async function rebuildDevDatabaseWithSeed() {
     _clearAllDayReconKeys();
 
     await loadTypes();
-    await seedDevDatabase();
+    await seedDevDatabase({ preserveSales: true });
+
+    if (db.objectStoreNames.contains("sales")) {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("sales", "readwrite");
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        const store = tx.objectStore("sales");
+        preservedSales.forEach((sale) => store.put(sale));
+      });
+    }
+    if (db.objectStoreNames.contains("business_days")) {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("business_days", "readwrite");
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        const store = tx.objectStore("business_days");
+        preservedBusinessDays.forEach((day) => store.put(day));
+      });
+    }
     await runStockLedgerMigrationCutover();
     await loadActiveDay();
 
@@ -12351,6 +12392,13 @@ async function rebuildDevDatabaseWithSeed() {
 window.rebuildDevDatabaseWithSeed = rebuildDevDatabaseWithSeed;
 
 async function resetAllData() {
+  if (getFirebaseEnv() === "development") {
+    toast(
+      "Development sales data is protected. Use Rebuild with sample data to preserve existing sales.",
+      "err",
+    );
+    return;
+  }
   const confirmed = confirm(
     "RESET ALL DATA\n\n" +
       "This will permanently delete:\n" +
