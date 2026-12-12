@@ -2672,6 +2672,26 @@
      toast(msg, type) in app.js drives this - type: 'ok' | 'err' | ''
      ============================================================== -->
     <div class="toast" id="toast"></div>
+    <dialog
+      id="first-sync-complete-dialog"
+      class="first-sync-complete-dialog"
+      aria-labelledby="first-sync-complete-title"
+      aria-describedby="first-sync-complete-message"
+    >
+      <div class="first-sync-complete-card">
+        <div class="first-sync-complete-floral" aria-hidden="true">
+          🌺 <span>🎄</span> 🌺
+        </div>
+        <p class="first-sync-complete-label">FIRST SYNC COMPLETE</p>
+        <h2 id="first-sync-complete-title">Congratulations!</h2>
+        <p id="first-sync-complete-message">
+          Your data is verified and the system is ready to use.
+        </p>
+        <button id="first-sync-complete-ok" type="button">
+          OK — Continue
+        </button>
+      </div>
+    </dialog>
 
     <!-- ── FLOATING AI BUTTON ─────────────────────────────────────── -->
     <button
@@ -4340,7 +4360,7 @@
             script.src =
               path === "app.js" || path === "stock-reconciliation.js"
                 ? path + "?v=__STAGING_BUILD_ID__"
-                : path + "?v=20261123.24";
+                : path + "?v=20261212.02";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

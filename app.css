@@ -3735,6 +3735,73 @@ body {
   color: var(--muted);
   font-size: 12px;
 }
+.first-sync-complete-dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100% - 32px);
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 24px;
+  background: transparent;
+  color: var(--text);
+}
+.first-sync-complete-dialog::backdrop {
+  background: rgba(15, 35, 27, 0.64);
+  backdrop-filter: blur(4px);
+}
+.first-sync-complete-card {
+  padding: 30px 24px 24px;
+  border: 1px solid #e8d0b1;
+  border-radius: 24px;
+  background: linear-gradient(145deg, #fffdf8, #fff4ed 58%, #eef8ef);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
+  text-align: center;
+}
+.first-sync-complete-floral {
+  margin-bottom: 12px;
+  color: #b91c1c;
+  font-size: 42px;
+  line-height: 1.15;
+}
+.first-sync-complete-floral span {
+  display: inline-block;
+  padding: 0 5px;
+  color: #176b38;
+  font-size: 34px;
+}
+.first-sync-complete-label {
+  margin: 0 0 7px;
+  color: #176b38;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+}
+.first-sync-complete-card h2 {
+  margin: 0;
+  color: #173c2a;
+  font-size: clamp(24px, 6vw, 32px);
+}
+.first-sync-complete-card p:not(.first-sync-complete-label) {
+  margin: 10px 0 22px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.first-sync-complete-card button {
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  border-radius: 12px;
+  background: #176b38;
+  color: #fff;
+  font: 700 15px var(--sans);
+  cursor: pointer;
+}
+.first-sync-complete-card button:focus-visible {
+  outline: 3px solid #d5a841;
+  outline-offset: 3px;
+}
 .wish-share-close {
   position: absolute;
   top: 12px;

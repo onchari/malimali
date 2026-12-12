@@ -11,6 +11,10 @@ const salesSource = fs.readFileSync(
   path.join(root, "Sales", "sales.js"),
   "utf8",
 );
+const inventorySource = fs.readFileSync(
+  path.join(root, "Inventory", "inventory-items.js"),
+  "utf8",
+);
 const salesHtml = fs.readFileSync(
   path.join(root, "Sales", "sales.html"),
   "utf8",
@@ -538,6 +542,32 @@ function createRemoteMergeHarness(existing, options = {}) {
   );
   return { context, state };
 }
+
+test("inventory stock table clamps the page before rendering rows", async () => {
+  const context = vm.createContext({
+    allItems: [],
+    _inventoryPage: 0,
+    _INVENTORY_PAGE_SIZE: 20,
+    activeTypeFilter: "all",
+    dbAll: async () => [],
+    document: {
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    _gscScore: () => 0,
+    itemMatchesTypeFilter: () => true,
+    renderTypeChips: () => {},
+    updateHeader: () => {},
+    UI: { el: () => null },
+  });
+  vm.runInContext(
+    extractFunction(inventorySource, "renderInventoryStockTable"),
+    context,
+  );
+
+  await context.renderInventoryStockTable();
+  assert.equal(context._inventoryPage, 1);
+});
 
 test("split tenders are allocated across cart lines without losing cents", () => {
   const context = createContext([
@@ -1788,6 +1818,53 @@ test("sync stage success and failure splashes show the relevant status", () => {
     appCssSource,
     /splash-sync-failure \.splash-msg\s*\{\s*color: #b91c1c;/,
   );
+});
+
+test("first sync completion requires OK and excludes sale receipt actions", () => {
+  let focused = false;
+  const dialog = {
+    open: false,
+    showModal() {
+      this.open = true;
+    },
+    close() {
+      this.open = false;
+    },
+  };
+  const button = {
+    focus() {
+      focused = true;
+    },
+  };
+  const context = createContext(
+    [extractFunction(appSource, "showFirstSyncCompletionDialog")],
+    {
+      document: {
+        getElementById: (id) =>
+          id === "first-sync-complete-dialog" ? dialog : button,
+      },
+    },
+  );
+
+  context.showFirstSyncCompletionDialog();
+  assert.equal(dialog.open, true);
+  assert.equal(focused, true);
+  let prevented = false;
+  dialog.oncancel({ preventDefault: () => (prevented = true) });
+  assert.equal(prevented, true);
+  button.onclick();
+  assert.equal(dialog.open, false);
+  const dialogMarkup = (html) => {
+    const start = html.indexOf('id="first-sync-complete-dialog"');
+    const end = html.indexOf("</dialog>", start);
+    assert.ok(start >= 0 && end >= 0);
+    return html.slice(start, end);
+  };
+  for (const html of [indexHtml, stagingHtml]) {
+    assert.match(dialogMarkup(html), /OK — Continue/);
+    assert.doesNotMatch(dialogMarkup(html), /cancel|print receipt/i);
+  }
+  assert.match(appSource, /sessionStatus = "completed";\s*showFirstSyncCompletionDialog\(\);/);
 });
 
 test("sync stages persist run identity, sequence, counts and failed attempts", async () => {

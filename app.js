@@ -15001,6 +15001,22 @@ async function _validateFirstSync(state, onProgress = null) {
   return errors;
 }
 
+function showFirstSyncCompletionDialog() {
+  const dialog = document.getElementById("first-sync-complete-dialog");
+  const button = document.getElementById("first-sync-complete-ok");
+  if (!dialog || typeof dialog.showModal !== "function" || !button) {
+    alert(
+      "🌺 🎄 🌺 First Sync is complete and verified. Congratulations! Click OK to continue.",
+    );
+    return;
+  }
+  if (dialog.open) return;
+  dialog.oncancel = (event) => event.preventDefault();
+  button.onclick = () => dialog.close();
+  dialog.showModal();
+  button.focus();
+}
+
 async function ensureFirstSync() {
   if (getFirebaseEnv() === "development") return true;
   if (!fbReady || !fbDb) return false;
@@ -15330,6 +15346,7 @@ async function ensureFirstSync() {
         },
       );
       sessionStatus = "completed";
+      showFirstSyncCompletionDialog();
       if (_syncChannel)
         _syncChannel.postMessage({ type: "first-sync-completed" });
       toast("Initial synchronization completed and verified", "ok");
