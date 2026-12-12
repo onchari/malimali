@@ -60,7 +60,6 @@
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
     <link rel="stylesheet" href="Sales/sales.css?v=20261123.09" />
-    <link rel="stylesheet" href="material3-template.css?v=20261123.24" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -4190,7 +4189,10 @@
         for (const path of scripts) {
           await new Promise((resolve, reject) => {
             const script = document.createElement("script");
-            script.src = path + "?v=20261123.24";
+            script.src =
+              path === "app.js"
+                ? "app.js?v=20261212.02"
+                : path + "?v=20261123.24";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);
