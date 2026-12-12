@@ -1769,6 +1769,18 @@ test("sync progress is indeterminate when the work total is unknown", () => {
   );
 });
 
+test("every completed sync stage triggers a three-second success splash", () => {
+  assert.match(
+    appSource,
+    /status === "completed"[\s\S]*?typeof _showSyncStageSuccess === "function"[\s\S]*?_showSyncStageSuccess\(stage\.name\)/,
+  );
+  assert.match(
+    appSource,
+    /_syncStageSplashTimer = setTimeout\(\(\) => \{[\s\S]*?\}, 3000\);/,
+  );
+  assert.match(appSource, /msg\.textContent = "Stage Complete!"/);
+});
+
 test("sync stages persist run identity, sequence, counts and failed attempts", async () => {
   const events = [];
   const context = createContext(
@@ -1785,6 +1797,7 @@ test("sync stages persist run identity, sequence, counts and failed attempts", a
         events.push(event);
         return true;
       },
+      _showSyncStageSuccess: () => {},
     },
   );
   const session = {
