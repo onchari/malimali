@@ -57,8 +57,8 @@
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0"
     />
     <!-- App styles -->
-    <link rel="stylesheet" href="app.css" />
-    <link rel="stylesheet" href="Inventory/inventory.css" />
+    <link rel="stylesheet" href="app.css?v=20261213.06" />
+    <link rel="stylesheet" href="Inventory/inventory.css?v=20261213.03" />
     <link rel="stylesheet" href="Sales/sales.css?v=20261123.09" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
@@ -79,7 +79,6 @@
         deleteDoc,
         getDocs,
         getDocsFromServer,
-        getCountFromServer,
         onSnapshot,
         writeBatch,
         serverTimestamp,
@@ -103,7 +102,6 @@
         deleteDoc,
         getDocs,
         getDocsFromServer,
-        getCountFromServer,
         onSnapshot,
         writeBatch,
         serverTimestamp,
@@ -465,17 +463,10 @@
             flex-shrink: 0;
           "
         />
-        <span
-          style="
-            font-size: 15px;
-            font-weight: 800;
-            color: white;
-            letter-spacing: -0.3px;
-            white-space: nowrap;
-          "
-        >
-          Mandela General Stores
-        </span>
+        <div class="header-brand-copy">
+          <span class="header-brand-name">Mandela General Stores</span>
+          <span class="header-brand-tagline">Smart Stock • Better Business</span>
+        </div>
       </div>
 
       <!-- User menu (hidden until login) -->
@@ -499,20 +490,25 @@
         style="position: relative; flex-shrink: 0; display: none"
       >
         <!-- Sync status badge — dot + short label next to username -->
-        <span
+        <button
+          type="button"
           id="sync-dot"
           class="sync-badge"
+          aria-controls="sync-bar"
+          aria-expanded="false"
           onclick="openSyncPanel()"
           title="Tap to manage sync"
         >
           <span class="sync-badge-dot"></span>
           <span id="sync-badge-label" class="sync-badge-label">Sync</span>
-        </span>
+        </button>
 
         <!-- Pill button shows username; click opens dropdown -->
         <button
           class="user-pill"
           id="user-pill"
+          aria-label="Open profile menu"
+          title="Profile"
           onclick="toggleUserMenu()"
           style="display: none"
         ></button>
@@ -594,6 +590,17 @@
           </button>
         </div>
       </div>
+      <button
+        id="header-settings-btn"
+        class="header-settings-btn"
+        type="button"
+        onclick="showPage('settings')"
+        aria-label="Settings"
+        title="Settings"
+        style="display: none"
+      >
+        <i class="fa-solid fa-gear" aria-hidden="true"></i>
+      </button>
     </div>
     <!-- /header -->
 
@@ -799,8 +806,15 @@
      Day open/close (Operations) does not lock or gray out these tabs
      ============================================================== -->
     <div class="nav">
-      <button class="nav-btn active" onclick="showPage('dash')" id="tab-dash">
-        <span class="icon"><i class="fa-solid fa-house"></i></span>Dashboard
+      <button
+        class="nav-btn active"
+        onclick="showPage('dash')"
+        id="tab-dash"
+        aria-label="Dashboard"
+        title="Dashboard"
+      >
+        <span class="icon"><i class="fa-solid fa-house"></i></span>
+        <span class="nav-label">Dashboard</span>
       </button>
       <button
         class="nav-btn"
@@ -943,44 +957,8 @@
      renderDashboard() in app.js populates all the *id* elements.
      ============================================================== -->
     <div class="page active" id="page-dash">
-      <!-- ── Global search ────────────────────────────────────────── -->
-      <div class="gsc-wrap" id="gsc-wrap">
-        <div class="gsc-bar">
-          <i class="fa-solid fa-magnifying-glass gsc-icon"></i>
-          <input
-            type="search"
-            id="gsc-input"
-            class="gsc-input"
-            placeholder="Search items — name, code, type…"
-            autocomplete="off"
-            spellcheck="false"
-            oninput="gscOnInput(this.value)"
-            onkeydown="gscOnKey(event)"
-          />
-          <button
-            id="gsc-clear"
-            class="gsc-clear"
-            onclick="gscClear()"
-            style="display: none"
-            aria-label="Clear search"
-          >
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-        <div id="gsc-results" class="gsc-results" style="display: none"></div>
-      </div>
-      <div
-        id="gsc-backdrop"
-        class="gsc-backdrop"
-        onclick="gscClear()"
-        style="display: none"
-      ></div>
-
       <header class="dash-page-heading">
-        <div>
-          <p class="dash-page-eyebrow">Mandela General Stores</p>
-          <h1>Dashboard</h1>
-        </div>
+        <h1 class="dash-page-title">Dashboard</h1>
         <div class="dash-page-heading-meta">
           <i class="fa-solid fa-bell" aria-hidden="true"></i>
           <span class="dash-profile-dot" aria-hidden="true"></span>
@@ -2647,30 +2625,6 @@
      ============================================================== -->
     <div class="toast" id="toast"></div>
 
-    <!-- ── FLOATING AI BUTTON ─────────────────────────────────────── -->
-    <button
-      id="ai-fab"
-      class="ai-fab"
-      onclick="openAIPanel()"
-      title="AI Assistant"
-      style="display: none"
-    >
-      <svg
-        width="24"
-        height="24"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M12 2L2 7l10 5 10-5-10-5z" />
-        <path d="M2 17l10 5 10-5" />
-        <path d="M2 12l10 5 10-5" />
-      </svg>
-    </button>
-
     <!-- ── AI ASSISTANT PANEL ─────────────────────────────────────── -->
     <div
       class="ai-panel-overlay"
@@ -4220,7 +4174,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261123.09",
+          "Inventory/stocklist.html?v=20261213.01",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4313,10 +4267,10 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261212.07"
+                ? "app.js?v=20261213.06"
                 : path === "stock-reconciliation.js"
                   ? "stock-reconciliation.js?v=20261212.01"
-                : path + "?v=20261212.02";
+                : path + "?v=20261213.03";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

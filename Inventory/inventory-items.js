@@ -929,21 +929,21 @@ async function renderList() {
             <i class="fa-solid fa-box-open"></i>
             <span><i class="fa-solid fa-plus"></i></span>
           </div>
-          <h2>Your stock list is ready!</h2>
-          <p>Search for a product or choose a category,<br class="desktop-break"> or add a new item to get started.</p>
+          <h2>No items to display</h2>
+          <p>Add items manually or using a photo</p>
           <div class="inventory-empty-actions">
-            <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()">
-              <i class="fa-solid fa-camera"></i> Add Stock from Photo
+            <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()" aria-label="Add stock from photo" title="Add stock from photo">
+              <i class="fa-solid fa-camera"></i> Add Photo
             </button>
             <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
-              <i class="fa-solid fa-plus"></i> Add Item
+              <i class="fa-solid fa-plus"></i> Add items
             </button>
           </div>
         </div>`
       : `<div class="inventory-empty-state inventory-empty-no-match">
           <div class="inventory-empty-art" aria-hidden="true"><i class="fa-solid fa-magnifying-glass"></i></div>
           <h2>No matching products</h2>
-          <p>Try another search or choose a different category.</p>
+          <p>Try another search.</p>
         </div>`;
     renderStockMonitorSummary();
     return;
@@ -1439,21 +1439,21 @@ async function renderInventoryStockTable() {
             <i class="fa-solid fa-box-open"></i>
             <span><i class="fa-solid fa-plus"></i></span>
           </div>
-          <h2>Your stock list is ready!</h2>
-          <p>Search for a product or choose a category,<br class="desktop-break"> or add a new item to get started.</p>
+          <h2>No items to display</h2>
+          <p>Add items manually or using a photo</p>
           <div class="inventory-empty-actions">
-            <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()">
-              <i class="fa-solid fa-camera"></i> Add Stock from Photo
+            <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()" aria-label="Add stock from photo" title="Add stock from photo">
+              <i class="fa-solid fa-camera"></i> Add Photo
             </button>
             <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
-              <i class="fa-solid fa-plus"></i> Add Item
+              <i class="fa-solid fa-plus"></i> Add items
             </button>
           </div>
         </div>`
       : `<div class="inventory-empty-state inventory-empty-no-match">
           <div class="inventory-empty-art" aria-hidden="true"><i class="fa-solid fa-magnifying-glass"></i></div>
           <h2>No matching products</h2>
-          <p>Try another search or choose a different category.</p>
+          <p>Try another search.</p>
         </div>`;
     lists.forEach((list) => {
       list.style.border = "none";

@@ -1,10 +1,10 @@
-// ===== MANDELA GENERALS SERVICE WORKER v14 =====
+// ===== MANDELA GENERAL STORES SERVICE WORKER v15 =====
 // Strategy:
 //   App files   to  Network-first (always try fresh, fallback to cache offline)
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const APP_VERSION = "2026.12.12.10";
+const APP_VERSION = "2026.12.13.07";
 const CACHE_NAME = `mandela-${APP_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
 
@@ -12,15 +12,18 @@ const APP_FILES = [
   "./",
   "./index.html",
   "./app.css",
+  "./app.css?v=20261213.06",
   "./app.js",
-  "./app.js?v=20261212.07",
+  "./app.js?v=20261213.06",
   "./stock-reconciliation.js",
   "./stock-reconciliation.js?v=20261212.01",
   "./Inventory/inventory.html",
-  "./Inventory/stocklist.html?v=20261123.09",
+  "./Inventory/stocklist.html?v=20261213.01",
   "./Inventory/inventory.css",
+  "./Inventory/inventory.css?v=20261213.03",
   "./Inventory/navigation.js",
   "./Inventory/inventory-items.js",
+  "./Inventory/inventory-items.js?v=20261213.03",
   "./Inventory/inventory-planning.js",
   "./Sales/sales.html",
   "./Sales/sales.css",

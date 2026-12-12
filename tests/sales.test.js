@@ -15,6 +15,19 @@ const inventorySource = fs.readFileSync(
   path.join(root, "Inventory", "inventory-items.js"),
   "utf8",
 );
+const inventoryHtml = fs.readFileSync(
+  path.join(root, "Inventory", "inventory.html"),
+  "utf8",
+);
+const inventoryCss = fs.readFileSync(
+  path.join(root, "Inventory", "inventory.css"),
+  "utf8",
+);
+const stocklistHtml = fs.readFileSync(
+  path.join(root, "Inventory", "stocklist.html"),
+  "utf8",
+);
+const salesCss = fs.readFileSync(path.join(root, "Sales", "sales.css"), "utf8");
 const salesHtml = fs.readFileSync(
   path.join(root, "Sales", "sales.html"),
   "utf8",
@@ -3168,7 +3181,7 @@ test("sync management page is present in production and isolated staging shells"
     serviceWorkerSource,
     /\.\/stock-reconciliation\.js\?v=20261212\.01/,
   );
-  assert.match(serviceWorkerSource, /\.\/app\.js\?v=20261212\.07/);
+  assert.match(serviceWorkerSource, /\.\/app\.js\?v=20261213\.06/);
   assert.match(stagingPublishWorkflow, /stock-reconciliation\.js/);
   assert.match(appSource, /if \(id === "sync-management"\) return "settings"/);
 });
@@ -3208,6 +3221,75 @@ test("sync status directs retained failures to management instead of retrying up
   assert.match(elements["sync-bar-text"].textContent, /Sync Management/);
   assert.equal(elements["ssb-btn-push"].style.display, "none");
   assert.equal(elements["ssb-btn-sync"].style.display, "flex");
+});
+
+test("sync panel toggles from the header and status updates do not open it", () => {
+  const panel = { style: { display: "" } };
+  const badge = {
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
+  };
+  let refreshCount = 0;
+  const context = createContext(
+    [extractFunction(appSource, "openSyncPanel")],
+    {
+      document: {
+        getElementById: (id) =>
+          id === "sync-bar" ? panel : id === "sync-dot" ? badge : null,
+      },
+      updateSyncDot: () => {
+        refreshCount += 1;
+      },
+    },
+  );
+
+  context.openSyncPanel();
+  assert.equal(panel.style.display, "flex");
+  assert.equal(badge.attributes["aria-expanded"], "true");
+  assert.equal(refreshCount, 1);
+
+  context.openSyncPanel();
+  assert.equal(panel.style.display, "none");
+  assert.equal(badge.attributes["aria-expanded"], "false");
+  assert.equal(refreshCount, 1);
+  assert.doesNotMatch(
+    extractFunction(appSource, "setFbStatus"),
+    /bar\.style\.display\s*=/,
+  );
+});
+
+test("profile button uses an accessible icon without the username text", () => {
+  const pill = {
+    style: {},
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
+  };
+  const context = createContext(
+    [extractFunction(appSource, "finishAuthUI")],
+    {
+      document: {
+        getElementById: (id) =>
+          id === "login-screen"
+            ? { style: {} }
+            : id === "user-pill"
+              ? pill
+              : { style: {} },
+      },
+      applyRoleRestrictions() {},
+      clearDayTabLocks() {},
+    },
+  );
+
+  context.finishAuthUI({ name: "Onchari" });
+
+  assert.match(pill.innerHTML, /fa-user/);
+  assert.doesNotMatch(pill.innerHTML, /Onchari/);
+  assert.equal(pill.attributes["aria-label"], "Open profile menu for Onchari");
+  assert.equal(pill.title, "Onchari profile");
 });
 
 test("first-sync validation matches existing local records without fbIds", () => {
@@ -3796,8 +3878,8 @@ test("remote persistence failures surface so pull cannot checkpoint them", async
   );
 });
 
-test("first-sync percentage uses counted cloud records without double-counting catch-up", async () => {
-  const counts = { items: 120, sales: 80 };
+test("first-sync percentage uses page-derived totals without double-counting catch-up", async () => {
+  const countRequests = [];
   const context = createContext(
     [
       extractFunction(appSource, "_firstSyncPrepareTotals"),
@@ -3807,14 +3889,12 @@ test("first-sync percentage uses counted cloud records without double-counting c
       FIRST_SYNC_STORES: ["items", "sales"],
       window: {
         _fbImports: {
-          collection: (_db, name) => name,
-          getCountFromServer: async (collection) => ({
-            data: () => ({ count: counts[collection] }),
-          }),
+          getCountFromServer: async (collection) => {
+            countRequests.push(collection);
+            return { data: () => ({ count: 1 }) };
+          },
         },
       },
-      fbDb: {},
-      fbColName: (store) => store,
       _saveFirstSyncState: async () => {},
     },
   );
@@ -3832,12 +3912,25 @@ test("first-sync percentage uses counted cloud records without double-counting c
     ),
   };
 
-  await context._firstSyncPrepareTotals(state, "initial");
-  assert.equal(state.entities.items.initial.totalCount, 120);
-  assert.equal(state.entities.sales.initial.totalCount, 80);
-
+  const preparation = await context._firstSyncPrepareTotals(state, "initial");
+  assert.match(preparation.outcome, /derived from paginated download results/);
+  assert.deepEqual(countRequests, []);
+  assert.equal(state.entities.items.initial.totalCount, null);
+  assert.equal(state.entities.sales.initial.totalCount, null);
   state.entities.items.initial.downloadedCount = 60;
   state.entities.sales.initial.downloadedCount = 20;
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(context._firstSyncProgress(state))),
+    {
+      downloadedRecords: 80,
+      totalRecords: 0,
+      percent: 0,
+      totalsReady: false,
+    },
+  );
+
+  state.entities.items.initial.totalCount = 120;
+  state.entities.sales.initial.totalCount = 80;
   assert.deepEqual(
     JSON.parse(JSON.stringify(context._firstSyncProgress(state))),
     {
@@ -3849,7 +3942,6 @@ test("first-sync percentage uses counted cloud records without double-counting c
   );
 
   await context._firstSyncPrepareTotals(state, "catchup");
-  state.phase = "catchup";
   state.entities.items.initial.downloadedCount = 120;
   state.entities.sales.initial.downloadedCount = 80;
   state.entities.items.catchup.downloadedCount = 40;
@@ -3878,10 +3970,9 @@ test("first-sync percentage uses counted cloud records without double-counting c
   emptyState.status = "completed";
   assert.equal(context._firstSyncProgress(emptyState).percent, 100);
 
-  const unavailableCounts = {
+  const unknownTotals = {
     status: "in_progress",
     phase: "initial",
-    countTotalsUnavailable: true,
     entities: {
       items: {
         initial: { downloadedCount: 5 },
@@ -3894,7 +3985,7 @@ test("first-sync percentage uses counted cloud records without double-counting c
     },
   };
   assert.deepEqual(
-    JSON.parse(JSON.stringify(context._firstSyncProgress(unavailableCounts))),
+    JSON.parse(JSON.stringify(context._firstSyncProgress(unknownTotals))),
     {
       downloadedRecords: 8,
       totalRecords: 0,
@@ -3904,15 +3995,11 @@ test("first-sync percentage uses counted cloud records without double-counting c
   );
 });
 
-test("first-sync collection counts are serialized, checkpointed, and retried on quota throttling", async () => {
+test("first-sync initial totals preparation does not request aggregate cloud counts", async () => {
   const calls = [];
   const savedCounts = [];
-  let activeRequests = 0;
-  let maxActiveRequests = 0;
-  let salesAttempts = 0;
   const context = createContext(
     [
-      extractFunction(appSource, "_syncRetryDelay"),
       extractFunction(appSource, "_firstSyncPrepareTotals"),
     ],
     {
@@ -3922,26 +4009,12 @@ test("first-sync collection counts are serialized, checkpointed, and retried on 
           collection: (_db, name) => name,
           getCountFromServer: async (name) => {
             calls.push(name);
-            activeRequests++;
-            maxActiveRequests = Math.max(maxActiveRequests, activeRequests);
-            await Promise.resolve();
-            activeRequests--;
-            if (name === "sales" && salesAttempts++ === 0) {
-              const error = new Error("Quota exceeded");
-              error.code = "resource-exhausted";
-              throw error;
-            }
-            return { data: () => ({ count: name === "items" ? 10 : 20 }) };
+            return { data: () => ({ count: 0 }) };
           },
         },
       },
       fbDb: {},
       fbColName: (store) => store,
-      navigator: { connection: null },
-      setTimeout: (callback) => {
-        callback();
-        return 1;
-      },
       _saveFirstSyncState: async (state) => {
         savedCounts.push({
           items: state.entities.items.initial.totalCount || 0,
@@ -3968,22 +4041,20 @@ test("first-sync collection counts are serialized, checkpointed, and retried on 
 
   await context._firstSyncPrepareTotals(state, "initial");
 
-  assert.deepEqual(calls, ["items", "sales", "sales"]);
-  assert.equal(maxActiveRequests, 1);
-  assert.equal(state.entities.items.initial.totalCount, 10);
-  assert.equal(state.entities.sales.initial.totalCount, 20);
+  assert.deepEqual(calls, []);
+  assert.equal(state.entities.items.initial.totalCount, null);
+  assert.equal(state.entities.sales.initial.totalCount, null);
   assert.equal(state.phase, "initial");
   assert.equal(state.countingPhase, null);
-  assert.equal(state.countingProgress.checkedCount, 2);
-  assert.ok(savedCounts.some((snapshot) => snapshot.items === 10));
-  assert.ok(savedCounts.some((snapshot) => snapshot.retryAttempt === 1));
+  assert.equal(state.countingProgress.checkedCount, 0);
+  assert.equal(state.countingProgress.derivedFromDownload, true);
+  assert.equal(savedCounts.length, 1);
 });
 
-test("first-sync continues without aggregate counts after repeated quota throttling", async () => {
+test("first-sync catch-up preparation stays incremental without aggregate counts", async () => {
   const calls = [];
   const context = createContext(
     [
-      extractFunction(appSource, "_syncRetryDelay"),
       extractFunction(appSource, "_firstSyncPrepareTotals"),
     ],
     {
@@ -4024,9 +4095,8 @@ test("first-sync continues without aggregate counts after repeated quota throttl
   };
 
   await context._firstSyncPrepareTotals(state, "initial");
-  assert.deepEqual(calls, ["items", "items", "items"]);
-  assert.equal(state.countTotalsUnavailable, true);
-  assert.equal(state.countTotalsUnavailableReason, "resource-exhausted");
+  assert.deepEqual(calls, []);
+  assert.equal(state.countTotalsUnavailable, undefined);
   assert.equal(state.phase, "initial");
   assert.equal(state.countingPhase, null);
 
@@ -4034,7 +4104,7 @@ test("first-sync continues without aggregate counts after repeated quota throttl
     state,
     "catchup",
   );
-  assert.deepEqual(calls, ["items", "items", "items"]);
+  assert.deepEqual(calls, []);
   assert.equal(state.phase, "catchup");
   assert.equal(state.countingProgress.incremental, true);
   assert.match(catchupAssessment.outcome, /no full collection count/);
@@ -4216,14 +4286,7 @@ test("first-sync requeues legacy completed checkpoints without persistence count
     [extractFunction(appSource, "_firstSyncPrepareTotals")],
     {
       FIRST_SYNC_STORES: ["items"],
-      window: {
-        _fbImports: {
-          collection: (_db, name) => name,
-          getCountFromServer: async () => ({ data: () => ({ count: 2 }) }),
-        },
-      },
-      fbDb: {},
-      fbColName: (store) => store,
+      window: { _fbImports: {} },
       _saveFirstSyncState: async () => {},
     },
   );
@@ -4250,7 +4313,7 @@ test("first-sync requeues legacy completed checkpoints without persistence count
 
   assert.equal(state.entities.items.initial.status, "pending");
   assert.equal(state.entities.items.initial.downloadedCount, 0);
-  assert.equal(state.entities.items.initial.totalCount, 2);
+  assert.equal(state.entities.items.initial.totalCount, null);
   assert.equal(state.entities.items.initial.lastDocumentId, null);
 });
 
@@ -4367,6 +4430,7 @@ test("first-sync status explains the active phase and saved progress", () => {
   context._updateFirstSyncStatus({
     status: "in_progress",
     phase: "catchup",
+    catchupIncrementalOnly: true,
     currentEntity: "sales",
     entities: {
       sales: {
@@ -4382,19 +4446,20 @@ test("first-sync status explains the active phase and saved progress", () => {
   );
   assert.match(
     elements["sync-progress-count"].textContent,
-    /250 of 500 catch-up records/,
+    /250 changed records downloaded/,
   );
-  assert.equal(elements["sync-progress-percent"].textContent, "50%");
-  assert.equal(track["aria-valuenow"], "50");
+  assert.equal(elements["sync-progress-percent"].textContent, "...");
+  assert.equal(elements["sync-progress"].dataset.indeterminate, "true");
   assert.match(
     elements["sync-progress-activity"].textContent,
-    /Catch-up work across collections: 250 of 500 records \(50%\)/,
+    /Current collection: sales 250 changed record\(s\) downloaded/,
   );
   assert.match(elements["sync-bar-text"].textContent, /sales/);
 
   context._updateFirstSyncStatus({
     status: "in_progress",
     phase: "catchup",
+    catchupIncrementalOnly: true,
     currentEntity: "sales",
     entities: {
       sales: {
@@ -4404,10 +4469,10 @@ test("first-sync status explains the active phase and saved progress", () => {
     },
   });
 
-  assert.equal(elements["sync-progress-percent"].textContent, "50%");
+  assert.equal(elements["sync-progress-percent"].textContent, "...");
   assert.match(
     elements["sync-progress-activity"].textContent,
-    /Catch-up work across collections: 250 of 500 records \(50%\)/,
+    /Current collection: sales 250 changed record\(s\) downloaded/,
   );
 
   context._updateFirstSyncStatus({
@@ -4540,9 +4605,50 @@ test("first-sync validation accepts footwear itemId links and reports ledger var
 test("staging deployment uses an isolated app bundle under the staging path", () => {
   assert.match(stagingHtml, /<base href="\.\/"/);
   assert.match(stagingHtml, /id="sync-progress-activity"/);
-  assert.match(stagingHtml, /getCountFromServer/);
-  assert.match(indexHtml, /getCountFromServer/);
+  assert.doesNotMatch(stagingHtml, /getCountFromServer/);
+  assert.doesNotMatch(indexHtml, /getCountFromServer/);
+  assert.doesNotMatch(appSource, /getCountFromServer/);
   assert.match(indexHtml, /id="sync-progress-activity"/);
+  assert.doesNotMatch(indexHtml, /id="gsc-input"/);
+  assert.doesNotMatch(indexHtml, /id="gsc-wrap"/);
+  assert.doesNotMatch(stagingHtml, /id="gsc-input"/);
+  assert.doesNotMatch(stagingHtml, /id="gsc-wrap"/);
+  assert.doesNotMatch(inventoryHtml, /Back to App/);
+  assert.doesNotMatch(salesHtml, /Back to App/);
+  assert.match(indexHtml, /id="tab-dash"[\s\S]*?aria-label="Dashboard"/);
+  assert.match(stagingHtml, /id="tab-dash"[\s\S]*?aria-label="Dashboard"/);
+  assert.match(indexHtml, /<button[\s\S]*?id="sync-dot"[\s\S]*?aria-controls="sync-bar"/);
+  assert.match(stagingHtml, /<button[\s\S]*?id="sync-dot"[\s\S]*?aria-controls="sync-bar"/);
+  assert.match(indexHtml, /id="user-pill"[\s\S]*?aria-label="Open profile menu"/);
+  assert.match(stagingHtml, /id="user-pill"[\s\S]*?aria-label="Open profile menu"/);
+  assert.match(indexHtml, /Smart Stock • Better Business/);
+  assert.match(stagingHtml, /Smart Stock • Better Business/);
+  assert.match(indexHtml, /<h1 class="dash-page-title">Dashboard<\/h1>/);
+  assert.match(stagingHtml, /<h1 class="dash-page-title">Dashboard<\/h1>/);
+  assert.doesNotMatch(indexHtml, /dash-page-eyebrow/);
+  assert.doesNotMatch(stagingHtml, /dash-page-eyebrow/);
+  assert.match(appCssSource, /\.dash-page-title\s*\{[^}]*clip-path:\s*inset\(50%\)/);
+  assert.match(appCssSource, /@media \(max-width: 760px\)[\s\S]*?#tab-dash \.nav-label\s*\{\s*display:\s*none;/);
+  assert.match(indexHtml, /id="user-pill"[\s\S]*?id="header-settings-btn"[\s\S]*?aria-label="Settings"/);
+  assert.match(stagingHtml, /id="user-pill"[\s\S]*?id="header-settings-btn"[\s\S]*?aria-label="Settings"/);
+  assert.match(appSource, /headerSettingsButton\.style\.display = user\.tabs\.includes\("settings"\)/);
+  assert.doesNotMatch(indexHtml, /id="ai-fab"/);
+  assert.doesNotMatch(stagingHtml, /id="ai-fab"/);
+  assert.match(appCssSource, /\.nav-btn:not\(\.active\)[\s\S]*?background:\s*var\(--surface\)/);
+  assert.match(appCssSource, /\.nav-btn\.active\s*\{[^}]*background:\s*var\(--accent-light\)/);
+  assert.match(inventorySource, /<h2>No items to display<\/h2>/);
+  assert.match(inventorySource, /Add items manually or using a photo/);
+  assert.match(inventorySource, /fa-plus"><\/i> Add items/);
+  assert.match(inventorySource, /fa-camera"><\/i> Add Photo/);
+  assert.match(inventoryHtml, /fa-camera"><\/i> Add Photo/);
+  assert.doesNotMatch(inventorySource, /choose a category/);
+  assert.match(stocklistHtml, /placeholder="Search items…"/);
+  assert.match(stocklistHtml, /aria-label="Search items by name, code, type or size"/);
+  assert.match(inventoryCss, /inventory-stock-actions \.inventory-photo-import-btn\s*\{[^}]*font-size:\s*11px/);
+  assert.match(inventoryCss, /@media \(max-width: 560px\)[\s\S]*?inventory-search-row \.search-wrap\s*\{\s*width:\s*calc\(100% - 24px\)/);
+  assert.match(inventoryCss, /@media \(max-width: 420px\)[\s\S]*?inventory-empty-actions\s*\{\s*flex-wrap:\s*nowrap;/);
+  assert.match(inventoryCss, /\.inventory-stock-table\s*\{[^}]*font-size:\s*14px/);
+  assert.match(salesCss, /#hist-records-list \.hist-table td[\s\S]*?font-size: 14px/);
   assert.match(stagingHtml, /"app\.js"/);
   assert.match(stagingHtml, /"stock-reconciliation\.js"/);
   assert.match(stagingHtml, /path \+ "\?v=__STAGING_BUILD_ID__/);
@@ -4567,6 +4673,28 @@ test("staging deployment uses an isolated app bundle under the staging path", ()
     stagingPublishWorkflow,
     /git add staging\//,
   );
+});
+
+test("inventory category filters are hidden and reset to show all items", () => {
+  const chips = [{ hidden: false, innerHTML: "filter buttons" }];
+  const context = createContext(
+    [extractFunction(appSource, "renderTypeChips")],
+    {
+      activeTypeFilter: "Footwear",
+      document: {
+        querySelectorAll: (selector) => {
+          assert.equal(selector, "[data-stocklist-chips]");
+          return chips;
+        },
+      },
+    },
+  );
+
+  context.renderTypeChips();
+
+  assert.equal(context.activeTypeFilter, "all");
+  assert.equal(chips[0].hidden, true);
+  assert.equal(chips[0].innerHTML, "");
 });
 
 test("quick sale without inventory writes only the sale and its sync record", async () => {
@@ -4679,7 +4807,6 @@ test("quick sale without inventory writes only the sale and its sync record", as
       buyPrice: null,
     },
     sale,
-    addToInventory: false,
   });
   assert.deepEqual(
     JSON.parse(JSON.stringify(transactionStores)),
