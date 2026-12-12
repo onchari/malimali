@@ -87,7 +87,7 @@
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0"
     />
     <!-- App styles -->
-    <link rel="stylesheet" href="app.css?v=f02a14ef2a29" />
+    <link rel="stylesheet" href="app.css?v=33283a2dd3d5" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
     <link rel="stylesheet" href="Sales/sales.css?v=20261123.09" />
 
@@ -2348,6 +2348,10 @@
         Loading live sync state…
       </div>
       <section class="card sync-manager-section">
+        <h2>Synchronization stage timeline</h2>
+        <div id="sync-manager-stage-timeline">Loading stage timeline…</div>
+      </section>
+      <section class="card sync-manager-section">
         <h2>First synchronization</h2>
         <div id="sync-manager-first-sync">Loading first-sync state…</div>
       </section>
@@ -2672,26 +2676,6 @@
      toast(msg, type) in app.js drives this - type: 'ok' | 'err' | ''
      ============================================================== -->
     <div class="toast" id="toast"></div>
-    <dialog
-      id="first-sync-complete-dialog"
-      class="first-sync-complete-dialog"
-      aria-labelledby="first-sync-complete-title"
-      aria-describedby="first-sync-complete-message"
-    >
-      <div class="first-sync-complete-card">
-        <div class="first-sync-complete-floral" aria-hidden="true">
-          🌺 <span>🎄</span> 🌺
-        </div>
-        <p class="first-sync-complete-label">FIRST SYNC COMPLETE</p>
-        <h2 id="first-sync-complete-title">Congratulations!</h2>
-        <p id="first-sync-complete-message">
-          Your data is verified and the system is ready to use.
-        </p>
-        <button id="first-sync-complete-ok" type="button">
-          OK — Continue
-        </button>
-      </div>
-    </dialog>
 
     <!-- ── FLOATING AI BUTTON ─────────────────────────────────────── -->
     <button
@@ -4359,7 +4343,7 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js" || path === "stock-reconciliation.js"
-                ? path + "?v=f02a14ef2a29"
+                ? path + "?v=33283a2dd3d5"
                 : path + "?v=20261212.02";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
