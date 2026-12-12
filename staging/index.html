@@ -2,6 +2,35 @@
 <html lang="en">
   <head>
     <base href="../" />
+    <script>
+      (function isolateStagingPwa() {
+        if (!location.pathname.replace(/\/+/g, "/").includes("/staging/"))
+          return;
+        if (!("serviceWorker" in navigator)) return;
+        navigator.serviceWorker.getRegistrations().then(function (registrations) {
+          registrations.forEach(function (registration) {
+            registration.unregister();
+          });
+        });
+        if (window.caches) {
+          caches.keys().then(function (keys) {
+            keys
+              .filter(function (key) {
+                return key.startsWith("mandela-");
+              })
+              .forEach(function (key) {
+                caches.delete(key);
+              });
+          });
+        }
+        if (!sessionStorage.getItem("mgs-staging-sw-cleared")) {
+          sessionStorage.setItem("mgs-staging-sw-cleared", "1");
+          setTimeout(function () {
+            location.reload();
+          }, 150);
+        }
+      })();
+    </script>
     <!-- ============================================================
        MANDELA GENERAL STORES - Inventory PWA
        index.html  |  Structure only - styles in app.css and Inventory/, logic in app.js and Inventory/
