@@ -7,16 +7,17 @@ have been removed. Some findings still require runtime or configuration verifica
 
 ## Sales bugs and risks
 
+Sales findings were rechecked on 2026-11-23. Date rollover, incomplete legacy
+totals, and bounded history filtering have been addressed. Cash-only entry
+matches the current regression expectation, and footwear search/confirmation
+use the selected size's price.
+
 Order is a suggested sequence within each table (lower numbers first), not a
 release commitment; dependencies take precedence across the two tables.
 Dependencies are prerequisite tracker items; `—` means none identified.
 
 | ID | Priority | Order | Depends on | Status | Finding | Areas |
 |---|---|---:|---|---|---|---|
-| SALES-004 | Medium | 1 | — | Open | Regular and off-stock sales hardcode payment method to cash; the payment selector is not wired into these flows. Confirm whether sales should remain cash-only; if so, remove or clearly label unused payment controls. | `Sales/sales.js` `selectPayment`, `confirmSaleUnlocked`, `confirmOffStockSale`; `Sales/sales.html` |
-| SALES-020 | Medium | 2 | — | Open | Footwear search cards may show the parent item's minimum sale price even when the selected size has a different size-specific minimum. Confirm displayed pricing against configured parent and size floors. | `Sales/sales.js` search result rendering and sale confirmation |
-| SALES-022 | Medium | 3 | — | Open | Multi-day history aggregation adds only known buy costs and profits but displays the partial sums as complete numeric totals. When any included sale has unknown cost/profit, day and period totals can misleadingly show zero or an incomplete amount instead of unavailable. | `Sales/sales.js` `_renderHistoryPage`, daily grouping, period totals |
-| SALES-023 | Medium | 4 | — | Open | If the app remains open across Nairobi midnight, `activeDay` may still refer to yesterday. Sales confirmation checks only that the stale day is open, while new sales are assigned today's `businessDate`; closing the stale day then filters out those sales. Refresh/validate the active day before accepting sales and before closing. | `Sales/sales.js` `confirmSaleUnlocked`; `app.js` `requireOpenDay`, `loadActiveDay`, `closeDay` |
 
 ## Other module issues and risks
 
@@ -37,11 +38,10 @@ Risks that depend on intended behavior or external configuration are labeled.
 
 | ID | Priority | Order | Depends on | Status | Improvement |
 |---|---|---:|---|---|---|
-| SALES-I003 | Medium | 1 | — | Open | Wire payment-method selection into both normal and off-stock sale entry, or remove the unused selector and clearly make the workflows cash-only. |
-| SALES-I007 | Medium | 2 | — | Open | Run the added manual regression cases for repeated sale edits, void failures/retries, offline edits of unlinked sales, legacy price fields, zero/missing quantities, and date/timezone boundaries; add automated coverage where practical. Manual cases have been added but not executed. |
-| SALES-I008 | Low | 3 | — | Open | Remove or reconcile obsolete helpers and entry points once all callers have been confirmed. |
-| SALES-I011 | Low | 4 | — | Open | Benchmark history and report export with realistic sales volumes; add date-indexed queries or pagination if loading all records causes slow filters or exports. |
-| SALES-I012 | Low | 5 | — | Open | Measure Sell search with a large catalogue and stock-movement ledger; avoid repeatedly loading/scanning the full ledger for each item or size if profiling confirms this bottleneck. |
+| SALES-I007 | Medium | 1 | — | Open | Run the added manual regression cases for repeated sale edits, void failures/retries, offline edits of unlinked sales, legacy price fields, zero/missing quantities, and date/timezone boundaries; expand automated coverage beyond tender allocation, business-day totals, rollover, and indexed history. Manual cases remain unexecuted. |
+| SALES-I008 | Low | 2 | — | Open | Remove or reconcile obsolete helpers and entry points once all callers have been confirmed. |
+| SALES-I011 | Low | 3 | — | Open | Benchmark the indexed history and report export with representative sales volumes; add pagination only if measurements still show excessive rendering or export cost. |
+| SALES-I012 | Low | 4 | — | Open | Measure Sell search with a large catalogue and stock-movement ledger; avoid repeatedly loading/scanning the full ledger for each item or size if profiling confirms this bottleneck. |
 
 ### Cross-module improvements
 

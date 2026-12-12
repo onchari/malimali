@@ -57,7 +57,9 @@
   min-height: 52px;
   font-size: 16px !important;
   border: 2px solid var(--border) !important;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .sell-search-input.is-found {
@@ -77,8 +79,14 @@
   font-size: 13px;
 }
 
-.sell-search-status.is-found { color: var(--green); font-weight: 700; }
-.sell-search-status.is-missing { color: var(--red); font-weight: 700; }
+.sell-search-status.is-found {
+  color: var(--green);
+  font-weight: 700;
+}
+.sell-search-status.is-missing {
+  color: var(--red);
+  font-weight: 700;
+}
 .sell-search-status.is-screen-reader-only {
   position: absolute;
   width: 1px;
@@ -111,7 +119,9 @@
   overflow-y: auto;
 }
 
-.sell-search-results[hidden] { display: none; }
+.sell-search-results[hidden] {
+  display: none;
+}
 
 .sell-search-message {
   padding: 8px 10px;
@@ -173,8 +183,14 @@
   font-size: 12px;
 }
 
-.sell-search-option-data { justify-items: end; flex-shrink: 0; }
-.sell-search-price { color: var(--accent2); font-weight: 800; }
+.sell-search-option-data {
+  justify-items: end;
+  flex-shrink: 0;
+}
+.sell-search-price {
+  color: var(--accent2);
+  font-weight: 800;
+}
 
 .sell-search-badge {
   padding: 2px 7px;
@@ -224,7 +240,9 @@
   font-size: 13px;
 }
 
-.sell-search-error { color: var(--red); }
+.sell-search-error {
+  color: var(--red);
+}
 
 .quick-sell-page {
   max-width: 760px;
@@ -247,7 +265,9 @@
   margin-bottom: 10px;
 }
 
-.quick-sell-mode-toolbar .add-entry-mode { min-width: 0; }
+.quick-sell-mode-toolbar .add-entry-mode {
+  min-width: 0;
+}
 .quick-sell-mode-toolbar .add-mode-bar {
   width: max-content;
   flex: 0 0 auto;
@@ -255,14 +275,24 @@
   padding: 5px 6px;
 }
 
-.quick-sell-mode-toolbar .mode-opt { font-size: 11px; }
-.quick-sell-mode-toolbar .mode-opt i { display: none; }
-.quick-sell-mode-toolbar .ios-toggle { width: 50px; height: 28px; }
+.quick-sell-mode-toolbar .mode-opt {
+  font-size: 11px;
+}
+.quick-sell-mode-toolbar .mode-opt i {
+  display: none;
+}
+.quick-sell-mode-toolbar .ios-toggle {
+  width: 50px;
+  height: 28px;
+}
 .quick-sell-mode-toolbar .ios-toggle-track {
   border-radius: 28px;
   padding-left: 6px;
 }
-.quick-sell-mode-toolbar .ios-toggle-thumb { width: 20px; height: 20px; }
+.quick-sell-mode-toolbar .ios-toggle-thumb {
+  width: 20px;
+  height: 20px;
+}
 .quick-sell-mode-toolbar .ios-toggle input:checked ~ .ios-toggle-thumb {
   transform: translateX(22px);
 }
@@ -273,11 +303,33 @@
   gap: 10px 12px;
 }
 
-.quick-sell-field-wide { grid-column: 1 / -1; }
-.quick-sell-stock-field[hidden] { display: none !important; }
-.quick-sell-card { padding: 16px; }
-.quick-sell-fields .add-field { min-width: 0; }
-.quick-sell-fields .add-input { min-width: 0; font-size: 16px; }
+.quick-sell-pair {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  min-width: 0;
+}
+
+.quick-sell-field-wide {
+  grid-column: 1 / -1;
+}
+.quick-sell-stock-field[hidden] {
+  display: none !important;
+}
+.quick-sell-card {
+  padding: 16px;
+}
+.quick-sell-fields .add-field {
+  min-width: 0;
+}
+.quick-sell-pair .add-field {
+  min-width: 0;
+}
+.quick-sell-fields .add-input {
+  min-width: 0;
+  font-size: 16px;
+}
 
 .quick-sell-error {
   margin-top: 12px;
@@ -286,6 +338,7 @@
   color: var(--red);
   background: rgba(220, 38, 38, 0.08);
   font-size: 13px;
+  text-transform: lowercase;
 }
 
 .quick-sell-actions {
@@ -305,23 +358,54 @@
   cursor: pointer;
 }
 
-.quick-sell-cancel { color: var(--text); background: var(--surface2); }
-.quick-sell-submit { color: #fff; background: var(--green); }
-.quick-sell-submit:disabled { opacity: 0.65; cursor: wait; }
+.quick-sell-cancel {
+  color: var(--text);
+  background: var(--surface2);
+}
+.quick-sell-submit {
+  color: #fff;
+  background: var(--green);
+}
+.quick-sell-submit:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
 
 @media (max-width: 480px) {
-  .quick-sell-page-header { align-items: flex-start; }
-  .quick-sell-page-header .add-cancel-btn { flex-shrink: 0; }
+  .quick-sell-page-header {
+    align-items: flex-start;
+  }
+  .quick-sell-page-header .add-cancel-btn {
+    flex-shrink: 0;
+  }
   .quick-sell-mode-toolbar {
     grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
   }
-  .quick-sell-card { padding: 12px; }
-  .quick-sell-fields { gap: 9px; }
-  .sell-search-option { align-items: flex-start; padding: 9px 7px; }
-  .sell-search-meta { font-size: 11px; }
+  .quick-sell-card {
+    padding: 12px;
+  }
+  .quick-sell-fields,
+  .quick-sell-pair {
+    gap: 9px;
+  }
+  .sales-flow-card {
+    padding: 12px;
+  }
+  .sales-flow-actions {
+    flex-direction: column-reverse;
+  }
+  .sell-search-option {
+    align-items: flex-start;
+    padding: 9px 7px;
+  }
+  .sell-search-meta {
+    font-size: 11px;
+  }
   .sell-search-stock,
-  .sell-search-price { font-size: 11px; }
+  .sell-search-price {
+    font-size: 11px;
+  }
 }
 
 .sales-tabs {
@@ -334,6 +418,96 @@
   gap: 6px;
   padding: 11px 8px;
   font-size: 13px;
+}
+
+.sales-cart-shortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sales-flow-page {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 0 80px;
+}
+
+.sales-flow-header {
+  margin-bottom: 12px;
+}
+.sales-flow-card {
+  padding: 16px;
+}
+.sales-cart-lines {
+  margin: 0 0 10px;
+}
+.sales-cart-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.sales-cart-line-main {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sales-cart-line-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.sales-flow-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+  font-weight: 800;
+}
+.sales-flow-payment-field {
+  display: block;
+  margin-bottom: 10px;
+}
+.sales-flow-payment-field .add-select {
+  width: 100%;
+}
+.sales-flow-split-toggle {
+  display: block;
+  margin-bottom: 8px;
+}
+.sales-flow-payment-split {
+  margin-bottom: 12px;
+}
+.sales-flow-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+.sales-flow-actions button {
+  flex: 1;
+  min-height: 46px;
+}
+.sales-receipt-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  color: var(--text);
+  font-size: 15px;
 }
 
 #sales-slot-sell,
@@ -949,12 +1123,6 @@
   width: 100%;
 }
 
-#confirm-sale-btn {
-  background: #1e7a3e !important;
-  color: #fff !important;
-  text-transform: uppercase;
-}
-
 /* 4 summary cards */
 /* 4 summary cards — always ONE row, no icons */
 .pr-sum-row {
@@ -1300,45 +1468,45 @@
 }
 
 /* Summary: 2 per row, earning card full width */
-  /* Keep all 4 summary cards in one row on mobile — they're now compact */
-  .pr-sum-row {
-    grid-template-columns: repeat(4, 1fr);
-  }
+/* Keep all 4 summary cards in one row on mobile — they're now compact */
+.pr-sum-row {
+  grid-template-columns: repeat(4, 1fr);
+}
 
 /* Day cards: already a scrollable row — 3 per viewport */
-  .pr-day-card {
-    flex: 0 0 calc(33% - 6px);
-  }
+.pr-day-card {
+  flex: 0 0 calc(33% - 6px);
+}
 
 /* Compact summary card on mobile */
-  .pr-sum-card {
-    padding: 10px 8px;
-    gap: 7px;
-  }
+.pr-sum-card {
+  padding: 10px 8px;
+  gap: 7px;
+}
 
 .pr-sum-icon {
-    width: 32px;
-    height: 32px;
-    font-size: 13px;
-  }
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
 
 .pr-sum-val {
-    font-size: 15px;
-  }
+  font-size: 15px;
+}
 
 /* Day card compact */
-  .pr-day-card {
-    padding: 10px 8px;
-  }
+.pr-day-card {
+  padding: 10px 8px;
+}
 
 .pr-insights {
-    flex-wrap: wrap;
-  }
+  flex-wrap: wrap;
+}
 
 .pr-export-btn {
-    width: 100%;
-    justify-content: center;
-  }
+  width: 100%;
+  justify-content: center;
+}
 
 /* ── Day mini-card grid (3 per row) — kept for backwards compat ─── */
 .hist-days-grid {

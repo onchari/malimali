@@ -8,6 +8,7 @@ function parsePriceInput(value) {
 
 // ===== SAVE ITEM =====
 function resetInventoryListForNewItem() {
+  _inventoryPage = 1;
   activeTypeFilter = "all";
   const search = UI.el("search");
   if (search) search.value = "";
@@ -920,7 +921,8 @@ async function renderList() {
 
   if (!filtered.length) {
     list.style.border = "none";
-    const hasNoItems = allItems.length === 0 && !search && activeTypeFilter === "all";
+    const hasNoItems =
+      allItems.length === 0 && !search && activeTypeFilter === "all";
     list.innerHTML = hasNoItems
       ? `<div class="inventory-empty-state inventory-empty-first">
           <div class="inventory-empty-art" aria-hidden="true">
@@ -1350,6 +1352,26 @@ async function renderList() {
   renderStockMonitorSummary();
 }
 
+let _inventoryPage = 1;
+const _INVENTORY_PAGE_SIZE = 50;
+
+function _inventoryPagerMarkup(totalRows, totalPages) {
+  if (totalRows <= _INVENTORY_PAGE_SIZE) return "";
+  const start = (_inventoryPage - 1) * _INVENTORY_PAGE_SIZE + 1;
+  const end = Math.min(_inventoryPage * _INVENTORY_PAGE_SIZE, totalRows);
+  return `<nav class="ui-pagination" aria-label="Inventory pagination">
+    <button type="button" class="ui-icon-button" aria-label="Previous inventory page" title="Previous page" onclick="changeInventoryPage(-1)" ${_inventoryPage <= 1 ? "disabled" : ""}><i class="fa-solid fa-chevron-left"></i></button>
+    <span>Page ${_inventoryPage} of ${totalPages} · ${start}-${end} of ${totalRows}</span>
+    <button type="button" class="ui-icon-button" aria-label="Next inventory page" title="Next page" onclick="changeInventoryPage(1)" ${_inventoryPage >= totalPages ? "disabled" : ""}><i class="fa-solid fa-chevron-right"></i></button>
+  </nav>`;
+}
+
+function changeInventoryPage(delta) {
+  _inventoryPage = Math.max(1, _inventoryPage + delta);
+  renderList();
+}
+window.changeInventoryPage = changeInventoryPage;
+
 async function renderInventoryStockTable() {
   allItems = await dbAll("items");
   const search = (
@@ -1404,6 +1426,11 @@ async function renderInventoryStockTable() {
     stockListCount.textContent =
       filtered.length + " of " + allItems.length + " items";
 
+  _inventoryPage = Math.max(1, _inventoryPage);
+  _inventoryPage = Math.min(
+    _inventoryPage,
+    Math.max(1, Math.ceil(rows.length / _INVENTORY_PAGE_SIZE)),
+  );
   const lists = document.querySelectorAll("[data-stocklist-items]");
   if (!lists.length) return;
 
@@ -1482,12 +1509,12 @@ async function renderInventoryStockTable() {
     const safeName = escapeHtml(item.name || item.code || "");
     const safeVariant = escapeHtml(variant || "—");
     const displayName =
-      variant && variant !== "—"
-        ? safeName + " · " + safeVariant
-        : safeName;
+      variant && variant !== "—" ? safeName + " · " + safeVariant : safeName;
     targetRows.push(`
       <tr class="stock-table-row-${stockState.className}" data-item-id="${Number(item.id)}" ${
-        size !== "" ? `data-item-code="${safeItemCode}" data-item-size="${escapeHtml(String(size))}"` : ""
+        size !== ""
+          ? `data-item-code="${safeItemCode}" data-item-size="${escapeHtml(String(size))}"`
+          : ""
       } tabindex="0" role="button" aria-label="Open ${safeName}${variant ? " " + safeVariant : ""}; status: ${stockState.label}">
       <td class="stock-table-code" title="Status: ${stockState.label}">${safeItemCode}<span class="stock-table-stock-indicator" aria-hidden="true"></span></td>
       <td class="stock-table-name">${displayName}</td>
@@ -1518,9 +1545,7 @@ async function renderInventoryStockTable() {
           ),
         ),
       ];
-      return prices.length === 1
-        ? formatTablePrice(prices[0])
-        : "Varies";
+      return prices.length === 1 ? formatTablePrice(prices[0]) : "Varies";
     };
     sizes.forEach((size) =>
       addRow({
@@ -1597,7 +1622,10 @@ async function renderInventoryStockTable() {
           addRow({
             item,
             variant:
-              variant.sizeGroup || variant.size || item.variantType || "Variant",
+              variant.sizeGroup ||
+              variant.size ||
+              item.variantType ||
+              "Variant",
             quantity: sizeQuantities.get(variant.id) || 0,
             buyPrice: variant.buyPrice || item.buyPrice || item.buy || 0,
             sellPrice: variant.sellPrice || item.sellPrice || item.sell || 0,
@@ -1614,6 +1642,12 @@ async function renderInventoryStockTable() {
     });
   }
 
+  const totalRows = rows.length;
+  const totalPages = Math.max(1, Math.ceil(totalRows / _INVENTORY_PAGE_SIZE));
+  _inventoryPage = Math.min(_inventoryPage, totalPages);
+  const pageStart = (_inventoryPage - 1) * _INVENTORY_PAGE_SIZE;
+  const pageRows = rows.slice(pageStart, pageStart + _INVENTORY_PAGE_SIZE);
+
   lists.forEach((list, listIndex) => {
     list.style.border = "";
     list.innerHTML = `
@@ -1628,9 +1662,10 @@ async function renderInventoryStockTable() {
               <th scope="col" title="Selling price">Sell</th>
             </tr>
           </thead>
-          <tbody>${rows.join("")}</tbody>
+          <tbody>${pageRows.join("")}</tbody>
         </table>
-      </div>`;
+      </div>
+      ${_inventoryPagerMarkup(totalRows, totalPages)} `;
 
     list.querySelectorAll(".stock-table-expand").forEach((button) => {
       const childRow = button.closest("tr")?.nextElementSibling;
@@ -1859,7 +1894,6 @@ async function renderStockMonitor() {
     target.list.innerHTML = html;
   });
 }
-
 
 function toggleShoeGroup(code) {
   if (_expandedShoeGroups.has(code)) {
@@ -2216,11 +2250,12 @@ async function openSheet(id) {
   if (!detailPage?.classList.contains("active")) {
     const activePage = document.querySelector(".page.active");
     const pageId = activePage?.id.replace(/^page-/, "") || "inventory";
-    window._detailReturnPage = pageId === "detail-sheet"
-      ? "inventory"
-      : pageId === "sell-modal"
-        ? "sell"
-        : pageId;
+    window._detailReturnPage =
+      pageId === "detail-sheet"
+        ? "inventory"
+        : pageId === "sell-modal"
+          ? "sell"
+          : pageId;
   }
   currentDetailId = id;
   const item = await dbGet("items", id);
@@ -2530,7 +2565,6 @@ async function editItem() {
 // ===== DASHBOARD =====
 // ── Dashboard period state ──────────────────────────────────
 
-
 async function toggleRestock() {
   const panel = document.getElementById("restock-panel");
   if (!panel) return;
@@ -2658,7 +2692,10 @@ function renderShoeSizeButtons() {
     return;
   }
   wrap.hidden = false;
-  const sizes = Array.from({ length: max - min + 1 }, (_, index) => min + index);
+  const sizes = Array.from(
+    { length: max - min + 1 },
+    (_, index) => min + index,
+  );
   container.replaceChildren();
   container.hidden = false;
   sizes.forEach((size) => {
@@ -3064,7 +3101,6 @@ function renderShoeRows() {
     .join("");
   updateShoeCollectiveSummary();
 }
-
 
 function renderShoeSummary() {
   const el = UI.el("shoe-selected-summary");

@@ -677,9 +677,9 @@
           steps: [
             "Open an item with stock.",
             "Select Sell.",
-            "Enter a valid quantity and confirm sale."
+            "Enter a valid quantity and add it to the cart; complete the sale from the cart."
           ],
-          expected: "Stock decreases by the sold quantity. The sale is recorded and appears in sales history."
+          expected: "Stock remains unchanged while the item is in the cart, then decreases by the sold quantity at checkout; the sale appears in sales history."
         },
         {
           id: "MGS-020",
@@ -1787,6 +1787,105 @@
           objective: "Ensure sales with different timestamps remain distinct and no automatic cleanup deletes a transaction.",
           steps: ["In Development, record two otherwise identical sales a short time apart.", "In the browser console, duplicate one sale record with the same fbId but a different timestamp, then run deduplicateSales().", "Sync and check all three transaction timestamps in sales history and the Firestore sales collection.", "Run deduplicateSales() again and confirm the repaired IDs remain stable."],
           expected: "No sales record is removed. Each distinct timestamp has a distinct Firestore document ID, all transactions remain in history and cloud storage, and repeated cleanup does not create new IDs."
+        },
+        {
+          id: "MGS-132",
+          title: "Refresh the active business day at midnight",
+          module: "Sales / Operations",
+          priority: "critical",
+          objective: "Ensure sales and closeout use the current Nairobi business date when the app remains open across midnight.",
+          steps: ["In Development, leave the app open across Nairobi midnight, or simulate a date change in a test browser.", "Record a normal sale and a quick sale, then inspect each sale's businessDate and the active business-day record.", "Open day close before and after the date change; if the date changes during reconciliation, retry using the refreshed day."],
+          expected: "Each accepted sale has today's businessDate and belongs to today's open day; a stale or cross-midnight reconciliation cannot close the wrong day's record or report success."
+        },
+        {
+          id: "MGS-133",
+          title: "Summarize legacy sales without NaN or false profit totals",
+          module: "Sales / Operations",
+          priority: "major",
+          objective: "Keep legacy/missing sale fields from corrupting closeout totals and mark incomplete totals unavailable.",
+          steps: ["In Development, prepare one day's sales with missing quantity but a known price, missing revenue but a known transaction price, and unknown cost/profit.", "Review multi-day and per-day history totals, then complete a business-day close.", "Inspect the saved business-day totals and past-session summary."],
+          expected: "Missing quantity uses the history default of one; derivable revenue/profit is calculated; totals with unknown components are clearly marked unavailable; no summary or stored numeric total contains NaN."
+        },
+        {
+          id: "MGS-134",
+          title: "Use date indexes for filtered sales history",
+          module: "Sales / History",
+          priority: "major",
+          objective: "Ensure bounded history filters retrieve matching business-date and timestamp-only legacy sales without scanning unrelated dates.",
+          steps: ["In Development, create many sales outside a short custom date range, plus sales inside it with businessDate and with timestamp-only dates.", "Filter history and export the same range.", "Compare visible records and exported rows with the expected dates and inspect responsiveness as unrelated records increase."],
+          expected: "The filtered history and export include every matching record exactly once, exclude out-of-range/future records, and performance is driven by the selected date range rather than the entire sales archive."
+        },
+        {
+          id: "MGS-135",
+          title: "Checkout a multi-item cart with split tender",
+          module: "Sales / Checkout",
+          priority: "critical",
+          objective: "Ensure cart stock, tender allocation, receipts, and partial failures remain explicit and consistent.",
+          steps: ["Add two ordinary items and two footwear sizes to the cart; confirm stock is not deducted before checkout.", "Pay part in Cash, part by M-Pesa, and the balance by Till; complete checkout.", "Review history, stock quantities, business-day cash/M-Pesa/Till totals, and the printed receipt.", "Repeat with one line made unavailable in another tab before checkout."],
+          expected: "Successful lines are saved once with correct stock and tender totals; the receipt groups the checkout; if a line fails, saved lines are reported and only unsaved lines remain in the cart."
+        },
+        {
+          id: "MGS-136",
+          title: "Require manager approval for below-minimum prices",
+          module: "Sales / Discounts",
+          priority: "critical",
+          objective: "Ensure below-minimum discounts require authorized PIN approval and retain an audit reason.",
+          steps: ["Attempt a below-minimum sale without a manager PIN, then cancel approval.", "Retry with an unauthorized role PIN and with a manager PIN but no reason.", "Approve with an authorized manager PIN and a reason; inspect the saved sale and edit a sale below minimum."],
+          expected: "Cancelled, unauthorized, or reasonless overrides are not saved; approved overrides retain approver and reason; edited below-minimum prices require the same approval."
+        },
+        {
+          id: "MGS-137",
+          title: "Load the sale form in the app window",
+          module: "Sales / Search",
+          priority: "major",
+          objective: "Open the sale-entry form as an in-app page instead of opening the item detail modal.",
+          steps: ["In Sales, select an ordinary inventory result and verify the sale form loads within the same app window.", "Repeat with footwear by selecting a size in the form, then scan an exact item code using a keyboard-wedge scanner configured to send Enter.", "Use an unknown or partial code and confirm the normal search and keyboard navigation remain available."],
+          expected: "Selecting an item or scanning an exact code opens the sale form in the app window without an item-detail popup; footwear requires an in-stock size selection before it can be sold."
+        },
+        {
+          id: "MGS-138",
+          title: "Keep quick sales out of inventory unless opted in",
+          module: "Sales / Quick Sale",
+          priority: "major",
+          objective: "Record an unlisted sale without creating an inventory item by default, while allowing an explicit inventory opt-in.",
+          steps: ["Search for an item that is not in inventory and open Quick Sale.", "Confirm Add this item to inventory is unchecked and the Record Only / Track Stock controls and stock quantity field are hidden; add the sale to the cart.", "Complete checkout and verify the sale appears in history while no matching item or sale-monitor wishlist row is created.", "Repeat with Add this item to inventory checked; verify Record Only adds a zero-quantity record, while Track Stock requires a sufficient stock quantity and deducts the sale quantity at checkout."],
+          expected: "Quick Sale stages the item in the cart first; an unchecked sale saves and syncs only the sale, without changing items or wishlist; opting in reveals the tracking choice and creates or updates inventory according to the selected mode."
+        },
+        {
+          id: "MGS-139",
+          title: "Keep Quick Sale form free of payment controls",
+          module: "Sales / Quick Sale",
+          priority: "major",
+          objective: "Simplify Quick Sale by removing payment-method and split-tender inputs without preventing sales from being recorded.",
+          steps: ["Open Quick Sale for an unlisted item and inspect the form.", "Confirm payment-method, split-tender, Cash, M-Pesa, and Till inputs are absent.", "Add the item to the cart, complete checkout, and inspect its history entry and business-day cash total."],
+          expected: "The Quick Sale form contains no payment controls; checkout records the sale with the selected cart-level payment, defaulting to Cash."
+        },
+        {
+          id: "MGS-140",
+          title: "Validate required Quick Sale inventory details",
+          module: "Sales / Quick Sale",
+          priority: "major",
+          objective: "Require complete inventory details only when opted in and use zero profit when buy cost is unknown.",
+          steps: ["Open a new Quick Sale and confirm inventory-only required asterisks are hidden.", "Opt in to inventory and verify red asterisks appear for category, code, and buy price; switch to Track Stock and verify its quantity is also marked required.", "Submit with required values missing and confirm the lowercase red message appears only after submission.", "Provide category and unique code, mark buy price unknown, add the sale to cart, and complete checkout."],
+          expected: "Required asterisks follow inventory and stock-tracking choices; validation messages are hidden until submit and then appear lowercase in red; unknown cost is stored as null and sale profit is zero."
+        },
+        {
+          id: "MGS-141",
+          title: "Show sale congratulations in a compact dialog",
+          module: "Sales / Checkout",
+          priority: "major",
+          objective: "Keep the success message readable without replacing the full screen.",
+          steps: ["Complete a sale and inspect the congratulations message, profit summary, and receipt button.", "Repeat at a narrow viewport and use the close button."],
+          expected: "A centered, compact success card appears over a dimmed background, remains within the viewport with scrolling when needed, and closes cleanly."
+        },
+        {
+          id: "MGS-142",
+          title: "Complete sales through cart and receipt choice",
+          module: "Sales / Checkout",
+          priority: "critical",
+          objective: "Route item sales through a separate cart and make receipt printing an explicit opt-in before completion.",
+          steps: ["Add an inventory item and a Quick Sale item to the cart; confirm each form returns to a separate cart view and stock is unchanged before checkout.", "Choose Add more items, add another item, then reopen the cart and verify all lines remain.", "Choose Sell and confirm the receipt-print checkbox is unchecked by default; return to the cart and continue again.", "Complete checkout without selecting receipt printing; verify no print dialog opens, congratulations appears, and Sales History is selected.", "Repeat with receipt printing selected and confirm the receipt print dialog opens after the sale is saved."],
+          expected: "Regular and Quick Sale forms stage lines in the cart; the cart offers Add more items and Sell; receipt printing is opt-in and off by default; completing checkout saves the sale, displays congratulations, and opens Sales History."
         }
       ];
 

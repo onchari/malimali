@@ -1,6 +1,12 @@
 // Sales module logic. Shared database, sync, stock, and business-day services are provided by app.js.
 
 function showSalesTab(tab) {
+  const mainView = document.getElementById("sales-main-view");
+  if (mainView) mainView.hidden = false;
+  ["sales-cart-page", "sales-receipt-page", "quick-sell-page"].forEach((id) => {
+    const page = document.getElementById(id);
+    if (page) page.hidden = true;
+  });
   _activeSalesTab = tab === "history" ? "history" : "sell";
   ["sell", "history"].forEach((name) => {
     const btn = document.getElementById("sales-tab-" + name);
@@ -19,7 +25,11 @@ function showSalesTab(tab) {
     renderSellPage();
     renderList().catch((error) => {
       console.error("[showSalesTab] stock list failed to render", error);
-      toast("Inventory list could not be loaded: " + (error.message || "Unknown error"), "err");
+      toast(
+        "Inventory list could not be loaded: " +
+          (error.message || "Unknown error"),
+        "err",
+      );
     });
     setTimeout(() => {
       const el = document.getElementById("sell-search");
@@ -30,6 +40,43 @@ function showSalesTab(tab) {
   }
   saveLastView();
 }
+
+function showSalesSellPage() {
+  showSalesTab("sell");
+  window.scrollTo(0, 0);
+}
+window.showSalesSellPage = showSalesSellPage;
+
+function openSalesCartPage() {
+  const salesPage = document.getElementById("page-sell");
+  if (salesPage && !salesPage.classList.contains("active")) showPage("sell");
+  const mainView = document.getElementById("sales-main-view");
+  const cartPage = document.getElementById("sales-cart-page");
+  const receiptPage = document.getElementById("sales-receipt-page");
+  const quickSellPage = document.getElementById("quick-sell-page");
+  if (mainView) mainView.hidden = true;
+  if (cartPage) cartPage.hidden = false;
+  if (receiptPage) receiptPage.hidden = true;
+  if (quickSellPage) quickSellPage.hidden = true;
+  renderSalesCart();
+  window.scrollTo(0, 0);
+}
+window.openSalesCartPage = openSalesCartPage;
+
+function openSalesReceiptPage() {
+  if (!_salesCart.length) return;
+  const mainView = document.getElementById("sales-main-view");
+  const cartPage = document.getElementById("sales-cart-page");
+  const receiptPage = document.getElementById("sales-receipt-page");
+  const quickSellPage = document.getElementById("quick-sell-page");
+  if (mainView) mainView.hidden = true;
+  if (cartPage) cartPage.hidden = true;
+  if (receiptPage) receiptPage.hidden = false;
+  if (quickSellPage) quickSellPage.hidden = true;
+  renderSalesCart();
+  window.scrollTo(0, 0);
+}
+window.openSalesReceiptPage = openSalesReceiptPage;
 
 function getSaleMotivation() {
   const messages = getMotivationMessages();
@@ -71,9 +118,14 @@ function getSaleMotivation() {
   return chosen.category + ": " + chosen.text;
 }
 
-function showSaleSuccess(profit) {
+function showSaleSuccess(profit, receiptSales = []) {
   const hasProfit = profit != null && Number.isFinite(Number(profit));
-  showSplash("", hasProfit ? Number(profit) : 0, hasProfit ? Number(profit) : null, true);
+  showSplash(
+    "",
+    hasProfit ? Number(profit) : 0,
+    hasProfit ? Number(profit) : null,
+    true,
+  );
   const msg = document.getElementById("splash-msg");
   const sub = document.getElementById("splash-sub");
   const label = document.querySelector(
@@ -93,7 +145,445 @@ function showSaleSuccess(profit) {
     motivation.textContent = getSaleMotivation();
     motivation.style.display = "block";
   }
+  _lastSalesReceipt = receiptSales;
+  const saleActions = document.getElementById("splash-sale-actions");
+  const receiptButton = document.getElementById("splash-receipt-btn");
+  if (saleActions) saleActions.hidden = !receiptSales.length;
+  if (receiptButton) receiptButton.hidden = false;
 }
+
+function cancelSuccessToSalesHistory() {
+  closeSuccessSplash();
+  showPage("sell");
+  showSalesTab("history");
+}
+window.cancelSuccessToSalesHistory = cancelSuccessToSalesHistory;
+
+const _SALE_PAYMENT_METHODS = ["cash", "mpesa", "till"];
+let _salesCart = [];
+let _salesCheckoutInProgress = false;
+
+async function persistSalesCartDraft() {
+  if (typeof dbPut !== "function" || typeof dbDelete !== "function") return;
+  try {
+    if (!_salesCart.length) {
+      await dbDelete("sales_cart_drafts", "active");
+      return;
+    }
+    await dbPut("sales_cart_drafts", {
+      id: "active",
+      lines: _salesCart,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.warn("[sales-cart] draft could not be saved", error);
+  }
+}
+
+async function restoreSalesCartDraft() {
+  if (typeof dbGet !== "function") return;
+  try {
+    const draft = await dbGet("sales_cart_drafts", "active");
+    if (!draft || !Array.isArray(draft.lines)) return;
+    const validLines = draft.lines.filter(
+      (line) => line && line.sale && line.item,
+    );
+    if (validLines.length) {
+      _salesCart = validLines;
+      renderSalesCart();
+    }
+  } catch (error) {
+    console.warn("[sales-cart] draft could not be restored", error);
+  }
+}
+window.restoreSalesCartDraft = restoreSalesCartDraft;
+window.persistSalesCartDraft = persistSalesCartDraft;
+
+window.addEventListener("pagehide", persistSalesCartDraft);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") persistSalesCartDraft();
+});
+
+let _managerApprovalResolve = null;
+let _lastSalesReceipt = [];
+
+function _moneyCents(value) {
+  return Math.round(Number(value) * 100);
+}
+
+function _paymentTotal(prefix) {
+  if (prefix === "cart")
+    return (
+      _salesCart.reduce(
+        (total, line) => total + _moneyCents(line.sale.revenue),
+        0,
+      ) / 100
+    );
+  if (prefix === "sm") {
+    const displayed = document
+      .getElementById("sm-total-rev")
+      ?.textContent.replace(/,/g, "");
+    const parsed = Number(displayed);
+    if (Number.isFinite(parsed)) return parsed;
+    const qty = Number(document.getElementById("sm-qty")?.value || 0);
+    const price = Number(document.getElementById("sm-actual")?.value || 0);
+    return qty * price;
+  }
+  return (
+    Number(document.getElementById("quick-sell-qty")?.value || 0) *
+    Number(document.getElementById("quick-sell-price")?.value || 0)
+  );
+}
+
+function toggleSplitPayment(prefix) {
+  const checkbox = document.getElementById(prefix + "-split-payment");
+  const panel = document.getElementById(prefix + "-payment-split");
+  if (!checkbox || !panel) return;
+  panel.hidden = !checkbox.checked;
+  if (!checkbox.checked) return;
+  const method =
+    document.getElementById(prefix + "-payment-method")?.value || "cash";
+  for (const paymentMethod of _SALE_PAYMENT_METHODS) {
+    const field = document.getElementById(prefix + "-payment-" + paymentMethod);
+    if (field)
+      field.value = paymentMethod === method ? _paymentTotal(prefix) : "0";
+  }
+}
+window.toggleSplitPayment = toggleSplitPayment;
+
+function _resetPaymentFields(prefix) {
+  const method = document.getElementById(prefix + "-payment-method");
+  const split = document.getElementById(prefix + "-split-payment");
+  const panel = document.getElementById(prefix + "-payment-split");
+  if (method) method.value = "cash";
+  if (split) split.checked = false;
+  if (panel) panel.hidden = true;
+  for (const paymentMethod of _SALE_PAYMENT_METHODS) {
+    const field = document.getElementById(prefix + "-payment-" + paymentMethod);
+    if (field) field.value = "0";
+  }
+}
+
+function _readPaymentBreakdown(prefix, total) {
+  const split = !!document.getElementById(prefix + "-split-payment")?.checked;
+  const method =
+    document.getElementById(prefix + "-payment-method")?.value || "cash";
+  if (!split) {
+    if (!_SALE_PAYMENT_METHODS.includes(method)) {
+      toast("Choose a valid payment method.", "err");
+      return null;
+    }
+    return [{ method, amount: Math.round(total * 100) / 100 }];
+  }
+  const tenders = _SALE_PAYMENT_METHODS.map((paymentMethod) => {
+    const input = document.getElementById(prefix + "-payment-" + paymentMethod);
+    const amount =
+      input && input.value.trim() !== "" ? Number(input.value) : NaN;
+    return { method: paymentMethod, amount };
+  });
+  if (
+    tenders.some((entry) => !Number.isFinite(entry.amount) || entry.amount < 0)
+  ) {
+    toast("Enter a valid non-negative amount for each payment method.", "err");
+    return null;
+  }
+  const used = tenders
+    .filter((entry) => entry.amount > 0)
+    .map((entry) => ({
+      method: entry.method,
+      amount: Math.round(entry.amount * 100) / 100,
+    }));
+  if (
+    !used.length ||
+    used.reduce((sum, entry) => sum + _moneyCents(entry.amount), 0) !==
+      _moneyCents(total)
+  ) {
+    toast("Split tender amounts must equal the sale total.", "err");
+    return null;
+  }
+  return used;
+}
+
+function _setSalePayment(sale, breakdown) {
+  sale.paymentBreakdown = breakdown;
+  sale.paymentMethod = breakdown.length === 1 ? breakdown[0].method : "split";
+}
+
+function _saleUsesPaymentMethod(sale, method) {
+  if (Array.isArray(sale.paymentBreakdown))
+    return sale.paymentBreakdown.some(
+      (entry) => entry.method === method && Number(entry.amount) > 0,
+    );
+  return (sale.paymentMethod || "cash").toLowerCase() === method;
+}
+
+function _salePaymentLabel(sale) {
+  if (!Array.isArray(sale.paymentBreakdown))
+    return sale.paymentMethod || "cash";
+  return sale.paymentBreakdown
+    .filter((entry) => Number(entry.amount) > 0)
+    .map((entry) => `${entry.method} ${fmt(entry.amount)}`)
+    .join(" + ");
+}
+
+function _rescalePaymentBreakdown(breakdown, total) {
+  const valid = Array.isArray(breakdown)
+    ? breakdown.filter((entry) => Number(entry.amount) > 0)
+    : [];
+  const previousTotal = valid.reduce(
+    (sum, entry) => sum + _moneyCents(entry.amount),
+    0,
+  );
+  if (!valid.length || previousTotal <= 0)
+    return [{ method: "cash", amount: Math.round(total * 100) / 100 }];
+  let assigned = 0;
+  return valid.map((entry, index) => {
+    const cents =
+      index === valid.length - 1
+        ? _moneyCents(total) - assigned
+        : Math.round(
+            (_moneyCents(entry.amount) / previousTotal) * _moneyCents(total),
+          );
+    assigned += cents;
+    return { method: entry.method, amount: cents / 100 };
+  });
+}
+
+function _newReceiptId() {
+  const suffix =
+    window.crypto?.randomUUID?.().replace(/-/g, "").slice(0, 10) ||
+    Math.random().toString(36).slice(2, 12);
+  return (
+    "RCT-" + Date.now().toString(36).toUpperCase() + "-" + suffix.toUpperCase()
+  );
+}
+
+function _allocatePayments(lineTotals, tenders) {
+  const remaining = tenders.map((entry) => ({
+    method: entry.method,
+    cents: _moneyCents(entry.amount),
+  }));
+  return lineTotals.map((total) => {
+    let remainingLine = _moneyCents(total);
+    const breakdown = [];
+    for (const tender of remaining) {
+      if (remainingLine <= 0) break;
+      const cents = Math.min(remainingLine, tender.cents);
+      if (cents > 0) {
+        breakdown.push({ method: tender.method, amount: cents / 100 });
+        tender.cents -= cents;
+        remainingLine -= cents;
+      }
+    }
+    if (remainingLine !== 0)
+      throw new Error("Payment amounts do not cover the cart total.");
+    return breakdown;
+  });
+}
+
+function renderSalesCart() {
+  const lines = document.getElementById("sales-cart-lines");
+  const count = document.getElementById("sales-cart-count");
+  const total = document.getElementById("sales-cart-total");
+  if (!lines || !count || !total) return;
+  const itemCount = _salesCart.reduce((sum, line) => sum + line.sale.qty, 0);
+  count.textContent = `(${itemCount})`;
+  const openCount = document.getElementById("sales-cart-open-count");
+  if (openCount) openCount.textContent = String(itemCount);
+  if (!_salesCart.length) {
+    lines.innerHTML =
+      '<div class="empty" style="padding:12px">Cart is empty.</div>';
+  } else {
+    lines.innerHTML = _salesCart
+      .map(
+        (line, index) => `
+          <div class="sales-cart-line">
+            <span class="sales-cart-line-main">${escapeHtml(line.sale.itemName)}${line.sale.itemSize ? ` · ${escapeHtml(line.sale.itemSize)}` : ""} × ${line.sale.qty}${line.quickSale ? " · Quick sale" : ""}</span>
+            <span class="sales-cart-line-actions"><strong>${fmt(line.sale.revenue)}</strong><button type="button" class="add-cancel-btn" aria-label="Remove ${escapeHtml(line.sale.itemName)}" onclick="removeSalesCartLine(${index})">Remove</button></span>
+          </div>`,
+      )
+      .join("");
+  }
+  const cartTotal =
+    _salesCart.reduce((sum, line) => sum + _moneyCents(line.sale.revenue), 0) /
+    100;
+  total.textContent = "KES " + fmt(cartTotal);
+  const receiptTotal = document.getElementById("sales-receipt-total");
+  const receiptCount = document.getElementById("sales-receipt-item-count");
+  if (receiptTotal) receiptTotal.textContent = "KES " + fmt(cartTotal);
+  if (receiptCount) receiptCount.textContent = String(itemCount);
+  const sellButton = document.getElementById("sales-cart-sell-btn");
+  if (sellButton)
+    sellButton.disabled = !_salesCart.length || _salesCheckoutInProgress;
+  const completeButton = document.querySelector(
+    "#sales-receipt-page button[onclick='checkoutSalesCart()']",
+  );
+  if (completeButton)
+    completeButton.disabled = !_salesCart.length || _salesCheckoutInProgress;
+  document
+    .querySelectorAll("#sales-cart-page button, #sales-receipt-page button")
+    .forEach((button) => {
+      if (button !== sellButton && button !== completeButton)
+        button.disabled = _salesCheckoutInProgress;
+    });
+  persistSalesCartDraft();
+}
+window.renderSalesCart = renderSalesCart;
+
+function removeSalesCartLine(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= _salesCart.length)
+    return;
+  _salesCart.splice(index, 1);
+  renderSalesCart();
+}
+window.removeSalesCartLine = removeSalesCartLine;
+
+function clearSalesCart() {
+  _salesCart = [];
+  _resetPaymentFields("cart");
+  const printReceipt = document.getElementById("sales-print-receipt");
+  if (printReceipt) printReceipt.checked = false;
+  renderSalesCart();
+}
+window.clearSalesCart = clearSalesCart;
+
+function _finishManagerApproval(result) {
+  const modal = document.getElementById("sales-manager-approval");
+  const pin = document.getElementById("sales-manager-pin");
+  const error = document.getElementById("sales-manager-error");
+  if (modal) modal.hidden = true;
+  if (pin) pin.value = "";
+  if (error) {
+    error.hidden = true;
+    error.textContent = "";
+  }
+  const resolve = _managerApprovalResolve;
+  _managerApprovalResolve = null;
+  if (resolve) resolve(result);
+}
+
+function requestManagerApproval() {
+  const modal = document.getElementById("sales-manager-approval");
+  const pin = document.getElementById("sales-manager-pin");
+  const reason = document.getElementById("sales-manager-reason");
+  if (!modal || !pin || typeof window.verifyManagerPin !== "function") {
+    toast(
+      "Manager approval is unavailable. Reload the app and try again.",
+      "err",
+    );
+    return Promise.resolve(null);
+  }
+  if (reason) reason.value = "";
+  modal.hidden = false;
+  setTimeout(() => pin.focus(), 0);
+  return new Promise((resolve) => {
+    _managerApprovalResolve = resolve;
+  });
+}
+
+async function submitManagerApproval() {
+  const pin = document.getElementById("sales-manager-pin");
+  const reason = document.getElementById("sales-manager-reason");
+  const error = document.getElementById("sales-manager-error");
+  const setError = (message) => {
+    if (error) {
+      error.textContent = message;
+      error.hidden = false;
+    }
+  };
+  const rawPin = pin?.value || "";
+  const overrideReason = reason?.value.trim() || "";
+  if (!rawPin) return setError("Enter a manager PIN.");
+  if (!overrideReason)
+    return setError("Enter a reason for the price override.");
+  const username = await window.verifyManagerPin(rawPin);
+  if (!username) return setError("PIN is not authorized to approve this sale.");
+  _finishManagerApproval({ username, reason: overrideReason });
+}
+window.submitManagerApproval = submitManagerApproval;
+window.finishManagerApproval = _finishManagerApproval;
+
+function printSalesReceipt(existingWindow = null) {
+  if (!_lastSalesReceipt.length) {
+    if (existingWindow && !existingWindow.closed) existingWindow.close();
+    return;
+  }
+  const receiptWindow = existingWindow || window.open("", "_blank");
+  if (!receiptWindow) {
+    toast("Allow pop-ups to print the receipt.", "err");
+    return;
+  }
+  const sales = _lastSalesReceipt;
+  const receiptId =
+    sales[0].receiptId || "RCT-" + String(sales[0].id || Date.now());
+  const receiptDate = sales[0].date
+    ? new Date(sales[0].date).toLocaleString()
+    : sales[0].businessDate || new Date().toLocaleString();
+  const rows = sales
+    .map(
+      (sale) => `
+        <tr>
+          <td class="qty">${sale.qty}</td>
+          <td>${escapeHtml(sale.itemName || "Item")}${sale.itemSize ? ` (${escapeHtml(sale.itemSize)})` : ""}</td>
+          <td class="money">${fmt(sale.actualPrice || sale.sellPrice || sale.priceUsed || 0)}</td>
+          <td class="money">${fmt(sale.revenue)}</td>
+        </tr>`,
+    )
+    .join("");
+  const minimumRows = 14;
+  const blankRows = Array.from(
+    { length: Math.max(0, minimumRows - sales.length) },
+    () =>
+      '<tr><td class="qty">&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>',
+  ).join("");
+  const total = sales.reduce((sum, sale) => sum + Number(sale.revenue || 0), 0);
+  const hasCash = sales.some((sale) => {
+    if (Array.isArray(sale.paymentBreakdown))
+      return sale.paymentBreakdown.some(
+        (payment) => payment.method === "cash" && Number(payment.amount) > 0,
+      );
+    return (sale.paymentMethod || "cash") === "cash";
+  });
+  const shortReceiptId = receiptId.replace(/^RCT[-_:]?/i, "");
+  receiptWindow.document
+    .write(`<!doctype html><html><head><meta charset="utf-8"><title>Cash Sale Receipt ${escapeHtml(receiptId)}</title>
+    <style>
+      @page{size:A4 portrait;margin:10mm}
+      *{box-sizing:border-box}
+      body{font:14px Arial,sans-serif;max-width:760px;margin:24px auto;color:#111}
+      .logo{height:62px;border:1px solid #111;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:800;color:#2446c4;text-transform:uppercase;margin:0 auto 10px}
+      .title{text-align:center;font-size:20px;font-weight:800;margin:8px 0 18px}
+      .meta{display:flex;justify-content:flex-end;align-items:flex-end;gap:10px;margin-bottom:14px}.meta strong{margin-left:auto}.receipt-no{color:#d90000;font-size:20px;font-weight:700}
+      .details{display:grid;grid-template-columns:72px 1fr 52px 1fr;gap:8px;align-items:end;margin:8px 0 14px}.line{border-bottom:1px dotted #111;min-height:18px}
+      table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #111;padding:7px 6px}th{text-align:center}td{height:28px}.qty{text-align:center;width:110px;white-space:nowrap;overflow:hidden}.receipt-no,.meta{white-space:nowrap}.money{text-align:right;width:120px;white-space:nowrap}
+      .totals td{border-top:1px solid #111;font-weight:700}.totals td:last-child{text-align:right}
+      .payment{display:flex;align-items:center;gap:26px;margin-top:24px}.check{display:inline-block;width:18px;height:18px;border:1px solid #111;vertical-align:middle;margin:0 8px}.check.checked{background:linear-gradient(135deg,transparent 42%,#111 42%,#111 55%,transparent 55%)}.cheque-line{display:inline-block;border-bottom:1px solid #111;width:220px;height:18px}
+      .actions{text-align:center;margin-top:18px}.actions button{padding:9px 16px;font:700 14px Arial;border:1px solid #111;background:#fff;cursor:pointer}
+      @media print{body{margin:0}.actions{display:none}}
+    </style></head>
+    <body>
+      <div class="logo">COMPANY LOGO</div>
+      <div class="title">CASH SALE RECEIPT</div>
+      <div class="meta"><strong>Receipt No:</strong><span class="receipt-no">${escapeHtml(shortReceiptId)}</span></div>
+      <div class="details"><strong>Date:</strong><span class="line">${escapeHtml(receiptDate)}</span><strong>Branch:</strong><span class="line"></span></div>
+      <div class="details"><strong>Name:</strong><span class="line"></span><strong></strong><span></span></div>
+      <table>
+        <colgroup><col style="width:14%"><col style="width:43%"><col style="width:21%"><col style="width:22%"></colgroup>
+        <thead><tr><th class="qty">Quantity</th><th>Description</th><th class="money">Unit Price</th><th class="money">Amount</th></tr></thead>
+        <tbody>${rows}${blankRows}<tr class="totals"><td colspan="3">Total amount</td><td>${fmt(total)}</td></tr></tbody>
+      </table>
+      <div class="payment">
+        <span>Cash <span class="check ${hasCash ? "checked" : ""}"></span></span>
+        <span>Cheque <span class="check"></span></span>
+        <span>Cheque No. <span class="cheque-line"></span></span>
+      </div>
+      <div class="actions"><button onclick="window.print()">Print receipt</button></div>
+    </body></html>`);
+  receiptWindow.document.close();
+  receiptWindow.focus();
+  setTimeout(() => receiptWindow.print(), 250);
+}
+window.printSalesReceipt = printSalesReceipt;
 
 function refreshSalesAfterSave() {
   setTimeout(async () => {
@@ -109,7 +599,10 @@ function refreshSalesAfterSave() {
       updateLowStockBadge();
       scheduleSync();
     } catch (error) {
-      console.error("[refreshSalesAfterSave] sale saved but refresh failed", error);
+      console.error(
+        "[refreshSalesAfterSave] sale saved but refresh failed",
+        error,
+      );
       toast(
         "Sale saved, but some views could not refresh. Reload to see the latest data.",
         "err",
@@ -195,6 +688,7 @@ let _sellSearchActiveIndex = -1;
 let _quickSellSaving = false;
 let _quickSellOutsideHandlerBound = false;
 let _quickSellIsRecord = true;
+let _quickSellAddToInventory = false;
 
 function _setSellSearchState(state, message) {
   const input = document.getElementById("sell-search");
@@ -247,7 +741,8 @@ function onSellSearch(val, input = document.getElementById("sell-search")) {
   const results = document.getElementById("sell-results");
   if (results) {
     results.hidden = false;
-    results.innerHTML = '<div class="sell-search-loading">Searching inventory…</div>';
+    results.innerHTML =
+      '<div class="sell-search-loading">Searching inventory…</div>';
   }
   _sellSearchTimer = setTimeout(() => _renderSellMatches(version), 150);
 }
@@ -263,6 +758,23 @@ window.clearSellSearch = clearSellSearch;
 
 function onSellSearchKeydown(event, input) {
   if (!input?.closest("[data-stocklist-sales]")) return;
+  if (event.key === "Enter") {
+    const scannedCode = input.value.trim().toUpperCase();
+    const exactItem = scannedCode
+      ? (allItems || []).find(
+          (item) =>
+            String(item.code || "")
+              .trim()
+              .toUpperCase() === scannedCode,
+        )
+      : null;
+    if (exactItem) {
+      event.preventDefault();
+      _hideSellResults();
+      openSellModal(exactItem.id);
+      return;
+    }
+  }
   const results = document.getElementById("sell-results");
   if (!results || results.hidden) {
     if (event.key === "Escape") _hideSellResults();
@@ -300,7 +812,10 @@ function onSellSearchKeydown(event, input) {
 window.onSellSearchKeydown = onSellSearchKeydown;
 
 function _normaliseSellName(value) {
-  return String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
+  return String(value || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
 }
 
 function _saleQuantity(sale) {
@@ -327,6 +842,26 @@ function _saleBuyPrice(sale) {
   return null;
 }
 
+function _saleProfit(sale) {
+  const recordedProfit =
+    sale.profit == null || sale.profit === "" ? NaN : Number(sale.profit);
+  if (Number.isFinite(recordedProfit)) return recordedProfit;
+  const buyPrice = _saleBuyPrice(sale);
+  if (buyPrice == null) return null;
+  for (const value of [
+    sale.actualPrice,
+    sale.priceUsed,
+    sale.sellPrice,
+    sale.sell,
+  ]) {
+    if (value == null || value === "") continue;
+    const price = Number(value);
+    if (Number.isFinite(price) && price > 0)
+      return _saleQuantity(sale) * (price - buyPrice);
+  }
+  return null;
+}
+
 function _firstSalePrice(...values) {
   for (const value of values) {
     if (value == null || value === "") continue;
@@ -345,7 +880,9 @@ async function _renderSellMatches(version) {
     const query = _normaliseSellName(raw);
     if (query.length < 2) return;
     const items =
-      Array.isArray(allItems) && allItems.length ? allItems : await dbAll("items");
+      Array.isArray(allItems) && allItems.length
+        ? allItems
+        : await dbAll("items");
     if (version !== _sellSearchVersion || input.value.trim() !== raw) return;
     const itemScores = new Map();
     const itemById = new Map(items.map((item) => [String(item.id), item]));
@@ -385,25 +922,30 @@ async function _renderSellMatches(version) {
       results.innerHTML = `
         <button type="button" class="sell-search-new" role="option" id="sell-option-new">
           <strong>“${escapeHtml(raw)}” is NOT in the inventory.</strong>
-          <span>Click to sell it and automatically add it PARTIALLY to the inventory.</span>
+          <span>Click to open Quick Sale. It will not be added to inventory unless you check “Add this item to inventory.”</span>
         </button>`;
-      results.querySelector("#sell-option-new").addEventListener("click", () => {
-        const itemName = input.value.trim();
-        _hideSellResults();
-        openQuickSell(null, itemName);
-      });
+      results
+        .querySelector("#sell-option-new")
+        .addEventListener("click", () => {
+          const itemName = input.value.trim();
+          _hideSellResults();
+          openQuickSell(null, itemName);
+        });
       input.setAttribute("aria-expanded", "true");
       _sellSearchActiveIndex = 0;
       return;
     }
 
-    _setSellSearchState("found", `${totalMatches} match${totalMatches === 1 ? "" : "es"} in inventory. Select one.`);
+    _setSellSearchState(
+      "found",
+      `${totalMatches} match${totalMatches === 1 ? "" : "es"} in inventory. Select one.`,
+    );
     const rows = [];
     for (const { item, matchedSize } of maxMatches) {
       const category = item.type || "No category";
       const price = matchedSize
-        ? matchedSize.sellPrice ?? item.sellPrice ?? item.sell ?? null
-        : item.sellPrice ?? item.sell ?? null;
+        ? (matchedSize.sellPrice ?? item.sellPrice ?? item.sell ?? null)
+        : (item.sellPrice ?? item.sell ?? null);
       const quantity = item.isRecord
         ? null
         : matchedSize
@@ -423,8 +965,11 @@ async function _renderSellMatches(version) {
     if (version !== _sellSearchVersion || input.value.trim() !== raw) return;
     results.innerHTML = `
       <div class="sell-search-message is-found">Showing ${Math.min(rows.length, 8)} of ${totalMatches} match${totalMatches === 1 ? "" : "es"} in inventory. Select one.</div>
-      ${rows.slice(0, 8).map((row, index) => `
-        <button type="button" class="sell-search-option" role="option" aria-selected="false" id="sell-option-${index}" data-item-id="${Number(row.item.id)}">
+      ${rows
+        .slice(0, 8)
+        .map(
+          (row, index) => `
+        <button type="button" class="sell-search-option" role="option" aria-selected="false" id="sell-option-${index}" data-item-id="${Number(row.item.id)}" data-shoe-size="${row.size == null ? "" : escapeHtml(row.size)}">
           <span class="sell-search-option-main">
             <span class="sell-search-name">${escapeHtml(row.name)}</span>
             <span class="sell-search-meta">${escapeHtml(row.code)} · ${escapeHtml(row.category)}${row.size == null ? "" : ` · Size ${escapeHtml(row.size)}`}</span>
@@ -434,21 +979,30 @@ async function _renderSellMatches(version) {
             <span class="sell-search-price">${row.price == null ? "Price not set" : fmt(row.price)}</span>
             ${row.item.incomplete ? '<span class="sell-search-badge is-incomplete">Incomplete</span>' : '<span class="sell-search-badge">In inventory</span>'}
           </span>
-        </button>`).join("")}
+        </button>`,
+        )
+        .join("")}
       ${totalMatches > rows.length ? `<div class="sell-search-more">${totalMatches - rows.length} more inventory match${totalMatches - rows.length === 1 ? "" : "es"} not shown</div>` : ""}
     `;
     results.querySelectorAll(".sell-search-option").forEach((button) => {
       button.addEventListener("click", () => {
-        const item = items.find((entry) => String(entry.id) === button.dataset.itemId);
+        const item = items.find(
+          (entry) => String(entry.id) === button.dataset.itemId,
+        );
         if (!item) {
-          toast("This inventory item is no longer available. Search again.", "err");
+          toast(
+            "This inventory item is no longer available. Search again.",
+            "err",
+          );
           return;
         }
         _hideSellResults();
         if (item.incomplete) {
           openQuickSell(item);
+        } else if (item.isShoe && button.dataset.shoeSize) {
+          openSellShoeModal(item.id, Number(button.dataset.shoeSize));
         } else {
-          openSheet(item.id);
+          openSellModal(item.id);
         }
       });
     });
@@ -461,10 +1015,14 @@ async function _renderSellMatches(version) {
     const results = document.getElementById("sell-results");
     if (results) {
       results.hidden = false;
-      results.innerHTML = '<div class="sell-search-error">Could not search inventory. Please try again.</div>';
+      results.innerHTML =
+        '<div class="sell-search-error">Could not search inventory. Please try again.</div>';
     }
     _setSellSearchState("", "Inventory search failed. Please try again.");
-    toast("Could not search inventory: " + (error.message || "Unknown error"), "err");
+    toast(
+      "Could not search inventory: " + (error.message || "Unknown error"),
+      "err",
+    );
   }
 }
 
@@ -474,12 +1032,27 @@ function openQuickSell(item, typedName) {
   if (!page || !salesView) return;
   const title = document.getElementById("quick-sell-title");
   const note = document.getElementById("quick-sell-note");
-  if (title) title.textContent = item ? "Sell incomplete item" : "Sell item not in inventory";
+  if (title)
+    title.textContent = item
+      ? "Sell incomplete item"
+      : "Sell item not in inventory";
   if (note) {
     note.textContent = item
       ? "Record this sale and update the item's available details."
-      : "This item will be added to inventory as Record Only. Stock quantity will not be tracked. Enter item name and sell price; other details are optional.";
+      : "Record this sale without adding the item to inventory. Add it only if you choose to.";
   }
+  _quickSellAddToInventory = !!item;
+  const addInventoryField = document.getElementById(
+    "quick-sell-add-inventory-field",
+  );
+  const addInventoryToggle = document.getElementById(
+    "quick-sell-add-inventory",
+  );
+  if (addInventoryField) {
+    addInventoryField.hidden = !!item;
+    addInventoryField.style.display = item ? "none" : "block";
+  }
+  if (addInventoryToggle) addInventoryToggle.checked = !!item;
   const setValue = (id, value) => {
     const field = document.getElementById(id);
     if (field) field.value = value == null ? "" : String(value);
@@ -488,15 +1061,16 @@ function openQuickSell(item, typedName) {
   setValue("quick-sell-name", item ? item.name : typedName || "");
   setValue("quick-sell-qty", "0");
   setValue("quick-sell-stock-qty", item && !item.isRecord ? item.qty || 0 : 0);
-  setValue("quick-sell-price", item ? item.sellPrice ?? item.sell ?? "" : "");
-  const existingBuyPrice = item ? item.buyPrice ?? item.buy : 0;
+  setValue("quick-sell-price", item ? (item.sellPrice ?? item.sell ?? "") : "");
+  const existingBuyPrice = item ? (item.buyPrice ?? item.buy) : 0;
   setValue("quick-sell-buy", existingBuyPrice ?? 0);
   setValue("quick-sell-code", item ? item.code || "" : "");
   const category = document.getElementById("quick-sell-category");
   if (category) {
     const options = ['<option value="">Choose category...</option>'];
     walkCategoryTree((type, depth) => {
-      if (!isCategoryActive(type) || _categoryHasActiveChildren(type.id)) return;
+      if (!isCategoryActive(type) || _categoryHasActiveChildren(type.id))
+        return;
       const prefix = depth ? "\u2003".repeat(depth) + "\u21b3 " : "";
       options.push(
         `<option value="${escapeHtml(type.name)}">${escapeHtml(prefix + (type.emoji || "📦") + " " + type.name)}</option>`,
@@ -515,7 +1089,7 @@ function openQuickSell(item, typedName) {
   const submit = document.getElementById("quick-sell-submit");
   if (submit) {
     submit.disabled = false;
-    submit.innerHTML = '<i class="fa-solid fa-check"></i> Sell item';
+    submit.innerHTML = '<i class="fa-solid fa-cart-plus"></i> Add to cart';
   }
   const error = document.getElementById("quick-sell-error");
   if (error) {
@@ -532,6 +1106,14 @@ window.openQuickSell = openQuickSell;
 function toggleQuickSellBuyUnknown(isUnknown) {
   const input = document.getElementById("quick-sell-buy");
   if (input) input.disabled = !!isUnknown;
+  const addToInventory =
+    !!document.getElementById("quick-sell-item-id")?.value ||
+    _quickSellAddToInventory;
+  _setQuickSellRequired(
+    "quick-sell-buy",
+    "quick-sell-buy-required",
+    addToInventory && !isUnknown,
+  );
 }
 window.toggleQuickSellBuyUnknown = toggleQuickSellBuyUnknown;
 
@@ -544,8 +1126,50 @@ function closeQuickSell() {
 }
 window.closeQuickSell = closeQuickSell;
 
+function _setQuickSellRequired(fieldId, indicatorId, isRequired) {
+  const field = document.getElementById(fieldId);
+  if (field) field.setAttribute("aria-required", isRequired ? "true" : "false");
+  const indicator = document.getElementById(indicatorId);
+  if (indicator) indicator.hidden = !isRequired;
+}
+
+function quickSellInventoryChanged(addToInventory) {
+  _quickSellAddToInventory = !!addToInventory;
+  setQuickSellMode(true);
+}
+window.quickSellInventoryChanged = quickSellInventoryChanged;
+
 function setQuickSellMode(isRecord) {
   _quickSellIsRecord = !!isRecord;
+  const isExistingItem = !!document.getElementById("quick-sell-item-id")?.value;
+  const includeInventoryControls = isExistingItem || _quickSellAddToInventory;
+  const buyIsUnknown = !!document.getElementById("quick-sell-buy-unknown")
+    ?.checked;
+  _setQuickSellRequired(
+    "quick-sell-category",
+    "quick-sell-category-required",
+    includeInventoryControls,
+  );
+  _setQuickSellRequired(
+    "quick-sell-code",
+    "quick-sell-code-required",
+    includeInventoryControls,
+  );
+  _setQuickSellRequired(
+    "quick-sell-buy",
+    "quick-sell-buy-required",
+    includeInventoryControls && !buyIsUnknown,
+  );
+  _setQuickSellRequired(
+    "quick-sell-stock-qty",
+    "quick-sell-stock-required",
+    includeInventoryControls && !_quickSellIsRecord,
+  );
+  const toolbar = document.querySelector(".quick-sell-mode-toolbar");
+  if (toolbar) {
+    toolbar.hidden = !includeInventoryControls;
+    toolbar.style.display = includeInventoryControls ? "" : "none";
+  }
   const toggle = document.getElementById("quick-sell-mode-toggle");
   if (toggle) toggle.checked = !_quickSellIsRecord;
   const modeBar = document.getElementById("quick-sell-item-mode");
@@ -558,14 +1182,18 @@ function setQuickSellMode(isRecord) {
     ?.classList.toggle("mode-opt-active", !_quickSellIsRecord);
   const stockField = document.getElementById("quick-sell-stock-field");
   if (stockField) {
-    stockField.hidden = _quickSellIsRecord;
-    stockField.style.display = _quickSellIsRecord ? "none" : "";
+    const showStock = includeInventoryControls && !_quickSellIsRecord;
+    stockField.hidden = !showStock;
+    stockField.style.display = showStock ? "" : "none";
   }
   const note = document.getElementById("quick-sell-mode-note");
   const message = document.getElementById("quick-sell-mode-message");
   const subtitle = document.getElementById("quick-sell-note");
-  const isExistingItem = !!document.getElementById("quick-sell-item-id")?.value;
   if (note) note.classList.toggle("track-mode-note", !_quickSellIsRecord);
+  if (note) {
+    note.hidden = !includeInventoryControls;
+    note.style.display = includeInventoryControls ? "" : "none";
+  }
   if (message) {
     message.textContent = _quickSellIsRecord
       ? "Qty not tracked - item always shows as available for sale."
@@ -576,58 +1204,108 @@ function setQuickSellMode(isRecord) {
       ? _quickSellIsRecord
         ? "Record this sale and update the item's available details."
         : "Record this sale and reduce the item's tracked stock by the quantity sold."
-      : _quickSellIsRecord
-        ? "This item will be added to inventory as Record Only. Stock quantity will not be tracked. Enter item name and sell price; code is optional."
-        : "This item will be added to inventory with tracked stock, reduced by the quantity sold. Enter item name, stock quantity, and sell price.";
+      : !_quickSellAddToInventory
+        ? "Record this sale without adding the item to inventory. Add it only if you choose to."
+        : _quickSellIsRecord
+          ? "Add this item to inventory as Record Only; its quantity will not be tracked."
+          : "Add this item with tracked stock; the available quantity will be reduced by the amount sold.";
   }
 }
 window.setQuickSellMode = setQuickSellMode;
+
+function _quickSellValidationError({
+  name,
+  qty,
+  stockQty,
+  sellPrice,
+  buyPrice,
+  buyIsUnknown,
+  category,
+  code,
+  itemIdRaw,
+  addToInventory,
+  isRecord,
+}) {
+  if (!name) return "Enter an item name.";
+  if (name.length > 120) return "Item name must be 120 characters or fewer.";
+  if (!Number.isInteger(qty) || qty < 1 || qty > 999999)
+    return "Quantity must be a whole number from 1 to 999,999.";
+  if (!Number.isFinite(sellPrice) || sellPrice <= 0)
+    return "Enter a sell price greater than zero.";
+  if (!buyIsUnknown && (!Number.isFinite(buyPrice) || buyPrice < 0))
+    return addToInventory
+      ? "Enter a buy price or mark it as unknown."
+      : "Buy price must be 0 or more, or mark it as unknown.";
+  if (addToInventory && !category)
+    return "Choose a category before adding this item to inventory.";
+  if (addToInventory && !code)
+    return "Enter a code before adding this item to inventory.";
+  if (addToInventory && !isRecord) {
+    if (!Number.isInteger(stockQty) || stockQty < 0 || stockQty > 999999)
+      return "Stock quantity must be a whole number from 0 to 999,999.";
+    if (stockQty < qty)
+      return "Stock quantity must be at least the quantity being sold.";
+  }
+  if (code && code.length > 40) return "Code must be 40 characters or fewer.";
+  if (
+    itemIdRaw &&
+    (!Number.isInteger(Number(itemIdRaw)) || Number(itemIdRaw) <= 0)
+  )
+    return "This inventory item is invalid. Search again.";
+  return null;
+}
+
 async function submitQuickSell() {
   if (_quickSellSaving) return;
-  if (!requireOpenDay()) return;
-  const name = document.getElementById("quick-sell-name")?.value.trim().replace(/\s+/g, " ") || "";
+  const name =
+    document
+      .getElementById("quick-sell-name")
+      ?.value.trim()
+      .replace(/\s+/g, " ") || "";
   const qtyRaw = document.getElementById("quick-sell-qty")?.value ?? "";
   const qty = Number(qtyRaw);
-  const stockQtyRaw = document.getElementById("quick-sell-stock-qty")?.value ?? "0";
+  const stockQtyRaw =
+    document.getElementById("quick-sell-stock-qty")?.value ?? "0";
   const stockQty = Number(stockQtyRaw);
   const priceRaw = document.getElementById("quick-sell-price")?.value ?? "";
   const sellPrice = priceRaw.trim() === "" ? NaN : Number(priceRaw);
   const buyRaw = document.getElementById("quick-sell-buy")?.value ?? "";
-  const buyIsUnknown = !!document.getElementById("quick-sell-buy-unknown")?.checked;
+  const buyIsUnknown = !!document.getElementById("quick-sell-buy-unknown")
+    ?.checked;
   const buyPrice = buyIsUnknown
     ? null
     : buyRaw.trim() === ""
       ? NaN
       : Number(buyRaw);
-  const category = document.getElementById("quick-sell-category")?.value.trim() || "";
-  const code = sanitiseCode(document.getElementById("quick-sell-code")?.value || "");
+  const category =
+    document.getElementById("quick-sell-category")?.value.trim() || "";
+  const code = sanitiseCode(
+    document.getElementById("quick-sell-code")?.value || "",
+  );
   const itemIdRaw = document.getElementById("quick-sell-item-id")?.value || "";
   const errorBox = document.getElementById("quick-sell-error");
   const showError = (message) => {
     if (errorBox) {
-      errorBox.textContent = message;
+      errorBox.textContent = String(message).toLowerCase();
       errorBox.hidden = false;
     }
   };
-  if (!name) return showError("Enter an item name.");
-  if (name.length > 120)
-    return showError("Item name must be 120 characters or fewer.");
   const saleQty = qty;
-  if (!Number.isInteger(saleQty) || saleQty < 1 || saleQty > 999999)
-    return showError("Quantity must be a whole number from 1 to 999,999.");
-  if (!Number.isFinite(sellPrice) || sellPrice <= 0)
-    return showError("Enter a sell price greater than zero.");
-  if (buyPrice !== null && (!Number.isFinite(buyPrice) || buyPrice < 0))
-    return showError("Buy price must be 0 or more.");
-  if (!_quickSellIsRecord) {
-    if (!Number.isInteger(stockQty) || stockQty < 0 || stockQty > 999999)
-      return showError("Stock quantity must be a whole number from 0 to 999,999.");
-    if (stockQty < saleQty)
-      return showError("Stock quantity must be at least the quantity being sold.");
-  }
-  if (code && code.length > 40) return showError("Code must be 40 characters or fewer.");
-  if (itemIdRaw && (!Number.isInteger(Number(itemIdRaw)) || Number(itemIdRaw) <= 0))
-    return showError("This inventory item is invalid. Search again.");
+  const addToInventory = !!itemIdRaw || _quickSellAddToInventory;
+  const validationError = _quickSellValidationError({
+    name,
+    qty: saleQty,
+    stockQty,
+    sellPrice,
+    buyPrice,
+    buyIsUnknown,
+    category,
+    code,
+    itemIdRaw,
+    addToInventory,
+    isRecord: _quickSellIsRecord,
+  });
+  if (validationError) return showError(validationError);
 
   const item = {
     id: itemIdRaw ? Number(itemIdRaw) : null,
@@ -636,26 +1314,9 @@ async function submitQuickSell() {
     type: category,
     buyPrice,
     sellPrice,
-    isRecord: _quickSellIsRecord,
-    stockQty: _quickSellIsRecord ? 0 : stockQty,
+    isRecord: addToInventory ? _quickSellIsRecord : true,
+    stockQty: addToInventory && !_quickSellIsRecord ? stockQty : 0,
   };
-  const sale = {
-    itemName: name,
-    qty: saleQty,
-    sellPrice,
-    actualPrice: sellPrice,
-    revenue: saleQty * sellPrice,
-    profit: buyPrice == null ? null : saleQty * (sellPrice - buyPrice),
-    paymentMethod: "cash",
-  };
-  const totalCost = buyPrice == null ? null : saleQty * buyPrice;
-  if (
-    !Number.isFinite(sale.revenue) ||
-    (totalCost != null && !Number.isFinite(totalCost)) ||
-    (sale.profit != null && !Number.isFinite(sale.profit))
-  ) {
-    return showError("Sale totals are too large to record.");
-  }
   _quickSellSaving = true;
   if (errorBox) {
     errorBox.hidden = true;
@@ -664,29 +1325,70 @@ async function submitQuickSell() {
   const submit = document.getElementById("quick-sell-submit");
   if (submit) {
     submit.disabled = true;
-    submit.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving…';
+    submit.innerHTML =
+      '<i class="fa-solid fa-spinner fa-spin"></i> Adding to cart…';
   }
   try {
-    const result = await persistQuickSellAtomically({ item, sale });
-    closeQuickSell();
-    const search = document.getElementById("sell-search");
-    if (search) {
-      search.value = "";
-      onSellSearch("");
+    const businessDate = await requireCurrentOpenDay();
+    if (!businessDate) return;
+    const existingItem = item.id ? await dbGet("items", item.id) : null;
+    const minimumPrice = Number(existingItem?.sellPriceMin || 0);
+    let priceApproval = null;
+    if (minimumPrice > 0 && sellPrice < minimumPrice) {
+      priceApproval = await requestManagerApproval();
+      if (!priceApproval) return;
     }
-    showPage("history");
-    toast("Sale saved", "ok");
-    showSaleSuccess(result.sale.profit);
-    refreshSalesAfterSave();
-  } catch (saveError) {
-    console.error("[submitQuickSell]", saveError);
-    showError("Sale was not saved. " + (saveError.message || "Please try again."));
-    toast("Could not save sale: " + (saveError.message || "Please try again"), "err");
+    const sale = {
+      itemName: name,
+      itemCode: code,
+      itemType: category,
+      qty: saleQty,
+      sellPrice,
+      actualPrice: sellPrice,
+      revenue: saleQty * sellPrice,
+      profit: buyIsUnknown ? 0 : saleQty * (sellPrice - buyPrice),
+      businessDate,
+    };
+    if (priceApproval) {
+      sale.minPriceOverride = true;
+      sale.overrideApprovedBy = priceApproval.username;
+      sale.overrideReason = priceApproval.reason;
+    }
+    const totalCost = buyPrice == null ? null : saleQty * buyPrice;
+    if (
+      !Number.isFinite(sale.revenue) ||
+      (totalCost != null && !Number.isFinite(totalCost)) ||
+      (sale.profit != null && !Number.isFinite(sale.profit))
+    ) {
+      showError("Sale totals are too large to record.");
+      return;
+    }
+    _salesCart.push({
+      item: { ...item },
+      shoeSize: null,
+      sale,
+      buyPriceEntered: false,
+      quickSale: true,
+      addToInventory,
+    });
+    renderSalesCart();
+    closeQuickSell();
+    toast(name + " added to cart", "ok");
+    openSalesCartPage();
+  } catch (error) {
+    console.error("[submitQuickSell]", error);
+    showError(
+      "Could not add item to cart. " + (error.message || "Please try again."),
+    );
+    toast(
+      "Could not add item to cart: " + (error.message || "Please try again"),
+      "err",
+    );
   } finally {
     _quickSellSaving = false;
     if (submit) {
       submit.disabled = false;
-      submit.innerHTML = '<i class="fa-solid fa-rotate-right"></i> Retry Sell item';
+      submit.innerHTML = '<i class="fa-solid fa-cart-plus"></i> Add to cart';
     }
   }
 }
@@ -698,6 +1400,26 @@ function _toggleSmBuyField(currentBuy) {
   const input = document.getElementById("sm-buy");
   if (input) input.value = "";
   if (field) field.style.display = currentBuy > 0 ? "none" : "";
+}
+
+function _populateSellShoeSizeOptions(item, sizes, sizeStocks) {
+  const field = document.getElementById("sm-shoe-size-field");
+  const select = document.getElementById("sm-shoe-size");
+  if (field) field.style.display = "";
+  if (!select) return;
+  select.innerHTML =
+    '<option value="">Choose an in-stock size...</option>' +
+    sizes
+      .map((size, index) => {
+        const stock = sizeStocks[index];
+        const price = _firstSalePrice(
+          size.sellPrice,
+          item.sellPrice,
+          item.sell,
+        );
+        return `<option value="${escapeHtml(size.size)}"${stock <= 0 ? " disabled" : ""}>Size ${escapeHtml(size.size)} · ${stock} in stock${price == null ? "" : " · " + fmt(price)}</option>`;
+      })
+      .join("");
 }
 
 function _showSellFormPage() {
@@ -722,8 +1444,30 @@ async function openSellModal(itemId) {
       toast("Warning: Item not found", "err");
       return;
     }
-    const availableQty = item.isRecord ? 0 : await readableStockQty(item);
-    if (availableQty <= 0 && !item.isRecord) {
+    let shoeSizes = [];
+    let availableQty =
+      item.isRecord || item.isShoe ? 0 : await readableStockQty(item);
+    const shoeSizeField = document.getElementById("sm-shoe-size-field");
+    const shoeSizeSelect = document.getElementById("sm-shoe-size");
+    if (item.isShoe && !item.isRecord) {
+      shoeSizes = await getShoeSizes(item.code);
+      const sizeStocks = await Promise.all(
+        shoeSizes.map((size) => readableStockQty(size, size.id)),
+      );
+      if (!sizeStocks.some((qty) => qty > 0)) {
+        toast(
+          "Warning: " + (item.name || item.code) + " has no in-stock sizes",
+          "err",
+        );
+        return;
+      }
+      _populateSellShoeSizeOptions(item, shoeSizes, sizeStocks);
+      if (shoeSizeSelect) shoeSizeSelect.value = "";
+    } else {
+      if (shoeSizeField) shoeSizeField.style.display = "none";
+      if (shoeSizeSelect) shoeSizeSelect.innerHTML = "";
+    }
+    if (availableQty <= 0 && !item.isRecord && !item.isShoe) {
       toast(
         "Warning: " +
           (item.name || item.code) +
@@ -732,6 +1476,9 @@ async function openSellModal(itemId) {
       );
       return;
     }
+    _isShoeSale = false;
+    _sellShoeItem = item.isShoe ? item : null;
+    _sellShoeSize = null;
     currentSellItemId = itemId;
     const t = getTypeObj(item.type);
     document.getElementById("sm-icon").textContent = t.emoji;
@@ -744,7 +1491,9 @@ async function openSellModal(itemId) {
       (item.isRecord ? " · Record" : "");
     document.getElementById("sm-stock").textContent = item.isRecord
       ? "∞"
-      : availableQty;
+      : item.isShoe
+        ? "Choose size"
+        : availableQty;
     const _itemSell = _firstSalePrice(item.sellPrice, item.sell) || 0;
     const _itemBuy = _firstSalePrice(item.buyPrice, item.buy);
     const _itemSellMin = item.sellPriceMin || 0;
@@ -772,8 +1521,8 @@ async function openSellModal(itemId) {
         _maxProfit == null
           ? "N/A"
           : _itemSellMin > 0 && _itemSellMin < _itemSell
-          ? "+" + fmt(_minProfit) + " – +" + fmt(_maxProfit)
-          : (_maxProfit >= 0 ? "+" : "") + fmt(_maxProfit);
+            ? "+" + fmt(_minProfit) + " – +" + fmt(_maxProfit)
+            : (_maxProfit >= 0 ? "+" : "") + fmt(_maxProfit);
     }
     const _smProfitRange = document.getElementById("sm-profit-range");
     if (_smProfitRange) _smProfitRange.style.display = "none";
@@ -790,7 +1539,13 @@ async function openSellModal(itemId) {
       ? 999999
       : availableQty;
     document.getElementById("sm-actual").value = "";
-    _toggleSmBuyField(_itemBuy);
+    _resetPaymentFields("sm");
+    if (item.isShoe) {
+      const buyField = document.getElementById("sm-buy-field");
+      if (buyField) buyField.style.display = "none";
+    } else {
+      _toggleSmBuyField(_itemBuy);
+    }
     updateSellModal();
     _showSellFormPage();
   } catch (e) {
@@ -798,6 +1553,35 @@ async function openSellModal(itemId) {
     toast("Error: " + e.message, "err");
   }
 }
+
+async function selectSellShoeSize(sizeValue) {
+  if (!currentSellItemId) return;
+  if (sizeValue) {
+    await openSellShoeModal(currentSellItemId, Number(sizeValue));
+    return;
+  }
+  _isShoeSale = false;
+  _sellShoeSize = null;
+  const item = await dbGet("items", currentSellItemId);
+  if (!item) return;
+  const name = document.getElementById("sm-name");
+  const meta = document.getElementById("sm-meta");
+  const stock = document.getElementById("sm-stock");
+  const sell = document.getElementById("sm-sell");
+  const qty = document.getElementById("sm-qty");
+  if (name) name.textContent = item.name || item.code;
+  if (meta) meta.textContent = item.code || "";
+  if (stock) stock.textContent = "Choose size";
+  if (sell) sell.textContent = "—";
+  if (qty) {
+    qty.value = "0";
+    qty.max = "0";
+  }
+  const buyField = document.getElementById("sm-buy-field");
+  if (buyField) buyField.style.display = "none";
+  await updateSellModal();
+}
+window.selectSellShoeSize = selectSellShoeSize;
 
 function closeSellModal() {
   const modal = document.getElementById("sell-modal");
@@ -814,18 +1598,23 @@ async function updateSellModal() {
     if (!currentSellItemId) return;
     const item = await dbGet("items", currentSellItemId);
     // For shoe sales use the specific size record prices & stock
-    const basePrice =
-      _isShoeSale && _sellShoeSize
-        ? _firstSalePrice(_sellShoeSize.sellPrice, item.sellPrice, item.sell) || 0
-        : _firstSalePrice(item.sellPrice, item.sell) || 0;
-    const buyOnRecord =
-      _isShoeSale && _sellShoeSize
-        ? _firstSalePrice(
-            _sellShoeSize.buyPrice,
-            item.buyPrice,
-            item.buy,
-          )
-        : _firstSalePrice(item.buyPrice, item.buy);
+    const requiresShoeSize = !!(item.isShoe && !item.isRecord);
+    const shoeSizeSelected = !!(
+      requiresShoeSize &&
+      _isShoeSale &&
+      _sellShoeSize
+    );
+    const basePrice = requiresShoeSize
+      ? shoeSizeSelected
+        ? _firstSalePrice(_sellShoeSize.sellPrice, item.sellPrice, item.sell) ||
+          0
+        : 0
+      : _firstSalePrice(item.sellPrice, item.sell) || 0;
+    const buyOnRecord = requiresShoeSize
+      ? shoeSizeSelected
+        ? _firstSalePrice(_sellShoeSize.buyPrice, item.buyPrice, item.buy)
+        : null
+      : _firstSalePrice(item.buyPrice, item.buy);
     const buyInput = document.getElementById("sm-buy")?.value.trim() || "";
     const buyRaw = buyInput === "" ? null : Number(buyInput);
     const baseBuy =
@@ -834,10 +1623,11 @@ async function updateSellModal() {
         : buyOnRecord;
     const maxStock = item.isRecord
       ? 999999
-      : await readableStockQty(
-          _isShoeSale && _sellShoeSize ? _sellShoeSize : item,
-          _isShoeSale && _sellShoeSize ? _sellShoeSize.id : null,
-        );
+      : requiresShoeSize
+        ? shoeSizeSelected
+          ? await readableStockQty(_sellShoeSize, _sellShoeSize.id)
+          : 0
+        : await readableStockQty(item);
     const qtyEl = document.getElementById("sm-qty");
     const rawQty = qtyEl?.value ?? "";
     let qty = Number(rawQty);
@@ -855,8 +1645,7 @@ async function updateSellModal() {
     const priceUsed =
       !isNaN(actualRaw) && actualRaw > 0 ? actualRaw : basePrice;
     const totalRev = qty * priceUsed;
-    const totalProfit =
-      baseBuy == null ? null : qty * (priceUsed - baseBuy);
+    const totalProfit = baseBuy == null ? null : qty * (priceUsed - baseBuy);
     const overridden =
       !isNaN(actualRaw) && actualRaw > 0 && actualRaw !== basePrice;
     document.getElementById("sm-price-used").textContent =
@@ -874,8 +1663,7 @@ async function updateSellModal() {
           : "var(--red)";
     document.getElementById("sm-qty").max = maxStock;
     // Update per-item profit display + warn if below cost
-    const profitPerItem =
-      baseBuy == null ? null : priceUsed - baseBuy;
+    const profitPerItem = baseBuy == null ? null : priceUsed - baseBuy;
     const smProfit = document.getElementById("sm-profit");
     if (smProfit) {
       smProfit.textContent =
@@ -891,24 +1679,18 @@ async function updateSellModal() {
     }
     // ── Min-price floor warning ────────────────────────────────────
     const sellMin =
-      _isShoeSale && _sellShoeSize
+      requiresShoeSize && shoeSizeSelected
         ? _sellShoeSize.sellPriceMin || 0
-        : item.sellPriceMin || 0;
+        : requiresShoeSize
+          ? 0
+          : item.sellPriceMin || 0;
     const minWarn = document.getElementById("sm-min-warn");
     const belowMin = sellMin > 0 && priceUsed > 0 && priceUsed < sellMin;
     if (minWarn) minWarn.style.display = belowMin ? "block" : "none";
 
-    const confirmBtn = document.getElementById("confirm-sale-btn");
-    if (confirmBtn) {
-      confirmBtn.textContent = belowMin
-        ? "⚠ CONFIRM BELOW MIN"
-        : "CONFIRM SALE";
-      confirmBtn.style.background = belowMin ? "#d97706" : "#1e7a3e";
-      confirmBtn.title =
-        priceUsed < baseBuy && priceUsed > 0
-          ? "Warning: selling below cost price"
-          : "";
-    }
+    const addToCartBtn = document.getElementById("sales-cart-add-btn");
+    if (addToCartBtn)
+      addToCartBtn.disabled = requiresShoeSize && !shoeSizeSelected;
   } catch (e) {
     console.error("[updateSellModal]", e);
     toast("Error: " + e.message, "err");
@@ -930,24 +1712,38 @@ function adjSellQty(d) {
 }
 
 async function confirmSale() {
-  if (!currentSellItemId) return;
-  if (!requireOpenDay()) return;
-  await withSaleLock(currentSellItemId, () => confirmSaleUnlocked());
+  return addCurrentSaleToCart();
 }
 
-async function confirmSaleUnlocked() {
+async function addCurrentSaleToCart() {
   if (!currentSellItemId) return;
-  if (!requireOpenDay()) return;
+  await confirmSaleUnlocked(true);
+}
+window.addCurrentSaleToCart = addCurrentSaleToCart;
+
+async function confirmSaleUnlocked(addToCart = false) {
+  if (!currentSellItemId) return;
+  if (!(await requireCurrentOpenDay())) return;
 
   // Gray out confirm button + show progress overlay
-  const _confirmBtn = document.getElementById("confirm-sale-btn");
-  _overlay.show("Processing Sale...", _confirmBtn);
+  const _confirmBtn = document.getElementById(
+    addToCart ? "sales-cart-add-btn" : "confirm-sale-btn",
+  );
+  _overlay.show(
+    addToCart ? "Adding to cart..." : "Processing Sale...",
+    _confirmBtn,
+  );
 
   try {
     const item = await dbGet("items", currentSellItemId);
     if (!item) {
       toast("Item not found", "err");
       closeSellModal();
+      _overlay.hide();
+      return;
+    }
+    if (item.isShoe && !item.isRecord && (!_isShoeSale || !_sellShoeSize)) {
+      toast("Choose a footwear size before adding this sale.", "err");
       _overlay.hide();
       return;
     }
@@ -981,26 +1777,27 @@ async function confirmSaleUnlocked() {
         : item.sellPrice || item.sell || 0;
     const buyOnRecordRaw =
       _isShoeSale && _sellShoeSize
-        ? _firstSalePrice(
-            _sellShoeSize.buyPrice,
-            item.buyPrice,
-            item.buy,
-          )
+        ? _firstSalePrice(_sellShoeSize.buyPrice, item.buyPrice, item.buy)
         : _firstSalePrice(item.buyPrice, item.buy);
-    if (buyEntered !== null && (!Number.isFinite(buyEntered) || buyEntered < 0)) {
+    if (
+      buyEntered !== null &&
+      (!Number.isFinite(buyEntered) || buyEntered < 0)
+    ) {
       Validate.fail("Buy price must be 0 or more", "sm-buy");
       _overlay.hide();
       return;
     }
-    if (!Number.isNaN(actualRaw) && (!Number.isFinite(actualRaw) || actualRaw <= 0)) {
+    if (
+      !Number.isNaN(actualRaw) &&
+      (!Number.isFinite(actualRaw) || actualRaw <= 0)
+    ) {
       Validate.fail("Actual sale price must be greater than zero", "sm-actual");
       _overlay.hide();
       return;
     }
     // If there was no buy price on record, use whatever the user entered at sell time and save it.
     const buyPriceEntered =
-      (buyOnRecordRaw == null || buyOnRecordRaw === 0) &&
-      buyEntered !== null;
+      (buyOnRecordRaw == null || buyOnRecordRaw === 0) && buyEntered !== null;
     const buyPrice = buyPriceEntered ? buyEntered : buyOnRecordRaw;
 
     const priceUsed =
@@ -1018,6 +1815,28 @@ async function confirmSaleUnlocked() {
       return;
     }
     if (!item.isRecord) {
+      const reservedQty = addToCart
+        ? _salesCart
+            .filter(
+              (line) =>
+                String(line.item.id) === String(item.id) &&
+                String(line.shoeSize?.id || "") ===
+                  String(_isShoeSale ? _sellShoeSize?.id || "" : ""),
+            )
+            .reduce((sum, line) => sum + line.sale.qty, 0)
+        : 0;
+      if (qty + reservedQty > maxQty) {
+        Validate.fail(
+          "Only " +
+            maxQty +
+            " in stock; " +
+            reservedQty +
+            " already in the cart",
+          "sm-qty",
+        );
+        _overlay.hide();
+        return;
+      }
       if (qty > maxQty) {
         Validate.fail(
           "Only " + maxQty + " in stock - cannot sell " + qty,
@@ -1057,23 +1876,19 @@ async function confirmSaleUnlocked() {
       _isShoeSale && _sellShoeSize
         ? _sellShoeSize.sellPriceMin || 0
         : item.sellPriceMin || 0;
+    let priceApproval = null;
     if (_sellMin > 0 && priceUsed < _sellMin) {
-      const go = confirm(
-        "Price " +
-          fmt(priceUsed) +
-          " is below minimum " +
-          fmt(_sellMin) +
-          ".\nSell anyway?",
+      _overlay.hide();
+      priceApproval = await requestManagerApproval();
+      if (!priceApproval) return;
+      _overlay.show(
+        addToCart ? "Adding to cart..." : "Processing Sale...",
+        _confirmBtn,
       );
-      if (!go) {
-        _overlay.hide();
-        return;
-      }
     }
 
     const revenue = qty * priceUsed;
-    const profit =
-      buyPrice == null ? null : qty * (priceUsed - buyPrice);
+    const profit = buyPrice == null ? null : qty * (priceUsed - buyPrice);
     const cost = buyPrice == null ? null : qty * buyPrice;
     if (
       !Number.isFinite(revenue) ||
@@ -1084,8 +1899,6 @@ async function confirmSaleUnlocked() {
       _overlay.hide();
       return;
     }
-
-    const paymentMethod = "cash";
 
     const sale = {
       itemId: item.id,
@@ -1103,22 +1916,51 @@ async function confirmSaleUnlocked() {
       revenue,
       profit,
       overridden: !isNaN(actualRaw) && actualRaw > 0 && actualRaw !== sellPrice,
-      paymentMethod,
       soldBy: currentUser ? currentUser.username : "system",
-      businessDate: todayDateStr(), // auto-assigned by date
+      businessDate: todayDateStr(),
       date: new Date().toISOString(),
+      receiptId: _newReceiptId(),
     };
+    if (priceApproval) {
+      sale.minPriceOverride = true;
+      sale.overrideApprovedBy = priceApproval.username;
+      sale.overrideReason = priceApproval.reason;
+    }
+    if (!addToCart) {
+      const paymentBreakdown = _readPaymentBreakdown("sm", revenue);
+      if (!paymentBreakdown) {
+        _overlay.hide();
+        return;
+      }
+      _setSalePayment(sale, paymentBreakdown);
+    }
 
     // ── Persist a newly-entered buy price so future sales use it ────
     if (buyPriceEntered) {
       if (_isShoeSale && _sellShoeSize) {
         _sellShoeSize.buyPrice = buyPrice;
-        _sellShoeSize.profit =
-          buyPrice == null ? null : sellPrice - buyPrice;
-        } else {
-          item.buyPrice = buyPrice;
-          item.profit = buyPrice == null ? null : sellPrice - buyPrice;
-        }
+        _sellShoeSize.profit = buyPrice == null ? null : sellPrice - buyPrice;
+      } else {
+        item.buyPrice = buyPrice;
+        item.profit = buyPrice == null ? null : sellPrice - buyPrice;
+      }
+    }
+
+    if (addToCart) {
+      const line = {
+        item: { ...item },
+        shoeSize: _isShoeSale && _sellShoeSize ? { ..._sellShoeSize } : null,
+        sale: { ...sale },
+        buyPriceEntered,
+      };
+      _salesCart.push(line);
+      renderSalesCart();
+      closeSellModal();
+      closeSheet();
+      closeShoeSizeActions();
+      toast(itemLabel + " added to cart", "ok");
+      openSalesCartPage();
+      return;
     }
 
     // ── Deduct stock (skip for record-only items) ─────────────────
@@ -1135,6 +1977,10 @@ async function confirmSaleUnlocked() {
         item.qtyCache = Number(item.qty || 0);
       }
     }
+
+    const businessDate = await requireCurrentOpenDay();
+    if (!businessDate) return;
+    sale.businessDate = businessDate;
 
     // ── Record sale ────────────────────────────────────────────────
     // Pre-assign fbId so IndexedDB stores it immediately
@@ -1157,7 +2003,7 @@ async function confirmSaleUnlocked() {
     if (sellResults) sellResults.innerHTML = "";
     showPage("history");
     toast(fmt(revenue) + " - Sale saved", "ok");
-    showSaleSuccess(profit);
+    showSaleSuccess(profit, [sale]);
     refreshSalesAfterSave();
   } catch (err) {
     console.error("[confirmSale]", err);
@@ -1167,8 +2013,277 @@ async function confirmSaleUnlocked() {
   }
 }
 
+async function checkoutSalesCart() {
+  if (!_salesCart.length || _salesCheckoutInProgress) return;
+  _salesCheckoutInProgress = true;
+  const printRequested = !!document.getElementById("sales-print-receipt")
+    ?.checked;
+  let receiptWindow = null;
+  if (printRequested) {
+    receiptWindow = window.open("", "_blank");
+    if (!receiptWindow)
+      toast(
+        "Pop-ups are blocked. You can print the receipt after the sale.",
+        "err",
+      );
+  }
+  const closeReceiptWindow = () => {
+    if (receiptWindow && !receiptWindow.closed) receiptWindow.close();
+    receiptWindow = null;
+  };
+  renderSalesCart();
+
+  try {
+    const businessDate = await requireCurrentOpenDay();
+    if (!businessDate) return;
+    const total =
+      _salesCart.reduce(
+        (sum, line) => sum + _moneyCents(line.sale.revenue),
+        0,
+      ) / 100;
+    const tenders = [{ method: "cash", amount: total }];
+    let allocated;
+    try {
+      allocated = _allocatePayments(
+        _salesCart.map((line) => line.sale.revenue),
+        tenders,
+      );
+    } catch (error) {
+      toast(error.message, "err");
+      return;
+    }
+
+    const reservations = new Map();
+    try {
+      for (const line of _salesCart) {
+        if (line.quickSale) continue;
+        const item = await dbGet("items", line.item.id);
+        if (!item) {
+          toast(
+            `${line.sale.itemName} is no longer in inventory. Remove it from the cart.`,
+            "err",
+          );
+          return;
+        }
+        if (item.isRecord) continue;
+        let stockRecord = item;
+        if (line.shoeSize) {
+          const sizes = await getShoeSizes(item.code);
+          stockRecord = sizes.find(
+            (size) => String(size.id) === String(line.shoeSize.id),
+          );
+          if (!stockRecord) {
+            toast(
+              `${line.sale.itemName} size ${line.sale.itemSize} is no longer available.`,
+              "err",
+            );
+            return;
+          }
+        }
+        const key = `${item.id}:${line.shoeSize?.id || ""}`;
+        const reservation = reservations.get(key) || {
+          requested: 0,
+          available: await readableStockQty(stockRecord, stockRecord.id),
+          label: `${line.sale.itemName}${line.sale.itemSize ? " size " + line.sale.itemSize : ""}`,
+        };
+        reservation.requested += line.sale.qty;
+        reservations.set(key, reservation);
+      }
+    } catch (error) {
+      console.error("[checkoutSalesCart] stock validation failed", error);
+      toast(
+        "Cart stock could not be verified. No items were saved. " +
+          (error.message || "Please retry."),
+        "err",
+      );
+      return;
+    }
+    for (const reservation of reservations.values()) {
+      if (reservation.requested > reservation.available) {
+        toast(
+          `${reservation.label}: ${reservation.available} available, ${reservation.requested} requested. Cart was not saved.`,
+          "err",
+        );
+        return;
+      }
+    }
+
+    const receiptId = _newReceiptId();
+    const completed = [];
+    let failure = null;
+    for (let index = 0; index < _salesCart.length; index += 1) {
+      const line = _salesCart[index];
+      try {
+        const committedDate = await requireCurrentOpenDay();
+        if (!committedDate)
+          throw new Error("Today's business day is no longer open.");
+        const sale = {
+          ...line.sale,
+          businessDate: committedDate,
+          receiptId,
+        };
+        _setSalePayment(sale, allocated[index]);
+        if (line.quickSale) {
+          const result = await persistQuickSellAtomically({
+            item: line.item,
+            sale,
+            addToInventory: line.addToInventory,
+          });
+          completed.push({ index, sale: result.sale });
+          continue;
+        }
+        await withSaleLock(line.item.id, async () => {
+          const item = await dbGet("items", line.item.id);
+          if (!item)
+            throw new Error(`${line.sale.itemName} is no longer in inventory.`);
+          let shoeSize = null;
+          if (line.shoeSize) {
+            const sizes = await getShoeSizes(item.code);
+            shoeSize = sizes.find(
+              (size) => String(size.id) === String(line.shoeSize.id),
+            );
+            if (!shoeSize)
+              throw new Error(
+                `${line.sale.itemName} size is no longer available.`,
+              );
+          }
+          const minimumPrice = Number(
+            (shoeSize && shoeSize.sellPriceMin) || item.sellPriceMin || 0,
+          );
+          if (
+            minimumPrice > 0 &&
+            sale.actualPrice < minimumPrice &&
+            !sale.minPriceOverride
+          ) {
+            const approval = await requestManagerApproval();
+            if (!approval) throw new Error("Manager approval was cancelled.");
+            sale.minPriceOverride = true;
+            sale.overrideApprovedBy = approval.username;
+            sale.overrideReason = approval.reason;
+          }
+          if (!item.isRecord) {
+            const stockRecord = shoeSize || item;
+            const available = await readableStockQty(
+              stockRecord,
+              stockRecord.id,
+            );
+            if (sale.qty > available)
+              throw new Error(
+                `${line.sale.itemName}: only ${available} remain in stock.`,
+              );
+            if (shoeSize) {
+              shoeSize.qty = Math.max(0, Number(shoeSize.qty || 0) - sale.qty);
+              shoeSize.updatedAt = new Date().toISOString();
+              const allSizes = await getShoeSizes(item.code);
+              item.qty = allSizes.reduce(
+                (sum, size) =>
+                  sum +
+                  Number(
+                    String(size.id) === String(shoeSize.id)
+                      ? shoeSize.qty
+                      : size.qty || 0,
+                  ),
+                0,
+              );
+              item.qtyCache = Number(item.qty || 0);
+            } else {
+              item.qty = Math.max(0, Number(item.qty || 0) - sale.qty);
+              item.qtyCache = Number(item.qty || 0);
+            }
+          }
+          if (line.buyPriceEntered) {
+            if (shoeSize) {
+              shoeSize.buyPrice = sale.buyPrice;
+              shoeSize.profit =
+                sale.buyPrice == null ? null : sale.sellPrice - sale.buyPrice;
+            } else {
+              item.buyPrice = sale.buyPrice;
+              item.profit =
+                sale.buyPrice == null ? null : sale.sellPrice - sale.buyPrice;
+            }
+          }
+          sale.fbId = stableSaleFbId(sale);
+          await persistSaleAtomically({
+            item,
+            shoeSize: !item.isRecord ? shoeSize : null,
+            sale,
+            delta: item.isRecord ? 0 : -sale.qty,
+            actor: currentUser ? currentUser.username : "system",
+          });
+          completed.push({ index, sale });
+        });
+      } catch (error) {
+        failure = error;
+        break;
+      }
+    }
+
+    if (!completed.length) {
+      toast(
+        "Cart was not saved. " + (failure?.message || "Please try again."),
+        "err",
+      );
+      return;
+    }
+    const completedIndexes = new Set(completed.map((entry) => entry.index));
+    _salesCart = _salesCart.filter((_, index) => !completedIndexes.has(index));
+    _resetPaymentFields("cart");
+    const printReceipt = document.getElementById("sales-print-receipt");
+    if (printReceipt) printReceipt.checked = false;
+    renderSalesCart();
+    const savedSales = completed.map((entry) => entry.sale);
+    const knownProfit = savedSales.every(
+      (sale) => sale.profit != null && Number.isFinite(Number(sale.profit)),
+    );
+    const totalProfit = knownProfit
+      ? savedSales.reduce((sum, sale) => sum + Number(sale.profit), 0)
+      : null;
+    const mainView = document.getElementById("sales-main-view");
+    if (mainView) mainView.hidden = false;
+    ["sales-cart-page", "sales-receipt-page", "quick-sell-page"].forEach(
+      (id) => {
+        const page = document.getElementById(id);
+        if (page) page.hidden = true;
+      },
+    );
+    showPage("history");
+    if (failure) {
+      showSaleSuccess(totalProfit, savedSales);
+      const msg = document.getElementById("splash-msg");
+      const sub = document.getElementById("splash-sub");
+      if (msg) msg.textContent = "Partial checkout";
+      if (sub)
+        sub.textContent = `Saved ${completed.length} of ${completed.length + _salesCart.length} items. Unprocessed items remain in the cart.`;
+      toast(
+        `Saved ${completed.length} cart item(s); remaining items are still in the cart. ${failure.message}`,
+        "err",
+      );
+    } else {
+      toast(`${completed.length} cart item(s) saved`, "ok");
+      showSaleSuccess(totalProfit, savedSales);
+    }
+    if (receiptWindow) {
+      printSalesReceipt(receiptWindow);
+      receiptWindow = null;
+    }
+    refreshSalesAfterSave();
+  } catch (error) {
+    console.error("[checkoutSalesCart] checkout failed", error);
+    toast(
+      "Cart checkout failed: " + (error.message || "Please try again."),
+      "err",
+    );
+  } finally {
+    closeReceiptWindow();
+    _salesCheckoutInProgress = false;
+    renderSalesCart();
+  }
+}
+window.checkoutSalesCart = checkoutSalesCart;
+
 async function renderSellPage() {
   try {
+    renderSalesCart();
     await searchSell();
   } catch (e) {
     console.error("[renderSellPage]", e);
@@ -1210,6 +2325,9 @@ let _histNavigationStack = [];
 let _histLastRenderedState = null;
 let _histRenderGeneration = 0;
 let _histScrollToRestore = null;
+let _histTableRowCount = 0;
+let _histPage = 1;
+const _HIST_PAGE_SIZE = 100;
 
 function _captureHistoryState() {
   return {
@@ -1361,7 +2479,9 @@ function _historySaleDate(sale) {
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(date);
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
   return `${values.year}-${values.month}-${values.day}`;
 }
 
@@ -1369,13 +2489,78 @@ function _histCountLabel(count, singular) {
   return `${fmtN(count)} ${singular}${count === 1 ? "" : "s"}`;
 }
 
+function _historyDateStartIso(dateStr) {
+  const [year, month, day] = dateStr.split("-").map(Number);
+  return new Date(
+    Date.UTC(year, month - 1, day) - 3 * 60 * 60 * 1000,
+  ).toISOString();
+}
+
+async function _historySalesForRange(range, today) {
+  if (range.from && range.from > today) return [];
+
+  if (!db) throw new Error("Sales database is not ready");
+  if (!db.objectStoreNames.contains("sales")) return [];
+  const salesStore = db.transaction("sales", "readonly").objectStore("sales");
+  if (
+    !salesStore.indexNames.contains("idx_business_date") ||
+    !salesStore.indexNames.contains("idx_date")
+  ) {
+    return (await dbAll("sales")).filter((sale) =>
+      _saleMatchesHistoryRange(sale, range, today),
+    );
+  }
+
+  const upperDate = range.to && range.to < today ? range.to : today;
+  const businessDateRange = range.from
+    ? IDBKeyRange.bound(range.from, upperDate)
+    : IDBKeyRange.upperBound(upperDate);
+  const upperTimestamp = _historyDateStartIso(_historyDateOffset(upperDate, 1));
+  const timestampRange = range.from
+    ? IDBKeyRange.bound(
+        _historyDateStartIso(range.from),
+        upperTimestamp,
+        false,
+        true,
+      )
+    : IDBKeyRange.upperBound(upperTimestamp, true);
+  const readIndex = (indexName, keyRange) =>
+    new Promise((resolve, reject) => {
+      try {
+        const request = db
+          .transaction("sales", "readonly")
+          .objectStore("sales")
+          .index(indexName)
+          .getAll(keyRange);
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  const [businessDateSales, timestampSales] = await Promise.all([
+    readIndex("idx_business_date", businessDateRange),
+    readIndex("idx_date", timestampRange),
+  ]);
+  const indexedSales = new Map();
+  const unkeyedSales = [];
+  const visited = new Set();
+  for (const sale of [...businessDateSales, ...timestampSales]) {
+    if (!_saleMatchesHistoryRange(sale, range, today)) continue;
+    if (sale.id == null) {
+      if (!visited.has(sale)) {
+        visited.add(sale);
+        unkeyedSales.push(sale);
+      }
+    } else indexedSales.set(String(sale.id), sale);
+  }
+  return [...indexedSales.values(), ...unkeyedSales];
+}
+
 async function _renderHistoryPage(generation) {
   const today = todayDateStr();
   // Ensure allItems is fresh for inventory status badges
   if (!allItems.length) allItems = await dbAll("items");
-
-  const allSales = await dbAll("sales");
-  if (generation !== _histRenderGeneration) return;
 
   const filterEl = UI.el("hist-period-filter");
   const filterVal = filterEl ? filterEl.value : "today";
@@ -1389,6 +2574,8 @@ async function _renderHistoryPage(generation) {
     customFromEl?.value || "",
     customToEl?.value || "",
   );
+  const allSales = await _historySalesForRange(historyRange, today);
+  if (generation !== _histRenderGeneration) return;
 
   const byDate = {};
   allSales.forEach((s) => {
@@ -1401,13 +2588,18 @@ async function _renderHistoryPage(generation) {
         profit: 0,
         cost: 0,
         qty: 0,
+        unknownProfit: 0,
+        unknownCost: 0,
       };
     byDate[d].sales.push(s);
     const qty = _saleQuantity(s);
     byDate[d].revenue += _saleUnitPrice(s) * qty;
-    byDate[d].profit += Number(s.profit) || 0;
+    const profit = _saleProfit(s);
+    if (profit == null) byDate[d].unknownProfit++;
+    else byDate[d].profit += profit;
     const buyPrice = _saleBuyPrice(s);
     if (buyPrice != null) byDate[d].cost += buyPrice * qty;
+    else byDate[d].unknownCost++;
     byDate[d].qty += qty;
   });
 
@@ -1417,8 +2609,7 @@ async function _renderHistoryPage(generation) {
     .getElementById("sales-slot-history")
     ?.classList.toggle("hist-day-focused", isDayFocused);
   if (customRangeEl)
-    customRangeEl.style.display =
-      filterVal === "custom" ? "flex" : "none";
+    customRangeEl.style.display = filterVal === "custom" ? "flex" : "none";
 
   const rangeEl = document.getElementById("hist-range-label");
   if (rangeEl) {
@@ -1466,8 +2657,9 @@ async function _renderHistoryPage(generation) {
     _restoreHistoryScroll();
     return;
   }
-  const periodTotals =
-    _histSalesTotals(datesSorted.flatMap((date) => byDate[date].sales));
+  const periodTotals = _histSalesTotals(
+    datesSorted.flatMap((date) => byDate[date].sales),
+  );
 
   // Insights are calculated from the records currently included by the filter.
   const bestRevDay = datesSorted.reduce(
@@ -1483,14 +2675,21 @@ async function _renderHistoryPage(generation) {
           name: s.itemName || s.itemCode || "Item",
           qty: 0,
           profit: 0,
+          unknownProfit: 0,
         };
       itemTotals[key].qty += _saleQuantity(s);
-      itemTotals[key].profit += s.profit || 0;
+      const profit = _saleProfit(s);
+      if (profit == null) itemTotals[key].unknownProfit++;
+      else itemTotals[key].profit += profit;
     }),
   );
   const itemStats = Object.values(itemTotals);
+  const hasUnknownProfit = itemStats.some((item) => item.unknownProfit > 0);
   const bestEarning = itemStats.reduce(
-    (best, item) => (item.profit > (best?.profit || -Infinity) ? item : best),
+    (best, item) =>
+      !hasUnknownProfit && item.profit > (best?.profit || -Infinity)
+        ? item
+        : best,
     null,
   );
   const bestSold = itemStats.reduce(
@@ -1498,10 +2697,17 @@ async function _renderHistoryPage(generation) {
     null,
   );
   const insightText =
-    bestEarning && bestSold
-      ? `<div class="pr-insight-line pr-insight-earning"><span class="pr-insight-label">Top earning</span><strong>${escapeHtml(bestEarning.name)}</strong><span>${_fmtNum(bestEarning.profit)}</span></div>
-       <div class="pr-insight-line pr-insight-sold"><span class="pr-insight-label">Best seller</span><strong>${escapeHtml(bestSold.name)}</strong><span>${fmtN(bestSold.qty)} sold</span></div>`
-      : '<div class="pr-insight-line">No item sales in this period.</div>';
+    [
+      bestEarning
+        ? `<div class="pr-insight-line pr-insight-earning"><span class="pr-insight-label">Top earning</span><strong>${escapeHtml(bestEarning.name)}</strong><span>${_fmtNum(bestEarning.profit)}</span></div>`
+        : hasUnknownProfit
+          ? '<div class="pr-insight-line">Top earning is unavailable for sales with unknown costs.</div>'
+          : "",
+      bestSold
+        ? `<div class="pr-insight-line pr-insight-sold"><span class="pr-insight-label">Best seller</span><strong>${escapeHtml(bestSold.name)}</strong><span>${fmtN(bestSold.qty)} sold</span></div>`
+        : "",
+    ].join("") ||
+    '<div class="pr-insight-line">No item sales in this period.</div>';
 
   // Store byDate for click access
   window._histByDate = byDate;
@@ -1531,9 +2737,9 @@ async function _renderHistoryPage(generation) {
       <td class="hdt-date">${label}${isBest ? " ★" : ""}</td>
       <td class="hdt-num">${day.sales.length}</td>
       <td class="hdt-num">${fmtN(day.qty)}</td>
-      <td class="hdt-num">${_fmtNum(day.cost)}</td>
+      <td class="hdt-num">${day.unknownCost ? `Unavailable for ${fmtN(day.unknownCost)} sale${day.unknownCost === 1 ? "" : "s"}` : _fmtNum(day.cost)}</td>
       <td class="hdt-num">${_fmtNum(day.revenue)}</td>
-      <td class="hdt-num" style="color:${earningColor};font-weight:800;">${_fmtNum(day.profit)}</td>
+      <td class="hdt-num" style="color:${day.unknownProfit ? "var(--muted)" : earningColor};font-weight:800;">${day.unknownProfit ? `Unavailable for ${fmtN(day.unknownProfit)} sale${day.unknownProfit === 1 ? "" : "s"}` : _fmtNum(day.profit)}</td>
       <td class="hdt-chev"><i class="fa-solid fa-chevron-right"></i></td>
     </tr>`;
     })
@@ -1542,9 +2748,9 @@ async function _renderHistoryPage(generation) {
       <td><strong class="hist-total-label">Totals</strong></td>
       <td>${fmtN(periodTotals.transactions)}</td>
       <td><span class="hist-total-meta">${fmtN(periodTotals.qty)} items sold</span></td>
-      <td>${_fmtNum(periodTotals.buy)}</td>
+      <td>${periodTotals.unknownCost ? `Unavailable for ${fmtN(periodTotals.unknownCost)} sale${periodTotals.unknownCost === 1 ? "" : "s"}` : _fmtNum(periodTotals.buy)}</td>
       <td>${_fmtNum(periodTotals.sale)}</td>
-      <td class="${periodTotals.profit >= 0 ? "hp-pos" : "hp-neg"}">${_fmtNum(periodTotals.profit)}</td>
+      <td class="${periodTotals.unknownProfit ? "" : periodTotals.profit >= 0 ? "hp-pos" : "hp-neg"}">${periodTotals.unknownProfit ? `Unavailable for ${fmtN(periodTotals.unknownProfit)} sale${periodTotals.unknownProfit === 1 ? "" : "s"}` : _fmtNum(periodTotals.profit)}</td>
       <td></td>
     </tr>`;
   const dayCards = `<div class="hist-days-table-wrap"><table class="hist-days-table">
@@ -1647,9 +2853,9 @@ function _histSalesTotals(sales) {
       if (buyPrice != null) sum.buy += buyPrice * qty;
       else sum.unknownCost += 1;
       sum.sale += _saleUnitPrice(sale) * qty;
-      if (sale.profit == null || !Number.isFinite(Number(sale.profit)))
-        sum.unknownProfit += 1;
-      else sum.profit += Number(sale.profit);
+      const profit = _saleProfit(sale);
+      if (profit == null) sum.unknownProfit += 1;
+      else sum.profit += profit;
       return sum;
     },
     {
@@ -1676,6 +2882,23 @@ function _histTotalsRow(totals) {
   return `<tr class="hist-totals-top"><td></td><td><strong class="hist-total-label">Totals</strong><span class="hist-total-meta">${_histCountLabel(totals.transactions, "transaction")} · ${_histCountLabel(totals.qty, "item")}</span></td><td></td><td>${costTotal}</td><td>${_fmtNum(totals.sale)}</td><td class="${totals.unknownProfit ? "" : totals.profit >= 0 ? "hp-pos" : "hp-neg"}">${profitTotal}</td><td></td></tr>`;
 }
 
+function _histPagerMarkup(totalPages) {
+  if (totalPages <= 1) return "";
+  const start = (_histPage - 1) * _HIST_PAGE_SIZE + 1;
+  const end = Math.min(_histPage * _HIST_PAGE_SIZE, _histTableRowCount);
+  return `<nav class="ui-pagination" aria-label="Sales history pagination">
+    <button type="button" class="ui-icon-button" aria-label="Previous sales page" title="Previous page" onclick="changeSalesHistoryPage(-1)" ${_histPage <= 1 ? "disabled" : ""}><i class="fa-solid fa-chevron-left"></i></button>
+    <span>Page ${_histPage} of ${totalPages} · ${start}-${end} records</span>
+    <button type="button" class="ui-icon-button" aria-label="Next sales page" title="Next page" onclick="changeSalesHistoryPage(1)" ${_histPage >= totalPages ? "disabled" : ""}><i class="fa-solid fa-chevron-right"></i></button>
+  </nav>`;
+}
+
+function changeSalesHistoryPage(delta) {
+  _histPage = Math.max(1, _histPage + delta);
+  renderHistoryPage();
+}
+window.changeSalesHistoryPage = changeSalesHistoryPage;
+
 // ── Tabular sale record renderer ────────────────────────────────────
 function _histTable(sales) {
   const totals = _histSalesTotals(sales);
@@ -1693,26 +2916,30 @@ function _histTable(sales) {
           (b.itemName || b.itemCode || "Item").toLowerCase(),
         ],
         unitCost: [_saleBuyPrice(a) ?? -1, _saleBuyPrice(b) ?? -1],
-        cost: [
-          (_saleBuyPrice(a) ?? 0) * qtyA,
-          (_saleBuyPrice(b) ?? 0) * qtyB,
-        ],
+        cost: [(_saleBuyPrice(a) ?? 0) * qtyA, (_saleBuyPrice(b) ?? 0) * qtyB],
         revenue: [_saleUnitPrice(a) * qtyA, _saleUnitPrice(b) * qtyB],
-        earning: [a.profit || 0, b.profit || 0],
+        earning: [_saleProfit(a) ?? 0, _saleProfit(b) ?? 0],
       }[_histSort.key] || [];
     const result = values[0] < values[1] ? -1 : values[0] > values[1] ? 1 : 0;
     return result * _histSort.dir;
   });
 
-  const detailRows = sorted
+  const totalPages = Math.max(1, Math.ceil(sorted.length / _HIST_PAGE_SIZE));
+  _histTableRowCount = sorted.length;
+  _histPage = Math.min(_histPage, totalPages);
+  const pageStart = (_histPage - 1) * _HIST_PAGE_SIZE;
+  const pagedSorted = sorted.slice(pageStart, pageStart + _HIST_PAGE_SIZE);
+
+  const detailRows = pagedSorted
     .map((s, i) => {
       const qty = _saleQuantity(s);
       const unitCost = _saleBuyPrice(s);
       const hasCost = unitCost != null;
       const buy = unitCost * qty;
       const sell = _saleUnitPrice(s) * qty;
-      const hasProfit = s.profit != null && Number.isFinite(Number(s.profit));
-      const profit = hasProfit ? Number(s.profit) : 0;
+      const profitValue = _saleProfit(s);
+      const hasProfit = profitValue != null;
+      const profit = hasProfit ? profitValue : 0;
       const rawName =
         (s.itemName || s.itemCode || "Item") +
         (s.itemSize ? " · Sz " + s.itemSize : "") +
@@ -1730,7 +2957,7 @@ function _histTable(sales) {
       // Row number: 1 = most recent (top), n = oldest (bottom)
       return (
         `<tr class="hist-clickable-row" ${click}>` +
-        `<td class="hist-num">${i + 1}</td>` +
+        `<td class="hist-num">${pageStart + i + 1}</td>` +
         `<td>${escapeHtml(rawName)}</td>` +
         `<td>${hasCost ? _fmtNum(unitCost) : "N/A"}</td>` +
         `<td>${hasCost ? _fmtNum(buy) : "N/A"}</td>` +
@@ -1757,7 +2984,7 @@ function _histTable(sales) {
     `</tr>` +
     `</thead>` +
     `<tbody>${detailRows}</tbody>` +
-    `</table></div>`
+    `</table></div>${_histPagerMarkup(totalPages)}`
   );
 }
 window.renderHistoryPage = renderHistoryPage;
@@ -1816,6 +3043,7 @@ function showTodaySalesHistory() {
 window.showTodaySalesHistory = showTodaySalesHistory;
 
 function changeSalesHistoryFilter(filterValue) {
+  _histPage = 1;
   const previous = _histLastRenderedState || _captureHistoryState();
   if (previous.filter !== filterValue)
     _histNavigationStack.push({ ...previous, sort: { ...previous.sort } });
@@ -1828,13 +3056,11 @@ function changeSalesHistoryFilter(filterValue) {
 window.changeSalesHistoryFilter = changeSalesHistoryFilter;
 
 function changeSalesCustomRange() {
+  _histPage = 1;
   const previous = _histLastRenderedState || _captureHistoryState();
   const customFrom = document.getElementById("hist-custom-from")?.value || "";
   const customTo = document.getElementById("hist-custom-to")?.value || "";
-  if (
-    previous.customFrom !== customFrom ||
-    previous.customTo !== customTo
-  )
+  if (previous.customFrom !== customFrom || previous.customTo !== customTo)
     _histNavigationStack.push({ ...previous, sort: { ...previous.sort } });
   _histFocusedDate = null;
   _histScrollToRestore = 0;
@@ -1844,7 +3070,6 @@ window.changeSalesCustomRange = changeSalesCustomRange;
 
 async function exportSalesReport() {
   // Export only the currently visible period + filters
-  const allSales = await dbAll("sales");
   const filterVal =
     document.getElementById("hist-period-filter")?.value || "all";
   const today = todayDateStr();
@@ -1854,6 +3079,7 @@ async function exportSalesReport() {
     document.getElementById("hist-custom-from")?.value || "",
     document.getElementById("hist-custom-to")?.value || "",
   );
+  const allSales = await _historySalesForRange(historyRange, today);
   const _histPay = window._histPayFilter || "all";
   const _histSearch = (document.getElementById("hist-item-search")?.value || "")
     .toLowerCase()
@@ -1862,10 +3088,7 @@ async function exportSalesReport() {
   const filtered = [...allSales]
     .filter((s) => {
       if (!_saleMatchesHistoryRange(s, historyRange, today)) return false;
-      if (
-        _histPay !== "all" &&
-        String(s.paymentMethod || "cash").toLowerCase() !== _histPay
-      )
+      if (_histPay !== "all" && !_saleUsesPaymentMethod(s, _histPay))
         return false;
       if (
         _histSearch &&
@@ -1875,9 +3098,7 @@ async function exportSalesReport() {
         return false;
       return true;
     })
-    .sort((a, b) =>
-      _historySaleDate(b).localeCompare(_historySaleDate(a)),
-    );
+    .sort((a, b) => _historySaleDate(b).localeCompare(_historySaleDate(a)));
 
   const periodLabel = filterVal.replace("_", " ");
   const rows = [
@@ -1900,8 +3121,8 @@ async function exportSalesReport() {
       _saleQuantity(s),
       _saleBuyPrice(s) ?? "",
       _saleUnitPrice(s) * _saleQuantity(s),
-      s.profit ?? "",
-      s.paymentMethod || "cash",
+      _saleProfit(s) ?? "",
+      _salePaymentLabel(s),
     ]),
   );
   const csv = rows
@@ -1971,9 +3192,8 @@ async function openSaleDetail(saleId) {
   const qty = _saleQuantity(sale);
   const price = _saleUnitPrice(sale);
   const buy = _saleBuyPrice(sale);
-  const hasProfit =
-    buy != null && sale.profit != null && Number.isFinite(Number(sale.profit));
-  const profit = hasProfit ? Number(sale.profit) : null;
+  const profit = _saleProfit(sale);
+  const hasProfit = profit != null;
   const dateStr = sale.date
     ? new Date(sale.date).toLocaleString("en-GB", {
         timeZone: "Africa/Nairobi",
@@ -2001,7 +3221,11 @@ async function openSaleDetail(saleId) {
     : "var(--muted)";
   document.getElementById("sds-date").textContent = dateStr;
 
-  const pm = (sale.paymentMethod || "cash").toUpperCase();
+  const pm = (
+    sale.paymentMethod === "split"
+      ? _salePaymentLabel(sale)
+      : sale.paymentMethod || "cash"
+  ).toUpperCase();
   const pmBadge = document.getElementById("sds-payment-badge");
   pmBadge.textContent = pm;
   pmBadge.className =
@@ -2144,7 +3368,7 @@ async function _saveSaleEditUnlocked(id) {
       toast("Price must be greater than zero", "err");
       return;
     }
-    if (!["cash", "mpesa", "till", "credit"].includes(pm)) {
+    if (!["cash", "mpesa", "till", "split", "credit"].includes(pm)) {
       toast("Invalid payment method", "err");
       return;
     }
@@ -2174,9 +3398,10 @@ async function _saveSaleEditUnlocked(id) {
       _firstSalePrice(size?.buyPrice, item?.buyPrice, item?.buy);
     const minimumPrice =
       _firstSalePrice(size?.sellPriceMin, item?.sellPriceMin) || 0;
+    let priceApproval = null;
     if (minimumPrice > 0 && price < minimumPrice) {
-      toast("Price cannot be below the minimum sale price", "err");
-      return;
+      priceApproval = await requestManagerApproval();
+      if (!priceApproval) return;
     }
     if (buy != null && price <= buy) {
       toast("Price must be greater than the buy price", "err");
@@ -2196,7 +3421,10 @@ async function _saveSaleEditUnlocked(id) {
 
     const oldQty = _saleQuantity(sale);
     if (!Number.isInteger(oldQty) || oldQty < 1 || oldQty > 999999) {
-      toast("The original sale quantity is invalid; it cannot be edited", "err");
+      toast(
+        "The original sale quantity is invalid; it cannot be edited",
+        "err",
+      );
       return;
     }
     const stockDelta = oldQty - qty;
@@ -2230,20 +3458,21 @@ async function _saveSaleEditUnlocked(id) {
       item.updatedAt = new Date().toISOString();
     }
 
-    const monitorRows = sale.offStock && db.objectStoreNames.contains("wishlist")
-      ? (await dbAll("wishlist"))
-          .filter(
-            (wish) =>
-              wish.source === "sale-monitor" &&
-              String(wish.saleId) === String(sale.id),
-          )
-          .map((wish) => ({
-            ...wish,
-            qty,
-            estimatedCost: buy == null ? null : buy * qty,
-            updatedAt: new Date().toISOString(),
-          }))
-      : [];
+    const monitorRows =
+      sale.offStock && db.objectStoreNames.contains("wishlist")
+        ? (await dbAll("wishlist"))
+            .filter(
+              (wish) =>
+                wish.source === "sale-monitor" &&
+                String(wish.saleId) === String(sale.id),
+            )
+            .map((wish) => ({
+              ...wish,
+              qty,
+              estimatedCost: buy == null ? null : buy * qty,
+              updatedAt: new Date().toISOString(),
+            }))
+        : [];
 
     sale.qty = qty;
     sale.buyPrice = buy;
@@ -2257,7 +3486,24 @@ async function _saveSaleEditUnlocked(id) {
         sale.priceUsed,
       ) ?? price;
     sale.overridden = price !== sale.sellPrice;
-    sale.paymentMethod = pm;
+    if (pm === "split")
+      _setSalePayment(
+        sale,
+        _rescalePaymentBreakdown(sale.paymentBreakdown, revenue),
+      );
+    else
+      _setSalePayment(sale, [
+        { method: pm, amount: Math.round(revenue * 100) / 100 },
+      ]);
+    if (priceApproval) {
+      sale.minPriceOverride = true;
+      sale.overrideApprovedBy = priceApproval.username;
+      sale.overrideReason = priceApproval.reason;
+    } else {
+      delete sale.minPriceOverride;
+      delete sale.overrideApprovedBy;
+      delete sale.overrideReason;
+    }
     sale.priceUsed = price;
     sale.revenue = revenue;
     sale.profit = profit;
@@ -2314,9 +3560,7 @@ async function saleAddToInventoryFromDetail() {
     );
     const useType = matchType
       ? sale.itemType
-      : types.find(
-          (type) => type.name === "General" && isCategoryActive(type),
-        )
+      : types.find((type) => type.name === "General" && isCategoryActive(type))
         ? "General"
         : "";
 
@@ -2340,7 +3584,10 @@ async function saleAddToInventoryFromDetail() {
       showPage("history");
       await openSaleDetail(id);
     } catch (restoreError) {
-      console.error("[saleAddToInventoryFromDetail] could not restore detail", restoreError);
+      console.error(
+        "[saleAddToInventoryFromDetail] could not restore detail",
+        restoreError,
+      );
     }
     toast(
       "Could not open the inventory form. Sale details are preserved; retry the action.",
@@ -2359,10 +3606,14 @@ async function openSellShoeModal(itemId, size) {
     return;
   }
   const sizes = await getShoeSizes(item.code);
-  const sizeRec = sizes.find((s) => s.size === size);
-  const availableQty = sizeRec
-    ? await readableStockQty(sizeRec, sizeRec.id)
-    : 0;
+  const sizeStocks = await Promise.all(
+    sizes.map((record) => readableStockQty(record, record.id)),
+  );
+  const sizeIndex = sizes.findIndex(
+    (record) => String(record.size) === String(size),
+  );
+  const sizeRec = sizeIndex >= 0 ? sizes[sizeIndex] : null;
+  const availableQty = sizeRec ? sizeStocks[sizeIndex] : 0;
   if (!sizeRec || availableQty <= 0) {
     toast("Size " + size + " is out of stock", "err");
     return;
@@ -2371,6 +3622,9 @@ async function openSellShoeModal(itemId, size) {
   _sellShoeItem = item;
   _sellShoeSize = sizeRec;
   currentSellItemId = itemId;
+  _populateSellShoeSizeOptions(item, sizes, sizeStocks);
+  const shoeSizeSelect = document.getElementById("sm-shoe-size");
+  if (shoeSizeSelect) shoeSizeSelect.value = String(sizeRec.size);
   const t = getTypeObj(item.type);
   const el = (id) => document.getElementById(id);
   if (el("sm-icon")) {
@@ -2390,6 +3644,7 @@ async function openSellShoeModal(itemId, size) {
     el("sm-qty").max = availableQty;
   }
   if (el("sm-actual")) el("sm-actual").value = "";
+  _resetPaymentFields("sm");
   _toggleSmBuyField(sizeRec.buyPrice || item.buyPrice || 0);
   _showSellFormPage();
   updateSellModal();
