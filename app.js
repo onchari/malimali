@@ -13517,7 +13517,13 @@ function _updateFirstSyncStatus(state) {
       state.phase === "validation"
         ? "Checking downloaded records and their item/customer links. Normal sync remains paused until verification passes."
         : state.phase === "catchup" && allRecordsDownloaded
-          ? "All counted records are downloaded. Finishing the catch-up pass and verification; normal sync remains paused."
+          ? "All counted records are downloaded. Catch-up pass: " +
+            entity +
+            " " +
+            downloaded +
+            " of " +
+            (checkpoint?.totalCount || 0) +
+            " records. Normal sync remains paused until verification passes."
         : "Downloading " +
           entity +
           " from " +
@@ -13661,13 +13667,24 @@ async function _saveFirstSyncState(state) {
   updateFirstSyncUI(state);
 }
 
-async function _firstSyncApplyDocument(store, snapshot) {
+async function _firstSyncApplyDocument(
+  store,
+  snapshot,
+  localRows,
+  matchingQueue,
+) {
   const data = { ...snapshot.data(), fbId: snapshot.id };
   if (store === "sales" && _isDeletedSaleRemote(snapshot.id, data))
     return false;
   if (store === "finances" && _isDeletedFinanceRemote(snapshot.id, data))
     return false;
-  return _applyRemoteRecord(store, data, snapshot.id);
+  return _applyRemoteRecord(
+    store,
+    data,
+    snapshot.id,
+    localRows,
+    matchingQueue,
+  );
 }
 
 function _firstSyncIsLiveDocument(store, snapshot) {
@@ -13827,8 +13844,18 @@ async function _firstSyncDownloadEntity(state, store, phase) {
       constraints.push(startAfter(checkpoint.lastDocumentId));
     constraints.push(limit(FIRST_SYNC_BATCH_SIZE));
     const snap = await getDocsFromServer(query(collectionRef, ...constraints));
+    const localRows = snap.size ? await dbAll(store) : null;
+    const matchingQueue =
+      snap.size && db.objectStoreNames.contains("sync_queue")
+        ? await dbAll("sync_queue")
+        : null;
     for (const remote of snap.docs) {
-      await _firstSyncApplyDocument(store, remote);
+      await _firstSyncApplyDocument(
+        store,
+        remote,
+        localRows,
+        matchingQueue,
+      );
     }
     const liveDocs = snap.docs.filter((remote) =>
       _firstSyncIsLiveDocument(store, remote),
@@ -16076,8 +16103,8 @@ function _syncValue(record) {
   );
 }
 
-async function _findLocalForRemote(store, data, fbId) {
-  const rows = await dbAll(store);
+async function _findLocalForRemote(store, data, fbId, localRows = null) {
+  const rows = localRows || (await dbAll(store));
   if (data.fbId || fbId) {
     const byFb = rows.find(
       (r) =>
@@ -16139,9 +16166,14 @@ async function _hasPendingSync(store, fbId) {
   );
 }
 
-async function _acknowledgeMatchingQueue(store, fbId, remote) {
+async function _acknowledgeMatchingQueue(
+  store,
+  fbId,
+  remote,
+  matchingQueue = null,
+) {
   if (!db.objectStoreNames.contains("sync_queue")) return;
-  const queue = await dbAll("sync_queue");
+  const queue = matchingQueue || (await dbAll("sync_queue"));
   for (const entry of queue) {
     if (
       entry.collection !== store ||
@@ -16151,12 +16183,35 @@ async function _acknowledgeMatchingQueue(store, fbId, remote) {
       continue;
     if (_syncValue(entry.payload || {}) === _syncValue(remote)) {
       await dbDelete("sync_queue", entry.id);
+      if (Array.isArray(matchingQueue)) {
+        const index = matchingQueue.findIndex((row) => row.id === entry.id);
+        if (index !== -1) matchingQueue.splice(index, 1);
+      }
     }
   }
 }
 
-async function _applyRemoteRecord(store, data, fbId) {
+async function _applyRemoteRecord(
+  store,
+  data,
+  fbId,
+  localRows = null,
+  matchingQueue = null,
+) {
   const remote = { ...data, fbId };
+  const updateLocalRows = (record) => {
+    if (!Array.isArray(localRows)) return;
+    const index = localRows.findIndex(
+      (row) => String(row.id) === String(record.id),
+    );
+    if (index === -1) localRows.push(record);
+    else localRows[index] = record;
+  };
+  const removeLocalRow = (id) => {
+    if (!Array.isArray(localRows)) return;
+    const index = localRows.findIndex((row) => String(row.id) === String(id));
+    if (index !== -1) localRows.splice(index, 1);
+  };
   if (store === "stock_moves") {
     remote.id = String(fbId || data.id || "");
     if (!remote.id)
@@ -16165,9 +16220,9 @@ async function _applyRemoteRecord(store, data, fbId) {
     delete remote.id;
   }
   _syncClock = Math.max(_syncClock, Number(remote._syncVersion) || 0);
-  const existing = await _findLocalForRemote(store, remote, fbId);
+  const existing = await _findLocalForRemote(store, remote, fbId, localRows);
   if (existing && _syncValue(existing) === _syncValue(remote)) {
-    await _acknowledgeMatchingQueue(store, fbId, remote);
+    await _acknowledgeMatchingQueue(store, fbId, remote, matchingQueue);
     return false;
   }
   if (existing && _compareSyncVersion(remote, existing) < 0) return false;
@@ -16185,6 +16240,7 @@ async function _applyRemoteRecord(store, data, fbId) {
       } finally {
         _syncWriteContext--;
       }
+      removeLocalRow(existing.id);
       return true;
     }
     return false;
@@ -16197,12 +16253,17 @@ async function _applyRemoteRecord(store, data, fbId) {
     } finally {
       _syncWriteContext--;
     }
+    updateLocalRows(remote);
     return true;
   }
   try {
     _syncWriteContext++;
     try {
-      await dbAdd(store, remote);
+      const newId = await dbAdd(store, remote);
+      updateLocalRows({
+        ...remote,
+        id: remote.id == null ? newId : remote.id,
+      });
     } finally {
       _syncWriteContext--;
     }
@@ -16220,6 +16281,7 @@ async function _applyRemoteRecord(store, data, fbId) {
         } finally {
           _syncWriteContext--;
         }
+        updateLocalRows(remote);
         return true;
       }
     }

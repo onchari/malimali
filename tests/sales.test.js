@@ -889,6 +889,101 @@ test("first-sync resumes an entity from its last saved document cursor", async (
   assert.equal(checkpoint.downloadedCount, 250);
 });
 
+test("first-sync loads local records once per cloud page", async () => {
+  let localReadCount = 0;
+  const cachedRows = [];
+  const applyArgs = [];
+  const documents = ["item-1", "item-2", "item-3"].map((id) => ({
+    id,
+    data: () => ({ code: id }),
+  }));
+  const imports = {
+    collection: (_db, name) => ({ name }),
+    documentId: () => "document-id",
+    orderBy: (field) => ({ orderBy: field }),
+    startAfter: (documentId) => ({ startAfter: documentId }),
+    limit: (size) => ({ limit: size }),
+    query: (collection, ...constraints) => ({ collection, constraints }),
+    getDocsFromServer: async () => ({ docs: documents, size: documents.length }),
+  };
+  const context = createContext(
+    [extractFunction(appSource, "_firstSyncDownloadEntity")],
+    {
+      window: { _fbImports: imports },
+      fbDb: {},
+      fbColName: (store) => store,
+      navigator: { onLine: true },
+      db: { objectStoreNames: { contains: () => false } },
+      dbAll: async () => {
+        localReadCount += 1;
+        return cachedRows;
+      },
+      _saveFirstSyncState: async () => {},
+      _firstSyncApplyDocument: async (...args) => applyArgs.push(args),
+      _firstSyncIsLiveDocument: () => true,
+      _firstSyncLocalIndex: () => new Set(["all-present"]),
+      _firstSyncLocalHasDocument: () => true,
+      FIRST_SYNC_BATCH_SIZE: 250,
+    },
+  );
+  const checkpoint = {
+    status: "pending",
+    downloadedCount: 0,
+    totalCount: documents.length,
+  };
+  const state = { entities: { items: { initial: checkpoint } } };
+
+  await context._firstSyncDownloadEntity(state, "items", "initial");
+
+  assert.equal(localReadCount, 2);
+  assert.equal(applyArgs.length, documents.length);
+  assert.ok(applyArgs.every((args) => args[2] === cachedRows));
+  assert.equal(checkpoint.downloadedCount, documents.length);
+  assert.equal(checkpoint.status, "completed");
+});
+
+test("remote merge reuses and updates the first-sync local row cache", async () => {
+  const saved = [];
+  const context = createContext(
+    [
+      extractFunction(appSource, "_syncValue"),
+      extractFunction(appSource, "_findLocalForRemote"),
+      extractFunction(appSource, "_applyRemoteRecord"),
+    ],
+    {
+      db: { objectStoreNames: { contains: () => false } },
+      dbAll: async () => {
+        throw new Error("Unexpected full-store read");
+      },
+      dbPut: async (store, record) => saved.push({ store, record }),
+      dbAdd: async () => {
+        throw new Error("Unexpected add");
+      },
+      dbDelete: async () => {},
+      _syncClock: 0,
+      _syncWriteContext: 0,
+      _compareSyncVersion: () => 1,
+      _hasPendingSync: async () => false,
+      _acknowledgeMatchingQueue: async () => {},
+    },
+  );
+  const localRows = [
+    { id: 7, code: "SKU-1", fbId: "item-doc", _syncVersion: 1 },
+  ];
+
+  const changed = await context._applyRemoteRecord(
+    "items",
+    { code: "SKU-1", _syncVersion: 2 },
+    "item-doc",
+    localRows,
+  );
+
+  assert.equal(changed, true);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].record.id, 7);
+  assert.equal(localRows[0]._syncVersion, 2);
+});
+
 test("first-sync percentage uses counted cloud records without double-counting catch-up", async () => {
   const counts = { items: 120, sales: 80 };
   const context = createContext(
@@ -1072,7 +1167,7 @@ test("first-sync status explains the active phase and saved progress", () => {
   assert.equal(elements["sync-progress-percent"].textContent, "100%");
   assert.match(
     elements["sync-progress-activity"].textContent,
-    /Finishing the catch-up pass and verification/,
+    /Catch-up pass: sales 250 of 500 records/,
   );
 
   context._updateFirstSyncStatus({
