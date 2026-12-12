@@ -13230,6 +13230,7 @@ let _syncState = {
   lastError: null,
   lastSuccessAt: 0,
 };
+let _syncProgressClearTimer = null;
 let _activeSyncSession = null;
 const _syncSessionLimit = 100;
 const _syncEventLimit = 1000;
@@ -13448,6 +13449,8 @@ async function _firstSyncState() {
 }
 
 function _updateFirstSyncStatus(state) {
+  if (_syncProgressClearTimer) clearTimeout(_syncProgressClearTimer);
+  _syncProgressClearTimer = null;
   if (!currentUser || getFirebaseEnv() === "development") return;
   const progress = document.getElementById("sync-progress");
   const label = document.getElementById("sync-progress-label");
@@ -13459,6 +13462,24 @@ function _updateFirstSyncStatus(state) {
   if (!progress || !label || !count || !activity) return;
 
   const syncProgress = _firstSyncProgress(state);
+  const catchupProgress = Object.values(state?.entities || {}).reduce(
+    (progress, entity) => {
+      const checkpoint = entity.catchup || {};
+      progress.downloaded += checkpoint.downloadedCount || 0;
+      progress.total += checkpoint.totalCount || 0;
+      return progress;
+    },
+    { downloaded: 0, total: 0 },
+  );
+  const catchupPercent =
+    catchupProgress.total > 0
+      ? Math.min(
+          100,
+          Math.floor(
+            (catchupProgress.downloaded / catchupProgress.total) * 100,
+          ),
+        )
+      : 100;
   const complete = state?.status === "completed" || _firstSyncCompleted;
   const counting =
     state?.status === "in_progress" && state.phase === "counting";
@@ -13486,6 +13507,7 @@ function _updateFirstSyncStatus(state) {
     barText = "First sync · Counting total records";
   } else if (state?.status === "in_progress") {
     const entity = (state.currentEntity || "business data").replace(/_/g, " ");
+    const validationProgress = state.validationProgress || {};
     const phase =
       state.phase === "catchup"
         ? "Catch-up download"
@@ -13497,16 +13519,21 @@ function _updateFirstSyncStatus(state) {
         state.phase === "catchup" ? "catchup" : "initial"
       ];
     const downloaded = checkpoint?.downloadedCount || 0;
-    const allRecordsDownloaded =
-      syncProgress.totalsReady &&
-      syncProgress.downloadedRecords >= syncProgress.totalRecords;
     title = "First sync · " + phase;
     countText =
       state.phase === "validation"
-        ? syncProgress.downloadedRecords +
-          " of " +
-          syncProgress.totalRecords +
-          " records"
+        ? validationProgress.status === "in_progress" ||
+          validationProgress.status === "completed"
+          ? (validationProgress.checkedCount || 0) +
+            " of " +
+            (validationProgress.totalCount || 0) +
+            " local records verified"
+          : "Preparing verification total"
+        : state.phase === "catchup"
+          ? catchupProgress.downloaded +
+            " of " +
+            catchupProgress.total +
+            " catch-up records"
         : syncProgress.totalsReady
           ? syncProgress.downloadedRecords +
             " of " +
@@ -13515,9 +13542,28 @@ function _updateFirstSyncStatus(state) {
           : "Counting total records";
     message =
       state.phase === "validation"
-        ? "Checking downloaded records and their item/customer links. Normal sync remains paused until verification passes."
-        : state.phase === "catchup" && allRecordsDownloaded
-          ? "All counted records are downloaded. Catch-up pass: " +
+        ? validationProgress.status === "in_progress"
+          ? "Verifying " +
+            (validationProgress.currentStore || "local records").replace(
+              /_/g,
+              " ",
+            ) +
+            ": " +
+            (validationProgress.checkedCount || 0) +
+            " of " +
+            (validationProgress.totalCount || 0) +
+            " records. Normal sync remains paused until verification passes."
+          : validationProgress.status === "completed"
+            ? "Local record and relationship checks are complete. Normal sync remains paused until verification passes."
+            : "Loading local records for verification. The percentage will appear when the verification total is ready."
+        : state.phase === "catchup"
+          ? "Initial download is complete. Catch-up work across collections: " +
+            catchupProgress.downloaded +
+            " of " +
+            catchupProgress.total +
+            " records (" +
+            catchupPercent +
+            "%). Current collection: " +
             entity +
             " " +
             downloaded +
@@ -13533,7 +13579,13 @@ function _updateFirstSyncStatus(state) {
           " of " +
           (checkpoint?.totalCount || 0) +
           " records in this collection; progress is checkpointed for resume.";
-    barText = "First sync · " + phase + ": " + entity;
+    barText =
+      state.phase === "validation"
+        ? "First sync · Verification" +
+          (validationProgress.currentStore
+            ? ": " + validationProgress.currentStore.replace(/_/g, " ")
+            : "")
+        : "First sync · " + phase + ": " + entity;
   } else if (state?.status === "interrupted") {
     title = "First sync paused";
     countText = syncProgress.totalsReady
@@ -13565,10 +13617,44 @@ function _updateFirstSyncStatus(state) {
   label.textContent = title;
   count.textContent = countText;
   activity.textContent = message;
-  const percent = complete ? 100 : syncProgress.percent;
-  if (fill) fill.style.width = percent + "%";
-  if (percentElement) percentElement.textContent = percent + "%";
-  if (track) track.setAttribute("aria-valuenow", String(percent));
+  const validationProgress = state?.validationProgress || {};
+  const percent =
+    complete
+      ? 100
+      : state?.phase === "catchup"
+        ? catchupPercent
+        : state?.phase === "validation"
+          ? validationProgress.status === "completed"
+            ? 100
+            : validationProgress.totalCount > 0
+              ? Math.min(
+                  100,
+                  Math.floor(
+                    (validationProgress.checkedCount /
+                      validationProgress.totalCount) *
+                      100,
+                  ),
+                )
+              : null
+          : syncProgress.percent;
+  if (percent === null) {
+    progress.dataset.indeterminate = "true";
+    if (fill) fill.style.width = "30%";
+    if (percentElement) percentElement.textContent = "...";
+  } else {
+    progress.removeAttribute("data-indeterminate");
+    if (fill) fill.style.width = percent + "%";
+    if (percentElement) percentElement.textContent = percent + "%";
+  }
+  if (track) {
+    if (percent === null) {
+      track.removeAttribute("aria-valuenow");
+      track.setAttribute("aria-valuetext", message);
+    } else {
+      track.removeAttribute("aria-valuetext");
+      track.setAttribute("aria-valuenow", String(percent));
+    }
+  }
   const barTextElement = document.getElementById("sync-bar-text");
   if (barTextElement) barTextElement.textContent = barText;
 }
@@ -13590,7 +13676,9 @@ function updateFirstSyncUI(state = null) {
     title.textContent = complete
       ? "Initial synchronization completed"
       : state?.status === "in_progress"
-        ? "Downloading business data"
+        ? state.phase === "validation"
+          ? "Verifying downloaded business data"
+          : "Downloading business data"
         : state?.status === "interrupted"
           ? "Synchronization interrupted"
           : state?.status === "failed"
@@ -13607,21 +13695,37 @@ function updateFirstSyncUI(state = null) {
         (state.countingPhase === "catchup" ? "catch-up" : "initial") +
         " download before showing the percentage.";
     } else if (state?.status === "in_progress") {
-      const current = state.currentEntity || "preparing";
-      const phase = state.phase === "catchup" ? "catch-up" : "initial";
-      const checkpoint =
-        state.entities?.[current]?.[
-          state.phase === "catchup" ? "catchup" : "initial"
-        ];
-      detail.textContent =
-        "Running " +
-        phase +
-        " download for " +
-        current +
-        (checkpoint
-          ? " (" + (checkpoint.downloadedCount || 0) + " records)"
-          : "") +
-        ". Progress is saved on this device.";
+      if (state.phase === "validation") {
+        const validation = state.validationProgress || {};
+        detail.textContent =
+          validation.status === "in_progress"
+            ? "Verifying " +
+              (validation.currentStore || "local records").replace(/_/g, " ") +
+              ": " +
+              (validation.checkedCount || 0) +
+              " of " +
+              (validation.totalCount || 0) +
+              " local records."
+            : validation.status === "completed"
+              ? "Local record and relationship checks are complete."
+              : "Loading local records for verification before showing the percentage.";
+      } else {
+        const current = state.currentEntity || "preparing";
+        const phase = state.phase === "catchup" ? "catch-up" : "initial";
+        const checkpoint =
+          state.entities?.[current]?.[
+            state.phase === "catchup" ? "catchup" : "initial"
+          ];
+        detail.textContent =
+          "Running " +
+          phase +
+          " download for " +
+          current +
+          (checkpoint
+            ? " (" + (checkpoint.downloadedCount || 0) + " records)"
+            : "") +
+          ". Progress is saved on this device.";
+      }
     } else if (state?.error) {
       detail.textContent =
         (state.currentEntity ? state.currentEntity + ": " : "") +
@@ -13670,7 +13774,7 @@ async function _saveFirstSyncState(state) {
 async function _firstSyncApplyDocument(
   store,
   snapshot,
-  localRows,
+  localCache,
   matchingQueue,
 ) {
   const data = { ...snapshot.data(), fbId: snapshot.id };
@@ -13682,7 +13786,7 @@ async function _firstSyncApplyDocument(
     store,
     data,
     snapshot.id,
-    localRows,
+    localCache,
     matchingQueue,
   );
 }
@@ -13844,7 +13948,9 @@ async function _firstSyncDownloadEntity(state, store, phase) {
       constraints.push(startAfter(checkpoint.lastDocumentId));
     constraints.push(limit(FIRST_SYNC_BATCH_SIZE));
     const snap = await getDocsFromServer(query(collectionRef, ...constraints));
-    const localRows = snap.size ? await dbAll(store) : null;
+    const localCache = snap.size
+      ? _createRemoteLocalCache(await dbAll(store))
+      : null;
     const matchingQueue =
       snap.size && db.objectStoreNames.contains("sync_queue")
         ? await dbAll("sync_queue")
@@ -13853,7 +13959,7 @@ async function _firstSyncDownloadEntity(state, store, phase) {
       await _firstSyncApplyDocument(
         store,
         remote,
-        localRows,
+        localCache,
         matchingQueue,
       );
     }
@@ -13888,7 +13994,7 @@ async function _firstSyncDownloadEntity(state, store, phase) {
   return checkpoint;
 }
 
-async function _validateFirstSync(state) {
+async function _validateFirstSync(state, onProgress = null) {
   const errors = [];
   for (const store of FIRST_SYNC_STORES) {
     const checkpoint = state.entities[store].catchup;
@@ -13901,35 +14007,80 @@ async function _validateFirstSync(state) {
     }
   }
 
-  const items = await dbAll("items");
-  const itemCodes = new Set(items.map((item) => String(item.code || "")));
-  const shoeSizes = await dbAll("shoe_sizes");
-  const orphanSizes = shoeSizes.filter(
-    (size) => size.itemCode && !itemCodes.has(String(size.itemCode)),
+  const stores = ["items", "shoe_sizes", "customers", "customer_txns"];
+  const records = {};
+  const progress = {
+    status: "counting",
+    currentStore: stores[0],
+    checkedCount: 0,
+    totalCount: null,
+  };
+  const reportProgress = () => {
+    if (onProgress) onProgress({ ...progress });
+  };
+  for (const store of stores) {
+    progress.currentStore = store;
+    reportProgress();
+    records[store] = await dbAll(store);
+  }
+  progress.totalCount = stores.reduce(
+    (total, store) => total + records[store].length,
+    0,
   );
+  progress.status = "in_progress";
+  progress.currentStore = stores[0];
+  reportProgress();
+  const reportEvery = Math.max(1, Math.ceil(progress.totalCount / 100));
+  const advance = (store) => {
+    progress.currentStore = store;
+    progress.checkedCount++;
+    if (
+      progress.checkedCount % reportEvery === 0 ||
+      progress.checkedCount === progress.totalCount
+    )
+      reportProgress();
+  };
+
+  const itemCodes = new Set();
+  for (const item of records.items) {
+    itemCodes.add(String(item.code || ""));
+    advance("items");
+  }
+  const orphanSizes = [];
+  for (const size of records.shoe_sizes) {
+    if (size.itemCode && !itemCodes.has(String(size.itemCode)))
+      orphanSizes.push(size);
+    advance("shoe_sizes");
+  }
   if (orphanSizes.length)
     errors.push("shoe_sizes has " + orphanSizes.length + " missing item link(s)");
 
-  const customers = await dbAll("customers");
-  const customerIds = new Set(
-    customers.flatMap((customer) =>
-      [customer.id, customer.customerId, customer.fbId]
-        .filter((id) => id != null)
-        .map(String),
-    ),
-  );
-  const customerTxns = await dbAll("customer_txns");
-  const orphanTransactions = customerTxns.filter(
-    (txn) =>
+  const customerIds = new Set();
+  for (const customer of records.customers) {
+    for (const id of [customer.id, customer.customerId, customer.fbId]) {
+      if (id != null) customerIds.add(String(id));
+    }
+    advance("customers");
+  }
+  const orphanTransactions = [];
+  for (const txn of records.customer_txns) {
+    if (
       txn.customerId != null &&
-      !customerIds.has(String(txn.customerId)),
-  );
+      !customerIds.has(String(txn.customerId))
+    )
+      orphanTransactions.push(txn);
+    advance("customer_txns");
+  }
   if (orphanTransactions.length)
     errors.push(
       "customer_txns has " +
         orphanTransactions.length +
         " missing customer link(s)",
     );
+  progress.status = "completed";
+  progress.checkedCount = progress.totalCount;
+  progress.currentStore = null;
+  reportProgress();
   return errors;
 }
 
@@ -14045,7 +14196,10 @@ async function ensureFirstSync() {
       state.currentEntity = "validation";
       state.phase = "validation";
       await _saveFirstSyncState(state);
-      const validationErrors = await _validateFirstSync(state);
+      const validationErrors = await _validateFirstSync(state, (progress) => {
+        state.validationProgress = progress;
+        updateFirstSyncUI(state);
+      });
       if (validationErrors.length)
         throw new Error(validationErrors.join("; "));
 
@@ -14109,8 +14263,16 @@ async function startFirstSync() {
   }
 }
 
-function _setSyncProgress(mode, done, total) {
-  _syncState = { ..._syncState, phase: mode, done, total: total || 0 };
+function _setSyncProgress(mode, done, total, activity = "") {
+  if (_syncProgressClearTimer) clearTimeout(_syncProgressClearTimer);
+  _syncProgressClearTimer = null;
+  const hasTotal = Number.isFinite(total) && total > 0;
+  _syncState = {
+    ..._syncState,
+    phase: mode,
+    done,
+    total: hasTotal ? total : 0,
+  };
   _broadcastSyncStatus();
   const el = document.getElementById("sync-progress");
   const fill = document.getElementById("sync-progress-fill");
@@ -14119,20 +14281,38 @@ function _setSyncProgress(mode, done, total) {
   const percentEl = document.getElementById("sync-progress-percent");
   const track = el && el.querySelector(".sync-progress-track");
   if (!el || !fill || !label || !count || !percentEl || !track) return;
-  const percent =
-    total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
+  const percent = hasTotal
+    ? Math.min(100, Math.round((done / total) * 100))
+    : null;
   el.hidden = false;
   el.dataset.mode = mode;
+  el.dataset.indeterminate = String(percent === null);
   label.textContent =
-    mode === "pull" ? "Downloading" : mode === "push" ? "Uploading" : "Syncing";
+    mode === "pull"
+      ? "Downloading"
+      : mode === "push"
+        ? "Uploading"
+        : mode === "error"
+          ? "Sync needs attention"
+          : "Syncing";
   count.textContent =
-    total > 0 ? done + " of " + total + " changes" : "Preparing...";
-  fill.style.width = percent + "%";
-  percentEl.textContent = percent + "%";
-  track.setAttribute("aria-valuenow", String(percent));
+    percent === null ? activity || "Preparing..." : done + " of " + total + " changes";
+  fill.style.width = percent === null ? "30%" : percent + "%";
+  percentEl.textContent = percent === null ? "..." : percent + "%";
+  if (percent === null) {
+    track.removeAttribute("aria-valuenow");
+    track.setAttribute("aria-valuetext", activity || "Progress is being prepared");
+  } else {
+    track.removeAttribute("aria-valuetext");
+    track.setAttribute("aria-valuenow", String(percent));
+  }
+  const activityElement = document.getElementById("sync-progress-activity");
+  if (activityElement) activityElement.textContent = activity;
 }
 
 function _clearSyncProgress() {
+  if (_syncProgressClearTimer) clearTimeout(_syncProgressClearTimer);
+  _syncProgressClearTimer = null;
   const el = document.getElementById("sync-progress");
   const fill = document.getElementById("sync-progress-fill");
   const label = document.getElementById("sync-progress-label");
@@ -14146,7 +14326,21 @@ function _clearSyncProgress() {
   if (count) count.textContent = "No changes waiting";
   if (fill) fill.style.width = "100%";
   if (percent) percent.textContent = "100%";
-  if (track) track.setAttribute("aria-valuenow", "100");
+  el.removeAttribute("data-indeterminate");
+  const activity = document.getElementById("sync-progress-activity");
+  if (activity) activity.textContent = "";
+  if (track) {
+    track.removeAttribute("aria-valuetext");
+    track.setAttribute("aria-valuenow", "100");
+  }
+}
+
+function _scheduleClearSyncProgress() {
+  if (_syncProgressClearTimer) clearTimeout(_syncProgressClearTimer);
+  _syncProgressClearTimer = setTimeout(() => {
+    _syncProgressClearTimer = null;
+    _clearSyncProgress();
+  }, 700);
 }
 
 async function _moveQueueEntryToDeadLetter(entry, error) {
@@ -14768,7 +14962,8 @@ function setFbStatus(status) {
     error: "Sync error",
     syncing: "Syncing...",
   };
-  if (status === "syncing") _setSyncProgress("sync", 0, 1);
+  if (status === "syncing")
+    _setSyncProgress("sync", 0, 0, "Preparing synchronization");
   bar.style.display = "flex";
   if (barDot) barDot.style.background = barColors[status] || "#888";
   if (barTxt) barTxt.textContent = barLabels[status] || status;
@@ -16103,12 +16298,73 @@ function _syncValue(record) {
   );
 }
 
-async function _findLocalForRemote(store, data, fbId, localRows = null) {
-  const rows = localRows || (await dbAll(store));
+function _createRemoteLocalCache(rows) {
+  const cache = { rows, byFbId: new Map() };
+  for (const row of rows) {
+    if (row.fbId && !cache.byFbId.has(String(row.fbId)))
+      cache.byFbId.set(String(row.fbId), row);
+  }
+  return cache;
+}
+
+function _updateRemoteLocalCache(cache, record, previous = null) {
+  if (!cache) return;
+  const rows = Array.isArray(cache) ? cache : cache.rows;
+  const byFbId = Array.isArray(cache) ? null : cache.byFbId;
+  if (!Array.isArray(rows)) return;
+  if (
+    byFbId &&
+    previous?.fbId &&
+    byFbId.get(String(previous.fbId)) === previous
+  )
+    byFbId.delete(String(previous.fbId));
+  const index = rows.findIndex(
+    (row) =>
+      row === previous ||
+      (record.id != null && String(row.id) === String(record.id)),
+  );
+  if (index === -1) rows.push(record);
+  else rows[index] = record;
+  if (byFbId && record.fbId) {
+    const key = String(record.fbId);
+    if (!byFbId.has(key) || byFbId.get(key) === previous)
+      byFbId.set(key, record);
+  }
+}
+
+function _removeRemoteLocalCache(cache, previous) {
+  if (!cache) return;
+  const rows = Array.isArray(cache) ? cache : cache.rows;
+  const byFbId = Array.isArray(cache) ? null : cache.byFbId;
+  if (!Array.isArray(rows)) return;
+  if (
+    byFbId &&
+    previous?.fbId &&
+    byFbId.get(String(previous.fbId)) === previous
+  )
+    byFbId.delete(String(previous.fbId));
+  const index = rows.indexOf(previous);
+  if (index !== -1) rows.splice(index, 1);
+}
+
+async function _findLocalForRemote(store, data, fbId, localCache = null) {
+  const rows =
+    (Array.isArray(localCache) ? localCache : localCache?.rows) ||
+    (await dbAll(store));
   if (data.fbId || fbId) {
+    const remoteFbId = String(fbId || data.fbId || "");
+    const cachedByFb =
+      !Array.isArray(localCache) && localCache?.byFbId
+        ? localCache.byFbId.get(remoteFbId)
+        : null;
+    if (
+      cachedByFb &&
+      (store !== "sales" || _sameSaleTimestamp(cachedByFb, data))
+    )
+      return cachedByFb;
     const byFb = rows.find(
       (r) =>
-        String(r.fbId || "") === String(fbId || data.fbId || "") &&
+        String(r.fbId || "") === remoteFbId &&
         (store !== "sales" || _sameSaleTimestamp(r, data)),
     );
     if (byFb) return byFb;
@@ -16195,23 +16451,10 @@ async function _applyRemoteRecord(
   store,
   data,
   fbId,
-  localRows = null,
+  localCache = null,
   matchingQueue = null,
 ) {
   const remote = { ...data, fbId };
-  const updateLocalRows = (record) => {
-    if (!Array.isArray(localRows)) return;
-    const index = localRows.findIndex(
-      (row) => String(row.id) === String(record.id),
-    );
-    if (index === -1) localRows.push(record);
-    else localRows[index] = record;
-  };
-  const removeLocalRow = (id) => {
-    if (!Array.isArray(localRows)) return;
-    const index = localRows.findIndex((row) => String(row.id) === String(id));
-    if (index !== -1) localRows.splice(index, 1);
-  };
   if (store === "stock_moves") {
     remote.id = String(fbId || data.id || "");
     if (!remote.id)
@@ -16220,7 +16463,7 @@ async function _applyRemoteRecord(
     delete remote.id;
   }
   _syncClock = Math.max(_syncClock, Number(remote._syncVersion) || 0);
-  const existing = await _findLocalForRemote(store, remote, fbId, localRows);
+  const existing = await _findLocalForRemote(store, remote, fbId, localCache);
   if (existing && _syncValue(existing) === _syncValue(remote)) {
     await _acknowledgeMatchingQueue(store, fbId, remote, matchingQueue);
     return false;
@@ -16240,7 +16483,7 @@ async function _applyRemoteRecord(
       } finally {
         _syncWriteContext--;
       }
-      removeLocalRow(existing.id);
+      _removeRemoteLocalCache(localCache, existing);
       return true;
     }
     return false;
@@ -16253,14 +16496,14 @@ async function _applyRemoteRecord(
     } finally {
       _syncWriteContext--;
     }
-    updateLocalRows(remote);
+    _updateRemoteLocalCache(localCache, remote, existing);
     return true;
   }
   try {
     _syncWriteContext++;
     try {
       const newId = await dbAdd(store, remote);
-      updateLocalRows({
+      _updateRemoteLocalCache(localCache, {
         ...remote,
         id: remote.id == null ? newId : remote.id,
       });
@@ -16281,11 +16524,11 @@ async function _applyRemoteRecord(
         } finally {
           _syncWriteContext--;
         }
-        updateLocalRows(remote);
+        _updateRemoteLocalCache(localCache, remote, again);
         return true;
       }
     }
-    return false;
+    throw e;
   }
 }
 
@@ -16340,6 +16583,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
       _activeSyncSession || (await _beginSyncSession("outbox"));
     let queue = [];
     let processed = 0;
+    let attempted = 0;
     let failed = 0;
     let sessionStatus = "completed";
     try {
@@ -16410,7 +16654,13 @@ async function processSyncQueue(silent = false, onProgress = null) {
         lastError: null,
       };
       _broadcastSyncStatus();
-      if (queue.length) _setSyncProgress("push", 0, queue.length);
+      if (queue.length)
+        _setSyncProgress(
+          "push",
+          0,
+          queue.length,
+          "Preparing " + queue.length + " queued changes",
+        );
       for (const q of queue) {
         try {
           if (!(await _acquireSyncLease())) break;
@@ -16444,6 +16694,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
           await setDoc(ref, payload);
           await dbDelete("sync_queue", q.id);
           processed++;
+          attempted++;
           await _recordSyncEvent({
             type: "operation",
             status: "completed",
@@ -16455,9 +16706,21 @@ async function processSyncQueue(silent = false, onProgress = null) {
             message: "Queued change uploaded",
           });
           if (onProgress) onProgress(processed, queue.length);
-          else _setSyncProgress("push", processed, queue.length);
+          _setSyncProgress(
+            "push",
+            attempted,
+            queue.length,
+            "Uploading " +
+              q.collection +
+              ": " +
+              attempted +
+              " of " +
+              queue.length +
+              " attempted",
+          );
         } catch (e) {
           failed++;
+          attempted++;
           q.status = "pending";
           delete q.processingAt;
           const errorInfo = _classifySyncError(e);
@@ -16466,6 +16729,15 @@ async function processSyncQueue(silent = false, onProgress = null) {
           q.errorCategory = errorInfo.category;
           q.retryable = errorInfo.retryable;
           q.nextAttemptAt = Date.now() + _syncRetryDelay(q.attempts || 1);
+          _setSyncProgress(
+            "push",
+            attempted,
+            queue.length,
+            "Upload attempt failed for " +
+              q.collection +
+              ": " +
+              errorInfo.message,
+          );
           await _recordSyncEvent({
             type: "operation",
             status: "failed",
@@ -16599,7 +16871,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
       _syncState = {
         ..._syncState,
         phase: failed ? "error" : "idle",
-        done: processed,
+        done: attempted,
         total: queue.length,
         failed,
         lastError: _lastSyncError,
@@ -16635,9 +16907,20 @@ async function processSyncQueue(silent = false, onProgress = null) {
         };
         _pushFailCount = 0;
         setFbStatus("on");
-        if (queue.length) _setSyncProgress("push", queue.length, queue.length);
+        _setSyncProgress(
+          "push",
+          queue.length,
+          queue.length,
+          queue.length ? "Upload complete" : "No changes waiting to upload",
+        );
       } else {
         setFbStatus("error");
+        _setSyncProgress(
+          "error",
+          attempted,
+          queue.length,
+          failed + " upload attempt(s) failed; retry/review details are available in Sync Management",
+        );
       }
       if (!silent && !failed && !pendingCount && !retainedCount)
         toast(
@@ -16664,6 +16947,12 @@ async function processSyncQueue(silent = false, onProgress = null) {
       };
       _broadcastSyncStatus();
       setFbStatus("error");
+      _setSyncProgress(
+        "error",
+        attempted,
+        queue.length,
+        _lastSyncError,
+      );
       console.error("[SYNC] queue processing failed:", e);
       throw e;
     } finally {
@@ -16681,7 +16970,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
       _syncProcessing = false;
       await _releaseSyncLease();
       updateSyncDot();
-      if (!failed && queue.length) setTimeout(_clearSyncProgress, 700);
+      if (!failed) _scheduleClearSyncProgress();
     }
   });
 }
@@ -16754,7 +17043,9 @@ async function pullFromFirebase(silent = false, options = {}) {
     let sessionStatus = "completed";
     let changed = 0;
     let completed = 0;
+    let total = 0;
     if (!silent) setFbStatus("syncing");
+    _setSyncProgress("pull", 0, 0, "Preparing cloud download");
     try {
       const stores = [
         "items",
@@ -16770,7 +17061,6 @@ async function pullFromFirebase(silent = false, options = {}) {
       ];
       const env = getFirebaseEnv();
       const { query, where } = window._fbImports;
-      let total = 0;
       const sizes = {};
       const snapshots = [];
       for (const store of stores) {
@@ -16802,9 +17092,21 @@ async function pullFromFirebase(silent = false, options = {}) {
         total += snap.size;
         snapshots.push([store, snap, cursorKey, incremental]);
       }
-      _setSyncProgress("pull", 0, total || 1);
+      _setSyncProgress(
+        "pull",
+        0,
+        total,
+        total ? "Preparing downloaded records" : "No new records to download",
+      );
       const newCursors = [];
       for (const [store, snap, cursorKey] of snapshots) {
+        const localCache = snap.size
+          ? _createRemoteLocalCache(await dbAll(store))
+          : null;
+        const matchingQueue =
+          snap.size && db.objectStoreNames.contains("sync_queue")
+            ? await dbAll("sync_queue")
+            : null;
         let maxCursor = "";
         let collectionCompleted = 0;
         let collectionChanged = 0;
@@ -16813,21 +17115,37 @@ async function pullFromFirebase(silent = false, options = {}) {
           const data = { ...d.data(), fbId: d.id };
           if (data._syncUpdatedAt && data._syncUpdatedAt > maxCursor)
             maxCursor = data._syncUpdatedAt;
-          if (store === "sales" && _isDeletedSaleRemote(d.id, data)) {
+          const skipped =
+            (store === "sales" && _isDeletedSaleRemote(d.id, data)) ||
+            (store === "finances" && _isDeletedFinanceRemote(d.id, data));
+          if (skipped) {
             collectionSkipped++;
-            continue;
-          }
-          if (store === "finances" && _isDeletedFinanceRemote(d.id, data)) {
-            collectionSkipped++;
-            continue;
-          }
-          if (await _applyRemoteRecord(store, data, d.id)) {
+          } else if (
+            await _applyRemoteRecord(
+              store,
+              data,
+              d.id,
+              localCache,
+              matchingQueue,
+            )
+          ) {
             changed++;
             collectionChanged++;
           }
           completed++;
           collectionCompleted++;
-          _setSyncProgress("pull", completed, total || 1);
+          _setSyncProgress(
+            "pull",
+            completed,
+            total,
+            "Downloading " +
+              store.replace(/_/g, " ") +
+              ": " +
+              collectionCompleted +
+              " of " +
+              snap.size +
+              " records",
+          );
         }
         await _recordSyncEvent({
           type: "collection-pull",
@@ -16849,8 +17167,8 @@ async function pullFromFirebase(silent = false, options = {}) {
       await refreshUI({ sync: false });
       setFbStatus("on");
       updateSyncDot();
-      _setSyncProgress("pull", total, total);
-      setTimeout(_clearSyncProgress, 700);
+      _setSyncProgress("pull", total, total, "Download complete");
+      _scheduleClearSyncProgress();
       if (!silent) toast(`Pulled ${changed} cloud change(s) ✓`, "ok");
       return { changed, sizes };
     } catch (e) {
@@ -16866,7 +17184,12 @@ async function pullFromFirebase(silent = false, options = {}) {
       };
       _broadcastSyncStatus();
       setFbStatus("error");
-      _clearSyncProgress();
+      _setSyncProgress(
+        "error",
+        completed,
+        total,
+        "Download failed: " + errorInfo.message,
+      );
       await _recordSyncEvent({
         type: "pull",
         status: "failed",

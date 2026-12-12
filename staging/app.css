@@ -7395,6 +7395,26 @@ body[data-firebase-env="development"] #dev-regression-link {
 .sync-progress[data-mode="pull"] .sync-progress-fill {
   background: #60a5fa;
 }
+.sync-progress[data-mode="error"] .sync-progress-fill {
+  background: #ef4444;
+}
+.sync-progress[data-mode="push"] .sync-progress-activity,
+.sync-progress[data-mode="pull"] .sync-progress-activity,
+.sync-progress[data-mode="error"] .sync-progress-activity {
+  display: block;
+}
+.sync-progress[data-indeterminate="true"] .sync-progress-fill {
+  width: 30% !important;
+  animation: sync-progress-indeterminate 1.2s ease-in-out infinite;
+}
+@keyframes sync-progress-indeterminate {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(360%);
+  }
+}
 .sync-progress[data-mode="complete"] .sync-progress-fill {
   background: #4ade80;
 }
