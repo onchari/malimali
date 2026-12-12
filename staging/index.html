@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <base href="../" />
+    <base href="./" />
     <script>
       (function isolateStagingPwa() {
         if (!location.pathname.replace(/\/+/g, "/").includes("/staging/"))
@@ -188,7 +188,7 @@
   <body>
     <a
       id="dev-regression-link"
-      href="manual-regression-tests.html"
+      href="../manual-regression-tests.html"
       target="_blank"
       rel="noopener noreferrer"
     >
@@ -4245,7 +4245,7 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261212.06"
+                ? "app.js?v=__STAGING_BUILD_ID__"
                 : path + "?v=20261123.24";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));

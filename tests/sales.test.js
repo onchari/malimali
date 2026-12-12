@@ -14,6 +14,14 @@ const salesHtml = fs.readFileSync(
   path.join(root, "Sales", "sales.html"),
   "utf8",
 );
+const stagingHtml = fs.readFileSync(
+  path.join(root, "staging", "index.html"),
+  "utf8",
+);
+const stagingPublishWorkflow = fs.readFileSync(
+  path.join(root, ".github", "workflows", "publish-staging.yml"),
+  "utf8",
+);
 
 function extractFunction(source, name) {
   const declaration = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`);
@@ -375,6 +383,27 @@ test("first-sync validation excludes tombstones from live-record counts", () => 
       data: () => ({ saleTombstone: true }),
     }),
     false,
+  );
+});
+
+test("staging deployment uses an isolated app bundle under the staging path", () => {
+  assert.match(stagingHtml, /<base href="\.\/"/);
+  assert.match(stagingHtml, /"app\.js\?v=__STAGING_BUILD_ID__/);
+  assert.match(
+    stagingPublishWorkflow,
+    /cp source\/app\.js site\/staging\/app\.js/,
+  );
+  assert.match(
+    stagingPublishWorkflow,
+    /cp -R source\/Inventory\/\. site\/staging\/Inventory\//,
+  );
+  assert.match(
+    stagingPublishWorkflow,
+    /cp -R source\/Sales\/\. site\/staging\/Sales\//,
+  );
+  assert.match(
+    stagingPublishWorkflow,
+    /git add staging\//,
   );
 });
 
