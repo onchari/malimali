@@ -354,6 +354,12 @@ const _SYNCABLE_STORES = Object.freeze([
   "customers",
   "customer_txns",
 ]);
+const _SYNC_DEPENDENCY_RULES = Object.freeze({
+  shoe_sizes: [{ parent: "items", fields: ["itemId", "itemCode"] }],
+  stock_moves: [{ parent: "items", fields: ["itemId", "itemCode"] }],
+  sales: [{ parent: "items", fields: ["itemId", "itemCode"] }],
+  customer_txns: [{ parent: "customers", fields: ["customerId"] }],
+});
 const FIRST_SYNC_STORES = Object.freeze([
   "items",
   "customers",
@@ -1888,6 +1894,7 @@ function _queueRecord(store, record, operation, clock, now) {
           _syncDeleted: true,
         }
       : sanitiseForFirestore({ ...record });
+  payload._syncSchemaVersion = SYNC_PAYLOAD_SCHEMA_VERSION;
   payload._syncVersion = clock;
   payload._syncClient = _syncClient();
   payload._syncUpdatedAt = now;
@@ -3617,7 +3624,7 @@ async function refreshSyncManagementPage() {
   if (!overview) return;
   if (!db) throw new Error("Local database is not ready");
 
-  const [queueRecords, deadLetters, firstSync, sessions, events] =
+  const [queueRecords, deadLetters, firstSync, sessions, events, deviceHealth] =
     await Promise.all([
     db.objectStoreNames.contains("sync_queue") ? dbAll("sync_queue") : [],
     _readDeadLetters(),
@@ -3626,6 +3633,11 @@ async function refreshSyncManagementPage() {
       ? dbAll("sync_sessions")
       : [],
     db.objectStoreNames.contains("sync_events") ? dbAll("sync_events") : [],
+    db.objectStoreNames.contains("sync_meta")
+      ? _syncMetaGet(
+          "first_sync_device:" + getFirebaseEnv() + ":" + _syncClient(),
+        )
+      : null,
   ]);
   const archiveFailures = queueRecords.filter(
     (record) => record.status === "dead-letter",
@@ -3635,15 +3647,20 @@ async function refreshSyncManagementPage() {
     (record) =>
       record.status !== "done" && record.status !== "dead-letter",
   );
+  const blockedCount = pending.filter(
+    (record) => record.status === "blocked",
+  ).length;
   const pendingByCollection = new Map();
   for (const record of pending) {
     const collection = record.collection || "Unknown collection";
     const counts = pendingByCollection.get(collection) || {
       pending: 0,
       processing: 0,
+      blocked: 0,
       nextAttemptAt: 0,
     };
-    if (record.status === "processing") counts.processing++;
+    if (record.status === "blocked") counts.blocked++;
+    else if (record.status === "processing") counts.processing++;
     else counts.pending++;
     if (
       record.nextAttemptAt &&
@@ -3655,7 +3672,8 @@ async function refreshSyncManagementPage() {
 
   const escape = (value) => escapeHtml(value == null ? "" : String(value));
   const formatTime = (value) => {
-    const timestamp = Number(value);
+    const timestamp =
+      typeof value === "number" ? value : Date.parse(String(value || ""));
     return Number.isFinite(timestamp) && timestamp > 0
       ? new Date(timestamp).toLocaleString()
       : "Not recorded";
@@ -3676,6 +3694,17 @@ async function refreshSyncManagementPage() {
     .slice()
     .sort((left, right) => (right.timestamp || 0) - (left.timestamp || 0))
     .slice(0, 30);
+  const latestReconciliation = sessions
+    .flatMap((session) =>
+      (session.stages || [])
+        .filter((stage) => stage.stageId === "RECONCILE_DATA" && stage.report)
+        .map((stage) => ({ session, stage })),
+    )
+    .sort(
+      (left, right) =>
+        (right.stage.report.generatedAt || right.stage.completedAt || 0) -
+        (left.stage.report.generatedAt || left.stage.completedAt || 0),
+    )[0];
   const lastSuccessfulSession = sessions
     .filter((session) => session.status === "completed")
     .sort((left, right) => (right.endedAt || 0) - (left.endedAt || 0))[0];
@@ -3704,7 +3733,9 @@ async function refreshSyncManagementPage() {
   } else if (activePhase) {
     overallStatus = "In progress";
   } else if (pending.length) {
-    overallStatus = "Waiting to upload";
+    overallStatus = blockedCount
+      ? "Waiting for dependencies"
+      : "Waiting to upload";
   } else if (_syncState.lastSuccessAt) {
     overallStatus = "Up to date";
   }
@@ -3759,6 +3790,8 @@ async function refreshSyncManagementPage() {
         : "Offline") +
     '</strong></div><div class="sync-manager-stat"><span>Outstanding changes</span><strong>' +
     pending.length +
+    '</strong></div><div class="sync-manager-stat"><span>Blocked operations</span><strong>' +
+    blockedCount +
     '</strong></div><div class="sync-manager-stat"><span>Retained failures</span><strong>' +
     retainedFailures.length +
     '</strong></div><div class="sync-manager-stat"><span>Active session</span><strong>' +
@@ -3791,7 +3824,26 @@ async function refreshSyncManagementPage() {
     const currentEntity = firstSync?.currentEntity
       ? " · " + firstSync.currentEntity
       : "";
-    const firstSyncCount = firstSyncProgress?.totalsReady
+    const firstSyncCount =
+      firstSyncStatus === "in_progress" && firstSync.phase === "preflight"
+        ? (firstSync.preflightProgress?.checkedCount || 0) +
+          " of " +
+          (firstSync.preflightProgress?.totalCount || FIRST_SYNC_STORES.length) +
+          " Firestore checks"
+        : firstSyncStatus === "in_progress" &&
+            firstSync.phase === "persistence"
+          ? (firstSync.persistenceProgress?.checkedCount || 0) +
+            " of " +
+            (firstSync.persistenceProgress?.totalCount ||
+              FIRST_SYNC_STORES.length * 2) +
+            " checkpoints verified"
+          : firstSyncStatus === "in_progress" &&
+              firstSync.phase === "validation"
+            ? (firstSync.validationProgress?.checkedCount || 0) +
+              " of " +
+              (firstSync.validationProgress?.totalCount || 0) +
+              " local records checked"
+            : firstSyncProgress?.totalsReady
       ? firstSyncProgress.downloadedRecords +
         " of " +
         firstSyncProgress.totalRecords +
@@ -3803,6 +3855,18 @@ async function refreshSyncManagementPage() {
         : firstSyncStatus === "in_progress"
           ? "Counting total records; percentage not available yet"
           : "No saved first-sync progress";
+    const stockLedger = firstSync?.validationReport?.stockLedger;
+    const validationSummary = firstSync?.validationReport
+      ? "Validated " +
+        firstSync.validationReport.checkedCount +
+        " local records; " +
+        firstSync.validationReport.orphanShoeSizes +
+        " footwear link issue(s), " +
+        firstSync.validationReport.orphanCustomerTransactions +
+        " customer transaction link issue(s), and " +
+        (stockLedger?.driftCount || 0) +
+        " report-only stock-ledger variance(s)."
+      : "";
     const firstSyncRows = Object.entries(firstSync?.entities || {})
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([store, checkpoints]) => {
@@ -3849,6 +3913,11 @@ async function refreshSyncManagementPage() {
       '</p><p><strong>Progress:</strong> ' +
       escape(firstSyncCount) +
       "</p>" +
+      (validationSummary
+        ? '<p><strong>Validation:</strong> ' +
+          escape(validationSummary) +
+          "</p>"
+        : "") +
       (firstSyncRows.length
         ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Collection</th><th>Status</th><th>Records</th></tr></thead><tbody>' +
           firstSyncRows.join("") +
@@ -3870,17 +3939,19 @@ async function refreshSyncManagementPage() {
           "<tr><td>" +
           escape(collection) +
           "</td><td>" +
-          (counts.pending + counts.processing) +
+          (counts.pending + counts.processing + counts.blocked) +
           "</td><td>" +
           counts.pending +
           "</td><td>" +
           counts.processing +
           "</td><td>" +
+          counts.blocked +
+          "</td><td>" +
           (counts.nextAttemptAt ? escape(formatTime(counts.nextAttemptAt)) : "—") +
           "</td></tr>",
       );
     queueEl.innerHTML = rows.length
-      ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Collection</th><th>Total</th><th>Waiting</th><th>Processing</th><th>Next retry</th></tr></thead><tbody>' +
+      ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Collection</th><th>Total</th><th>Waiting</th><th>Processing</th><th>Blocked</th><th>Next retry</th></tr></thead><tbody>' +
         rows.join("") +
         "</tbody></table></div>"
       : "<p>No outstanding queue operations.</p>";
@@ -3965,9 +4036,25 @@ async function refreshSyncManagementPage() {
     deviceEl.innerHTML =
       "<p><strong>This browser profile:</strong> " +
       escape(_syncClient()) +
+      "</p><p><strong>Last seen:</strong> " +
+      escape(formatTime(deviceHealth?.lastSeenAt)) +
+      "</p><p><strong>Last sync status:</strong> " +
+      escape(deviceHealth?.lastSyncStatus || "Not recorded") +
       "</p><p><strong>Last successful sync:</strong> " +
-      escape(formatTime(lastSuccessfulSession?.endedAt)) +
-      "</p><p>Only this browser's local health is available. The project does not have a Firebase device registry, so other devices cannot be listed or health-checked.</p>";
+      escape(
+        formatTime(
+          deviceHealth?.lastSuccessfulSyncAt || lastSuccessfulSession?.endedAt,
+        ),
+      ) +
+      "</p>" +
+      (deviceHealth?.lastSyncError
+        ? "<p><strong>Last local error:</strong> " +
+          escape(deviceHealth.lastSyncError.message || "Unknown error") +
+          " · " +
+          escape(formatTime(deviceHealth.lastSyncError.at)) +
+          "</p>"
+        : "") +
+      "<p>Only this browser's local health is available. The project does not have a Firebase device registry, so other devices cannot be listed or health-checked.</p>";
   }
 
   const historyEl = document.getElementById("sync-manager-history");
@@ -3984,6 +4071,9 @@ async function refreshSyncManagementPage() {
         (session.status === "in_progress"
           ? Date.now() - session.startedAt
           : 0);
+      const completedStages = (session.stages || []).filter(
+        (stage) => stage.status === "completed",
+      ).length;
       return (
         "<tr><td>" +
         escape(session.id) +
@@ -3991,6 +4081,16 @@ async function refreshSyncManagementPage() {
         escape(session.type) +
         "</td><td>" +
         escape(session.status) +
+        "</td><td>" +
+        escape(
+          session.currentStageName ||
+            session.lastStageName ||
+            "No stage recorded",
+        ) +
+        "</td><td>" +
+        completedStages +
+        " of " +
+        (session.stages || []).length +
         "</td><td>" +
         escape(formatTime(session.startedAt)) +
         "</td><td>" +
@@ -4005,10 +4105,93 @@ async function refreshSyncManagementPage() {
       );
     });
     historyEl.innerHTML = rows.length
-      ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Session ID</th><th>Type</th><th>Status</th><th>Started</th><th>Duration</th><th>Uploaded</th><th>Downloaded</th><th>Failed</th></tr></thead><tbody>' +
+      ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Session ID</th><th>Type</th><th>Status</th><th>Current / last stage</th><th>Stages completed</th><th>Started</th><th>Duration</th><th>Uploaded</th><th>Downloaded</th><th>Failed</th></tr></thead><tbody>' +
         rows.join("") +
         "</tbody></table></div>"
       : "<p>No synchronization sessions have been recorded on this device.</p>";
+  }
+
+  const reconciliationEl = document.getElementById(
+    "sync-manager-reconciliation",
+  );
+  if (reconciliationEl) {
+    if (!latestReconciliation) {
+      reconciliationEl.innerHTML =
+        "<p>No stock reconciliation report has been recorded.</p>";
+    } else {
+      const { session, stage } = latestReconciliation;
+      const report = stage.report;
+      const findings = report.findings || [];
+      const rows = findings
+        .map(
+          (finding) =>
+            "<tr><td>" +
+            escape(finding.code) +
+            "</td><td>" +
+            escape(finding.name) +
+            "</td><td>" +
+            escape(
+              finding.localQty == null ? "Unavailable" : fmtN(finding.localQty),
+            ) +
+            "</td><td>" +
+            escape(
+              finding.cloudQty == null ? "Unavailable" : fmtN(finding.cloudQty),
+            ) +
+            "</td><td>" +
+            escape(
+              finding.localLedgerDelta == null
+                ? "Unavailable"
+                : fmtN(finding.localLedgerDelta),
+            ) +
+            "</td><td>" +
+            escape(
+              finding.cloudLedgerDelta == null
+                ? "Unavailable"
+                : fmtN(finding.cloudLedgerDelta),
+            ) +
+            "</td></tr>",
+        )
+        .join("");
+      const generatedAt = formatTime(report.generatedAt || stage.completedAt);
+      reconciliationEl.innerHTML =
+        "<p><strong>Run:</strong> " +
+        escape(session.id) +
+        " · <strong>Generated:</strong> " +
+        escape(generatedAt) +
+        "</p><p>Checked " +
+        Number(report.checkedItems || 0) +
+        " items; " +
+        Number(report.stockMismatches || 0) +
+        " local/cloud stock mismatch(es); " +
+        Number(report.localLedgerMismatches || 0) +
+        " local and " +
+        Number(report.cloudLedgerMismatches || 0) +
+        " cloud ledger variance(s); " +
+        Number(report.localNotComparable || 0) +
+        " local and " +
+        Number(report.cloudNotComparable || 0) +
+        " cloud ledger comparison(s) unavailable; " +
+        Number(report.onlyLocal || 0) +
+        " local-only and " +
+        Number(report.onlyCloud || 0) +
+        " cloud-only item(s). Cloud reads: " +
+        Number(report.cloudRecordCounts?.items || 0) +
+        " items, " +
+        Number(report.cloudRecordCounts?.shoe_sizes || 0) +
+        " footwear sizes, " +
+        Number(report.cloudRecordCounts?.stock_moves || 0) +
+        " stock movements.</p><p>No inventory data was changed. Ledger comparisons are diagnostic; no stock authority or repair policy was applied.</p>" +
+        (rows
+          ? '<div class="sync-manager-table-wrap"><table class="sync-manager-table"><thead><tr><th>Code</th><th>Item</th><th>Local stock</th><th>Cloud stock</th><th>Local ledger variance</th><th>Cloud ledger variance</th></tr></thead><tbody>' +
+            rows +
+            "</tbody></table></div>"
+          : "<p>No reportable discrepancies found.</p>") +
+        (report.findingsTruncated
+          ? "<p>Showing the first " +
+            findings.length +
+            " findings.</p>"
+          : "");
+    }
   }
 
   const eventsEl = document.getElementById("sync-manager-events");
@@ -13232,12 +13415,23 @@ let _syncState = {
 };
 let _syncProgressClearTimer = null;
 let _activeSyncSession = null;
+let _normalSyncPromise = null;
+let _normalSyncRerunOptions = null;
 const _syncSessionLimit = 100;
 const _syncEventLimit = 1000;
 let _firstSyncRunning = false;
 let _firstSyncCompleted = false;
 const FIRST_SYNC_VERSION = 1;
 const FIRST_SYNC_BATCH_SIZE = 250;
+const SYNC_PAYLOAD_SCHEMA_VERSION = 1;
+const _SYNC_COMPACTABLE_STORES = new Set([
+  "items",
+  "shoe_sizes",
+  "business_days",
+  "wishlist",
+  "purchase_budgets",
+  "customers",
+]);
 
 function _safeSyncLogText(value) {
   return String(value == null ? "" : value)
@@ -13256,12 +13450,21 @@ async function _recordSyncEvent(event) {
   }
   const record = {
     sessionId: (event && event.sessionId) || _activeSyncSession?.id || null,
+    syncRunId:
+      (event && event.syncRunId) ||
+      _activeSyncSession?.syncRunId ||
+      _activeSyncSession?.id ||
+      null,
     deviceId: _syncClient(),
     environment: getFirebaseEnv(),
     timestamp: Date.now(),
     type: (event && event.type) || "activity",
     status: (event && event.status) || "info",
     stage: (event && event.stage) || "",
+    stageId: (event && event.stageId) || "",
+    sequence: Number.isSafeInteger(event && event.sequence)
+      ? event.sequence
+      : null,
     direction: (event && event.direction) || "",
     collection: (event && event.collection) || "",
     recordKey:
@@ -13326,8 +13529,11 @@ async function _saveSyncSession(session) {
 }
 
 async function _beginSyncSession(type) {
+  const id = _syncUuid();
   const session = {
-    id: _syncUuid(),
+    id,
+    syncRunId: id,
+    workflow: type.startsWith("first-sync") ? "first_sync" : "normal_sync",
     deviceId: _syncClient(),
     environment: getFirebaseEnv(),
     type,
@@ -13338,6 +13544,9 @@ async function _beginSyncSession(type) {
     uploadedRecords: 0,
     downloadedRecords: 0,
     failedRecords: 0,
+    currentStageId: null,
+    currentStageName: "",
+    stages: [],
   };
   _activeSyncSession = session;
   await _saveSyncSession(session);
@@ -13364,6 +13573,256 @@ async function _finishSyncSession(session, status, message = "") {
     message: message || "Synchronization session " + status,
   });
   if (_activeSyncSession === session) _activeSyncSession = null;
+}
+
+async function _beginSyncStage(session, descriptor) {
+  if (
+    !session ||
+    !descriptor?.stageId ||
+    !descriptor?.name ||
+    !Number.isSafeInteger(descriptor.sequence) ||
+    descriptor.sequence < 1
+  )
+    throw new Error(
+      "A sync stage requires a session, stable ID, display name and positive sequence",
+    );
+  if (!Array.isArray(session.stages)) session.stages = [];
+  const previousAttempts = session.stages.filter(
+    (stage) => stage.stageId === descriptor.stageId,
+  ).length;
+  const stage = {
+    stageId: descriptor.stageId,
+    name: descriptor.name,
+    sequence: descriptor.sequence,
+    entity: descriptor.entity || "",
+    status: "running",
+    attempt: previousAttempts + 1,
+    startedAt: Date.now(),
+    completedAt: 0,
+    totalCount: Number(descriptor.totalCount || 0),
+    checkpoint: descriptor.checkpoint || "",
+    processedCount: 0,
+    successCount: 0,
+    failedCount: 0,
+    errorCode: "",
+    errorMessage: "",
+  };
+  session.stages.push(stage);
+  if (session.stages.length > 100)
+    session.stages.splice(0, session.stages.length - 100);
+  session.currentStageId = stage.stageId;
+  session.currentStageName = stage.name;
+  session.currentStageStartedAt = stage.startedAt;
+  if (!(await _saveSyncSession(session)))
+    throw new Error("Could not persist synchronization stage start");
+  await _recordSyncEvent({
+    sessionId: session.id,
+    syncRunId: session.syncRunId,
+    type: "stage",
+    status: "running",
+    stage: stage.name,
+    stageId: stage.stageId,
+    sequence: stage.sequence,
+    collection: stage.entity,
+    message: "Stage started",
+  });
+  return stage;
+}
+
+async function _finishSyncStage(session, stage, status, details = {}) {
+  if (!session || !stage || stage.status !== "running")
+    throw new Error("Cannot finish a synchronization stage that is not running");
+  if (!["completed", "failed", "interrupted", "skipped"].includes(status))
+    throw new Error("Invalid synchronization stage status: " + status);
+  stage.status = status;
+  stage.completedAt = Date.now();
+  stage.durationMs = Math.max(0, stage.completedAt - stage.startedAt);
+  stage.processedCount = Number(details.processedCount || 0);
+  stage.successCount = Number(details.successCount || 0);
+  stage.failedCount = Number(details.failedCount || 0);
+  stage.outcome = details.outcome || "";
+  stage.reason = _safeSyncLogText(details.reason || "");
+  stage.errorCode = details.errorCode || "";
+  stage.errorMessage = _safeSyncLogText(details.errorMessage || "");
+  if (details.report) {
+    stage.report = details.report;
+    stage.totalCount = Number(details.report.checkedItems || stage.totalCount || 0);
+  }
+  if (session.currentStageId === stage.stageId) {
+    session.lastStageId = stage.stageId;
+    session.lastStageName = stage.name;
+    session.currentStageId = null;
+    session.currentStageName = "";
+    session.currentStageStartedAt = 0;
+  }
+  if (!(await _saveSyncSession(session)))
+    throw new Error("Could not persist synchronization stage completion");
+  await _recordSyncEvent({
+    sessionId: session.id,
+    syncRunId: session.syncRunId,
+    type: "stage",
+    status,
+    stage: stage.name,
+    stageId: stage.stageId,
+    sequence: stage.sequence,
+    collection: stage.entity,
+    errorCode: stage.errorCode,
+    message: stage.reason || stage.errorMessage || "Stage " + status,
+  });
+  return stage;
+}
+
+async function _runSyncStage(session, descriptor, work) {
+  const stage = await _beginSyncStage(session, descriptor);
+  let result;
+  try {
+    result = await work(stage);
+  } catch (error) {
+    try {
+      await _finishSyncStage(
+        session,
+        stage,
+        navigator.onLine ? "failed" : "interrupted",
+        {
+          processedCount: Number(stage.processedCount || 0),
+          successCount: Number(stage.successCount || 0),
+          failedCount: 1,
+          errorCode: error.code || "",
+          errorMessage: error.message || String(error),
+          reason: error.message || String(error),
+        },
+      );
+    } catch (stageError) {
+      console.error("[SYNC] Could not persist failed stage:", stageError);
+    }
+    throw error;
+  }
+  await _finishSyncStage(session, stage, "completed", {
+    processedCount: Number(
+      result?.processedCount ?? result?.downloadedCount ?? 0,
+    ),
+    successCount: Number(
+      result?.successCount ?? result?.downloadedCount ?? 0,
+    ),
+    failedCount: Number(result?.failedCount || 0),
+    outcome: result?.outcome || "",
+    reason: result?.reason || "",
+    report: result?.report || null,
+  });
+  return result;
+}
+
+async function _skipSyncStage(session, descriptor, reason) {
+  const stage = await _beginSyncStage(session, descriptor);
+  return _finishSyncStage(session, stage, "skipped", { reason });
+}
+
+async function _readFullSyncCollection(store) {
+  const { documentId, getDocsFromServer, limit, orderBy, query, startAfter } =
+    window._fbImports || {};
+  if (
+    typeof documentId !== "function" ||
+    typeof getDocsFromServer !== "function" ||
+    typeof limit !== "function" ||
+    typeof orderBy !== "function" ||
+    typeof query !== "function" ||
+    typeof startAfter !== "function"
+  )
+    throw new Error("Firestore pagination is unavailable for reconciliation");
+
+  const rows = [];
+  let lastDocumentId = "";
+  let batchSize = _initialSyncPageSize(FIRST_SYNC_BATCH_SIZE);
+  while (true) {
+    const constraints = [orderBy(documentId())];
+    if (lastDocumentId) constraints.push(startAfter(lastDocumentId));
+    const pageSize = batchSize;
+    const requestStartedAt = Date.now();
+    constraints.push(limit(pageSize));
+    const snapshot = await getDocsFromServer(
+      query(fbCol(store), ...constraints),
+    );
+    if (!snapshot || !Array.isArray(snapshot.docs))
+      throw new Error("Invalid Firestore snapshot for " + store);
+    rows.push(
+      ...snapshot.docs.map((doc) => ({ ...doc.data(), fbId: doc.id })),
+    );
+    if (snapshot.size < pageSize) break;
+    const lastDocument = snapshot.docs[snapshot.docs.length - 1];
+    if (!lastDocument?.id || lastDocument.id === lastDocumentId)
+      throw new Error("Firestore reconciliation pagination stalled for " + store);
+    lastDocumentId = lastDocument.id;
+    batchSize = _adaptSyncPageSize(
+      pageSize,
+      Date.now() - requestStartedAt,
+      FIRST_SYNC_BATCH_SIZE,
+    );
+  }
+  return rows;
+}
+
+async function _runStockReconciliation(session) {
+  return _runSyncStage(
+    session,
+    {
+      stageId: "RECONCILE_DATA",
+      name: "Compare local and cloud stock",
+      sequence: 12,
+    },
+    async () => {
+      if (!db || !window.StockReconciliation?.createReport)
+        throw new Error("Stock reconciliation service is unavailable");
+      const stores = ["items", "shoe_sizes", "stock_moves"];
+      const localSnapshots = await Promise.all(stores.map((store) => dbAll(store)));
+      const cloudSnapshots = await Promise.all(
+        stores.map((store) => _readFullSyncCollection(store)),
+      );
+      const localData = Object.fromEntries(
+        stores.map((store, index) => [store, localSnapshots[index]]),
+      );
+      const cloudData = Object.fromEntries(
+        stores.map((store, index) => [
+          store,
+          cloudSnapshots[index],
+        ]),
+      );
+      const reconciliation = window.StockReconciliation.createReport(
+        localData,
+        cloudData,
+      );
+      const summary = reconciliation.summary;
+      const findings = reconciliation.findings || [];
+      const report = {
+        ...summary,
+        cloudRecordCounts: Object.fromEntries(
+          stores.map((store, index) => [
+            store,
+            cloudSnapshots[index].length,
+          ]),
+        ),
+        findings: findings.slice(0, 100),
+        findingsTruncated: findings.length > 100,
+        generatedAt: Date.now(),
+        noChangesMade: true,
+      };
+      return {
+        processedCount: summary.checkedItems,
+        successCount: summary.checkedItems,
+        outcome:
+          summary.stockMismatches +
+          summary.localLedgerMismatches +
+          summary.cloudLedgerMismatches +
+          summary.onlyLocal +
+          summary.onlyCloud +
+          " stock discrepancy or presence issue(s); " +
+          summary.localNotComparable +
+          " local and " +
+          summary.cloudNotComparable +
+          " cloud ledger comparison(s) unavailable; no data was changed",
+        report,
+      };
+    },
+  );
 }
 
 function _notifySyncLocalChange(store) {
@@ -13448,6 +13907,137 @@ async function _firstSyncState() {
   return (await _syncMetaGet(_firstSyncKey())) || null;
 }
 
+async function _registerLocalFirstSyncDevice() {
+  const deviceId = _syncClient();
+  const environment = getFirebaseEnv();
+  const key = "first_sync_device:" + environment + ":" + deviceId;
+  const existing = await _syncMetaGet(key);
+  const now = new Date().toISOString();
+  const registration = {
+    ...(existing || {}),
+    key,
+    deviceId,
+    environment,
+    registeredAt: existing?.registeredAt || now,
+    lastSeenAt: now,
+  };
+  await _syncMetaPut(registration);
+  return registration;
+}
+
+async function _updateLocalDeviceHealth(status, error = null) {
+  const deviceId = _syncClient();
+  const environment = getFirebaseEnv();
+  const key = "first_sync_device:" + environment + ":" + deviceId;
+  const existing = (await _syncMetaGet(key)) || {};
+  const now = new Date().toISOString();
+  const health = {
+    ...existing,
+    key,
+    deviceId,
+    environment,
+    registeredAt: existing.registeredAt || now,
+    lastSeenAt: now,
+    lastSyncStatus: status,
+  };
+  if (status === "completed") {
+    health.lastSuccessfulSyncAt = now;
+    delete health.lastSyncError;
+  } else if (error) {
+    health.lastSyncError = {
+      at: now,
+      code: error.code || "",
+      message: _safeSyncLogText(error.message || String(error)),
+    };
+  }
+  await _syncMetaPut(health);
+  return health;
+}
+
+async function _markLocalFirstSyncDeviceComplete() {
+  const deviceId = _syncClient();
+  const key = "first_sync_device:" + getFirebaseEnv() + ":" + deviceId;
+  const registration = await _syncMetaGet(key);
+  if (!registration)
+    throw new Error("Local device registration is missing at completion");
+  registration.lastFirstSyncCompletedAt = new Date().toISOString();
+  await _syncMetaPut(registration);
+}
+
+async function _probeFirstSyncConnectivity(onProgress = null) {
+  const { getDocsFromServer, limit, query } = window._fbImports || {};
+  if (
+    typeof getDocsFromServer !== "function" ||
+    typeof limit !== "function" ||
+    typeof query !== "function"
+  )
+    throw new Error("Firestore server connectivity probe is unavailable");
+
+  const results = [];
+  for (const store of FIRST_SYNC_STORES) {
+    const snapshot = await getDocsFromServer(query(fbCol(store), limit(1)));
+    if (!snapshot || !Array.isArray(snapshot.docs))
+      throw new Error("Invalid connectivity response for " + store);
+    results.push(store);
+    if (onProgress)
+      onProgress({ checkedCount: results.length, totalCount: FIRST_SYNC_STORES.length });
+  }
+  return {
+    processedCount: results.length,
+    successCount: results.length,
+    outcome:
+      "Firestore server read and permission checks passed for " +
+      results.length +
+      " supported collections",
+  };
+}
+
+function _verifyFirstSyncPersistence(state, onProgress = null) {
+  const incomplete = [];
+  let downloadedCount = 0;
+  let verifiedCount = 0;
+  const totalCount = FIRST_SYNC_STORES.length * 2;
+  let checkedCount = 0;
+  for (const store of FIRST_SYNC_STORES) {
+    for (const phase of ["initial", "catchup"]) {
+      const checkpoint = state.entities?.[store]?.[phase] || {};
+      downloadedCount += Number(checkpoint.downloadedCount || 0);
+      if (checkpoint.status !== "completed")
+        incomplete.push(store + " " + phase + " checkpoint");
+      if (
+        !Number.isSafeInteger(checkpoint.liveCount) ||
+        !Number.isSafeInteger(checkpoint.validatedCount)
+      ) {
+        incomplete.push(store + " " + phase + " local persistence check");
+      } else {
+        verifiedCount += checkpoint.validatedCount;
+        if (checkpoint.validatedCount !== checkpoint.liveCount)
+          incomplete.push(store + " " + phase + " local persistence check");
+      }
+      checkedCount++;
+      if (onProgress) onProgress({ checkedCount, totalCount });
+    }
+  }
+  if (incomplete.length)
+    throw new Error(
+      "First Sync has incomplete local persistence: " +
+        incomplete.slice(0, 5).join(", "),
+    );
+  return {
+    processedCount: checkedCount,
+    successCount: checkedCount,
+    totalCount,
+    outcome:
+      "Verified " +
+      verifiedCount +
+      " live records across " +
+      checkedCount +
+      " completed phase checkpoints (" +
+      downloadedCount +
+      " downloaded records)",
+  };
+}
+
 function _updateFirstSyncStatus(state) {
   if (_syncProgressClearTimer) clearTimeout(_syncProgressClearTimer);
   _syncProgressClearTimer = null;
@@ -13462,6 +14052,9 @@ function _updateFirstSyncStatus(state) {
   if (!progress || !label || !count || !activity) return;
 
   const syncProgress = _firstSyncProgress(state);
+  const validationProgress = state?.validationProgress || {};
+  const preflightProgress = state?.preflightProgress || {};
+  const persistenceProgress = state?.persistenceProgress || {};
   const catchupProgress = Object.values(state?.entities || {}).reduce(
     (progress, entity) => {
       const checkpoint = entity.catchup || {};
@@ -13507,42 +14100,51 @@ function _updateFirstSyncStatus(state) {
     barText = "First sync · Counting total records";
   } else if (state?.status === "in_progress") {
     const entity = (state.currentEntity || "business data").replace(/_/g, " ");
-    const validationProgress = state.validationProgress || {};
     const phase =
-      state.phase === "catchup"
-        ? "Catch-up download"
-        : state.phase === "validation"
-          ? "Verification"
-          : "Initial download";
+      state.phase === "preflight"
+        ? "Readiness checks"
+        : state.phase === "catchup"
+          ? "Catch-up download"
+          : state.phase === "persistence"
+            ? "Persistence verification"
+            : state.phase === "validation"
+              ? "Data validation"
+              : "Initial download";
     const checkpoint =
       state.entities?.[state.currentEntity]?.[
         state.phase === "catchup" ? "catchup" : "initial"
       ];
     const downloaded = checkpoint?.downloadedCount || 0;
     title = "First sync · " + phase;
-    countText =
-      state.phase === "validation"
-        ? validationProgress.status === "in_progress" ||
-          validationProgress.status === "completed"
+    if (state.phase === "preflight") {
+      countText =
+        (preflightProgress.checkedCount || 0) +
+        " of " +
+        (preflightProgress.totalCount || FIRST_SYNC_STORES.length) +
+        " Firestore checks";
+      message =
+        "Checking this device and verifying Firestore read access before downloading data.";
+      barText = "First sync · Readiness checks";
+    } else if (state.phase === "persistence") {
+      countText =
+        (persistenceProgress.checkedCount || 0) +
+        " of " +
+        (persistenceProgress.totalCount || FIRST_SYNC_STORES.length * 2) +
+        " checkpoints verified";
+      message =
+        "Verifying that every initial and catch-up checkpoint represents locally persisted data.";
+      barText = "First sync · Persistence verification";
+    } else if (state.phase === "validation") {
+      countText =
+        validationProgress.status === "in_progress" ||
+        validationProgress.status === "completed"
           ? (validationProgress.checkedCount || 0) +
             " of " +
             (validationProgress.totalCount || 0) +
             " local records verified"
-          : "Preparing verification total"
-        : state.phase === "catchup"
-          ? catchupProgress.downloaded +
-            " of " +
-            catchupProgress.total +
-            " catch-up records"
-        : syncProgress.totalsReady
-          ? syncProgress.downloadedRecords +
-            " of " +
-            syncProgress.totalRecords +
-            " records"
-          : "Counting total records";
-    message =
-      state.phase === "validation"
-        ? validationProgress.status === "in_progress"
+          : "Preparing verification total";
+      message =
+        validationProgress.status === "in_progress"
           ? "Verifying " +
             (validationProgress.currentStore || "local records").replace(
               /_/g,
@@ -13555,37 +14157,52 @@ function _updateFirstSyncStatus(state) {
             " records. Normal sync remains paused until verification passes."
           : validationProgress.status === "completed"
             ? "Local record and relationship checks are complete. Normal sync remains paused until verification passes."
-            : "Loading local records for verification. The percentage will appear when the verification total is ready."
-        : state.phase === "catchup"
-          ? "Initial download is complete. Catch-up work across collections: " +
-            catchupProgress.downloaded +
-            " of " +
-            catchupProgress.total +
-            " records (" +
-            catchupPercent +
-            "%). Current collection: " +
-            entity +
-            " " +
-            downloaded +
-            " of " +
-            (checkpoint?.totalCount || 0) +
-            " records. Normal sync remains paused until verification passes."
-        : "Downloading " +
-          entity +
-          " from " +
-          (FIREBASE_ENVIRONMENTS[getFirebaseEnv()]?.label || "Firebase") +
-          ". " +
-          downloaded +
+            : "Loading local records for verification. The percentage will appear when the verification total is ready.";
+      barText =
+        "First sync · Verification" +
+        (validationProgress.currentStore
+          ? ": " + validationProgress.currentStore.replace(/_/g, " ")
+          : "");
+    } else if (state.phase === "catchup") {
+      countText =
+        catchupProgress.downloaded +
+        " of " +
+        catchupProgress.total +
+        " catch-up records";
+      message =
+        "Initial download is complete. Catch-up work across collections: " +
+        catchupProgress.downloaded +
+        " of " +
+        catchupProgress.total +
+        " records (" +
+        catchupPercent +
+        "%). Current collection: " +
+        entity +
+        " " +
+        downloaded +
+        " of " +
+        (checkpoint?.totalCount || 0) +
+        " records. Normal sync remains paused until verification passes.";
+      barText = "First sync · " + phase + ": " + entity;
+    } else {
+      countText = syncProgress.totalsReady
+        ? syncProgress.downloadedRecords +
           " of " +
-          (checkpoint?.totalCount || 0) +
-          " records in this collection; progress is checkpointed for resume.";
-    barText =
-      state.phase === "validation"
-        ? "First sync · Verification" +
-          (validationProgress.currentStore
-            ? ": " + validationProgress.currentStore.replace(/_/g, " ")
-            : "")
-        : "First sync · " + phase + ": " + entity;
+          syncProgress.totalRecords +
+          " records"
+        : "Counting total records";
+      message =
+        "Downloading " +
+        entity +
+        " from " +
+        (FIREBASE_ENVIRONMENTS[getFirebaseEnv()]?.label || "Firebase") +
+        ". " +
+        downloaded +
+        " of " +
+        (checkpoint?.totalCount || 0) +
+        " records in this collection; progress is checkpointed for resume.";
+      barText = "First sync · " + phase + ": " + entity;
+    }
   } else if (state?.status === "interrupted") {
     title = "First sync paused";
     countText = syncProgress.totalsReady
@@ -13617,26 +14234,47 @@ function _updateFirstSyncStatus(state) {
   label.textContent = title;
   count.textContent = countText;
   activity.textContent = message;
-  const validationProgress = state?.validationProgress || {};
-  const percent =
-    complete
-      ? 100
-      : state?.phase === "catchup"
-        ? catchupPercent
-        : state?.phase === "validation"
-          ? validationProgress.status === "completed"
-            ? 100
-            : validationProgress.totalCount > 0
-              ? Math.min(
+  let percent;
+  if (complete) percent = 100;
+  else if (state?.phase === "preflight")
+    percent =
+      preflightProgress.totalCount > 0
+        ? Math.min(
+            100,
+            Math.floor(
+              (preflightProgress.checkedCount / preflightProgress.totalCount) *
+                100,
+            ),
+          )
+        : null;
+  else if (state?.phase === "persistence")
+    percent =
+      persistenceProgress.totalCount > 0
+        ? Math.min(
+            100,
+            Math.floor(
+              (persistenceProgress.checkedCount /
+                persistenceProgress.totalCount) *
+                100,
+            ),
+          )
+        : null;
+  else if (state?.phase === "catchup") percent = catchupPercent;
+  else if (state?.phase === "validation")
+    percent =
+      validationProgress.status === "completed"
+        ? 100
+        : validationProgress.totalCount > 0
+          ? Math.min(
+              100,
+              Math.floor(
+                (validationProgress.checkedCount /
+                  validationProgress.totalCount) *
                   100,
-                  Math.floor(
-                    (validationProgress.checkedCount /
-                      validationProgress.totalCount) *
-                      100,
-                  ),
-                )
-              : null
-          : syncProgress.percent;
+              ),
+            )
+          : null;
+  else percent = syncProgress.percent;
   if (percent === null) {
     progress.dataset.indeterminate = "true";
     if (fill) fill.style.width = "30%";
@@ -13676,9 +14314,11 @@ function updateFirstSyncUI(state = null) {
     title.textContent = complete
       ? "Initial synchronization completed"
       : state?.status === "in_progress"
-        ? state.phase === "validation"
-          ? "Verifying downloaded business data"
-          : "Downloading business data"
+        ? state.phase === "preflight"
+          ? "Checking First Sync readiness"
+          : state.phase === "persistence" || state.phase === "validation"
+            ? "Verifying downloaded business data"
+            : "Downloading business data"
         : state?.status === "interrupted"
           ? "Synchronization interrupted"
           : state?.status === "failed"
@@ -13695,7 +14335,23 @@ function updateFirstSyncUI(state = null) {
         (state.countingPhase === "catchup" ? "catch-up" : "initial") +
         " download before showing the percentage.";
     } else if (state?.status === "in_progress") {
-      if (state.phase === "validation") {
+      if (state.phase === "preflight") {
+        const preflight = state.preflightProgress || {};
+        detail.textContent =
+          "Checking this device and Firestore access: " +
+          (preflight.checkedCount || 0) +
+          " of " +
+          (preflight.totalCount || FIRST_SYNC_STORES.length) +
+          " collections.";
+      } else if (state.phase === "persistence") {
+        const persistence = state.persistenceProgress || {};
+        detail.textContent =
+          "Verifying locally saved download checkpoints: " +
+          (persistence.checkedCount || 0) +
+          " of " +
+          (persistence.totalCount || FIRST_SYNC_STORES.length * 2) +
+          ".";
+      } else if (state.phase === "validation") {
         const validation = state.validationProgress || {};
         detail.textContent =
           validation.status === "in_progress"
@@ -13894,6 +14550,21 @@ function _firstSyncProgress(state) {
 }
 
 async function _firstSyncPrepareTotals(state, phase) {
+  for (const store of FIRST_SYNC_STORES) {
+    const checkpoint = state.entities[store][phase];
+    if (
+      checkpoint.status === "completed" &&
+      (!Number.isSafeInteger(checkpoint.liveCount) ||
+        !Number.isSafeInteger(checkpoint.validatedCount))
+    ) {
+      checkpoint.status = "pending";
+      checkpoint.downloadedCount = 0;
+      checkpoint.totalCount = null;
+      checkpoint.liveCount = 0;
+      checkpoint.validatedCount = 0;
+      checkpoint.lastDocumentId = null;
+    }
+  }
   const missingTotals = FIRST_SYNC_STORES.filter(
     (store) =>
       !Number.isSafeInteger(state.entities[store][phase].totalCount) ||
@@ -13938,15 +14609,30 @@ async function _firstSyncDownloadEntity(state, store, phase) {
   const collectionName = fbColName(store);
   const collectionRef = collection(fbDb, collectionName);
   const checkpoint = state.entities[store][phase];
+  if (
+    checkpoint.status === "completed" &&
+    (!Number.isSafeInteger(checkpoint.liveCount) ||
+      !Number.isSafeInteger(checkpoint.validatedCount))
+  ) {
+    checkpoint.status = "pending";
+    checkpoint.downloadedCount = 0;
+    checkpoint.totalCount = null;
+    checkpoint.liveCount = 0;
+    checkpoint.validatedCount = 0;
+    checkpoint.lastDocumentId = null;
+  }
   if (checkpoint.status === "completed") return checkpoint;
 
   checkpoint.status = "downloading";
   await _saveFirstSyncState(state);
+  let batchSize = _initialSyncPageSize(FIRST_SYNC_BATCH_SIZE);
   while (navigator.onLine) {
     const constraints = [orderBy(documentId())];
     if (checkpoint.lastDocumentId)
       constraints.push(startAfter(checkpoint.lastDocumentId));
-    constraints.push(limit(FIRST_SYNC_BATCH_SIZE));
+    const pageSize = batchSize;
+    const requestStartedAt = Date.now();
+    constraints.push(limit(pageSize));
     const snap = await getDocsFromServer(query(collectionRef, ...constraints));
     const localCache = snap.size
       ? _createRemoteLocalCache(await dbAll(store))
@@ -13967,7 +14653,7 @@ async function _firstSyncDownloadEntity(state, store, phase) {
       _firstSyncIsLiveDocument(store, remote),
     );
     if (liveDocs.length) {
-      const localIndex = _firstSyncLocalIndex(store, await dbAll(store));
+      const localIndex = _firstSyncLocalIndex(store, localCache?.rows || []);
       const missing = liveDocs.find(
         (remote) => !_firstSyncLocalHasDocument(store, localIndex, remote),
       );
@@ -13978,17 +14664,19 @@ async function _firstSyncDownloadEntity(state, store, phase) {
     }
     checkpoint.downloadedCount =
       (checkpoint.downloadedCount || 0) + snap.size;
-    if (phase === "catchup") {
-      checkpoint.liveCount =
-        (checkpoint.liveCount || 0) +
-        liveDocs.length;
-      checkpoint.validatedCount =
-        (checkpoint.validatedCount || 0) + liveDocs.length;
-    }
+    checkpoint.liveCount =
+      (checkpoint.liveCount || 0) + liveDocs.length;
+    checkpoint.validatedCount =
+      (checkpoint.validatedCount || 0) + liveDocs.length;
     if (snap.size) checkpoint.lastDocumentId = snap.docs[snap.size - 1].id;
-    if (snap.size < FIRST_SYNC_BATCH_SIZE) checkpoint.status = "completed";
+    if (snap.size < pageSize) checkpoint.status = "completed";
     await _saveFirstSyncState(state);
     if (checkpoint.status === "completed") break;
+    batchSize = _adaptSyncPageSize(
+      pageSize,
+      Date.now() - requestStartedAt,
+      FIRST_SYNC_BATCH_SIZE,
+    );
   }
   if (!navigator.onLine) throw new Error("Internet connection was lost");
   return checkpoint;
@@ -14007,7 +14695,13 @@ async function _validateFirstSync(state, onProgress = null) {
     }
   }
 
-  const stores = ["items", "shoe_sizes", "customers", "customer_txns"];
+  const stores = [
+    "items",
+    "shoe_sizes",
+    "customers",
+    "customer_txns",
+    "stock_moves",
+  ];
   const records = {};
   const progress = {
     status: "counting",
@@ -14042,13 +14736,22 @@ async function _validateFirstSync(state, onProgress = null) {
   };
 
   const itemCodes = new Set();
+  const itemIds = new Set();
   for (const item of records.items) {
-    itemCodes.add(String(item.code || ""));
+    if (item.code != null && item.code !== "")
+      itemCodes.add(String(item.code));
+    for (const id of [item.id, item.fbId]) {
+      if (id != null && id !== "") itemIds.add(String(id));
+    }
     advance("items");
   }
   const orphanSizes = [];
   for (const size of records.shoe_sizes) {
-    if (size.itemCode && !itemCodes.has(String(size.itemCode)))
+    const linkedById =
+      size.itemId != null && itemIds.has(String(size.itemId));
+    const linkedByCode =
+      size.itemCode != null && itemCodes.has(String(size.itemCode));
+    if (!linkedById && !linkedByCode)
       orphanSizes.push(size);
     advance("shoe_sizes");
   }
@@ -14069,6 +14772,7 @@ async function _validateFirstSync(state, onProgress = null) {
       !customerIds.has(String(txn.customerId))
     )
       orphanTransactions.push(txn);
+    else if (txn.customerId == null) orphanTransactions.push(txn);
     advance("customer_txns");
   }
   if (orphanTransactions.length)
@@ -14077,6 +14781,32 @@ async function _validateFirstSync(state, onProgress = null) {
         orphanTransactions.length +
         " missing customer link(s)",
     );
+  const stockReconciliation = window.StockReconciliation;
+  if (!stockReconciliation?.createLedgerReport)
+    throw new Error("Stock ledger validation is unavailable");
+  const ledger = stockReconciliation.createLedgerReport({
+    items: records.items,
+    shoe_sizes: records.shoe_sizes,
+    stock_moves: records.stock_moves,
+  });
+  const stockFindings = ledger.rows.filter(
+    (row) => row.comparable && row.delta !== 0,
+  );
+  state.validationReport = {
+    checkedAt: new Date().toISOString(),
+    checkedCount: progress.totalCount,
+    shoeSizes: records.shoe_sizes.length,
+    orphanShoeSizes: orphanSizes.length,
+    customerTransactions: records.customer_txns.length,
+    orphanCustomerTransactions: orphanTransactions.length,
+    stockLedger: {
+      comparable: ledger.comparable,
+      notComparable: ledger.notComparable,
+      driftCount: stockFindings.length,
+      findings: stockFindings.slice(0, 100),
+    },
+  };
+  for (const move of records.stock_moves) advance("stock_moves");
   progress.status = "completed";
   progress.checkedCount = progress.totalCount;
   progress.currentStore = null;
@@ -14164,6 +14894,7 @@ async function ensureFirstSync() {
       state.status === "in_progress" ||
       state.status === "interrupted" ||
       state.status === "failed";
+    const savedInitializationStatus = state.status;
     const ownsSession = !_activeSyncSession;
     const syncSession =
       _activeSyncSession ||
@@ -14175,46 +14906,249 @@ async function ensureFirstSync() {
     _firstSyncRunning = true;
     state.status = "in_progress";
     state.error = null;
+    state.phase = "preflight";
+    state.currentEntity = "readiness";
+    state.preflightProgress = { checkedCount: 0, totalCount: FIRST_SYNC_STORES.length };
     state.startedAt = state.startedAt || new Date().toISOString();
-    updateFirstSyncUI(state);
-    setFbStatus("syncing");
     try {
-      for (const phase of ["initial", "catchup"]) {
+      await _saveFirstSyncState(state);
+      updateFirstSyncUI(state);
+      setFbStatus("syncing");
+      await _runSyncStage(
+        syncSession,
+        {
+          stageId: "REGISTER_DEVICE",
+          name: "Register this browser for First Sync",
+          sequence: 3,
+        },
+        async () => {
+          const registration = await _registerLocalFirstSyncDevice();
+          return {
+            processedCount: 1,
+            successCount: 1,
+            outcome:
+              "Stable local device identity " +
+              registration.deviceId +
+              " is registered for this environment",
+          };
+        },
+      );
+      await _runSyncStage(
+        syncSession,
+        {
+          stageId: "CHECK_INITIALIZATION",
+          name: "Check local initialization state",
+          sequence: 4,
+        },
+        async () => {
+          if (savedInitializationStatus === "completed")
+            throw new Error(
+              "Initialization completed in another tab; reconnect before retrying",
+            );
+          return {
+            processedCount: 1,
+            successCount: 1,
+            outcome: resumed
+              ? "Saved local First Sync checkpoints will be resumed"
+              : "Saved local initialization status is " +
+                (savedInitializationStatus || "not started"),
+          };
+        },
+      );
+      await _runSyncStage(
+        syncSession,
+        {
+          stageId: "VALIDATE_CONNECTIVITY",
+          name: "Verify Firestore access",
+          totalCount: FIRST_SYNC_STORES.length,
+          sequence: 5,
+        },
+        () =>
+          _probeFirstSyncConnectivity((progress) => {
+            state.preflightProgress = progress;
+            updateFirstSyncUI(state);
+          }),
+      );
+      await _runSyncStage(
+        syncSession,
+        {
+          stageId: "PREPARE_INITIAL_SYNC",
+          name: "Prepare local First Sync checkpoints",
+          sequence: 6,
+        },
+        async () => {
+          await _saveFirstSyncState(state);
+          return {
+            outcome:
+              "Local resume checkpoints are ready; Firestore does not provide a consistent multi-collection snapshot through this client workflow",
+          };
+        },
+      );
+      const phases = ["initial", "catchup"];
+      for (let phaseIndex = 0; phaseIndex < phases.length; phaseIndex++) {
+        const phase = phases[phaseIndex];
         if (!navigator.onLine) throw new Error("Internet connection was lost");
         state.phase = phase;
         state.currentEntity = null;
-        await _firstSyncPrepareTotals(state, phase);
-        for (const store of FIRST_SYNC_STORES) {
+        await _runSyncStage(
+          syncSession,
+          {
+            stageId: "FIRST_SYNC_COUNT_" + phase.toUpperCase(),
+            name: "Count " + phase + " records",
+            sequence: 7 + phaseIndex * (FIRST_SYNC_STORES.length + 1),
+          },
+          () => _firstSyncPrepareTotals(state, phase),
+        );
+        for (
+          let storeIndex = 0;
+          storeIndex < FIRST_SYNC_STORES.length;
+          storeIndex++
+        ) {
+          const store = FIRST_SYNC_STORES[storeIndex];
           if (!navigator.onLine) throw new Error("Internet connection was lost");
           state.currentEntity = store;
           state.phase = phase;
           await _saveFirstSyncState(state);
-          await _firstSyncDownloadEntity(state, store, phase);
+          await _runSyncStage(
+            syncSession,
+            {
+              stageId:
+                "FIRST_SYNC_" + phase.toUpperCase() + "_" + store.toUpperCase(),
+              name:
+                (phase === "initial" ? "Initial download · " : "Catch-up · ") +
+                store,
+              totalCount:
+                state.entities[store][phase].totalCount || 0,
+              checkpoint:
+                state.entities[store][phase].lastDocumentId || "",
+              sequence:
+                8 +
+                phaseIndex * (FIRST_SYNC_STORES.length + 1) +
+                storeIndex,
+              entity: store,
+            },
+            async (stage) => {
+              const checkpoint = state.entities[store][phase];
+              try {
+                const result = await _firstSyncDownloadEntity(
+                  state,
+                  store,
+                  phase,
+                );
+                stage.checkpoint = result.lastDocumentId || "";
+                stage.totalCount = result.totalCount || 0;
+                stage.processedCount = result.downloadedCount || 0;
+                stage.successCount = result.downloadedCount || 0;
+                return result;
+              } catch (error) {
+                stage.checkpoint = checkpoint.lastDocumentId || "";
+                stage.totalCount = checkpoint.totalCount || 0;
+                stage.processedCount = checkpoint.downloadedCount || 0;
+                stage.successCount = checkpoint.downloadedCount || 0;
+                throw error;
+              }
+            },
+          );
         }
       }
+
+      state.currentEntity = "persistence";
+      state.phase = "persistence";
+      state.persistenceProgress = {
+        checkedCount: 0,
+        totalCount: FIRST_SYNC_STORES.length * 2,
+      };
+      await _saveFirstSyncState(state);
+      await _runSyncStage(
+        syncSession,
+        {
+          stageId: "PERSIST_LOCAL_DATA",
+          name: "Verify downloaded data and checkpoints",
+          totalCount: FIRST_SYNC_STORES.length * 2,
+          sequence: 29,
+        },
+        async () =>
+          _verifyFirstSyncPersistence(state, (progress) => {
+            state.persistenceProgress = progress;
+            updateFirstSyncUI(state);
+          }),
+      );
 
       state.currentEntity = "validation";
       state.phase = "validation";
       await _saveFirstSyncState(state);
-      const validationErrors = await _validateFirstSync(state, (progress) => {
-        state.validationProgress = progress;
-        updateFirstSyncUI(state);
-      });
-      if (validationErrors.length)
-        throw new Error(validationErrors.join("; "));
+      await _runSyncStage(
+        syncSession,
+        {
+          stageId: "VALIDATE_INITIAL_DATA",
+          name: "Validate initial data",
+          sequence: 30,
+        },
+        async () => {
+          const errors = await _validateFirstSync(state, (progress) => {
+            state.validationProgress = progress;
+            updateFirstSyncUI(state);
+          });
+          await _saveFirstSyncState(state);
+          if (errors.length) throw new Error(errors.join("; "));
+          const stock = state.validationReport?.stockLedger || {};
+          return {
+            processedCount:
+              state.validationProgress?.checkedCount || 0,
+            successCount:
+              state.validationProgress?.checkedCount || 0,
+            outcome:
+              "Local records and relationships validated; " +
+              (stock.driftCount || 0) +
+              " stock-ledger variance(s) reported without changing inventory",
+          };
+        },
+      );
 
-      state.status = "completed";
-      state.completedAt = new Date().toISOString();
-      state.currentEntity = null;
-      state.phase = "completed";
-      await _saveFirstSyncState(state);
-      _firstSyncCompleted = true;
+      await _runSyncStage(
+        syncSession,
+        {
+          stageId: "COMPLETE_INITIALIZATION",
+          name: "Complete First Sync",
+          sequence: 31,
+        },
+        async () => {
+          state.status = "completed";
+          state.completedAt = new Date().toISOString();
+          state.currentEntity = null;
+          state.phase = "completed";
+          await _saveFirstSyncState(state);
+          await _markLocalFirstSyncDeviceComplete();
+          return {
+            processedCount: 1,
+            successCount: 1,
+            outcome:
+              "Verified initialization status and completion time were saved locally",
+          };
+        },
+      );
+      await _runSyncStage(
+        syncSession,
+        {
+          stageId: "HANDOVER_NORMAL_SYNC",
+          name: "Enable normal synchronization",
+          sequence: 32,
+        },
+        async () => {
+          _firstSyncCompleted = true;
+          return {
+            outcome:
+              "First Sync verified; normal sync is enabled after initialization",
+          };
+        },
+      );
       sessionStatus = "completed";
       if (_syncChannel)
         _syncChannel.postMessage({ type: "first-sync-completed" });
       toast("Initial synchronization completed and verified", "ok");
       return true;
     } catch (error) {
+      _firstSyncCompleted = false;
       state.status = navigator.onLine ? "failed" : "interrupted";
       sessionStatus = state.status;
       state.error = error.message || String(error);
@@ -14417,6 +15351,22 @@ function _classifySyncError(error) {
       blocksQueue: true,
       message,
     };
+  if (code === "sync-conflict")
+    return {
+      code,
+      category: "conflict",
+      retryable: false,
+      blocksQueue: false,
+      message,
+    };
+  if (code === "sync-lease-lost")
+    return {
+      code,
+      category: "concurrency",
+      retryable: true,
+      blocksQueue: true,
+      message,
+    };
   if (
     ["invalid-argument", "dataerror", "datacloneerror"].includes(code)
   )
@@ -14461,11 +15411,48 @@ function _classifySyncError(error) {
 }
 
 function _syncRetryDelay(attempt, random = Math.random) {
+  const connection =
+    typeof navigator !== "undefined" ? navigator.connection : null;
   const base = Math.min(
     120000,
     2000 * Math.pow(2, Math.min(Math.max(Number(attempt) - 1, 0), 6)),
   );
-  return Math.min(120000, Math.round(base * (0.5 + random())));
+  const multiplier =
+    connection?.saveData || connection?.effectiveType === "slow-2g"
+      ? 2
+      : connection?.effectiveType === "2g"
+        ? 1.5
+        : 1;
+  return Math.min(120000, Math.round(base * multiplier * (0.5 + random())));
+}
+
+function _syncNetworkInfo() {
+  const connection =
+    typeof navigator !== "undefined" ? navigator.connection : null;
+  return {
+    effectiveType: connection?.effectiveType || "",
+    saveData: Boolean(connection?.saveData),
+  };
+}
+
+function _initialSyncPageSize(maximum, network = _syncNetworkInfo()) {
+  let ratio = 1;
+  if (network.saveData || network.effectiveType === "2g") ratio = 0.5;
+  if (network.effectiveType === "slow-2g") ratio = 0.25;
+  if (network.effectiveType === "3g") ratio = Math.min(ratio, 0.75);
+  return Math.max(1, Math.floor(maximum * ratio));
+}
+
+function _adaptSyncPageSize(current, durationMs, maximum, network = _syncNetworkInfo()) {
+  if (durationMs >= 5000) return Math.max(1, Math.floor(current / 2));
+  if (
+    durationMs < 800 &&
+    !network.saveData &&
+    !["slow-2g", "2g"].includes(network.effectiveType) &&
+    current < maximum
+  )
+    return Math.min(maximum, current + Math.max(1, Math.floor(current / 4)));
+  return current;
 }
 
 async function _readDeadLetters() {
@@ -14581,13 +15568,26 @@ async function updateSyncDot() {
     }
 
     // 3. Pending local operations
-    const pending = db.objectStoreNames.contains("sync_queue")
-      ? (await dbAll("sync_queue")).filter((q) => q.status !== "done").length
-      : 0;
+    const queuedOperations = db.objectStoreNames.contains("sync_queue")
+      ? await dbAll("sync_queue")
+      : [];
+    const pending = queuedOperations.filter(
+      (q) => q.status !== "done",
+    ).length;
+    const blockedCount = queuedOperations.filter(
+      (q) => q.status === "blocked",
+    ).length;
     if (pending) {
       _setSyncProgress("push", 0, pending);
       const noun = pending === 1 ? "change" : "changes";
-      if (_lastSyncError) {
+      if (blockedCount) {
+        _applySyncState(
+          "ahead",
+          "Waiting for dependency",
+          blockedCount +
+            " change(s) are waiting for required records — open Sync Management",
+        );
+      } else if (_lastSyncError) {
         _applySyncState(
           "error",
           "Sync error",
@@ -14639,7 +15639,13 @@ async function syncPushOnly() {
   }
   setFbStatus("syncing");
   try {
-    await forcePushToFirebase(true);
+    const result = await runNormalSync({
+      push: true,
+      pull: false,
+      reason: "manual-push",
+      silent: true,
+    });
+    if (result.status === "partial") throw new Error(result.pushError);
     _pushFailCount = 0;
     _lastSyncError = null;
     setFbStatus("on");
@@ -14665,7 +15671,12 @@ async function syncPullOnly() {
   }
   setFbStatus("syncing");
   try {
-    await pullFromFirebase(true);
+    await runNormalSync({
+      push: false,
+      pull: true,
+      reason: "manual-pull",
+      silent: true,
+    });
     await refreshUI({ sync: false });
     setFbStatus("on");
     toast("Changes downloaded ✓", "ok");
@@ -14697,70 +15708,493 @@ function openSyncPanel() {
 }
 window.openSyncPanel = openSyncPanel;
 
-/** Manual force-sync: push ALL local data to cloud then pull, with diagnostics */
-async function runForceSync(silent = false) {
-  if (!_firstSyncCompleted && getFirebaseEnv() !== "development") {
-    if (!silent)
-      toast("Complete initial synchronization before running normal sync.", "err");
-    return;
+function _mergeNormalSyncOptions(first, next) {
+  if (!first) return { ...next };
+  return {
+    ...first,
+    ...next,
+    push: first.push || next.push,
+    pull: first.pull || next.pull,
+    fullPull: first.fullPull || next.fullPull,
+    pushAfterPull: first.pushAfterPull || next.pushAfterPull,
+    normalizeAfterPull: first.normalizeAfterPull || next.normalizeAfterPull,
+    silent: first.silent && next.silent,
+    reasons: Array.from(
+      new Set([].concat(first.reasons || [], next.reasons || []).filter(Boolean)),
+    ),
+  };
+}
+
+function runNormalSync(options = {}) {
+  const requested = {
+    push: options.push !== false,
+    pull: options.pull !== false,
+    fullPull: options.fullPull === true,
+    pushAfterPull: options.pushAfterPull === true,
+    normalizeAfterPull: options.normalizeAfterPull === true,
+    silent: options.silent !== false,
+    reasons: [options.reason || "requested"],
+  };
+  if (_normalSyncPromise) {
+    _normalSyncRerunOptions = _mergeNormalSyncOptions(
+      _normalSyncRerunOptions,
+      requested,
+    );
+    return _normalSyncPromise;
   }
-  if (!navigator.onLine) {
-    toast("No internet connection", "err");
-    return;
-  }
-  if (!fbReady || !fbDb) {
-    toast("Firebase not connected — check Settings", "err");
-    return;
-  }
+  const run = async () => {
+    let current = requested;
+    let result;
+    let unresolvedPartial = null;
+    while (current) {
+      _normalSyncRerunOptions = null;
+      result = await _executeNormalSync(current);
+      if (result.status === "partial") unresolvedPartial = result;
+      else if (current.push) unresolvedPartial = null;
+      current = _normalSyncRerunOptions;
+    }
+    return unresolvedPartial
+      ? { ...result, status: "partial", pushError: unresolvedPartial.pushError }
+      : result;
+  };
+  _normalSyncPromise = run().finally(() => {
+    _normalSyncPromise = null;
+  });
+  return _normalSyncPromise;
+}
+
+async function _executeNormalSync(options) {
   const ownsSession = !_activeSyncSession;
-  const syncSession =
-    _activeSyncSession || (await _beginSyncSession("manual-full"));
-  let sessionStatus = "completed";
-  if (!silent) {
+  const session =
+    _activeSyncSession ||
+    (await _beginSyncSession(
+      options.push && options.pull ? "normal-full" : options.push ? "normal-push" : "normal-pull",
+    ));
+  let sessionStatus = "failed";
+  let leaseAcquired = false;
+  let runError = null;
+  let pushIssue = null;
+  let pullResult = null;
+  let leaseRenewalTimer = null;
+  let leaseRenewalPromise = Promise.resolve();
+  let leaseRenewalError = null;
+  const firstRunStageIndex = (session.stages || []).length;
+  let releaseStageRecorded = false;
+  const verifyLeaseRenewal = async () => {
+    await leaseRenewalPromise;
+    if (leaseRenewalError) throw leaseRenewalError;
+  };
+
+  if (!options.silent) {
     setFbStatus("syncing");
     toast("Syncing…", "");
   }
+
   try {
-    // Repair sale IDs and cancel stale local sale tombstones before draining
-    // the outbox, so an old delete cannot remove a sale that still exists.
-    const salesRepaired = await deduplicateSales();
-    if (salesRepaired > 0)
-      console.log(
-        "[SYNC] Repaired " + salesRepaired + " sale identity collision(s)",
-      );
-    // Push offline work first so the user's local changes reach the cloud
-    // before remote data is merged into this device.
-    let pushIssue = null;
-    try {
-      await forcePushToFirebase(true);
-    } catch (e) {
-      if (!e.syncPartial) throw e;
-      pushIssue = e;
+    await _runSyncStage(
+      session,
+      {
+        stageId: "TRIGGER_SYNC",
+        name: "Accept synchronization trigger",
+        sequence: 1,
+      },
+      async () => ({
+        outcome:
+          "Accepted " +
+          (options.reasons || ["requested"]).join(", ") +
+          " trigger; concurrent requests will be coalesced",
+      }),
+    );
+    await _runSyncStage(
+      session,
+      {
+        stageId: "PRECHECK_SYNC",
+        name: "Validate synchronization readiness",
+        sequence: 2,
+      },
+      async () => {
+        await _updateLocalDeviceHealth("started");
+        if (!navigator.onLine) throw new Error("No internet connection");
+        if (!fbReady || !fbDb) throw new Error("Firebase is not connected");
+        if (!_firstSyncCompleted && getFirebaseEnv() !== "development")
+          throw new Error("Complete First Sync before normal synchronization");
+        if (_firstSyncRunning)
+          throw new Error("First Sync is active; normal sync must wait");
+        if (!db || !db.objectStoreNames.contains("sync_queue"))
+          throw new Error("The local sync queue is unavailable");
+        if (db.version !== DB_VER)
+          throw new Error(
+            "Local database schema " +
+              db.version +
+              " is not compatible with app schema " +
+              DB_VER,
+          );
+        return {
+          processedCount: 1,
+          successCount: 1,
+          outcome:
+            "Firebase, local outbox and First Sync state are ready for " +
+            (options.push && options.pull
+              ? "upload and download"
+              : options.push
+                ? "upload"
+                : "download"),
+        };
+      },
+    );
+
+    await _withSyncLock(async () => {
+      try {
+        await _runSyncStage(
+          session,
+          {
+            stageId: "ACQUIRE_SYNC_LOCK",
+            name: "Acquire shared synchronization lease",
+            sequence: 3,
+          },
+          async () => {
+            if (_firstSyncRunning)
+              throw new Error("First Sync became active before the lock was acquired");
+            if (!(await _acquireSyncLease()))
+              throw new Error("Another sync worker owns the device lease");
+            leaseAcquired = true;
+            leaseRenewalTimer = setInterval(() => {
+              if (leaseRenewalError) return;
+              leaseRenewalPromise = leaseRenewalPromise
+                .then(async () => {
+                  if (!(await _renewSyncLease()))
+                    throw new Error("Sync lease ownership was lost");
+                })
+                .catch((error) => {
+                  leaseRenewalError = error;
+                });
+            }, 40000);
+            return {
+              processedCount: 1,
+              successCount: 1,
+              outcome: "Exclusive browser lock and device lease are held",
+            };
+          },
+        );
+
+        if (options.push) {
+          await _runSyncStage(
+            session,
+            {
+              stageId: "PREPARE_SYNC",
+              name: "Prepare queued changes for upload",
+              sequence: 4,
+            },
+            async () => {
+              const repaired = await deduplicateSales({ coordinated: true });
+              return {
+                processedCount: repaired,
+                successCount: repaired,
+                outcome:
+                  repaired > 0
+                    ? "Repaired " + repaired + " sale identity collision(s)"
+                    : "No local sale identity repairs were needed",
+              };
+            },
+          );
+          try {
+            await forcePushToFirebase(true, {
+              coordinated: true,
+              salesPrepared: true,
+            });
+          } catch (error) {
+            if (!error.syncPartial) throw error;
+            pushIssue = error;
+          }
+          await verifyLeaseRenewal();
+        } else {
+          for (const stage of [
+            ["PREPARE_QUEUE", "Prepare upload queue", 4],
+            ["RESOLVE_DEPENDENCIES", "Resolve queued dependencies", 5],
+            ["UPLOAD_CHANGES", "Upload queued changes", 6],
+            ["VERIFY_UPLOADS", "Verify uploaded changes", 7],
+          ])
+            await _skipSyncStage(
+              session,
+              { stageId: stage[0], name: stage[1], sequence: stage[2] },
+              "This run was requested as download-only",
+            );
+        }
+
+        if (options.pull) {
+          pullResult = await pullFromFirebase(true, {
+            coordinated: true,
+            full: options.fullPull,
+          });
+          await verifyLeaseRenewal();
+          if (options.normalizeAfterPull) await normalizeSyncIds();
+          if (options.pushAfterPull) {
+            try {
+              await forcePushToFirebase(true, { coordinated: true });
+              pushIssue = null;
+            } catch (error) {
+              if (!error.syncPartial) throw error;
+              pushIssue = error;
+            }
+            await verifyLeaseRenewal();
+          }
+        } else {
+          for (const stage of [
+            ["DOWNLOAD_CHANGES", "Download cloud changes", 8],
+            ["APPLY_LOCAL_CHANGES", "Apply downloaded changes locally", 9],
+            ["APPLY_DELETIONS", "Apply cloud deletion markers", 10],
+          ])
+            await _skipSyncStage(
+              session,
+              { stageId: stage[0], name: stage[1], sequence: stage[2] },
+              "This run was requested as upload-only",
+            );
+          await _skipSyncStage(
+            session,
+            {
+              stageId: "SYNC_ATTACHMENTS",
+              name: "Synchronize attachments",
+              sequence: 11,
+            },
+            "Photos remain local-only; attachment synchronization is out of scope",
+          );
+          await _skipSyncStage(
+            session,
+            {
+              stageId: "RECONCILE_DATA",
+              name: "Compare local and cloud stock",
+              sequence: 12,
+            },
+            "No cloud download was requested",
+          );
+        }
+        _setSyncProgress("sync", 0, 0, "Validating synchronization result");
+        await _runSyncStage(
+          session,
+          {
+            stageId: "VALIDATE_SYNC_RESULT",
+            name: "Validate synchronization result",
+            sequence: 13,
+          },
+          async () => {
+            if (options.pull && (!pullResult || !Array.isArray(pullResult.checkpoints)))
+              throw new Error("Downloaded changes did not return valid checkpoints");
+            const failedStages = (session.stages || []).slice(firstRunStageIndex).filter(
+              (stage) =>
+                ["failed", "interrupted"].includes(stage.status),
+            );
+            if (failedStages.length && !pushIssue)
+              throw new Error(
+                "Synchronization has " +
+                  failedStages.length +
+                  " failed stage(s)",
+              );
+            return {
+              processedCount: 1,
+              successCount: pushIssue ? 0 : 1,
+              failedCount: pushIssue ? 1 : 0,
+              outcome: pushIssue
+                ? "Download completed; upload remains partial: " + pushIssue.message
+                : "All requested sync directions completed without failed stages",
+            };
+          },
+        );
+
+        await verifyLeaseRenewal();
+        if (options.pull) {
+          await _runSyncStage(
+            session,
+            {
+              stageId: "COMMIT_CHECKPOINTS",
+              name: "Commit download checkpoints",
+              sequence: 14,
+            },
+            async () => {
+              for (const checkpoint of pullResult.checkpoints)
+                await _syncMetaPut(checkpoint);
+              return {
+                processedCount: pullResult.checkpoints.length,
+                successCount: pullResult.checkpoints.length,
+                outcome:
+                  "Saved " +
+                  pullResult.checkpoints.length +
+                  " validated collection cursor(s)",
+              };
+            },
+          );
+        } else {
+          await _skipSyncStage(
+            session,
+            {
+              stageId: "COMMIT_CHECKPOINTS",
+              name: "Commit download checkpoints",
+              sequence: 14,
+            },
+            "No download was requested",
+          );
+        }
+
+        await _runSyncStage(
+          session,
+          {
+            stageId: "COMPLETE_SYNC",
+            name: "Complete synchronization",
+            sequence: 15,
+          },
+          async () => {
+            await refreshUI({ sync: false });
+            return {
+              outcome: pushIssue
+                ? "Download committed; upload work remains queued or retained for review"
+                : "All requested synchronization stages completed",
+            };
+          },
+        );
+        sessionStatus = pushIssue ? "partial" : "completed";
+        _pushFailCount = pushIssue ? Math.max(1, _pushFailCount) : 0;
+        _lastSyncError = pushIssue
+          ? _safeSyncLogText(pushIssue.message)
+          : null;
+        setFbStatus(pushIssue ? "error" : "on");
+        if (pushIssue)
+          _setSyncProgress(
+            "error",
+            0,
+            0,
+            "Some local changes remain queued: " + pushIssue.message,
+          );
+        else _clearSyncProgress();
+      } catch (error) {
+        runError = error;
+        sessionStatus = error.syncPartial ? "partial" : "failed";
+      } finally {
+        releaseStageRecorded = true;
+        try {
+          if (leaseRenewalTimer !== null) clearInterval(leaseRenewalTimer);
+          await leaseRenewalPromise;
+          if (leaseRenewalError && !runError) {
+            runError = leaseRenewalError;
+            sessionStatus = "failed";
+          }
+          if (leaseAcquired) {
+            await _runSyncStage(
+              session,
+              {
+                stageId: "RELEASE_SYNC_LOCK",
+                name: "Release synchronization lease",
+                sequence: 16,
+              },
+              async () => {
+                await _releaseSyncLease();
+                leaseAcquired = false;
+                return {
+                  processedCount: 1,
+                  successCount: 1,
+                  outcome: "Shared lock scope is ending and device lease was released",
+                };
+              },
+            );
+          } else {
+            await _skipSyncStage(
+              session,
+              {
+                stageId: "RELEASE_SYNC_LOCK",
+                name: "Release synchronization lease",
+                sequence: 16,
+              },
+              "This run did not acquire the device lease",
+            );
+          }
+        } catch (releaseError) {
+          if (!runError) runError = releaseError;
+          sessionStatus = "failed";
+          setFbStatus("error");
+        }
+      }
+    });
+  } catch (error) {
+    runError = runError || error;
+    sessionStatus = error.syncPartial ? "partial" : "failed";
+  } finally {
+    if (!releaseStageRecorded) {
+      releaseStageRecorded = true;
+      try {
+        await _skipSyncStage(
+          session,
+          {
+            stageId: "RELEASE_SYNC_LOCK",
+            name: "Release synchronization lease",
+            sequence: 16,
+          },
+          "This run did not acquire the device lease",
+        );
+      } catch (stageError) {
+        if (!runError) runError = stageError;
+        sessionStatus = "failed";
+      }
     }
-    await pullFromFirebase(true);
-    if (pushIssue) throw pushIssue;
-    _pushFailCount = 0;
-    _lastSyncError = null;
-    await refreshUI({ sync: false });
-    setFbStatus("on");
-    if (!silent) toast("Sync complete ✓", "ok");
-  } catch (e) {
-    sessionStatus = e.syncPartial ? "partial" : "failed";
-    _lastSyncError = _safeSyncLogText(e.message || String(e));
-    setFbStatus("error");
+    try {
+      await _updateLocalDeviceHealth(
+        sessionStatus,
+        runError || pushIssue,
+      );
+    } catch (healthError) {
+      if (!runError) runError = healthError;
+      sessionStatus = "failed";
+      setFbStatus("error");
+    }
+    if (ownsSession)
+      await _finishSyncSession(
+        session,
+        sessionStatus,
+        runError
+          ? _safeSyncLogText(runError.message || String(runError))
+          : _lastSyncError || "",
+      );
+    else await _saveSyncSession(session);
+  }
+
+  await updateSyncDot();
+  if (runError) {
+    _setSyncProgress(
+      "error",
+      0,
+      0,
+      runError.message || "Synchronization failed",
+    );
+    throw runError;
+  }
+  return {
+    status: sessionStatus,
+    pushError: pushIssue ? pushIssue.message : "",
+    changed: pullResult ? pullResult.changed : 0,
+  };
+}
+
+/** Manual full sync: upload local changes, download cloud changes, and validate. */
+async function runForceSync(silent = false) {
+  try {
+    const result = await runNormalSync({
+      push: true,
+      pull: true,
+      reason: "manual",
+      silent,
+    });
     if (!silent)
       toast(
-        (e.syncPartial ? "Sync partially completed: " : "Sync failed: ") +
-          e.message,
-        "err",
+        result.status === "partial"
+          ? "Sync partially completed: " + result.pushError
+          : "Sync complete ✓",
+        result.status === "partial" ? "err" : "ok",
       );
-    console.error("[SYNC] runForceSync failed:", e);
-  } finally {
-    if (ownsSession)
-      await _finishSyncSession(syncSession, sessionStatus, _lastSyncError || "");
+  } catch (error) {
+    _lastSyncError = _safeSyncLogText(error.message || String(error));
+    setFbStatus("error");
+    if (!silent) toast("Sync failed: " + error.message, "err");
+    console.error("[SYNC] runForceSync failed:", error);
   }
-  await updateSyncDot();
 }
+window.runNormalSync = runNormalSync;
 window.runForceSync = runForceSync;
 
 // Debounce timer — prevents rapid-fire re-renders from multiple listener events
@@ -14866,9 +16300,15 @@ async function _onComeOnline() {
   }
   setFbStatus("syncing");
   try {
-    await forcePushToFirebase(true);
-    await pullFromFirebase(true);
-    await forcePushToFirebase(true);
+    const result = await runNormalSync({
+      push: true,
+      pull: true,
+      pushAfterPull: true,
+      reason: "reconnect",
+      silent: true,
+    });
+    if (result.status === "partial")
+      throw new Error("Some local changes remain queued: " + result.pushError);
     await _refreshAllViews();
     setFbStatus("on");
     toast("Online — sync complete", "ok");
@@ -14892,12 +16332,20 @@ async function _onVisibilityChange() {
     return;
   }
   try {
-    await processSyncQueue(true);
-    await pullFromFirebase(true);
+    const result = await runNormalSync({
+      push: true,
+      pull: true,
+      reason: "visibility",
+      silent: true,
+    });
+    if (result.status === "partial")
+      throw new Error("Some local changes remain queued: " + result.pushError);
     await _refreshAllViews();
     setFbStatus("on");
   } catch (e) {
-    /* non-critical */
+    _lastSyncError = e.message || "Sync failed while restoring visibility";
+    setFbStatus("error");
+    console.warn("[SYNC] visibility recovery failed:", e);
   }
 }
 window._onVisibilityChange = _onVisibilityChange;
@@ -15110,7 +16558,13 @@ async function cloneProductionDataToStaging() {
       counts[store] = source.size;
     }
     toast("Staging data cloned exactly from Production", "ok");
-    await pullFromFirebase(true, { full: true });
+    await runNormalSync({
+      push: false,
+      pull: true,
+      fullPull: true,
+      reason: "staging-clone",
+      silent: true,
+    });
   } catch (error) {
     console.error("[STAGING CLONE]", error);
     toast("Staging clone failed: " + error.message, "err");
@@ -15484,8 +16938,19 @@ async function _initFirebase() {
           window["_retry_" + store] = setTimeout(() => {
             if (fbReady && fbDb) {
               startRealtimeListener(store, collectionName, key);
-              forcePushToFirebase(true)
-                .then(() => pullFromFirebase(true))
+              runNormalSync({
+                push: true,
+                pull: true,
+                reason: "listener-retry",
+                silent: true,
+              })
+                .then((result) => {
+                  if (result.status !== "partial") return;
+                  _lastSyncError = result.pushError;
+                  setFbStatus("error");
+                  console.warn("[SYNC] listener recovery remains partial:", result.pushError);
+                  updateSyncDot();
+                })
                 .catch((e) => {
                   _lastSyncError = e.message || String(e);
                   setFbStatus("error");
@@ -15505,11 +16970,16 @@ async function _initFirebase() {
 
     setFbStatus("on");
     toast("Firebase connected (" + getFirebaseEnvConfig().label + ")", "ok");
-    await deduplicateSales(); // repair/cancel stale sale deletes before push
-    await forcePushToFirebase(true);
-    await pullFromFirebase(true);
-    await normalizeSyncIds();
-    await forcePushToFirebase(true);
+    const startupSync = await runNormalSync({
+      push: true,
+      pull: true,
+      pushAfterPull: true,
+      normalizeAfterPull: true,
+      reason: "startup",
+      silent: true,
+    });
+    if (startupSync.status === "partial")
+      toast("Connected; some changes remain queued: " + startupSync.pushError, "err");
     await updateSyncDot();
 
     // Page visibility: when app comes back from background, pull fresh data
@@ -16121,8 +17591,8 @@ function _saleTimestampKey(sale) {
  * Repair colliding sale IDs without deleting any sales. Different timestamps
  * always represent separate transactions and need separate Firestore documents.
  */
-async function deduplicateSales() {
-  return _withSyncLock(async () => {
+async function deduplicateSales(options = {}) {
+  const run = async () => {
     const all = await dbAll("sales");
     const groups = new Map();
     for (const sale of all) {
@@ -16214,9 +17684,10 @@ async function deduplicateSales() {
         _syncMutationId: _syncUuid(),
       });
     }
-    if (repairs.size) scheduleSync(50);
+    if (repairs.size && !options.coordinated) scheduleSync(50);
     return repairs.size;
-  });
+  };
+  return options.coordinated ? run() : _withSyncLock(run);
 }
 window.deduplicateSales = deduplicateSales;
 
@@ -16447,6 +17918,20 @@ async function _acknowledgeMatchingQueue(
   }
 }
 
+async function _recordSyncConflict(store, fbId, outcome, message) {
+  if (typeof _recordSyncEvent !== "function") return false;
+  return _recordSyncEvent({
+    type: "conflict",
+    status: outcome,
+    stage: "merge",
+    direction: "merge",
+    collection: store,
+    recordKey: fbId,
+    errorCategory: "conflict",
+    message,
+  });
+}
+
 async function _applyRemoteRecord(
   store,
   data,
@@ -16454,6 +17939,7 @@ async function _applyRemoteRecord(
   localCache = null,
   matchingQueue = null,
 ) {
+  _validateRemoteSyncRecord(store, data);
   const remote = { ...data, fbId };
   if (store === "stock_moves") {
     remote.id = String(fbId || data.id || "");
@@ -16468,13 +17954,80 @@ async function _applyRemoteRecord(
     await _acknowledgeMatchingQueue(store, fbId, remote, matchingQueue);
     return false;
   }
-  if (existing && _compareSyncVersion(remote, existing) < 0) return false;
-  if (
-    existing &&
-    _compareSyncVersion(remote, existing) === 0 &&
-    (await _hasPendingSync(store, String(fbId)))
-  )
+  const versionComparison = existing
+    ? _compareSyncVersion(remote, existing)
+    : 1;
+  let pendingQueue = [];
+  if (existing && db?.objectStoreNames.contains("sync_queue")) {
+    pendingQueue = (matchingQueue || (await dbAll("sync_queue"))).filter(
+      (entry) =>
+        entry.collection === store &&
+        entry.recordKey === String(fbId) &&
+        entry.status !== "done" &&
+        entry.status !== "dead-letter" &&
+        entry.operation !== "noop",
+    );
+  }
+  if (existing && versionComparison < 0) {
+    await _recordSyncConflict(
+      store,
+      fbId,
+      "local-wins",
+      "An older remote version was ignored; the local HLC version was retained",
+    );
     return false;
+  }
+  if (existing && versionComparison === 0 && pendingQueue.length) {
+    await _recordSyncConflict(
+      store,
+      fbId,
+      "local-pending",
+      "Equal-version content differs while a local operation is queued; local data was retained",
+    );
+    return false;
+  }
+  if (existing && pendingQueue.length) {
+    const queuedAtOrAfterRemote = pendingQueue.filter(
+      (entry) => _compareSyncVersion(entry.payload, remote) >= 0,
+    );
+    if (queuedAtOrAfterRemote.length) {
+      await _recordSyncConflict(
+        store,
+        fbId,
+        "local-pending",
+        "A queued local version is not older than the remote version; local data was retained",
+      );
+      return false;
+    }
+    const error = new Error(
+      "Queued local operation was superseded by a newer remote version",
+    );
+    error.code = "sync-conflict";
+    for (const entry of pendingQueue) {
+      entry.errorCode = error.code;
+      entry.errorCategory = "conflict";
+      entry.retryable = false;
+      await _moveQueueEntryToDeadLetter(entry, error);
+      if (Array.isArray(matchingQueue)) {
+        const index = matchingQueue.findIndex((row) => row.id === entry.id);
+        if (index !== -1) matchingQueue.splice(index, 1);
+      }
+    }
+    await _recordSyncConflict(
+      store,
+      fbId,
+      "remote-wins",
+      pendingQueue.length +
+        " older local operation(s) were retained for review; the newer remote version was applied",
+    );
+  } else if (existing) {
+    await _recordSyncConflict(
+      store,
+      fbId,
+      "remote-wins",
+      "The remote version was applied according to the HLC conflict policy",
+    );
+  }
   if (remote._syncDeleted) {
     if (existing) {
       _syncWriteContext++;
@@ -16553,41 +18106,205 @@ async function _acquireSyncLease() {
   });
 }
 
-async function _releaseSyncLease() {
-  if (!db.objectStoreNames.contains("sync_meta")) return;
-  await new Promise((resolve) => {
+async function _renewSyncLease() {
+  if (!db.objectStoreNames.contains("sync_meta")) return true;
+  return new Promise((resolve, reject) => {
+    let renewed = false;
     const tx = db.transaction("sync_meta", "readwrite");
     const os = tx.objectStore("sync_meta");
     const req = os.get("lease");
     req.onsuccess = () => {
-      if (req.result && req.result.owner === _syncLeaseOwner)
-        os.delete("lease");
+      if (req.result && req.result.owner === _syncLeaseOwner) {
+        os.put({
+          ...req.result,
+          until: Date.now() + 120000,
+        });
+        renewed = true;
+      }
     };
-    tx.oncomplete = resolve;
-    tx.onerror = tx.onabort = resolve;
+    tx.oncomplete = () => resolve(renewed);
+    tx.onerror = () =>
+      reject(tx.error || new Error("Could not renew the sync lease"));
+    tx.onabort = () =>
+      reject(tx.error || new Error("Sync lease renewal was aborted"));
   });
 }
 
-async function processSyncQueue(silent = false, onProgress = null) {
+async function _releaseSyncLease() {
+  if (!db.objectStoreNames.contains("sync_meta")) return;
+  await new Promise((resolve, reject) => {
+    let owned = false;
+    const tx = db.transaction("sync_meta", "readwrite");
+    const os = tx.objectStore("sync_meta");
+    const req = os.get("lease");
+    req.onsuccess = () => {
+      if (req.result && req.result.owner === _syncLeaseOwner) {
+        os.delete("lease");
+        owned = true;
+      }
+    };
+    tx.oncomplete = () => {
+      if (!owned)
+        reject(new Error("Sync lease ownership was lost before release"));
+      else resolve();
+    };
+    tx.onerror = () =>
+      reject(tx.error || new Error("Could not release the sync lease"));
+    tx.onabort = () =>
+      reject(tx.error || new Error("Sync lease release was aborted"));
+  });
+}
+
+function _validateSyncQueueEntry(entry) {
+  if (!entry || typeof entry !== "object")
+    return "Queue entry is not a record";
+  if (!_SYNCABLE_STORES.includes(entry.collection))
+    return "Unsupported sync collection";
+  if (!["upsert", "delete"].includes(entry.operation || "upsert"))
+    return "Unsupported sync operation";
+  if (entry.recordKey == null || String(entry.recordKey).trim() === "")
+    return "Queue entry has no stable record key";
+  if (
+    !entry.payload ||
+    typeof entry.payload !== "object" ||
+    Array.isArray(entry.payload)
+  )
+    return "Queue entry has no valid payload";
+  const schemaVersion = entry.payload._syncSchemaVersion;
+  if (
+    schemaVersion != null &&
+    (!Number.isSafeInteger(schemaVersion) ||
+      schemaVersion < 1 ||
+      schemaVersion > SYNC_PAYLOAD_SCHEMA_VERSION)
+  )
+    return "Queue entry has an unsupported payload schema version";
+  if (
+    entry.payload.fbId != null &&
+    String(entry.payload.fbId) !== String(entry.recordKey)
+  )
+    return "Queue payload identity does not match its record key";
+  return "";
+}
+
+function _validateRemoteSyncRecord(store, record) {
+  if (!_SYNCABLE_STORES.includes(store))
+    throw new Error("Unsupported remote sync collection: " + store);
+  const version = record && record._syncSchemaVersion;
+  if (version == null) return true;
+  if (!Number.isSafeInteger(version) || version < 1) {
+    const error = new Error("Remote sync record has an invalid schema version");
+    error.code = "invalid-argument";
+    throw error;
+  }
+  if (version > SYNC_PAYLOAD_SCHEMA_VERSION) {
+    const error = new Error(
+      "Remote " +
+        store +
+        " record requires schema version " +
+        version +
+        "; this app supports " +
+        SYNC_PAYLOAD_SCHEMA_VERSION,
+    );
+    error.code = "failed-precondition";
+    throw error;
+  }
+  return true;
+}
+
+function _syncDependencyIds(entry, queue) {
+  const rules = _SYNC_DEPENDENCY_RULES[entry.collection] || [];
+  const dependencies = [];
+  for (const rule of rules) {
+    const references = new Set(
+      rule.fields
+        .map((field) => entry.payload && entry.payload[field])
+        .filter((value) => value != null && value !== "")
+        .map(String),
+    );
+    if (!references.size) continue;
+    for (const parent of queue) {
+      if (
+        parent.id === entry.id ||
+        parent.collection !== rule.parent ||
+        !["upsert", "delete"].includes(parent.operation || "upsert")
+      )
+        continue;
+      const identities = [
+        parent.recordKey,
+        parent.payload?.fbId,
+        parent.payload?.id,
+        parent.payload?.code,
+        parent.payload?.itemCode,
+      ]
+        .filter((value) => value != null && value !== "")
+        .map(String);
+      if (identities.some((identity) => references.has(identity)))
+        dependencies.push(parent.id);
+    }
+  }
+  return Array.from(new Set(dependencies));
+}
+
+function _resolveSyncQueueDependencies(queue, dependencyCandidates = queue) {
+  const remaining = queue.slice();
+  const dependencies = new Map(
+    queue.map((entry) => [
+      entry.id,
+      _syncDependencyIds(entry, dependencyCandidates),
+    ]),
+  );
+  const ordered = [];
+  const scheduled = new Set();
+  while (remaining.length) {
+    const index = remaining.findIndex((entry) =>
+      (dependencies.get(entry.id) || []).every((dependencyId) =>
+        scheduled.has(dependencyId),
+      ),
+    );
+    if (index === -1) break;
+    const [entry] = remaining.splice(index, 1);
+    ordered.push(entry);
+    scheduled.add(entry.id);
+  }
+  return {
+    ordered,
+    dependencies,
+    cycles: remaining,
+  };
+}
+
+async function processSyncQueue(silent = false, onProgress = null, options = {}) {
   if (!_firstSyncCompleted && getFirebaseEnv() !== "development")
     return { processed: 0, failed: 0, blocked: true };
   if (!fbReady || !fbDb || !navigator.onLine)
     return { processed: 0, failed: 0 };
-  return _withSyncLock(async () => {
+  const run = async () => {
     if (_syncProcessing) return { processed: 0, failed: 0, busy: true };
-    if (!(await _acquireSyncLease()))
+    if (!options.coordinated && !(await _acquireSyncLease()))
       return { processed: 0, failed: 0, busy: true };
     _syncProcessing = true;
     const ownsSession = !_activeSyncSession;
-    const syncSession =
-      _activeSyncSession || (await _beginSyncSession("outbox"));
+    let syncSession = _activeSyncSession;
     let queue = [];
     let processed = 0;
     let attempted = 0;
     let failed = 0;
+    let blocked = 0;
+    let invalidCount = 0;
+    let leaseLost = false;
+    let activeSyncStage = null;
+    const uploadedEntryIds = [];
+    const uploadedEntryIdSet = new Set();
+    let dependencyState = { dependencies: new Map(), cycles: [] };
     let sessionStatus = "completed";
     try {
+      if (!syncSession) syncSession = await _beginSyncSession("outbox");
       setFbStatus("syncing");
+      activeSyncStage = await _beginSyncStage(syncSession, {
+        stageId: "PREPARE_QUEUE",
+        name: "Prepare upload queue",
+        sequence: 4,
+      });
       const { setDoc } = await waitForFbImports();
       const allQueue = await dbAll("sync_queue");
       // A tab can be closed after marking an entry processing but before the
@@ -16602,6 +18319,34 @@ async function processSyncQueue(silent = false, onProgress = null) {
           await dbPut("sync_queue", entry);
         }
       }
+      const invalidEntries = [];
+      for (const entry of allQueue) {
+        if (entry.status === "done" || entry.status === "dead-letter") continue;
+        const reason = _validateSyncQueueEntry(entry);
+        if (!reason) continue;
+        const error = new Error(reason);
+        error.code = "invalid-argument";
+        entry.lastError = _safeSyncLogText(reason);
+        entry.errorCode = error.code;
+        entry.errorCategory = "validation";
+        entry.retryable = false;
+        entry.failedAt = Date.now();
+        await _moveQueueEntryToDeadLetter(entry, error);
+        invalidEntries.push(entry);
+        invalidCount++;
+        await _recordSyncEvent({
+          type: "queue-validation",
+          status: "failed",
+          stage: "precheck",
+          direction: "local",
+          collection: entry.collection,
+          recordKey: entry.recordKey,
+          operation: entry.operation || "upsert",
+          errorCode: error.code,
+          errorCategory: "validation",
+          message: reason,
+        });
+      }
       queue = (await dbAll("sync_queue"))
         .filter(
           (q) =>
@@ -16615,6 +18360,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
       // superseded and would only waste writes.
       const newestByRecord = new Map();
       for (const entry of queue) {
+        if (!_SYNC_COMPACTABLE_STORES.has(entry.collection)) continue;
         const key =
           entry.collection +
           ":" +
@@ -16640,11 +18386,71 @@ async function processSyncQueue(silent = false, onProgress = null) {
         Array.from(newestByRecord.values()).map((entry) => entry.id),
       );
       for (const entry of queue) {
-        if (!latestQueueIds.has(entry.id) && entry.status !== "processing") {
+        if (
+          _SYNC_COMPACTABLE_STORES.has(entry.collection) &&
+          !latestQueueIds.has(entry.id) &&
+          entry.status !== "processing"
+        ) {
           await dbDelete("sync_queue", entry.id);
         }
       }
-      queue = queue.filter((entry) => latestQueueIds.has(entry.id));
+      queue = queue.filter(
+        (entry) =>
+          !_SYNC_COMPACTABLE_STORES.has(entry.collection) ||
+          latestQueueIds.has(entry.id),
+      );
+      await _finishSyncStage(syncSession, activeSyncStage, "completed", {
+        processedCount: allQueue.length,
+        successCount: queue.length,
+        failedCount: invalidCount,
+        outcome:
+          "Prepared " +
+          queue.length +
+          " eligible operation(s); retained " +
+          invalidCount +
+          " invalid operation(s) for review",
+      });
+      activeSyncStage = null;
+      const archivedDependencies = (await _readDeadLetters()).concat(
+        allQueue.filter((entry) => entry.status === "dead-letter"),
+      );
+      const dependencyCandidates = queue
+        .concat(invalidEntries)
+        .concat(
+          archivedDependencies.map((entry, index) => ({
+            ...entry,
+            id:
+              "dead-letter:" +
+              String(entry.opId || entry.id || index),
+          })),
+        );
+      activeSyncStage = await _beginSyncStage(syncSession, {
+        stageId: "RESOLVE_DEPENDENCIES",
+        name: "Resolve queued record dependencies",
+        sequence: 5,
+      });
+      dependencyState = _resolveSyncQueueDependencies(
+        queue,
+        dependencyCandidates,
+      );
+      const cycleIds = new Set(
+        dependencyState.cycles.map((entry) => entry.id),
+      );
+      queue = dependencyState.ordered.concat(dependencyState.cycles);
+      await _finishSyncStage(syncSession, activeSyncStage, "completed", {
+        processedCount: queue.length,
+        successCount: dependencyState.ordered.length,
+        failedCount: dependencyState.cycles.length,
+        outcome:
+          dependencyState.cycles.length +
+          " operation(s) await a queued dependency; unrelated operations remain eligible",
+      });
+      activeSyncStage = null;
+      activeSyncStage = await _beginSyncStage(syncSession, {
+        stageId: "UPLOAD_CHANGES",
+        name: "Upload queued changes",
+        sequence: 6,
+      });
       _syncState = {
         ..._syncState,
         phase: "push",
@@ -16662,10 +18468,68 @@ async function processSyncQueue(silent = false, onProgress = null) {
           "Preparing " + queue.length + " queued changes",
         );
       for (const q of queue) {
+        const dependencyIds = dependencyState.dependencies.get(q.id) || [];
+        const unresolvedDependencies = dependencyIds.filter(
+          (dependencyId) => !uploadedEntryIdSet.has(dependencyId),
+        );
+        if (cycleIds.has(q.id) || unresolvedDependencies.length) {
+          const blockingIds = new Set(unresolvedDependencies);
+          if (cycleIds.has(q.id)) {
+            for (const dependencyId of dependencyIds)
+              if (cycleIds.has(dependencyId)) blockingIds.add(dependencyId);
+          }
+          const blockingEntries = dependencyCandidates.filter(
+            (entry) => blockingIds.has(entry.id),
+          );
+          q.status = "blocked";
+          q.blockedBy = blockingEntries.map(
+            (entry) => entry.collection + ":" + entry.recordKey,
+          );
+          q.lastError =
+            "Waiting for " +
+            (q.blockedBy.length
+              ? q.blockedBy.join(", ")
+              : "an unresolved dependency");
+          q.errorCategory = "dependency";
+          q.retryable = true;
+          q.nextAttemptAt = 0;
+          delete q.processingAt;
+          await dbPut("sync_queue", q);
+          blocked++;
+          attempted++;
+          await _recordSyncEvent({
+            type: "dependency-blocked",
+            status: "blocked",
+            stage: "resolve-dependencies",
+            direction: "local",
+            collection: q.collection,
+            recordKey: q.recordKey,
+            operation: q.operation || "upsert",
+            message: q.lastError,
+          });
+          _setSyncProgress(
+            "push",
+            attempted,
+            queue.length,
+            "Waiting for a required record before uploading " +
+              q.collection,
+          );
+          continue;
+        }
         try {
-          if (!(await _acquireSyncLease())) break;
+          if (!(await _acquireSyncLease())) {
+            const error = new Error(
+              "Sync lease ownership was lost before upload",
+            );
+            error.code = "sync-lease-lost";
+            throw error;
+          }
           q.status = "processing";
           q.processingAt = Date.now();
+          delete q.blockedBy;
+          delete q.lastError;
+          delete q.errorCode;
+          delete q.errorCategory;
           q.attempts = (q.attempts || 0) + 1;
           await dbPut("sync_queue", q);
           const ref = fbDoc(q.collection, q.recordKey);
@@ -16692,7 +18556,16 @@ async function processSyncQueue(silent = false, onProgress = null) {
           // otherwise consume an extra BatchGet read and can exhaust the
           // Firestore read quota during recovery or repeated retries.
           await setDoc(ref, payload);
+          if (!(await _acquireSyncLease())) {
+            const leaseError = new Error(
+              "Sync lease ownership was lost; upload acknowledgement remains queued",
+            );
+            leaseError.code = "sync-lease-lost";
+            throw leaseError;
+          }
           await dbDelete("sync_queue", q.id);
+          uploadedEntryIds.push(q.id);
+          uploadedEntryIdSet.add(q.id);
           processed++;
           attempted++;
           await _recordSyncEvent({
@@ -16719,6 +18592,33 @@ async function processSyncQueue(silent = false, onProgress = null) {
               " attempted",
           );
         } catch (e) {
+          if (e && e.code === "sync-lease-lost") {
+            failed++;
+            attempted++;
+            leaseLost = true;
+            _lastSyncError = _safeSyncLogText(e.message || String(e));
+            _syncState = {
+              ..._syncState,
+              phase: "error",
+              failed,
+              lastError: _lastSyncError,
+            };
+            _broadcastSyncStatus();
+            setFbStatus("error");
+            await _recordSyncEvent({
+              type: "operation",
+              status: "failed",
+              stage: "upload",
+              direction: "upload",
+              collection: q.collection,
+              recordKey: q.recordKey,
+              operation: q.operation || "upsert",
+              errorCode: e.code,
+              errorCategory: "concurrency",
+              message: _lastSyncError,
+            });
+            break;
+          }
           failed++;
           attempted++;
           q.status = "pending";
@@ -16855,10 +18755,67 @@ async function processSyncQueue(silent = false, onProgress = null) {
           _syncRetryTimer = setTimeout(() => {
             if (navigator.onLine && fbReady && fbDb) scheduleSync(0);
           }, retryDelay);
-          break; // preserve order; retry from the failed operation
+          if (errorInfo.blocksQueue) break;
         }
       }
+      if (leaseLost) {
+        const error = new Error(
+          "Sync lease ownership was lost; upload acknowledgement remains queued",
+        );
+        error.code = "sync-lease-lost";
+        throw error;
+      }
+      await _finishSyncStage(
+        syncSession,
+        activeSyncStage,
+        failed
+          ? "failed"
+          : attempted < queue.length
+            ? "interrupted"
+            : "completed",
+        {
+          processedCount: attempted,
+          successCount: processed,
+          failedCount: failed,
+          outcome: failed
+            ? "Some operations remain queued or were retained for review"
+            : attempted < queue.length
+              ? "Processing stopped before the full queue was attempted"
+              : blocked
+                ? "Uploaded " +
+                  processed +
+                  " operation(s); " +
+                  blocked +
+                  " await dependencies"
+                : "All attempted uploads were acknowledged",
+        },
+      );
+      activeSyncStage = null;
+      activeSyncStage = await _beginSyncStage(syncSession, {
+        stageId: "VERIFY_UPLOADS",
+        name: "Verify upload acknowledgements",
+        sequence: 7,
+      });
       const queueAfterSync = await dbAll("sync_queue");
+      const uploadedIds = new Set(uploadedEntryIds);
+      const remainingUploadedIds = queueAfterSync.filter((entry) =>
+        uploadedIds.has(entry.id),
+      );
+      if (remainingUploadedIds.length)
+        throw new Error(
+          "Some uploaded operations were not removed from the local queue",
+        );
+      await _finishSyncStage(
+        syncSession,
+        activeSyncStage,
+        "completed",
+        {
+          processedCount: uploadedEntryIds.length,
+          successCount: uploadedEntryIds.length,
+          outcome: "Confirmed successful operations are absent from the outbox",
+        },
+      );
+      activeSyncStage = null;
       const pendingCount = queueAfterSync.filter(
         (entry) =>
           entry.status !== "done" && entry.status !== "dead-letter",
@@ -16866,7 +18823,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
       const retainedCount =
         queueAfterSync.filter((entry) => entry.status === "dead-letter")
           .length + (await _readDeadLetters()).length;
-      if (pendingCount || retainedCount) sessionStatus = "partial";
+      if (pendingCount || retainedCount || invalidCount) sessionStatus = "partial";
       _pushFailCount = failed;
       _syncState = {
         ..._syncState,
@@ -16874,14 +18831,17 @@ async function processSyncQueue(silent = false, onProgress = null) {
         done: attempted,
         total: queue.length,
         failed,
+        blocked,
         lastError: _lastSyncError,
       };
-      if (pendingCount) {
-        const nextRetryAt = queueAfterSync
-          .filter(
-            (entry) =>
-              entry.status !== "done" && entry.status !== "dead-letter",
-          )
+      const retryablePending = queueAfterSync.filter(
+        (entry) =>
+          entry.status !== "done" &&
+          entry.status !== "dead-letter" &&
+          entry.status !== "blocked",
+      );
+      if (retryablePending.length) {
+        const nextRetryAt = retryablePending
           .reduce(
             (earliest, entry) =>
               Math.min(earliest, entry.nextAttemptAt || Date.now()),
@@ -16900,6 +18860,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
         _syncState = {
           ..._syncState,
           failed: 0,
+          blocked,
           lastError: null,
           ...(pendingCount || retainedCount
             ? {}
@@ -16932,11 +18893,29 @@ async function processSyncQueue(silent = false, onProgress = null) {
       return {
         processed,
         failed,
+        blocked,
         pending: pendingCount,
         retained: retainedCount,
       };
     } catch (e) {
       sessionStatus = "failed";
+      if (activeSyncStage) {
+        try {
+          await _finishSyncStage(
+            syncSession,
+            activeSyncStage,
+            navigator.onLine ? "failed" : "interrupted",
+            {
+              errorCode: e.code || "",
+              errorMessage: e.message || String(e),
+              reason: e.message || String(e),
+            },
+          );
+        } catch (stageError) {
+          console.error("[SYNC] Could not persist failed queue stage:", stageError);
+        }
+        activeSyncStage = null;
+      }
       _lastSyncError = _safeSyncLogText(e.message || String(e));
       _pushFailCount = Math.max(1, _pushFailCount);
       _syncState = {
@@ -16956,26 +18935,30 @@ async function processSyncQueue(silent = false, onProgress = null) {
       console.error("[SYNC] queue processing failed:", e);
       throw e;
     } finally {
-      if (syncSession) {
-        syncSession.uploadedRecords += processed;
-        syncSession.failedRecords += failed;
-        if (ownsSession)
-          await _finishSyncSession(
-            syncSession,
-            failed || sessionStatus === "failed" ? "failed" : sessionStatus,
-            _lastSyncError || "",
-          );
-        else await _saveSyncSession(syncSession);
+      try {
+        if (syncSession) {
+          syncSession.uploadedRecords += processed;
+          syncSession.failedRecords += failed;
+          if (ownsSession)
+            await _finishSyncSession(
+              syncSession,
+              failed || sessionStatus === "failed" ? "failed" : sessionStatus,
+              _lastSyncError || "",
+            );
+          else await _saveSyncSession(syncSession);
+        }
+      } finally {
+        _syncProcessing = false;
+        if (!options.coordinated) await _releaseSyncLease();
+        updateSyncDot();
+        if (!failed) _scheduleClearSyncProgress();
       }
-      _syncProcessing = false;
-      await _releaseSyncLease();
-      updateSyncDot();
-      if (!failed) _scheduleClearSyncProgress();
     }
-  });
+  };
+  return options.coordinated ? run() : _withSyncLock(run);
 }
 
-async function forcePushToFirebase(silent = false) {
+async function forcePushToFirebase(silent = false, options = {}) {
   if (!_firstSyncCompleted && getFirebaseEnv() !== "development") {
     if (!silent)
       toast("Complete initial synchronization before uploading changes.", "err");
@@ -16989,11 +18972,11 @@ async function forcePushToFirebase(silent = false) {
     if (!silent) toast("No internet connection — changes remain queued", "err");
     throw new Error("Offline; queued changes were not uploaded");
   }
-  await deduplicateSales();
+  if (!options.salesPrepared) await deduplicateSales(options);
   if (!silent) setFbStatus("syncing");
   // Local writes are queued at the point of change. Do not scan and requeue
   // every local record here, otherwise each manual push creates a full upload.
-  const result = await processSyncQueue(true);
+  const result = await processSyncQueue(true, null, options);
   if (result.busy) {
     const error = new Error(
       "Another sync worker is active; changes remain queued",
@@ -17015,7 +18998,10 @@ async function forcePushToFirebase(silent = false) {
       result.pending +
         " change(s) remain queued and " +
         result.retained +
-        " failed operation(s) are retained for review",
+        " failed operation(s) are retained for review" +
+        (result.blocked
+          ? "; " + result.blocked + " are waiting for required records"
+          : ""),
     );
     error.syncPartial = true;
     if (!silent) toast(error.message + " — open Sync Management", "err");
@@ -17036,17 +19022,33 @@ async function pullFromFirebase(silent = false, options = {}) {
     if (!silent) toast("Warning: Not connected to Firebase", "err");
     return;
   }
-  return _withSyncLock(async () => {
+  if (!navigator.onLine) {
+    const error = new Error("Offline; cloud changes were not downloaded");
+    if (!silent) toast(error.message, "err");
+    throw error;
+  }
+  const run = async () => {
+    if (!options.coordinated && !(await _acquireSyncLease())) {
+      const error = new Error("Another sync worker is active");
+      error.syncPartial = true;
+      throw error;
+    }
     const ownsSession = !_activeSyncSession;
-    const syncSession =
-      _activeSyncSession || (await _beginSyncSession("download"));
+    let syncSession = _activeSyncSession;
     let sessionStatus = "completed";
     let changed = 0;
     let completed = 0;
     let total = 0;
-    if (!silent) setFbStatus("syncing");
-    _setSyncProgress("pull", 0, 0, "Preparing cloud download");
+    let activeSyncStage = null;
     try {
+      if (!syncSession) syncSession = await _beginSyncSession("download");
+      if (!silent) setFbStatus("syncing");
+      _setSyncProgress("pull", 0, 0, "Preparing cloud download");
+      activeSyncStage = await _beginSyncStage(syncSession, {
+        stageId: "DOWNLOAD_CHANGES",
+        name: "Download cloud changes",
+        sequence: 8,
+      });
       const stores = [
         "items",
         "sales",
@@ -17060,7 +19062,9 @@ async function pullFromFirebase(silent = false, options = {}) {
         "customer_txns",
       ];
       const env = getFirebaseEnv();
-      const { query, where } = window._fbImports;
+      const { getDocsFromServer, query, where } = window._fbImports || {};
+      if (typeof getDocsFromServer !== "function")
+        throw new Error("Firestore server download is unavailable");
       const sizes = {};
       const snapshots = [];
       for (const store of stores) {
@@ -17072,7 +19076,7 @@ async function pullFromFirebase(silent = false, options = {}) {
         let snap;
         if (incremental && query && where) {
           try {
-            snap = await window._fbImports.getDocs(
+            snap = await getDocsFromServer(
               query(fbCol(store), where("_syncUpdatedAt", ">", cursor)),
             );
           } catch (incrementalError) {
@@ -17083,15 +19087,21 @@ async function pullFromFirebase(silent = false, options = {}) {
               incrementalError.message,
             );
             incremental = false;
-            snap = await window._fbImports.getDocs(fbCol(store));
+            snap = await getDocsFromServer(fbCol(store));
           }
         } else {
-          snap = await window._fbImports.getDocs(fbCol(store));
+          snap = await getDocsFromServer(fbCol(store));
         }
         sizes[store] = snap.size;
         total += snap.size;
         snapshots.push([store, snap, cursorKey, incremental]);
       }
+      await _finishSyncStage(syncSession, activeSyncStage, "completed", {
+        processedCount: total,
+        successCount: total,
+        outcome: "Remote snapshots fetched for supported collections",
+      });
+      activeSyncStage = null;
       _setSyncProgress(
         "pull",
         0,
@@ -17099,6 +19109,12 @@ async function pullFromFirebase(silent = false, options = {}) {
         total ? "Preparing downloaded records" : "No new records to download",
       );
       const newCursors = [];
+      const pendingDeletions = [];
+      activeSyncStage = await _beginSyncStage(syncSession, {
+        stageId: "APPLY_LOCAL_CHANGES",
+        name: "Apply downloaded changes locally",
+        sequence: 9,
+      });
       for (const [store, snap, cursorKey] of snapshots) {
         const localCache = snap.size
           ? _createRemoteLocalCache(await dbAll(store))
@@ -17115,6 +19131,16 @@ async function pullFromFirebase(silent = false, options = {}) {
           const data = { ...d.data(), fbId: d.id };
           if (data._syncUpdatedAt && data._syncUpdatedAt > maxCursor)
             maxCursor = data._syncUpdatedAt;
+          if (options.coordinated && data._syncDeleted) {
+            pendingDeletions.push({
+              store,
+              data,
+              id: d.id,
+              localCache,
+              matchingQueue,
+            });
+            continue;
+          }
           const skipped =
             (store === "sales" && _isDeletedSaleRemote(d.id, data)) ||
             (store === "finances" && _isDeletedFinanceRemote(d.id, data));
@@ -17163,16 +19189,116 @@ async function pullFromFirebase(silent = false, options = {}) {
         });
         if (maxCursor) newCursors.push({ key: cursorKey, value: maxCursor });
       }
-      for (const c of newCursors) await _syncMetaPut(c);
-      await refreshUI({ sync: false });
-      setFbStatus("on");
-      updateSyncDot();
+      await _finishSyncStage(syncSession, activeSyncStage, "completed", {
+        processedCount: completed,
+        successCount: completed,
+        outcome: changed + " local record(s) changed",
+      });
+      activeSyncStage = null;
+      activeSyncStage = await _beginSyncStage(syncSession, {
+        stageId: "APPLY_DELETIONS",
+        name: "Apply cloud deletion markers",
+        sequence: 10,
+        totalCount: pendingDeletions.length,
+      });
+      let deleted = 0;
+      for (const entry of pendingDeletions) {
+        if (
+          await _applyRemoteRecord(
+            entry.store,
+            entry.data,
+            entry.id,
+            entry.localCache,
+            entry.matchingQueue,
+          )
+        ) {
+          changed++;
+          deleted++;
+        }
+        completed++;
+        _setSyncProgress(
+          "pull",
+          completed,
+          total,
+          "Applying cloud deletion markers: " +
+            deleted +
+            " of " +
+            pendingDeletions.length +
+            " records changed",
+        );
+      }
+      await _finishSyncStage(syncSession, activeSyncStage, "completed", {
+        processedCount: pendingDeletions.length,
+        successCount: deleted,
+        outcome:
+          deleted +
+          " local record(s) removed from " +
+          pendingDeletions.length +
+          " cloud deletion marker(s)",
+      });
+      activeSyncStage = null;
+      await _skipSyncStage(
+        syncSession,
+        {
+          stageId: "SYNC_ATTACHMENTS",
+          name: "Synchronize attachments",
+          sequence: 11,
+        },
+        "Photos remain local-only; attachment synchronization is out of scope",
+      );
+      _setSyncProgress(
+        "pull",
+        0,
+        0,
+        "Reading full cloud stock snapshots for reconciliation",
+      );
+      await _runStockReconciliation(syncSession);
+      if (!options.coordinated) {
+        activeSyncStage = await _beginSyncStage(syncSession, {
+          stageId: "COMMIT_CHECKPOINTS",
+          name: "Commit download checkpoints",
+          sequence: 14,
+        });
+        for (const c of newCursors) await _syncMetaPut(c);
+        await _finishSyncStage(syncSession, activeSyncStage, "completed", {
+          processedCount: newCursors.length,
+          successCount: newCursors.length,
+          outcome: "Saved " + newCursors.length + " collection cursor(s)",
+        });
+        activeSyncStage = null;
+      }
+      if (!options.coordinated) {
+        await refreshUI({ sync: false });
+        setFbStatus("on");
+        updateSyncDot();
+      }
       _setSyncProgress("pull", total, total, "Download complete");
-      _scheduleClearSyncProgress();
+      if (!options.coordinated) _scheduleClearSyncProgress();
       if (!silent) toast(`Pulled ${changed} cloud change(s) ✓`, "ok");
-      return { changed, sizes };
+      return {
+        changed,
+        sizes,
+        checkpoints: options.coordinated ? newCursors : [],
+      };
     } catch (e) {
       sessionStatus = "failed";
+      if (activeSyncStage) {
+        try {
+          await _finishSyncStage(
+            syncSession,
+            activeSyncStage,
+            navigator.onLine ? "failed" : "interrupted",
+            {
+              errorCode: e.code || "",
+              errorMessage: e.message || String(e),
+              reason: e.message || String(e),
+            },
+          );
+        } catch (stageError) {
+          console.error("[SYNC] Could not persist failed download stage:", stageError);
+        }
+        activeSyncStage = null;
+      }
       const errorInfo = _classifySyncError(e);
       _lastSyncError = errorInfo.message;
       _pushFailCount = Math.max(1, _pushFailCount);
@@ -17202,17 +19328,24 @@ async function pullFromFirebase(silent = false, options = {}) {
       if (!silent) toast("Pull failed: " + e.message, "err");
       throw e;
     } finally {
-      syncSession.downloadedRecords += completed;
-      if (sessionStatus === "failed") syncSession.failedRecords++;
-      if (ownsSession)
-        await _finishSyncSession(
-          syncSession,
-          sessionStatus,
-          sessionStatus === "failed" ? _lastSyncError || "" : "",
-        );
-      else await _saveSyncSession(syncSession);
+      try {
+        if (syncSession) {
+          syncSession.downloadedRecords += completed;
+          if (sessionStatus === "failed") syncSession.failedRecords++;
+          if (ownsSession)
+            await _finishSyncSession(
+              syncSession,
+              sessionStatus,
+              sessionStatus === "failed" ? _lastSyncError || "" : "",
+            );
+          else await _saveSyncSession(syncSession);
+        }
+      } finally {
+        if (!options.coordinated) await _releaseSyncLease();
+      }
     }
-  });
+  };
+  return options.coordinated ? run() : _withSyncLock(run);
 }
 
 /**
@@ -17242,7 +19375,13 @@ async function syncRestoreFromCloud(silent = false) {
     _lastSyncError = null;
     _pushFailCount = 0;
   });
-  await pullFromFirebase(true, { full: true });
+  await runNormalSync({
+    push: false,
+    pull: true,
+    fullPull: true,
+    reason: "cloud-restore",
+    silent: true,
+  });
   await refreshUI({ sync: false });
   await updateSyncDot();
   if (!silent) toast("Local data restored from cloud ✓", "ok");
@@ -17388,11 +19527,22 @@ async function runSyncDebug() {
     if (snap.size === 0 && localItems.length > 0) {
       addLog("Firebase empty but local has " + localItems.length + " items");
       addLog("Pushing all local items now...");
-      await forcePushToFirebase(false);
+      const result = await runNormalSync({
+        push: true,
+        pull: false,
+        reason: "sync-diagnostics",
+        silent: true,
+      });
+      if (result.status === "partial") throw new Error(result.pushError);
       addLog("Push complete");
     } else if (snap.size > 0) {
       addLog("Pulling " + snap.size + " items from Firebase...");
-      await pullFromFirebase(false);
+      await runNormalSync({
+        push: false,
+        pull: true,
+        reason: "sync-diagnostics",
+        silent: true,
+      });
       addLog("Pull complete. Local now: " + (await dbAll("items")).length);
     } else {
       addLog("Both empty. Add items and push.");
@@ -18750,8 +20900,19 @@ if (
       navigator.serviceWorker.addEventListener("message", (e) => {
         if (e.data && e.data.type === "BACKGROUND_SYNC") {
           if (fbReady && fbDb && navigator.onLine)
-            forcePushToFirebase(true)
-              .then(() => pullFromFirebase(true))
+            runNormalSync({
+              push: true,
+              pull: true,
+              reason: "service-worker",
+              silent: true,
+            })
+              .then((result) => {
+                if (result.status !== "partial") return;
+                _lastSyncError = result.pushError;
+                setFbStatus("error");
+                console.warn("[SYNC] background sync remains partial:", result.pushError);
+                updateSyncDot();
+              })
               .catch((error) => {
                 _lastSyncError = error.message || "Background sync failed";
                 setFbStatus("error");
@@ -20059,7 +22220,15 @@ async function reconcileFinances() {
     removed++;
   }
   await _cleanupFinanceCoherence(true);
-  if (fbReady && fbDb) await forcePushToFirebase(true);
+  if (fbReady && fbDb) {
+    const result = await runNormalSync({
+      push: true,
+      pull: false,
+      reason: "finance-reconciliation",
+      silent: true,
+    });
+    if (result.status === "partial") throw new Error(result.pushError);
+  }
   window._finReconcileUnlocked = false;
   _showFinReconcile(false);
   renderFinancePage();
@@ -22739,20 +24908,23 @@ setTimeout(updateSyncDot, 3000);
 // Local writes are queued persistently. Firebase snapshots handle remote
 // changes; this scheduler only drains pending local operations.
 let _autoSyncTimer = null;
-let _syncRunning = false;
 function scheduleSync(delay = 1200) {
   if (!_firstSyncCompleted && getFirebaseEnv() !== "development") return;
   if (!navigator.onLine || !fbReady || !fbDb) return;
   clearTimeout(_autoSyncTimer);
   _autoSyncTimer = setTimeout(async () => {
-    if (_syncRunning) return;
-    _syncRunning = true;
     try {
-      await processSyncQueue(true);
+      const result = await runNormalSync({
+        push: true,
+        pull: false,
+        reason: "local-change",
+        silent: true,
+      });
+      if (result.status === "partial")
+        console.warn("[SYNC] scheduled upload remains partial:", result.pushError);
     } catch (e) {
       console.warn("[SYNC] scheduled drain failed:", e.message);
     } finally {
-      _syncRunning = false;
       updateSyncDot();
     }
   }, delay);

@@ -87,7 +87,7 @@
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0"
     />
     <!-- App styles -->
-    <link rel="stylesheet" href="app.css?v=eaf9eebe5fd0" />
+    <link rel="stylesheet" href="app.css?v=28552050915d" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
     <link rel="stylesheet" href="Sales/sales.css?v=20261123.09" />
 
@@ -2368,6 +2368,10 @@
         <div id="sync-manager-history">Loading session history…</div>
       </section>
       <section class="card sync-manager-section">
+        <h2>Latest stock reconciliation</h2>
+        <div id="sync-manager-reconciliation">Loading reconciliation report…</div>
+      </section>
+      <section class="card sync-manager-section">
         <h2>Recent activity</h2>
         <div id="sync-manager-events">Loading sync activity…</div>
       </section>
@@ -4327,14 +4331,15 @@
           "Inventory/inventory-items.js",
           "Inventory/inventory-planning.js",
           "Sales/sales.js",
+          "stock-reconciliation.js",
           "app.js",
         ];
         for (const path of scripts) {
           await new Promise((resolve, reject) => {
             const script = document.createElement("script");
             script.src =
-              path === "app.js"
-                ? "app.js?v=eaf9eebe5fd0"
+              path === "app.js" || path === "stock-reconciliation.js"
+                ? path + "?v=28552050915d"
                 : path + "?v=20261123.24";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
