@@ -49,6 +49,30 @@ function createHarness(options) {
     clientId: "local",
     hlc: { wall: 300, counter: 0, clientId: "local" },
   });
+  if (settings.conflictDeadLetter) {
+    const deadLetter = Object.assign({
+      id: 7,
+      collection: "items",
+      recordKey: "itm_alpha_std",
+      operation: "upsert",
+      payload: {
+        fbId: "itm_alpha_std",
+        code: "ALPHA",
+        name: "Alpha",
+        qty: 5,
+        _syncSchemaVersion: 1,
+        _syncVersion: 2,
+        _syncClient: "local",
+        _syncUpdatedAt: "2026-01-02T00:00:00.000Z",
+        _hlc: { wall: 200, counter: 0, clientId: "local" },
+      },
+      failedAt: "2026-01-04T00:00:00.000Z",
+      errorCategory: "sync-conflict",
+      error: "A newer remote record superseded this queued local write.",
+    }, settings.conflictDeadLetter);
+    stores.get("sync_dead_letters").set(String(deadLetter.id), deadLetter);
+    sequences.set("sync_dead_letters", Number(deadLetter.id) || 0);
+  }
   if (settings.firstSyncCompleted) {
     stores.get("sync_meta").set("first_sync:staging", {
       key: "first_sync:staging",
@@ -404,4 +428,48 @@ test("staging automatic sync checks the staging-specific login session", () => {
   listeners["malimali-local-change"]();
 
   assert.deepEqual(sessionKeysRead, ["mg_session_staging"]);
+});
+
+test("sync status exposes unresolved conflicts without exposing payloads", async () => {
+  const { window } = createHarness({
+    firstSyncCompleted: true,
+    conflictDeadLetter: true,
+  });
+
+  const status = await window.MaliMaliSync.getStatus();
+
+  assert.equal(status.conflicts.length, 1);
+  assert.equal(status.conflicts[0].recordKey, "itm_alpha_std");
+  assert.equal(status.conflicts[0].canRestoreLocal, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(status.conflicts[0], "payload"), false);
+});
+
+test("restoring an archived local conflict atomically requeues its upsert", async () => {
+  const { window, stores } = createHarness({
+    firstSyncCompleted: true,
+    conflictDeadLetter: true,
+  });
+
+  await window.MaliMaliSync.resolveConflict(7, "restore-local");
+
+  assert.equal(stores.get("sync_dead_letters").size, 0);
+  assert.equal(stores.get("items").get("1").qty, 5);
+  assert.equal(stores.get("items").get("1").id, 1);
+  const queued = Array.from(stores.get("sync_queue").values());
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].payload.qty, 5);
+  assert.equal(queued[0].operation, "upsert");
+});
+
+test("dismissing a sync conflict keeps current local data and does not enqueue a write", async () => {
+  const { window, stores } = createHarness({
+    firstSyncCompleted: true,
+    conflictDeadLetter: true,
+  });
+
+  await window.MaliMaliSync.resolveConflict("7", "dismiss");
+
+  assert.equal(stores.get("sync_dead_letters").size, 0);
+  assert.equal(stores.get("items").get("1").qty, 9);
+  assert.equal(stores.get("sync_queue").size, 0);
 });

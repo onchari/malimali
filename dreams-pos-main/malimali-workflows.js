@@ -3765,6 +3765,20 @@
           Number(validationReport.stockLedger && validationReport.stockLedger.driftCount || 0) +
           "; not comparable: " +
           Number(validationReport.stockLedger && validationReport.stockLedger.notComparable || 0) + ".";
+    const conflicts = syncStatus && Array.isArray(syncStatus.conflicts)
+      ? syncStatus.conflicts : [];
+    const conflictRows = conflicts.length
+      ? conflicts.map(function (conflict) {
+        return "<tr><td>" + esc(conflict.collection) + "</td><td>" +
+          esc(conflict.recordKey) + "</td><td>" + esc(conflict.operation) +
+          "</td><td>" + esc(conflict.failedAt || "Unknown") + "</td><td>" +
+          esc(conflict.error || "") + '</td><td>' +
+          '<button class="btn btn-sm btn-outline-primary me-1" data-sync-conflict-restore="' +
+          esc(conflict.id) + '"' + (conflict.canRestoreLocal ? "" : " disabled") +
+          '>Restore local</button><button class="btn btn-sm btn-outline-secondary" data-sync-conflict-dismiss="' +
+          esc(conflict.id) + '">Dismiss</button></td></tr>';
+      }).join("")
+      : '<tr><td colspan="6">No unresolved sync conflicts.</td></tr>';
     content.innerHTML = '<div class="page-header"><div class="page-title"><h4>Application settings</h4><h6>Local storage and data backup</h6></div><a class="btn btn-outline-primary" href="index.html?view=users">Manage users</a></div>' +
       '<div class="alert alert-info">SQLite is the active local system of record. Local changes are saved offline and queued for synchronization.</div>' +
       '<div class="card"><div class="card-body"><h5>Cloud synchronization</h5><p id="malimali-sync-status" role="status">' + esc(syncMessage) +
@@ -3773,7 +3787,10 @@
       ' · Dead letters: ' + (syncStatus ? syncStatus.deadLetterCount : "—") +
       (syncStatus && syncStatus.lastSuccessAt ? ' · Last success: ' + esc(syncStatus.lastSuccessAt) : "") +
       '</p><p id="malimali-sync-validation">Data consistency: ' + esc(validationMessage) +
-      '</p><div id="malimali-sync-error" class="alert alert-danger" hidden></div>' +
+      '</p><h6>Conflict review</h6><p>Restore local queues the archived local upsert again. Dismiss keeps the current local record and clears this review entry.</p>' +
+      '<div class="table-responsive"><table class="table"><thead><tr><th>Collection</th><th>Record</th><th>Operation</th><th>Archived</th><th>Reason</th><th>Actions</th></tr></thead><tbody>' +
+      conflictRows + '</tbody></table></div>' +
+      '<div id="malimali-sync-error" class="alert alert-danger" hidden></div>' +
       '<button id="malimali-start-sync" class="btn btn-primary me-2"' +
       (!syncStatus || !syncStatus.enabled ? " disabled" : "") + '>' +
       (syncStatus && syncStatus.firstSync && syncStatus.firstSync.status === "completed"
@@ -3850,6 +3867,47 @@
         }
       });
     }
+    content.querySelectorAll("[data-sync-conflict-restore]").forEach(function (button) {
+      button.addEventListener("click", async function () {
+        const conflict = conflicts.find(function (entry) {
+          return String(entry.id) === button.dataset.syncConflictRestore;
+        });
+        if (!conflict || !conflict.canRestoreLocal) return;
+        if (!global.confirm(
+          "Restore the archived local upsert for " + conflict.collection + "/" +
+          conflict.recordKey + "? It will replace the current local record and be queued for sync.",
+        )) return;
+        button.disabled = true;
+        try {
+          await global.MaliMaliSync.resolveConflict(conflict.id, "restore-local");
+          notify("Archived local version restored and queued for synchronization.", "success");
+          await renderSettings();
+        } catch (error) {
+          notify(error.message || "Conflict could not be restored.", "danger");
+          button.disabled = false;
+        }
+      });
+    });
+    content.querySelectorAll("[data-sync-conflict-dismiss]").forEach(function (button) {
+      button.addEventListener("click", async function () {
+        const conflict = conflicts.find(function (entry) {
+          return String(entry.id) === button.dataset.syncConflictDismiss;
+        });
+        if (!conflict) return;
+        if (!global.confirm(
+          "Dismiss this conflict review? The current local record will be kept.",
+        )) return;
+        button.disabled = true;
+        try {
+          await global.MaliMaliSync.resolveConflict(conflict.id, "dismiss");
+          notify("Conflict review dismissed; current local data was kept.", "success");
+          await renderSettings();
+        } catch (error) {
+          notify(error.message || "Conflict could not be dismissed.", "danger");
+          button.disabled = false;
+        }
+      });
+    });
     const switchEnvironment = document.getElementById("malimali-save-sync-environment");
     if (switchEnvironment) {
       switchEnvironment.addEventListener("click", function () {
