@@ -501,11 +501,14 @@ This ensures existing local data is upgraded safely without data loss.
 ### Environments
 The app supports multiple database and Firestore contexts:
 - Localhost auto-uses development environment
+- The `/staging2/` deployment uses its own IndexedDB database and
+  `stage2_`-prefixed collections in the same Firestore database as Staging
 - Production is detected via hostname
 
 ### Development behavior
 - Uses database `InventoryApp_dev`
 - Firestore collections are prefixed with `dev_`
+- Cloud sync is disabled
 
 ### Deployment
 The app is deployed to GitHub Pages via the main branch.
