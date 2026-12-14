@@ -1,19 +1,8 @@
 "use strict";
 
-const CACHE_NAME = "malimali-template-v16-sync-conflict-guards";
+const CACHE_NAME = "malimali-template-v17-single-shell";
 const PRECACHE = [
-  "./productlist.html",
-  "./inventoryreport.html",
-  "./importproduct.html",
-  "./barcode.html",
-  "./brandlist.html",
-  "./categorylist.html",
-  "./signin.html",
   "./index.html",
-  "./pos.html",
-  "./saleslist.html",
-  "./addproduct.html",
-  "./editproduct.html",
   "./assets/css/bootstrap.min.css",
   "./assets/css/animate.css",
   "./assets/plugins/select2/css/select2.min.css",

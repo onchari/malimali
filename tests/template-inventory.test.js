@@ -171,7 +171,18 @@ function startWorkflowAt(pathname, search) {
 test("staging directory URL resolves to the app index instead of the unavailable fallback", () => {
   assert.equal(
     startWorkflowAt("/malimali/staging/dreams-pos-main/", ""),
-    "signin.html",
+    "index.html?view=signin",
+  );
+});
+
+test("legacy workflow URLs route into the shared application shell", () => {
+  assert.equal(
+    startWorkflowAt("/malimali/staging/pos.html", ""),
+    "index.html?view=sell",
+  );
+  assert.equal(
+    startWorkflowAt("/malimali/staging/editproduct.html", "?id=42"),
+    "index.html?id=42&view=product-form",
   );
 });
 
@@ -183,6 +194,61 @@ test("empty unavailable route returns to the app entry", () => {
     ),
     "index.html",
   );
+});
+
+test("Dreams POS uses one application document and a static-host fallback", () => {
+  const templateRoot = path.join(__dirname, "..", "dreams-pos-main");
+  const htmlFiles = fs.readdirSync(templateRoot)
+    .filter((name) => name.endsWith(".html"))
+    .sort();
+  assert.deepEqual(htmlFiles, ["index.html"]);
+});
+
+test("legacy static URLs resolve to SPA routes from the 404 document", () => {
+  const fallbackHtml = fs.readFileSync(
+    path.join(__dirname, "..", "404.html"),
+    "utf8",
+  );
+  const script = fallbackHtml.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(script, "Expected the static-host fallback router");
+
+  function resolve(pathname, search) {
+    let destination = "";
+    const message = { textContent: "" };
+    vm.runInNewContext(script[1], {
+      URLSearchParams,
+      document: {
+        getElementById(id) {
+          assert.equal(id, "not-found-message");
+          return message;
+        },
+      },
+      location: {
+        pathname,
+        search,
+        replace(value) { destination = value; },
+      },
+    });
+    return destination;
+  }
+
+  assert.equal(
+    resolve("/malimali/staging/pos.html", ""),
+    "/malimali/staging/index.html?view=sell",
+  );
+  assert.equal(
+    resolve("/malimali/staging/editproduct.html", "?id=42"),
+    "/malimali/staging/index.html?id=42&view=product-form",
+  );
+  assert.equal(
+    resolve("/malimali/staging/dreams-pos-main/signin.html", ""),
+    "/malimali/staging/index.html?view=signin",
+  );
+  assert.equal(
+    resolve("/malimali/staging/demo-only.html", ""),
+    "/malimali/staging/index.html?view=unavailable&source=demo-only.html",
+  );
+  assert.equal(resolve("/malimali/retired-page.html", ""), "");
 });
 
 test("local user accounts migrate defaults and enforce PIN and role rules", async () => {
@@ -252,7 +318,7 @@ test("development and staging user sessions use environment-specific storage key
 
   const staging = createInventoryHarness({}, {
     hostname: "onchari.github.io",
-    pathname: "/malimali/staging/signin.html",
+    pathname: "/malimali/staging/index.html",
   });
   staging.workflows.logout();
   assert.equal(staging.removedStorageKeys[0], "mg_session_staging");

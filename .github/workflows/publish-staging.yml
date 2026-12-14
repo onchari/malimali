@@ -15,6 +15,7 @@ on:
       - Sales/**
       - staging/index.html
       - staging/manifest.json
+      - 404.html
       - dreams-pos-main/**
       - .github/workflows/publish-staging.yml
 
@@ -54,6 +55,7 @@ jobs:
           cp source/version.json site/staging/version.json
           cp source/icon-192.png site/staging/icon-192.png
           cp source/icon-512.png site/staging/icon-512.png
+          cp source/404.html site/404.html
           mkdir -p site/staging/Inventory site/staging/Sales
           cp -R source/Inventory/. site/staging/Inventory/
           cp -R source/Sales/. site/staging/Sales/
@@ -74,14 +76,14 @@ jobs:
           cp -R source/dreams-pos-main/. site/staging/
           rm -rf site/staging/dreams-pos-main
 
-      - name: Publish only the staging subfolder
+      - name: Publish staging app and staging-aware fallback
         env:
           STAGING_BUILD_ID: ${{ github.sha }}
         run: |
           cd site
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add staging/
+          git add staging/ 404.html
           if git diff --cached --quiet; then
             echo "Staging assets are already current."
             exit 0

@@ -339,7 +339,7 @@ function createEmptyHarness(environment, files, sourceRecords) {
     development: {
       hostname: "localhost",
       pathname: "/dreams-pos-main/",
-      href: "http://localhost/dreams-pos-main/productlist.html",
+      href: "http://localhost/dreams-pos-main/index.html?view=inventory",
     },
     staging: {
       hostname: "onchari.github.io",

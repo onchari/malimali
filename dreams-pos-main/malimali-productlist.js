@@ -1,13 +1,11 @@
 (function () {
   "use strict";
 
-  const table = document.querySelector(".datanew");
-  const tbody = table && table.querySelector("tbody");
-  const status = document.getElementById("malimali-product-status");
+  let table = null;
+  let tbody = null;
+  let status = null;
   const noImage = "assets/img/product/noimage.png";
   const seedPhotoUrls = new Map();
-
-  if (!table || !tbody) return;
 
   function escapeHtml(value) {
     return String(value == null ? "" : value)
@@ -260,29 +258,15 @@
     );
   }
 
-  function regexEscape(value) {
-    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-
   function connectFilters() {
     [
-      ["mali-product-filter", 1],
-      ["mali-category-filter", 3],
-      ["mali-brand-filter", 4],
-      ["mali-price-filter", 5],
+      "mali-product-filter",
+      "mali-category-filter",
+      "mali-brand-filter",
+      "mali-price-filter",
     ].forEach(function (filter) {
-      const select = document.getElementById(filter[0]);
-      if (!select) return;
-      select.addEventListener("change", function () {
-        if (!window.jQuery ||
-          !window.jQuery.fn.DataTable.isDataTable(table)) return;
-        const value = select.value;
-        window.jQuery(table)
-          .DataTable()
-          .column(filter[1])
-          .search(value ? "^" + regexEscape(value) + "$" : "", true, false)
-          .draw();
-      });
+      const select = document.getElementById(filter);
+      if (select) select.addEventListener("change", applySearch);
     });
   }
 
@@ -335,6 +319,7 @@
         );
       })
       .join("");
+    applySearch();
   }
 
   function clearDemoContent() {
@@ -356,6 +341,36 @@
     if (!navigator.serviceWorker) return;
     navigator.serviceWorker.register("./sw.js").catch(function (error) {
       console.error("Could not register the template service worker.", error);
+    });
+  }
+
+  function connectSearch() {
+    const search = document.getElementById("mali-product-search");
+    if (!search) return;
+    search.addEventListener("input", applySearch);
+  }
+
+  function applySearch() {
+    const search = document.getElementById("mali-product-search");
+    if (!search || !tbody) return;
+    const query = search.value.trim().toLocaleLowerCase();
+    const filters = [
+      ["mali-product-filter", 1],
+      ["mali-category-filter", 3],
+      ["mali-brand-filter", 4],
+      ["mali-price-filter", 5],
+    ].map(function (filter) {
+      const select = document.getElementById(filter[0]);
+      return { column: filter[1], value: select ? select.value : "" };
+    });
+    Array.from(tbody.rows).forEach(function (row) {
+      const matchesSearch = !query ||
+        row.textContent.toLocaleLowerCase().includes(query);
+      const matchesFilters = filters.every(function (filter) {
+        return !filter.value ||
+          row.cells[filter.column].textContent.trim() === filter.value;
+      });
+      row.hidden = !matchesSearch || !matchesFilters;
     });
   }
 
@@ -409,8 +424,19 @@
     }
   }
 
-  clearDemoContent();
-  connectFilters();
-  registerServiceWorker();
-  loadProducts();
+  async function start() {
+    table = document.querySelector(".datanew");
+    tbody = table && table.querySelector("tbody");
+    status = document.getElementById("malimali-product-status");
+    if (!table || !tbody) {
+      throw new Error("The inventory table is missing from the application shell.");
+    }
+    clearDemoContent();
+    connectFilters();
+    connectSearch();
+    registerServiceWorker();
+    await loadProducts();
+  }
+
+  window.MaliMaliProductList = Object.freeze({ start: start });
 })();

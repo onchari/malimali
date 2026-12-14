@@ -4858,7 +4858,7 @@ test("staging deployment uses an isolated app bundle under the staging path", ()
   );
   assert.match(
     stagingPublishWorkflow,
-    /git add staging\//,
+    /git add staging\/ 404\.html/,
   );
 });
 
