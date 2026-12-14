@@ -98,6 +98,9 @@ items and customer transactions reference customers. Failed relationship checks
 retain the previous cursors and stop the run; local stock-ledger drift is
 reported for review without changing inventory. This is a consistency check,
 not a multi-collection snapshot or a complete business-invariant validator.
+Settings also exposes unresolved sync conflicts: an archived local upsert can
+be restored and queued again, or dismissed while retaining the current local
+record. Unsupported conflict operations cannot be restored from that screen.
 
 This is not yet a complete cutover. Verify the Firestore rules, production data
 mapping, multi-device conflict cases, and authenticated browser workflows before

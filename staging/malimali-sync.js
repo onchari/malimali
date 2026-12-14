@@ -269,6 +269,10 @@
     stores.delete("sync_queue", entry.id);
   }
 
+  function isConflictDeadLetter(entry) {
+    return entry && ["conflict", "sync-conflict"].includes(entry.errorCategory);
+  }
+
   function updateSyncClockInTransaction(stores, remote) {
     const current = stores.get("sync_meta", "state") || {
       key: "state",
@@ -1011,6 +1015,18 @@
     const queue = (await global.MaliMaliSQLite.getAll("sync_queue"))
       .filter(isQueueActive);
     const deadLetters = await global.MaliMaliSQLite.getAll("sync_dead_letters");
+    const conflicts = deadLetters.filter(isConflictDeadLetter).map(function (entry) {
+      return {
+        id: entry.id,
+        collection: entry.collection,
+        recordKey: entry.recordKey,
+        operation: entry.operation,
+        failedAt: entry.failedAt || "",
+        error: safeText(entry.error || ""),
+        canRestoreLocal: entry.operation === "upsert" &&
+          entry.payload && entry.payload._syncDeleted !== true,
+      };
+    });
     const first = await firstSyncState();
     const lastSuccess = await getMeta("last_success:" + environment);
     const validationReport = await getMeta("validation_report:" + environment);
@@ -1026,9 +1042,69 @@
         return Number(entry.nextAttemptAt || 0) > Date.now();
       }).length,
       deadLetterCount: deadLetters.length,
+      conflicts: conflicts,
       lastSuccessAt: lastSuccess && lastSuccess.at || "",
       validationReport: validationReport || null,
     };
+  }
+
+  async function resolveConflict(conflictId, resolution) {
+    const entry = (await global.MaliMaliSQLite.getAll("sync_dead_letters"))
+      .find(function (candidate) {
+        return String(candidate.id) === String(conflictId);
+      });
+    if (!isConflictDeadLetter(entry)) {
+      throw new Error("The selected sync conflict is no longer available.");
+    }
+    if (resolution !== "restore-local" && resolution !== "dismiss") {
+      throw new Error("Choose whether to restore the archived local version or dismiss it.");
+    }
+    if (resolution === "restore-local" &&
+      (!SYNCABLE_STORES.includes(entry.collection) ||
+        entry.operation !== "upsert" || !entry.payload ||
+        entry.payload._syncDeleted === true)) {
+      throw new Error("This conflict cannot restore a local upsert.");
+    }
+    const validationError = resolution === "restore-local"
+      ? validQueueEntry({
+        collection: entry.collection,
+        recordKey: entry.recordKey,
+        operation: entry.operation,
+        payload: entry.payload,
+      })
+      : "";
+    if (validationError || (resolution === "restore-local" &&
+      hasInvalidNumber(entry.payload))) {
+      throw new Error(validationError || "Archived local data contains an invalid number.");
+    }
+
+    await global.MaliMaliSQLite.runStoreTransaction(function (stores) {
+      const current = stores.get("sync_dead_letters", entry.id);
+      if (!isConflictDeadLetter(current)) {
+        throw new Error("The selected sync conflict is no longer available.");
+      }
+      if (resolution === "restore-local") {
+        const rows = stores.getAll(current.collection);
+        const existing = rows.find(function (record) {
+          return String(record.fbId || "") === String(current.recordKey) ||
+            identityFor(current.collection, record) === String(current.recordKey);
+        });
+        const record = Object.assign({}, current.payload);
+        if (existing) {
+          record.id = existing.id;
+          stores.put(current.collection, record);
+        } else {
+          delete record.id;
+          stores.add(current.collection, record);
+        }
+      }
+      stores.delete("sync_dead_letters", current.id);
+    });
+    await recordEvent("conflict", resolution, entry.collection, entry.recordKey,
+      resolution === "restore-local"
+        ? "Archived local version restored and queued for synchronization."
+        : "Conflict dismissed; the current local record was retained.");
+    return resolution;
   }
 
   function scheduleSync() {
@@ -1062,6 +1138,7 @@
   }
   global.MaliMaliSync = Object.freeze({
     getStatus: getStatus,
+    resolveConflict: resolveConflict,
     startFirstSync: startFirstSync,
     syncNow: syncNow,
   });
