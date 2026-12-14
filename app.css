@@ -6490,13 +6490,28 @@ body {
   background: #3b82f6;
   color: #fff;
 }
+#fb-env-stage2.active {
+  border-color: #6d28d9;
+  background: #7c3aed;
+  color: #fff;
+}
 #fb-env-dev.active {
   border-color: #d97706;
   background: #f59e0b;
   color: #fff;
 }
-body[data-firebase-env="development"]::before {
-  content: "DEVELOPMENT";
+@media (max-width: 600px) {
+  .fb-env-switch {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .fb-env-toggle {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+  }
+}
+body[data-firebase-env="development"]::before,
+body[data-firebase-env="staging2"]::before {
   position: fixed;
   top: 0;
   left: 0;
@@ -6508,8 +6523,16 @@ body[data-firebase-env="development"]::before {
   font-weight: 800;
   letter-spacing: 0.12em;
   padding: 3px 0;
+}
+body[data-firebase-env="development"]::before {
+  content: "DEVELOPMENT";
   background: #f59e0b;
   color: #78350f;
+}
+body[data-firebase-env="staging2"]::before {
+  content: "STAGING 2 · ISOLATED FIRESTORE";
+  background: #7c3aed;
+  color: #fff;
 }
 body[data-firebase-env="development"] #dev-regression-link {
   display: block;

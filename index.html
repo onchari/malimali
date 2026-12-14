@@ -1752,8 +1752,9 @@
       <p class="settings-hint">
         Production syncs to the live cloud database. Staging uses a separate
         local database and stage_-prefixed Firestore collections in the same
-        Firebase project. Development runs on its own local database only -
-        cloud sync is disabled.
+        Firebase project. Staging 2 uses the isolated Firestore database named
+        staging2. Development runs on its own local database only - cloud sync
+        is disabled.
       </p>
 
       <div class="card settings-card" id="firebase-setup-card">
@@ -1775,6 +1776,14 @@
               onclick="setFirebaseEnvironment('staging')"
             >
               Staging
+            </button>
+            <button
+              type="button"
+              id="fb-env-stage2"
+              class="fb-env-btn"
+              onclick="setFirebaseEnvironment('staging2')"
+            >
+              Staging 2
             </button>
             <button
               type="button"
@@ -4142,7 +4151,7 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261214.05"
+                ? "app.js?v=20261214.06"
                 : path + "?v=20261123.24";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));

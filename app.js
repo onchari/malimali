@@ -1,15 +1,14 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.14.02";
+const APP_VERSION = "2026.12.14.06";
 
 // ===================================================================
 // APPLICATION RELEASE
 // Keep this separate from DB_VER: code releases do not imply schema changes.
 // ===================================================================
 let db;
-// DB_NAME is resolved per-environment in initDB() - production, staging, and
-// development use separate local IndexedDB databases.
+// DB_NAME is resolved per-environment in initDB().
 let DB_NAME = "InventoryApp";
 const DB_VER = 18;
 
@@ -35,7 +34,9 @@ function initDB() {
       ? "InventoryApp_dev"
       : env === "staging"
         ? "InventoryApp_staging"
-        : "InventoryApp";
+        : env === "staging2"
+          ? "InventoryApp_staging2"
+          : "InventoryApp";
   const req = indexedDB.open(DB_NAME, DB_VER);
 
   req.onupgradeneeded = (e) => {
@@ -14081,6 +14082,13 @@ const FIREBASE_ENVIRONMENTS = Object.freeze({
     collectionPrefix: "stage_",
     appName: "mandela-stage",
   }),
+  staging2: Object.freeze({
+    label: "Staging 2",
+    projectId: "mandela-generals",
+    databaseId: "staging2",
+    collectionPrefix: "",
+    appName: "mandela-stage2",
+  }),
   development: Object.freeze({
     label: "Development",
     projectId: "mandela-generals",
@@ -14094,6 +14102,7 @@ function getFirebaseEnv() {
   const isLocal =
     host === "localhost" || host === "127.0.0.1" || host === "";
   const pathname = location.pathname.replace(/\/+/g, "/");
+  if (isStaging2Deployment()) return "staging2";
   if (!isLocal) {
     if (host.includes("staging") || host.includes("stage")) return "staging";
     if (pathname.includes("/staging/")) return "staging";
@@ -14108,6 +14117,14 @@ function getFirebaseEnv() {
   const stored = localStorage.getItem(KEY_FIREBASE_ENV);
   if (stored && FIREBASE_ENVIRONMENTS[stored]) return stored;
   return "production";
+}
+
+function isStaging2Deployment() {
+  const pathname = location.pathname.replace(/\/+/g, "/");
+  return (
+    location.hostname.toLowerCase().includes("staging2") ||
+    pathname.split("/").includes("staging2")
+  );
 }
 
 function getFirebaseEnvConfig() {
@@ -14295,6 +14312,8 @@ function updateFirebaseEnvUI() {
   const cfg = FIREBASE_ENVIRONMENTS[env];
   const isDev = env === "development";
   const isStaging = env === "staging";
+  const isStaging2 = env === "staging2";
+  const staging2Deployment = isStaging2Deployment();
   const isLocal =
     location.hostname === "localhost" ||
     location.hostname === "127.0.0.1" ||
@@ -14311,23 +14330,38 @@ function updateFirebaseEnvUI() {
   if (prefixEl)
     prefixEl.textContent = isDev
       ? "Collections: none (cloud sync disabled)"
-      : isStaging
-        ? "Collections: stage_items, stage_sales,..."
-        : "Collections: items, sales,...";
+      : isStaging2
+        ? "Firestore database: staging2 (isolated)"
+        : isStaging
+          ? "Collections: stage_items, stage_sales,..."
+          : "Collections: items, sales,...";
   const autosyncEl = document.getElementById("fb-env-autosync");
   if (autosyncEl)
     autosyncEl.textContent = isDev
       ? "Disabled (local database only)"
       : "On every change (when online)";
-  document
-    .getElementById("fb-env-prod")
-    ?.classList.toggle("active", env === "production");
+  const productionButton = document.getElementById("fb-env-prod");
+  if (productionButton) {
+    productionButton.style.display = staging2Deployment ? "none" : "";
+    productionButton.classList.toggle("active", env === "production");
+  }
   const stageButton = document.getElementById("fb-env-stage");
   if (stageButton) {
-    stageButton.style.display = isLocal ? "none" : "";
+    stageButton.style.display =
+      isLocal || staging2Deployment ? "none" : "";
     stageButton.classList.toggle("active", isStaging);
   }
-  document.getElementById("fb-env-dev")?.classList.toggle("active", isDev);
+  const stage2Button = document.getElementById("fb-env-stage2");
+  if (stage2Button) {
+    stage2Button.style.display =
+      isLocal && !staging2Deployment ? "none" : "";
+    stage2Button.classList.toggle("active", isStaging2);
+  }
+  const developmentButton = document.getElementById("fb-env-dev");
+  if (developmentButton) {
+    developmentButton.style.display = staging2Deployment ? "none" : "";
+    developmentButton.classList.toggle("active", isDev);
+  }
 
   // Developer tools are only ever visible while actually in Development.
   const devCard = document.getElementById("dev-tools-card");
@@ -14347,6 +14381,13 @@ function updateFirebaseEnvUI() {
 
 async function setFirebaseEnvironment(env) {
   if (!FIREBASE_ENVIRONMENTS[env]) return;
+  if (isStaging2Deployment() && env !== "staging2") {
+    toast(
+      "The Staging 2 deployment is locked to its isolated Firestore database.",
+      "err",
+    );
+    return;
+  }
   const isLocal =
     location.hostname === "localhost" ||
     location.hostname === "127.0.0.1" ||
@@ -14375,6 +14416,11 @@ async function setFirebaseEnvironment(env) {
       "Switch to Staging?\n\n" +
       "This moves to the separate staging database and uses stage_-prefixed collections " +
       "in the Mandela Firebase project. It will not write to production collections. The app will reload.";
+  } else if (env === "staging2") {
+    msg =
+      "Switch to Staging 2?\n\n" +
+      "This uses a separate local database and the isolated Firestore database named staging2. " +
+      "It will not write to the default production database. The app will reload.";
   } else {
     msg =
       "Switch to Production?\n\n" +
@@ -14412,7 +14458,9 @@ async function initFirebase() {
     fbApp =
       apps.find((a) => a.name === envCfg.appName) ||
       initializeApp(FIREBASE_CONFIG, envCfg.appName);
-    fbDb = getFirestore(fbApp);
+    fbDb = envCfg.databaseId
+      ? getFirestore(fbApp, envCfg.databaseId)
+      : getFirestore(fbApp);
     fbReady = true;
 
     // Unsub old listeners before creating new ones
