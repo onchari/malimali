@@ -931,7 +931,7 @@ async function renderList() {
           <p>Search for a product or choose a category,<br class="desktop-break"> or add a new item to get started.</p>
           <div class="inventory-empty-actions">
             <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()">
-              <i class="fa-solid fa-camera"></i> Add Stock from Photo
+              <i class="fa-solid fa-camera"></i> Scan to Add
             </button>
             <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
               <i class="fa-solid fa-plus"></i> Add Item
@@ -1420,7 +1420,7 @@ async function renderInventoryStockTable() {
           <p>Search for a product or choose a category,<br class="desktop-break"> or add a new item to get started.</p>
           <div class="inventory-empty-actions">
             <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()">
-              <i class="fa-solid fa-camera"></i> Add Stock from Photo
+              <i class="fa-solid fa-camera"></i> Scan to Add
             </button>
             <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
               <i class="fa-solid fa-plus"></i> Add Item

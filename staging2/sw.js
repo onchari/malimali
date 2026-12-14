@@ -4,7 +4,7 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const APP_VERSION = "2026.12.14.07";
+const APP_VERSION = "2026.12.14.09";
 const IS_STAGING2_DEPLOYMENT = self.location.pathname
   .split("/")
   .includes("staging2");
@@ -19,16 +19,22 @@ const APP_FILES = [
   "./index.html",
   "./app.css",
   "./app.js",
-  "./app.js?v=20261214.07",
+  "./app.js?v=20261214.09",
   "./Inventory/inventory.html",
-  "./Inventory/stocklist.html?v=20261123.09",
+  "./Inventory/stocklist.html?v=20261214.09",
   "./Inventory/inventory.css",
   "./Inventory/navigation.js",
+  "./Inventory/navigation.js?v=20261214.09",
   "./Inventory/inventory-items.js",
+  "./Inventory/inventory-items.js?v=20261214.09",
   "./Inventory/inventory-planning.js",
+  "./Inventory/inventory-planning.js?v=20261214.09",
   "./Sales/sales.html",
   "./Sales/sales.css",
+  "./Sales/sales.css?v=20261214.09",
+  "./Sales/sales.html?v=20261214.09",
   "./Sales/sales.js",
+  "./Sales/sales.js?v=20261214.09",
   "./Sync_UI_plugin/src/sync-plugin.js",
   "./Sync_UI_plugin/src/sync-plugin.css",
   "./Sync_UI_plugin/assets/icons/authenticating.svg",

@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.14.07";
+const APP_VERSION = "2026.12.14.09";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -8501,7 +8501,7 @@ async function renderList() {
           <p>Search for a product or choose a category,<br class="desktop-break"> or add a new item to get started.</p>
           <div class="inventory-empty-actions">
             <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()">
-              <i class="fa-solid fa-camera"></i> Add Stock from Photo
+              <i class="fa-solid fa-camera"></i> Scan to Add
             </button>
             <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
               <i class="fa-solid fa-plus"></i> Add Item
@@ -12877,21 +12877,14 @@ window._readDeadLetters = _readDeadLetters;
 // When cloud version > local version (from another device) → auto-pull.
 // ══════════════════════════════════════════════════════════════════
 /**
- * Update the sync dot next to the username.
+ * Refresh local sync state and publish it to the sync status UI.
  * Uses only local state — no Firestore reads needed.
- * red=offline  orange=local ahead  yellow=cloud ahead  purple=in sync
  */
 async function updateSyncDot() {
-  const badge = document.getElementById("sync-dot");
-  const badgeLbl = document.getElementById("sync-badge-label");
   const barDot = document.getElementById("sync-bar-dot");
   const barText = document.getElementById("sync-bar-text");
 
-  // Helper — apply state to all sync UI elements at once
   function _applySyncState(state, label, barMsg) {
-    // Badge next to username
-    if (badge) badge.dataset.state = state;
-    if (badgeLbl) badgeLbl.textContent = label;
     // Sync bar
     if (barDot) barDot.dataset.state = state;
     if (barText) barText.textContent = barMsg;

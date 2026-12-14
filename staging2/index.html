@@ -60,7 +60,7 @@
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="Sync_UI_plugin/src/sync-plugin.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261123.09" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261214.09" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -488,23 +488,6 @@
         id="user-menu-wrap"
         style="position: relative; flex-shrink: 0; display: none"
       >
-        <!-- Header button opens the sync and connection panel. -->
-        <button
-          type="button"
-          id="sync-dot"
-          class="sync-badge"
-          onclick="openSyncPanel()"
-          title="Open sync and connection panel"
-          aria-label="Open sync and connection panel"
-        >
-          <i
-            class="fa-solid fa-arrows-rotate sync-badge-icon"
-            aria-hidden="true"
-          ></i>
-          <span class="sync-badge-dot"></span>
-          <span id="sync-badge-label" class="sync-badge-label">Sync</span>
-        </button>
-
         <!-- Pill button shows username; click opens dropdown -->
         <button
           class="user-pill"
@@ -848,12 +831,6 @@
         onclick="gscClear()"
         style="display: none"
       ></div>
-
-      <header class="dash-page-heading">
-        <div class="dash-page-heading-meta">
-          <i class="fa-solid fa-bell" aria-hidden="true"></i>
-        </div>
-      </header>
 
       <!-- ── Period selector ──────────────────────────────────────── -->
       <div class="dash-period-bar">
@@ -4055,7 +4032,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261123.09",
+          "Inventory/stocklist.html?v=20261214.09",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4071,7 +4048,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261123.09");
+        const salesResponse = await fetch("Sales/sales.html?v=20261214.09");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -4147,8 +4124,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261214.07"
-                : path + "?v=20261123.24";
+                ? "app.js?v=20261214.09"
+                : path + "?v=20261214.09";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);
