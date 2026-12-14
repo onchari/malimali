@@ -3756,6 +3756,15 @@
             ? syncStatus.message : "First Sync is required before automatic sync can start."
           : "Development uses local storage only. Cloud sync is disabled."
       : "Synchronization module is loading.";
+    const validationReport = syncStatus && syncStatus.validationReport;
+    const validationMessage = !validationReport
+      ? "Consistency checks have not run yet."
+      : validationReport.errors && validationReport.errors.length
+        ? "Needs attention: " + validationReport.errors.join("; ")
+        : "Relationship checks passed. Stock-ledger drift: " +
+          Number(validationReport.stockLedger && validationReport.stockLedger.driftCount || 0) +
+          "; not comparable: " +
+          Number(validationReport.stockLedger && validationReport.stockLedger.notComparable || 0) + ".";
     content.innerHTML = '<div class="page-header"><div class="page-title"><h4>Application settings</h4><h6>Local storage and data backup</h6></div><a class="btn btn-outline-primary" href="index.html?view=users">Manage users</a></div>' +
       '<div class="alert alert-info">SQLite is the active local system of record. Local changes are saved offline and queued for synchronization.</div>' +
       '<div class="card"><div class="card-body"><h5>Cloud synchronization</h5><p id="malimali-sync-status" role="status">' + esc(syncMessage) +
@@ -3763,6 +3772,7 @@
       ' · Retry waiting: ' + (syncStatus ? syncStatus.retryCount : "—") +
       ' · Dead letters: ' + (syncStatus ? syncStatus.deadLetterCount : "—") +
       (syncStatus && syncStatus.lastSuccessAt ? ' · Last success: ' + esc(syncStatus.lastSuccessAt) : "") +
+      '</p><p id="malimali-sync-validation">Data consistency: ' + esc(validationMessage) +
       '</p><div id="malimali-sync-error" class="alert alert-danger" hidden></div>' +
       '<button id="malimali-start-sync" class="btn btn-primary me-2"' +
       (!syncStatus || !syncStatus.enabled ? " disabled" : "") + '>' +
