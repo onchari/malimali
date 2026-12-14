@@ -14085,8 +14085,7 @@ const FIREBASE_ENVIRONMENTS = Object.freeze({
   staging2: Object.freeze({
     label: "Staging 2",
     projectId: "mandela-generals",
-    databaseId: "staging2",
-    collectionPrefix: "",
+    collectionPrefix: "stage2_",
     appName: "mandela-stage2",
   }),
   development: Object.freeze({
@@ -14331,7 +14330,7 @@ function updateFirebaseEnvUI() {
     prefixEl.textContent = isDev
       ? "Collections: none (cloud sync disabled)"
       : isStaging2
-        ? "Firestore database: staging2 (isolated)"
+        ? "Collections: stage2_items, stage2_sales,... (separate from Staging)"
         : isStaging
           ? "Collections: stage_items, stage_sales,..."
           : "Collections: items, sales,...";
@@ -14383,7 +14382,7 @@ async function setFirebaseEnvironment(env) {
   if (!FIREBASE_ENVIRONMENTS[env]) return;
   if (isStaging2Deployment() && env !== "staging2") {
     toast(
-      "The Staging 2 deployment is locked to its isolated Firestore database.",
+      "The Staging 2 deployment is locked to its isolated collection namespace.",
       "err",
     );
     return;
@@ -14419,8 +14418,8 @@ async function setFirebaseEnvironment(env) {
   } else if (env === "staging2") {
     msg =
       "Switch to Staging 2?\n\n" +
-      "This uses a separate local database and the isolated Firestore database named staging2. " +
-      "It will not write to the default production database. The app will reload.";
+      "This uses a separate local database and stage2_-prefixed collections in the same Firestore database as Staging. " +
+      "It will not write to Production or Staging collections. The app will reload.";
   } else {
     msg =
       "Switch to Production?\n\n" +

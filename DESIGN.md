@@ -501,8 +501,8 @@ This ensures existing local data is upgraded safely without data loss.
 ### Environments
 The app supports multiple database and Firestore contexts:
 - Localhost auto-uses development environment
-- The `/staging2/` deployment uses its own IndexedDB database and the named
-  Firestore database `staging2` in the Mandela Firebase project
+- The `/staging2/` deployment uses its own IndexedDB database and
+  `stage2_`-prefixed collections in the same Firestore database as Staging
 - Production is detected via hostname
 
 ### Development behavior

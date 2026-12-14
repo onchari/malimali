@@ -1752,9 +1752,10 @@
       <p class="settings-hint">
         Production syncs to the live cloud database. Staging uses a separate
         local database and stage_-prefixed Firestore collections in the same
-        Firebase project. Staging 2 uses the isolated Firestore database named
-        staging2. Development runs on its own local database only - cloud sync
-        is disabled.
+        Firebase project. Staging 2 uses stage2_-prefixed collections in that
+        same Firestore database, separately from Production and Staging.
+        Development runs on its own local database only - cloud sync is
+        disabled.
       </p>
 
       <div class="card settings-card" id="firebase-setup-card">

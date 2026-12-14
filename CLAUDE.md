@@ -146,7 +146,7 @@ For footwear: delegates to `saveShoeItems(baseCode, baseName, type)` (line ~1004
 - **No build step** — edit files directly; changes are live immediately in the browser.
 - The shell loads `Inventory/inventory.html`, mounts its templates, then loads three inventory classic scripts before `app.js`; modules reuse shared helpers and state.
 - **Schema changes:** increment `DB_VER` (currently `11`) and add a migration branch in `initDB()`'s `onupgradeneeded` handler.
-- **Environments:** localhost auto-uses `development` (`InventoryApp_dev`, cloud sync disabled). The `/staging2/` deployment auto-uses `staging2` (`InventoryApp_staging2`, named Firestore database `staging2`); its route is locked to that database. Production is auto-detected from hostname.
+- **Environments:** localhost auto-uses `development` (`InventoryApp_dev`, cloud sync disabled). The `/staging2/` deployment auto-uses `staging2` (`InventoryApp_staging2`, `stage2_` Firestore collection prefix in the same database used by Staging); its route is locked to that environment. Production is auto-detected from hostname.
 - **`window.xxx` exports** are at the bottom of `app.js` (~line 9165+) — required for `onclick=` handlers in `index.html`.
 
 ## Known Patterns
