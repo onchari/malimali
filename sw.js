@@ -4,7 +4,7 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const APP_VERSION = "2026.12.14.01";
+const APP_VERSION = "2026.12.14.05";
 const CACHE_NAME = `mandela-${APP_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
 
@@ -13,7 +13,7 @@ const APP_FILES = [
   "./index.html",
   "./app.css",
   "./app.js",
-  "./app.js?v=20261214.01",
+  "./app.js?v=20261214.05",
   "./Inventory/inventory.html",
   "./Inventory/stocklist.html?v=20261123.09",
   "./Inventory/inventory.css",

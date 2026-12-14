@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.14.01";
+const APP_VERSION = "2026.12.14.02";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -18,6 +18,7 @@ const KEY_LAST_PAGE = "mg_last_page";
 const KEY_LAST_VIEW = "mg_last_view";
 const KEY_FIREBASE_ENV = "mg_firebase_env";
 const KEY_INSTALLED_PLUGINS = "mgs_installed_plugins_v1";
+const KEY_SYNC_LAST_SUCCESS = "mgs_sync_last_success_at_v1";
 const KEY_SHOE_GROUPS = "mgs_shoe_groups";
 const KEY_DELETED_FIN = "mgs_deleted_finances";
 const KEY_DELETED_SALE = "mgs_deleted_sales";
@@ -11113,6 +11114,25 @@ const DEFAULT_INSTALLED_PLUGIN_IDS = Object.freeze(["sync-ui"]);
 let _pluginSettingsError = null;
 let _syncPluginLoadError = null;
 let _lastPluginFirebaseStatus = null;
+let _lastSuccessfulSyncAt = 0;
+try {
+  const savedLastSuccess = Number(
+    localStorage.getItem(KEY_SYNC_LAST_SUCCESS) || 0,
+  );
+  if (Number.isFinite(savedLastSuccess)) _lastSuccessfulSyncAt = savedLastSuccess;
+} catch (error) {
+  console.warn("[SYNC] Could not read the last successful sync time:", error);
+}
+const _globalSyncBarState = {
+  network: navigator.onLine ? "online" : "offline",
+  connection: "connecting",
+  operation: "idle",
+  message: "",
+  connectionMessage: "",
+  progress: { percent: undefined, processed: 0, total: 0, stage: "Idle" },
+  counts: { pendingUploads: 0, pendingDownloads: 0, failed: 0 },
+  lastSuccessfulSync: _lastSuccessfulSyncAt,
+};
 
 function _readInstalledPluginIds() {
   try {
@@ -11136,12 +11156,252 @@ function _readInstalledPluginIds() {
   }
 }
 
-function _publishSyncPluginState(detail) {
-  if (!window.maliMaliSyncUI) return;
-  document.dispatchEvent(
-    new CustomEvent("malimali:sync-state", { detail }),
+function _relativeSyncTime(timestamp) {
+  const elapsedMinutes = Math.floor((Date.now() - timestamp) / 60000);
+  if (elapsedMinutes < 1) return "just now";
+  if (elapsedMinutes < 60) return elapsedMinutes + " min ago";
+  const elapsedHours = Math.floor(elapsedMinutes / 60);
+  if (elapsedHours < 24) return elapsedHours + " hr ago";
+  return Math.floor(elapsedHours / 24) + " days ago";
+}
+
+function _renderGlobalSyncStatus() {
+  const bar = document.getElementById("sync-status-bar");
+  if (!bar) return;
+
+  const state = _globalSyncBarState;
+  const pendingUploads = Number(state.counts.pendingUploads) || 0;
+  const pendingDownloads = Number(state.counts.pendingDownloads) || 0;
+  const pending = pendingUploads + pendingDownloads;
+  const failed = Number(state.counts.failed) || 0;
+  const total = Number(state.progress.total) || 0;
+  const processed = Number(state.progress.processed) || 0;
+  const hasProgress = total > 0;
+  const operation = state.operation;
+  const operationTitles = {
+    downloading: "Downloading data ↓",
+    uploading: "Uploading changes ↑",
+    processing: "Synchronizing",
+    preparing: "Synchronizing",
+    checking: "Checking connection…",
+    authenticating: "Checking sync access",
+    verifying: "Verifying synchronization",
+    retrying: "Retrying synchronization",
+    paused: "Synchronization paused",
+  };
+  const activeOperation = [
+    "downloading",
+    "uploading",
+    "processing",
+    "preparing",
+    "checking",
+    "authenticating",
+    "verifying",
+    "retrying",
+  ].includes(operation);
+
+  let title = "Checking connection…";
+  let detail = state.connectionMessage || state.message;
+  let statusKey = "checking";
+  if (state.network === "offline") {
+    title = "Working locally";
+    statusKey = "offline";
+    detail =
+      pending > 0
+        ? pending + " changes saved locally and waiting to sync"
+        : "Offline · changes remain available on this device";
+  } else if (state.connection === "disabled") {
+    title = "Local only";
+    statusKey = "local-only";
+    detail = "Cloud sync is disabled in this environment";
+  } else if (state.connection === "error" || operation === "failed") {
+    title = "Sync Error";
+    statusKey = "error";
+    detail =
+      (state.message || state.connectionMessage || "Synchronization failed") +
+      (failed > 0 ? " · " + failed + " items failed" : "");
+  } else if (operation === "completed") {
+    title = "Sync completed successfully";
+    statusKey = "completed";
+    detail = state.message || "All changes updated";
+  } else if (activeOperation) {
+    title = operationTitles[operation] || "Synchronizing";
+    statusKey =
+      operation === "preparing" || operation === "processing"
+        ? "synchronizing"
+        : operation;
+    detail = hasProgress
+      ? processed +
+        " of " +
+        total +
+        " items · " +
+        Math.max(total - processed, 0) +
+        " remaining"
+      : state.message || state.progress.stage || "";
+  } else if (operation === "paused") {
+    title = "Synchronization paused";
+    statusKey = "paused";
+  } else if (state.connection === "connecting") {
+    title = "Checking connection…";
+    statusKey = "checking";
+  } else if (pending > 0) {
+    title = pending + " changes pending";
+    statusKey = "pending";
+    detail = state.message || "Waiting to sync";
+  } else if (state.connection === "connected") {
+    title = state.lastSuccessfulSync ? "All changes synced" : "Connected";
+    statusKey = state.lastSuccessfulSync ? "synced" : "connected";
+    detail = state.lastSuccessfulSync
+      ? "No pending changes"
+      : "Firebase is reachable; sync completion is not yet confirmed";
+  } else {
+    title = state.connectionMessage || "Sync status unavailable";
+  }
+
+  const icons = {
+    checking: "fa-circle-notch",
+    completed: "fa-circle-check",
+    downloading: "fa-cloud-arrow-down",
+    error: "fa-triangle-exclamation",
+    "local-only": "fa-cloud",
+    offline: "fa-wifi",
+    pending: "fa-clock",
+    paused: "fa-circle-pause",
+    retrying: "fa-arrows-rotate",
+    synchronizing: "fa-arrows-rotate",
+    synced: "fa-circle-check",
+    uploading: "fa-cloud-arrow-up",
+    verifying: "fa-shield",
+    authenticating: "fa-key",
+  };
+  const networkLabel = state.network === "offline" ? "Offline" : "Online";
+  bar.dataset.network = state.network;
+  bar.dataset.connection = state.connection;
+  bar.dataset.operation = operation;
+  bar.dataset.state = statusKey;
+  document.getElementById("sync-status-network").textContent = networkLabel;
+  document.getElementById("sync-status-title").textContent = title;
+  document.getElementById("sync-status-detail").textContent = detail;
+  const icon = document.getElementById("sync-status-icon");
+  icon.className =
+    "fa-solid " + (icons[statusKey] || "fa-circle-info") + " global-sync-icon";
+
+  const progress = document.getElementById("sync-status-progress");
+  const progressOperation = document.getElementById("sync-status-operation");
+  const progressPercent = document.getElementById("sync-status-percent");
+  progress.hidden =
+    !activeOperation ||
+    !hasProgress ||
+    state.network === "offline" ||
+    ["disabled", "error"].includes(state.connection);
+  if (progress.hidden === false) {
+    const percent =
+      Number.isFinite(Number(state.progress.percent))
+        ? Math.max(0, Math.min(100, Number(state.progress.percent)))
+        : Math.round((processed / total) * 100);
+    progressOperation.textContent =
+      operationTitles[operation] || "Synchronizing";
+    progressPercent.textContent = percent + "%";
+    progressPercent.setAttribute("aria-label", percent + " percent complete");
+    progress.dataset.percent = String(percent);
+    progress.title =
+      processed +
+      " of " +
+      total +
+      " items · " +
+      Math.max(total - processed, 0) +
+      " remaining";
+  }
+
+  const pendingElement = document.getElementById("sync-status-pending");
+  pendingElement.hidden = pending < 1;
+  pendingElement.textContent = pending + " pending";
+
+  const lastSyncElement = document.getElementById("sync-status-last");
+  lastSyncElement.hidden = !state.lastSuccessfulSync;
+  lastSyncElement.textContent = state.lastSuccessfulSync
+    ? "Last synced: " + _relativeSyncTime(state.lastSuccessfulSync)
+    : "";
+  const accessibleSummary = [
+    networkLabel,
+    title,
+    detail,
+    pending > 0 ? pending + " pending changes" : "",
+    state.lastSuccessfulSync
+      ? "Last synced " + _relativeSyncTime(state.lastSuccessfulSync)
+      : "",
+  ]
+    .filter(Boolean)
+    .join(". ");
+  bar.setAttribute(
+    "aria-label",
+    accessibleSummary + ". Open the Sync & Plugins page.",
   );
 }
+
+function _publishSyncPluginState(detail = {}) {
+  _globalSyncBarState.network = navigator.onLine ? "online" : "offline";
+  if (detail.connection) _globalSyncBarState.connection = detail.connection;
+  if (detail.operation) _globalSyncBarState.operation = detail.operation;
+  if (detail.message !== undefined)
+    _globalSyncBarState.message = detail.message;
+  if (detail.connectionMessage !== undefined)
+    _globalSyncBarState.connectionMessage = detail.connectionMessage;
+  if (detail.progress) {
+    _globalSyncBarState.progress = {
+      ..._globalSyncBarState.progress,
+      ...detail.progress,
+    };
+  }
+  if (detail.counts) {
+    _globalSyncBarState.counts = {
+      ..._globalSyncBarState.counts,
+      ...detail.counts,
+    };
+  }
+  if (detail.operation === "completed") {
+    _globalSyncBarState.lastSuccessfulSync = Date.now();
+    try {
+      localStorage.setItem(
+        KEY_SYNC_LAST_SUCCESS,
+        String(_globalSyncBarState.lastSuccessfulSync),
+      );
+    } catch (error) {
+      console.warn("[SYNC] Could not save the last successful sync time:", error);
+    }
+  }
+  if (
+    typeof _syncState !== "undefined" &&
+    _syncState.lastSuccessAt > _globalSyncBarState.lastSuccessfulSync
+  ) {
+    _globalSyncBarState.lastSuccessfulSync = _syncState.lastSuccessAt;
+    try {
+      localStorage.setItem(
+        KEY_SYNC_LAST_SUCCESS,
+        String(_globalSyncBarState.lastSuccessfulSync),
+      );
+    } catch (error) {
+      console.warn("[SYNC] Could not save the last successful sync time:", error);
+    }
+  }
+  _renderGlobalSyncStatus();
+
+  if (window.maliMaliSyncUI || window.maliMaliSyncPageUI) {
+    document.dispatchEvent(
+      new CustomEvent("malimali:sync-state", {
+        detail: {
+          ...detail,
+          network: _globalSyncBarState.network,
+          lastSync: _globalSyncBarState.lastSuccessfulSync
+            ? _relativeSyncTime(_globalSyncBarState.lastSuccessfulSync)
+            : "",
+        },
+      }),
+    );
+  }
+}
+
+setInterval(_renderGlobalSyncStatus, 60_000);
 
 function renderBundledPluginManager() {
   const container = document.getElementById("plugin-manager-list");
@@ -11223,29 +11483,42 @@ async function initializeBundledPlugins() {
   const root = document.getElementById("sync-plugin-root");
   const fallback = document.getElementById("sync-plugin-disabled");
   const message = document.getElementById("sync-plugin-disabled-message");
-  if (!root || !fallback) return false;
+  const pageRoot = document.getElementById("sync-page-plugin-root");
+  const pageFallback = document.getElementById(
+    "sync-page-plugin-disabled",
+  );
+  const pageMessage = document.getElementById(
+    "sync-page-plugin-disabled-message",
+  );
+  if (!root || !fallback || !pageRoot || !pageFallback) return false;
 
   const installed = _readInstalledPluginIds().includes("sync-ui");
   if (!installed) {
     _syncPluginLoadError = null;
     window.maliMaliSyncUI?.destroy();
+    window.maliMaliSyncPageUI?.destroy();
     window.maliMaliSyncUI = null;
+    window.maliMaliSyncPageUI = null;
     root.hidden = true;
     fallback.hidden = false;
+    pageRoot.hidden = true;
+    pageFallback.hidden = false;
     if (message) message.textContent = "The Sync UI plugin is not installed.";
+    if (pageMessage)
+      pageMessage.textContent =
+        "Install the Sync & Connection plugin above to manage sync activity here.";
     renderBundledPluginManager();
     return true;
   }
 
   try {
-    if (!window.maliMaliSyncUI) {
+    if (!window.maliMaliSyncUI || !window.maliMaliSyncPageUI) {
       const moduleUrl = new URL(
         "Sync_UI_plugin/src/sync-plugin.js",
         location.href,
       );
       const { MaliMaliSyncPlugin } = await import(moduleUrl.href);
-      window.maliMaliSyncUI = new MaliMaliSyncPlugin({
-        mountTo: "#sync-plugin-root",
+      const pluginOptions = {
         title: "Sync & Connection",
         deviceName: navigator.userAgentData?.platform || navigator.platform,
         iconPath: new URL(
@@ -11254,13 +11527,28 @@ async function initializeBundledPlugins() {
         ).href,
         onSyncNow: () => window.runForceSync(),
         onRetry: () => window.syncPushOnly(),
-        onClose: () => toggleNotifPanel(),
-      }).mount();
+      };
+      if (!window.maliMaliSyncUI) {
+        window.maliMaliSyncUI = new MaliMaliSyncPlugin({
+          ...pluginOptions,
+          mountTo: "#sync-plugin-root",
+          onClose: () => toggleNotifPanel(),
+        }).mount();
+      }
+      if (!window.maliMaliSyncPageUI) {
+        window.maliMaliSyncPageUI = new MaliMaliSyncPlugin({
+          ...pluginOptions,
+          mountTo: "#sync-page-plugin-root",
+          onClose: () => showSettingsTab("general"),
+        }).mount();
+      }
     }
 
     _syncPluginLoadError = null;
     root.hidden = false;
     fallback.hidden = true;
+    pageRoot.hidden = false;
+    pageFallback.hidden = true;
     if (typeof updateSyncDot === "function") await updateSyncDot();
     renderBundledPluginManager();
     return true;
@@ -11269,8 +11557,13 @@ async function initializeBundledPlugins() {
     console.error("[PLUGINS] Unable to load the Sync UI plugin:", error);
     root.hidden = true;
     fallback.hidden = false;
+    pageRoot.hidden = true;
+    pageFallback.hidden = false;
     if (message)
       message.textContent =
+        "The Sync UI plugin could not be loaded: " + error.message;
+    if (pageMessage)
+      pageMessage.textContent =
         "The Sync UI plugin could not be loaded: " + error.message;
     renderBundledPluginManager();
     toast("Sync UI plugin failed to load: " + error.message, "err");
@@ -11327,14 +11620,58 @@ function openPluginManager() {
   const panel = document.getElementById("notif-panel");
   if (panel && panel.style.display !== "none") toggleNotifPanel();
   showPage("settings");
+  showSettingsTab("plugins");
   setTimeout(() => {
-    document.getElementById("plugins-section")?.scrollIntoView({
+    document.getElementById("plugin-manager-card")?.scrollIntoView({
       behavior: "smooth",
       block: "start",
     });
   }, 0);
 }
 
+let _activeSettingsTab = "general";
+
+function showSettingsTab(tab) {
+  _activeSettingsTab = tab === "plugins" ? "plugins" : "general";
+  const generalTab = document.getElementById("settings-tab-general");
+  const pluginsTab = document.getElementById("settings-tab-plugins");
+  const generalPanel = document.getElementById("settings-panel-general");
+  const pluginsPanel = document.getElementById("settings-panel-plugins");
+  const showPlugins = _activeSettingsTab === "plugins";
+
+  if (generalPanel) generalPanel.hidden = showPlugins;
+  if (pluginsPanel) pluginsPanel.hidden = !showPlugins;
+  if (generalTab) {
+    generalTab.setAttribute("aria-selected", String(!showPlugins));
+    generalTab.tabIndex = showPlugins ? -1 : 0;
+  }
+  if (pluginsTab) {
+    pluginsTab.setAttribute("aria-selected", String(showPlugins));
+    pluginsTab.tabIndex = showPlugins ? 0 : -1;
+  }
+  if (showPlugins) {
+    renderBundledPluginManager();
+    updateSyncDot();
+  }
+}
+
+function handleSettingsTabKey(event) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const nextTab =
+    event.key === "Home" || event.key === "ArrowLeft"
+      ? "general"
+      : "plugins";
+  showSettingsTab(nextTab);
+  document
+    .getElementById(
+      nextTab === "plugins" ? "settings-tab-plugins" : "settings-tab-general",
+    )
+    ?.focus();
+}
+
+window.showSettingsTab = showSettingsTab;
+window.handleSettingsTabKey = handleSettingsTabKey;
 window.initializeBundledPlugins = initializeBundledPlugins;
 window.renderBundledPluginManager = renderBundledPluginManager;
 window.toggleBundledPlugin = toggleBundledPlugin;
@@ -12974,6 +13311,7 @@ let fbReady = false;
 let _pushFailCount = 0;
 let _lastSyncError = null;
 let _syncRetryTimer = null;
+let _syncRetryAt = 0;
 let _syncLock = Promise.resolve();
 let _syncDeadLetterLimit = 8;
 let _syncProcessing = false;
@@ -13047,26 +13385,34 @@ function _syncMetaPut(value) {
 function _setSyncProgress(mode, done, total) {
   _syncState = { ..._syncState, phase: mode, done, total: total || 0 };
   _broadcastSyncStatus();
-  const percent =
-    total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
+  const hasProgress = Number(total) > 0;
+  const percent = hasProgress
+    ? Math.min(100, Math.round((done / total) * 100))
+    : 0;
   const operation =
     mode === "pull"
       ? "downloading"
       : mode === "push"
         ? "uploading"
         : "processing";
+  const stage =
+    mode === "pull"
+      ? "Downloading changes"
+      : mode === "push"
+        ? "Uploading changes"
+        : "Synchronizing";
   _publishSyncPluginState({
     operation,
-    stage: mode === "pull" ? "Downloading changes" : "Uploading changes",
+    stage,
     message:
       total > 0
         ? done + " of " + total + " changes"
         : "Preparing synchronization.",
     progress: {
-      percent,
+      percent: hasProgress ? percent : undefined,
       processed: done,
-      total: total || 0,
-      stage: mode === "pull" ? "Download" : "Upload",
+      total: hasProgress ? total : 0,
+      stage: stage,
     },
     counts:
       mode === "pull"
@@ -13079,6 +13425,19 @@ function _setSyncProgress(mode, done, total) {
             successful: done,
           },
   });
+  if (getFirebaseEnv() !== "development") {
+    const badge = document.getElementById("sync-dot");
+    const badgeLabel = document.getElementById("sync-badge-label");
+    if (badge) {
+      badge.dataset.state = "syncing";
+      badge.setAttribute(
+        "aria-label",
+        "Syncing — open sync and connection panel",
+      );
+      badge.title = "Syncing — open sync and connection panel";
+    }
+    if (badgeLabel) badgeLabel.textContent = "Syncing";
+  }
   const el = document.getElementById("sync-progress");
   const fill = document.getElementById("sync-progress-fill");
   const label = document.getElementById("sync-progress-label");
@@ -13097,17 +13456,16 @@ function _setSyncProgress(mode, done, total) {
   track.setAttribute("aria-valuenow", String(percent));
 }
 
-function _clearSyncProgress() {
+function _clearSyncProgress(preserveStatus = false) {
   _publishSyncPluginState({
-    operation: "idle",
-    message: "No changes waiting to upload.",
+    operation: preserveStatus ? undefined : "idle",
+    message: preserveStatus ? undefined : "No changes waiting to upload.",
     progress: {
-      percent: 0,
+      percent: undefined,
       processed: 0,
       total: 0,
       stage: "Idle",
     },
-    counts: { pendingUploads: 0, pendingDownloads: 0 },
   });
   const el = document.getElementById("sync-progress");
   const fill = document.getElementById("sync-progress-fill");
@@ -13116,6 +13474,10 @@ function _clearSyncProgress() {
   const percent = document.getElementById("sync-progress-percent");
   const track = el && el.querySelector(".sync-progress-track");
   if (!el) return;
+  if (preserveStatus) {
+    el.hidden = true;
+    return;
+  }
   el.hidden = false;
   el.dataset.mode = "complete";
   if (label) label.textContent = "Up to date";
@@ -13169,11 +13531,20 @@ async function updateSyncDot() {
   const badgeLbl = document.getElementById("sync-badge-label");
 
   function _applySyncState(state, label, barMsg) {
-    if (badge) badge.dataset.state = state;
-    if (badgeLbl) badgeLbl.textContent = label;
-
+    const localOnly = getFirebaseEnv() === "development";
+    const displayState = localOnly ? "disabled" : state;
+    const displayLabel = localOnly ? "Local only" : label;
+    if (badge) {
+      badge.dataset.state = displayState;
+      badge.setAttribute(
+        "aria-label",
+        displayLabel + " — open sync and connection panel",
+      );
+      badge.title = displayLabel + " — open sync and connection panel";
+    }
+    if (badgeLbl) badgeLbl.textContent = displayLabel;
     const connection =
-      getFirebaseEnv() === "development"
+      localOnly
         ? "disabled"
         : state === "offline"
           ? navigator.onLine
@@ -13193,43 +13564,75 @@ async function updateSyncDot() {
       operation:
         state === "error" || label === "Upload failed"
           ? "failed"
-          : state === "ahead"
-            ? "preparing"
-            : state === "synced"
+          : state === "offline"
+            ? localOnly
+              ? "idle"
+              : "paused"
+            : label === "Retrying"
+              ? "retrying"
+              : state === "ahead" || state === "synced"
               ? "idle"
               : undefined,
       message: connection === "disabled" ? undefined : barMsg,
     });
   }
 
-  // Offline / not connected
-  if (!navigator.onLine) {
-    _applySyncState(
-      "offline",
-      "Offline",
-      "No internet — changes saved locally",
-    );
-    return;
-  }
-  if (!fbReady || !fbDb) {
-    _applySyncState(
-      "offline",
-      "Not connected",
-      "Firebase not connected — tap Reconnect",
-    );
-    return;
-  }
-
   try {
+    const localItems =
+      db && db.objectStoreNames.contains("items") ? await dbAll("items") : [];
+    const unsynced = localItems.filter((i) => i.id && !i.fbId);
+    const queue =
+      db && db.objectStoreNames.contains("sync_queue")
+        ? await dbAll("sync_queue")
+        : [];
+    const pendingQueue = queue.filter((q) => q.status !== "done").length;
+    const pending = Math.max(unsynced.length, pendingQueue);
+    _publishSyncPluginState({
+      counts: {
+        pendingUploads: pending,
+        pendingDownloads: 0,
+        failed: _pushFailCount,
+      },
+    });
+
+    if (!navigator.onLine) {
+      _applySyncState(
+        "offline",
+        "Offline",
+        "No internet — changes saved locally",
+      );
+      return;
+    }
+    if (!fbReady || !fbDb) {
+      _applySyncState(
+        "offline",
+        "Not connected",
+        "Firebase not connected — tap Reconnect",
+      );
+      return;
+    }
+
     // 1. Push failures
     if (_pushFailCount > 0) {
+      if (_syncRetryTimer) {
+        const retryInSeconds = Math.max(
+          1,
+          Math.ceil((_syncRetryAt - Date.now()) / 1000),
+        );
+        const failedLabel =
+          _pushFailCount === 1 ? "1 item" : _pushFailCount + " items";
+        _applySyncState(
+          "ahead",
+          "Retrying",
+          "Retrying in " +
+            retryInSeconds +
+            " sec · " +
+            failedLabel +
+            " failed",
+        );
+        return;
+      }
       const errMsg = _lastSyncError ? _lastSyncError : "unknown error";
-      const pending = db.objectStoreNames.contains("sync_queue")
-        ? (await dbAll("sync_queue")).filter((q) => q.status !== "done").length
-        : _pushFailCount;
-      _publishSyncPluginState({
-        counts: { pendingUploads: pending, failed: _pushFailCount },
-      });
       _applySyncState(
         "ahead",
         "Upload failed",
@@ -13242,12 +13645,7 @@ async function updateSyncDot() {
     }
 
     // 2. Unsynced local items (no fbId)
-    const localItems = await dbAll("items");
-    const unsynced = localItems.filter((i) => i.id && !i.fbId);
     if (unsynced.length) {
-      _publishSyncPluginState({
-        counts: { pendingUploads: unsynced.length, failed: _pushFailCount },
-      });
       _applySyncState(
         "ahead",
         "Not uploaded",
@@ -13258,14 +13656,7 @@ async function updateSyncDot() {
     }
 
     // 3. Pending local operations
-    const pending = db.objectStoreNames.contains("sync_queue")
-      ? (await dbAll("sync_queue")).filter((q) => q.status !== "done").length
-      : 0;
-    _publishSyncPluginState({
-      counts: { pendingUploads: pending, failed: _pushFailCount },
-    });
     if (pending) {
-      _setSyncProgress("push", 0, pending);
       const noun = pending === 1 ? "change" : "changes";
       if (_lastSyncError) {
         _applySyncState(
@@ -13368,6 +13759,20 @@ function openSyncPanel() {
   updateSyncDot();
 }
 window.openSyncPanel = openSyncPanel;
+
+function openSyncPage() {
+  const panel = document.getElementById("notif-panel");
+  if (panel && panel.style.display !== "none") toggleNotifPanel();
+  showPage("settings");
+  showSettingsTab("plugins");
+  setTimeout(() => {
+    document.getElementById("settings-panel-plugins")?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  }, 0);
+}
+window.openSyncPage = openSyncPage;
 
 /** Manual force-sync: push ALL local data to cloud then pull, with diagnostics */
 async function runForceSync(silent = false) {
@@ -13554,6 +13959,37 @@ function setFbStatus(status) {
     error: "Sync error — pending changes will retry automatically",
     syncing: "Syncing...",
   };
+  const badge = document.getElementById("sync-dot");
+  const badgeLbl = document.getElementById("sync-badge-label");
+  const localOnly = getFirebaseEnv() === "development";
+  const badgeState =
+    status === "on"
+      ? "synced"
+      : status === "off"
+        ? navigator.onLine
+          ? "error"
+          : "offline"
+        : status;
+  const badgeLabel = localOnly
+    ? "Local only"
+    : status === "on"
+      ? "Up to date"
+      : status === "off"
+        ? "Offline"
+        : status === "connecting"
+          ? "Connecting"
+          : status === "error"
+            ? "Sync error"
+            : "Syncing";
+  if (badge) {
+    badge.dataset.state = localOnly ? "disabled" : badgeState;
+    badge.setAttribute(
+      "aria-label",
+      badgeLabel + " — open sync and connection panel",
+    );
+    badge.title = badgeLabel + " — open sync and connection panel";
+  }
+  if (badgeLbl) badgeLbl.textContent = badgeLabel;
 
   const previousStatus = _lastPluginFirebaseStatus;
   const pluginConnection =
@@ -13618,7 +14054,7 @@ function setFbStatus(status) {
     toggleBtn.classList.toggle("settings-btn--danger-text", connected);
   }
 
-  if (status === "syncing") _setSyncProgress("sync", 0, 1);
+  if (status === "syncing") _setSyncProgress("sync", 0, 0);
 }
 
 // ===== FIREBASE ENVIRONMENTS =====
@@ -15259,8 +15695,12 @@ async function processSyncQueue(silent = false, onProgress = null) {
             30000,
             2000 * Math.pow(2, Math.min((q.attempts || 1) - 1, 4)),
           );
+          _syncRetryAt = Date.now() + retryDelay;
           _syncRetryTimer = setTimeout(() => {
+            _syncRetryTimer = null;
+            _syncRetryAt = 0;
             if (navigator.onLine && fbReady && fbDb) scheduleSync(0);
+            else updateSyncDot();
           }, retryDelay);
           break; // preserve order; retry from the failed operation
         }
@@ -15278,6 +15718,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
         _pushFailCount = 0;
         clearTimeout(_syncRetryTimer);
         _syncRetryTimer = null;
+        _syncRetryAt = 0;
         setFbStatus("on");
         if (queue.length) _setSyncProgress("push", queue.length, queue.length);
       } else {
@@ -15407,7 +15848,7 @@ async function pullFromFirebase(silent = false, options = {}) {
           }
         }
       }
-      _setSyncProgress("pull", 0, total || 1);
+      _setSyncProgress("pull", 0, total);
       const newCursors = [];
       for (const [store, snap, cursorKey] of snapshots) {
         let maxCursor = "";
@@ -15420,7 +15861,7 @@ async function pullFromFirebase(silent = false, options = {}) {
             continue;
           if (await _applyRemoteRecord(store, data, d.id)) changed++;
           completed++;
-          _setSyncProgress("pull", completed, total || 1);
+          _setSyncProgress("pull", completed, total);
         }
         if (maxCursor) newCursors.push({ key: cursorKey, value: maxCursor });
       }
@@ -15443,7 +15884,7 @@ async function pullFromFirebase(silent = false, options = {}) {
       };
       _broadcastSyncStatus();
       setFbStatus("error");
-      _clearSyncProgress();
+      _clearSyncProgress(true);
       if (!silent) toast("Pull failed: " + e.message, "err");
       throw e;
     }

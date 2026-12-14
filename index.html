@@ -593,6 +593,38 @@
     </div>
     <!-- /header -->
 
+    <button
+      type="button"
+      id="sync-status-bar"
+      class="global-sync-status-bar"
+      data-network="online"
+      data-connection="connecting"
+      data-operation="idle"
+      onclick="openSyncPage()"
+      aria-label="Checking sync status. Open the Sync page."
+    >
+      <span class="global-sync-network">
+        <span class="global-sync-network-dot" aria-hidden="true"></span>
+        <span id="sync-status-network">Online</span>
+      </span>
+      <i
+        id="sync-status-icon"
+        class="fa-solid fa-circle-check global-sync-icon"
+        aria-hidden="true"
+      ></i>
+      <span class="global-sync-summary">
+        <strong id="sync-status-title">Checking connection…</strong>
+        <span id="sync-status-detail"></span>
+      </span>
+      <span id="sync-status-progress" class="global-sync-progress" hidden>
+        <span id="sync-status-operation"></span>
+        <strong id="sync-status-percent"></strong>
+      </span>
+      <span id="sync-status-pending" class="global-sync-pending" hidden></span>
+      <span id="sync-status-last" class="global-sync-last" hidden></span>
+      <i class="fa-solid fa-chevron-right global-sync-chevron" aria-hidden="true"></i>
+    </button>
+
     <!-- Sync plugin panel -->
     <div
       id="notif-backdrop"
@@ -1213,9 +1245,43 @@
     <!-- ==============================================================
      PAGE: SETTINGS  (id="page-settings")
      Super-user only tab.
-     Sections: System - Cloud Sync - Diagnostics - Shop Setup - Danger Zone - About
+     Sections: General - Sync & Plugins
      ============================================================== -->
     <div class="page" id="page-settings">
+      <div
+        class="settings-tab-nav"
+        role="tablist"
+        aria-label="Settings sections"
+        onkeydown="handleSettingsTabKey(event)"
+      >
+        <button
+          type="button"
+          id="settings-tab-general"
+          role="tab"
+          aria-selected="true"
+          aria-controls="settings-panel-general"
+          onclick="showSettingsTab('general')"
+        >
+          General
+        </button>
+        <button
+          type="button"
+          id="settings-tab-plugins"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-plugins"
+          tabindex="-1"
+          onclick="showSettingsTab('plugins')"
+        >
+          Sync &amp; Plugins
+        </button>
+      </div>
+      <div
+        id="settings-panel-general"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-general"
+      >
       <!-- ── AI Assistant ───────────────────────────────────────── -->
       <div class="sec-label">AI Assistant</div>
       <div class="card settings-card ai-settings-card">
@@ -2057,20 +2123,6 @@
         </div>
       </div>
 
-      <!-- ── Bundled plugins ────────────────────────────────────── -->
-      <div class="sec-label" id="plugins-section" style="margin-top: 16px">
-        Plugins
-      </div>
-      <p class="settings-hint">
-        Manage trusted plugins bundled with this app. Plugins are installed on
-        this device only; remote code and uploaded plugin files are not allowed.
-      </p>
-      <div
-        id="plugin-manager-list"
-        class="card settings-card plugin-manager-list"
-        aria-live="polite"
-      ></div>
-
       <!-- ── About ──────────────────────────────────────────────── -->
       <div class="sec-label" style="margin-top: 4px">About</div>
       <div class="card" style="text-align: center; padding: 20px">
@@ -2093,6 +2145,42 @@
         <div style="font-size: 11px; color: var(--muted); margin-top: 8px">
           Works offline - Syncs with Firebase - Free
         </div>
+      </div>
+      </div>
+      <div
+        id="settings-panel-plugins"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-plugins"
+        hidden
+      >
+        <div class="sec-label">Sync &amp; Plugins</div>
+        <p class="settings-hint">
+          Monitor synchronization and manage trusted plugins bundled with this
+          app. Plugins are installed on this device only; remote code and
+          uploaded plugin files are not allowed.
+        </p>
+        <div id="plugin-manager-card" class="card settings-card">
+          <div class="sec-label">Installed plugins</div>
+          <div
+            id="plugin-manager-list"
+            class="plugin-manager-list"
+            aria-live="polite"
+          ></div>
+        </div>
+        <div class="sec-label">Sync activity</div>
+        <div id="sync-page-plugin-root" hidden></div>
+        <section
+          id="sync-page-plugin-disabled"
+          class="sync-plugin-disabled"
+          hidden
+        >
+          <h2>Sync panel unavailable</h2>
+          <p id="sync-page-plugin-disabled-message">
+            Install the Sync &amp; Connection plugin above to manage sync
+            activity here.
+          </p>
+        </section>
       </div>
     </div>
     <!-- /page-settings -->
@@ -4054,7 +4142,7 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261214.01"
+                ? "app.js?v=20261214.05"
                 : path + "?v=20261123.24";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));

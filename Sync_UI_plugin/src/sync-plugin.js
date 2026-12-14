@@ -53,6 +53,7 @@ export class MaliMaliSyncPlugin {
   constructor(options = {}) {
     this.options = { ...DEFAULTS, ...options };
     this.state = {
+      network: "checking",
       connection: "connecting",
       operation: "idle",
       connectionMessage: "",
@@ -131,8 +132,8 @@ export class MaliMaliSyncPlugin {
       this.state.failed = Math.max(1, this.state.failed);
     }
     if (operation === "completed") {
-      this.state.percent = 100;
-      this.state.processed = this.state.total || this.state.processed;
+      this.state.percent = this.state.total > 0 ? 100 : 0;
+      this.state.processed = this.state.total > 0 ? this.state.total : 0;
       this.state.lastSync = this._dateTime();
       this.state.message = details.message || "Synchronization completed successfully.";
     }
@@ -194,6 +195,8 @@ export class MaliMaliSyncPlugin {
 
   _handleHostState(event) {
     const detail = event.detail || {};
+    if (detail.network) this.state.network = detail.network;
+    if (detail.lastSync) this.state.lastSync = detail.lastSync;
     if (detail.connection) {
       this.setConnection(detail.connection, {
         message: detail.connectionMessage,
@@ -234,6 +237,15 @@ export class MaliMaliSyncPlugin {
             <button type="button" class="mm-icon-btn" data-action="close" aria-label="Close sync panel">×</button>
           </div>
         </header>
+        <div class="mm-sync-status-bar" role="status" aria-live="polite">
+          <span class="mm-sync-status-indicator" aria-hidden="true"></span>
+          <span class="mm-sync-network-pill" data-el="networkPill"></span>
+          <div class="mm-sync-status-copy">
+            <strong data-el="statusBarTitle"></strong>
+            <span data-el="statusBarMessage"></span>
+          </div>
+          <span class="mm-sync-status-queue" data-el="statusBarQueue"></span>
+        </div>
         <div class="mm-sync-content">
           <div class="mm-connection" aria-live="polite">
             <img data-el="connectionIcon" alt="">
@@ -302,19 +314,67 @@ export class MaliMaliSyncPlugin {
     if (!this.root || !this.el) return;
     const s = this.state;
     const c = CONNECTION[s.connection] || CONNECTION.error;
+    const op = OPERATION_LABELS[s.operation] || OPERATION_LABELS.idle;
+    const activeOperations = [
+      "preparing",
+      "checking",
+      "authenticating",
+      "downloading",
+      "uploading",
+      "processing",
+      "validating",
+      "verifying",
+      "retrying",
+    ];
+    const statusTitle =
+      s.network === "offline"
+        ? "Working locally"
+        : s.connection === "disabled"
+        ? "Local only"
+        : s.connection === "offline"
+          ? "Offline"
+          : s.connection === "error" || s.operation === "failed"
+            ? "Sync needs attention"
+            : s.operation === "completed"
+              ? "Synced"
+              : activeOperations.includes(s.operation)
+                ? op[0]
+                : s.connection === "connecting"
+                  ? "Checking connection"
+                  : "Connected";
+    this.el.statusBarTitle.textContent = statusTitle;
+    this.el.networkPill.textContent =
+      s.network === "offline"
+        ? "Offline"
+        : s.network === "online"
+          ? "Online"
+          : "Checking";
+    this.el.statusBarMessage.textContent =
+      s.connectionMessage || s.message || c[1];
+    const pendingCount = s.pendingUploads + s.pendingDownloads;
+    this.el.statusBarQueue.textContent = pendingCount
+      ? `${pendingCount} pending`
+      : "Queue clear";
     this.el.connectionIcon.src = this._icon(c[3]);
     this.el.connectionTitle.textContent = c[0];
     this.el.connectionMessage.textContent = s.connectionMessage || c[1];
     this.el.connectionPill.textContent = c[2];
     this.el.lastSync.textContent = s.lastSync ? `Last successful sync: ${s.lastSync}` : "Last successful sync: Not yet synced";
-    const op = OPERATION_LABELS[s.operation] || OPERATION_LABELS.idle;
     this.el.progressTitle.textContent = op[0];
     this.el.progressMessage.textContent = s.message || op[1];
+    const hasProgress =
+      Number(s.total) > 0 &&
+      activeOperations.includes(s.operation) &&
+      s.network !== "offline" &&
+      !["offline", "disabled", "error"].includes(s.connection);
     const pct = Math.max(0, Math.min(100, Number(s.percent) || 0));
-    this.el.percent.textContent = `${pct}%`;
+    this.el.percent.textContent = hasProgress ? `${pct}%` : "—";
+    this.el.ring.classList.toggle("mm-progress-unknown", !hasProgress);
     this.el.ring.style.setProperty("--mm-progress", pct);
-    this.el.bar.style.width = `${pct}%`;
-    this.el.count.textContent = `${s.processed} of ${s.total} items processed`;
+    this.el.bar.style.width = hasProgress ? `${pct}%` : "0%";
+    this.el.count.textContent = hasProgress
+      ? `${s.processed} of ${s.total} items processed`
+      : "Progress available when totals are known";
     this.el.stage.textContent = s.stage || s.operation;
     this.el.started.textContent = s.startedAt ? `Started: ${s.startedAt}` : "Not started";
     if (this.el.device) this.el.device.textContent = s.deviceName;
@@ -325,6 +385,8 @@ export class MaliMaliSyncPlugin {
     if (this.el.footer) this.el.footer.textContent = c[2] === "Online" ? "Connected and ready" : c[2] === "Offline" ? "Working offline" : c[2] === "Local only" ? "Cloud sync is disabled for this environment" : c[2] === "Checking" ? "Checking Firebase connection" : "Sync needs attention";
     if (this.el.updated) this.el.updated.textContent = `Updated ${this._time()}`;
     this.root.dataset.connection = s.connection;
+    this.root.dataset.operation = s.operation;
+    this.root.dataset.network = s.network;
     this.root.querySelectorAll(".mm-status-card").forEach(card => card.classList.toggle("mm-active",
       card.dataset.status === (s.operation === "failed" || s.connection === "error" ? "error" : s.connection === "disabled" ? "disabled" : s.connection === "offline" ? "offline" :
         ["downloading", "uploading"].includes(s.operation) ? s.operation : "connected")));

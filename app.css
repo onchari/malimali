@@ -7243,6 +7243,267 @@ body[data-firebase-env="development"] #dev-regression-link {
   background: #dc2626;
   box-shadow: 0 0 4px #dc262699;
 }
+.sync-badge[data-state="disabled"] .sync-badge-dot {
+  background: #a78bfa;
+  box-shadow: 0 0 4px #a78bfa99;
+}
+.sync-badge[data-state="error"] .sync-badge-dot {
+  background: #dc2626;
+  box-shadow: 0 0 4px #dc262699;
+}
+.sync-badge[data-state="connecting"] .sync-badge-dot,
+.sync-badge[data-state="syncing"] .sync-badge-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 4px #f59e0b99;
+}
+.global-sync-status-bar {
+  position: sticky;
+  top: 67px;
+  z-index: 98;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: #effbf3;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background 0.2s ease,
+    color 0.2s ease;
+}
+.global-sync-status-bar:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.global-sync-status-bar[data-state="downloading"],
+.global-sync-status-bar[data-state="synchronizing"],
+.global-sync-status-bar[data-state="connected"] {
+  background: #edf5ff;
+}
+.global-sync-status-bar[data-state="uploading"] {
+  background: #f5f0ff;
+}
+.global-sync-status-bar[data-state="offline"],
+.global-sync-status-bar[data-state="paused"] {
+  background: #f2f4f7;
+}
+.global-sync-status-bar[data-state="error"] {
+  background: #fff1f1;
+}
+.global-sync-status-bar[data-state="pending"],
+.global-sync-status-bar[data-state="checking"] {
+  background: #fff8e9;
+}
+.global-sync-status-bar[data-state="retrying"] {
+  background: #eefcff;
+}
+.global-sync-status-bar[data-state="local-only"] {
+  background: #f7f1ff;
+}
+.global-sync-network,
+.global-sync-progress,
+.global-sync-pending,
+.global-sync-last {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  white-space: nowrap;
+}
+.global-sync-network {
+  font-size: 11px;
+  font-weight: 800;
+}
+.global-sync-icon {
+  flex: none;
+  color: #16a34a;
+  font-size: 15px;
+}
+.global-sync-status-bar[data-state="downloading"] .global-sync-icon,
+.global-sync-status-bar[data-state="synchronizing"] .global-sync-icon {
+  color: #1769e8;
+}
+.global-sync-status-bar[data-state="uploading"] .global-sync-icon {
+  color: #7c2ce0;
+}
+.global-sync-status-bar[data-state="offline"] .global-sync-icon,
+.global-sync-status-bar[data-state="paused"] .global-sync-icon {
+  color: #647084;
+}
+.global-sync-status-bar[data-state="error"] .global-sync-icon {
+  color: #d92d35;
+}
+.global-sync-status-bar[data-state="pending"] .global-sync-icon {
+  color: #d97706;
+}
+.global-sync-status-bar[data-state="retrying"] .global-sync-icon {
+  color: #0891b2;
+}
+.global-sync-status-bar[data-state="local-only"] .global-sync-icon {
+  color: #7c2ce0;
+}
+.global-sync-status-bar[data-state="checking"] .global-sync-icon {
+  color: #d89000;
+}
+.global-sync-network-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #16a34a;
+  box-shadow: 0 0 0 3px #16a34a20;
+}
+.global-sync-status-bar[data-network="offline"] .global-sync-network-dot {
+  background: #647084;
+  box-shadow: 0 0 0 3px #64708420;
+}
+.global-sync-status-bar[data-network="offline"] .global-sync-network {
+  color: #596579;
+}
+.global-sync-summary {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+.global-sync-summary strong {
+  overflow: hidden;
+  color: #087536;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.global-sync-summary span {
+  overflow: hidden;
+  color: var(--text2);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.global-sync-progress {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #dceaff;
+  color: #174da9;
+  font-size: 10px;
+}
+.global-sync-progress strong {
+  font-size: 11px;
+}
+.global-sync-pending {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #fff0cf;
+  color: #874600;
+  font-size: 10px;
+  font-weight: 800;
+}
+.global-sync-last {
+  color: var(--text2);
+  font-size: 10px;
+}
+.global-sync-chevron {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.global-sync-status-bar[data-network="offline"] {
+  background: #f3f4f6;
+}
+.global-sync-status-bar[data-network="offline"] .global-sync-network-dot {
+  background: #dc2626;
+  box-shadow: 0 0 0 3px #dc262620;
+}
+.global-sync-status-bar[data-connection="error"] {
+  background: #fff0f0;
+}
+.global-sync-status-bar[data-connection="error"] .global-sync-summary strong {
+  color: #b42318;
+}
+.global-sync-status-bar[data-connection="disabled"] {
+  background: #f7f1ff;
+}
+.global-sync-status-bar[data-connection="disabled"] .global-sync-summary strong {
+  color: #6b21a8;
+}
+.global-sync-status-bar[data-operation="downloading"] {
+  background: #eff5ff;
+}
+.global-sync-status-bar[data-operation="uploading"] {
+  background: #f7f1ff;
+}
+.global-sync-status-bar[data-operation="retrying"] {
+  background: #eafaff;
+}
+.global-sync-status-bar[hidden],
+#sync-status-progress[hidden],
+#sync-status-pending[hidden],
+#sync-status-last[hidden] {
+  display: none;
+}
+@media (max-width: 760px) {
+  .global-sync-status-bar {
+    top: 62px;
+  }
+}
+@media (min-width: 761px) {
+  .global-sync-status-bar {
+    width: calc(100% - 220px);
+    margin-left: 220px;
+  }
+}
+@media (max-width: 620px) {
+  .global-sync-status-bar {
+    gap: 7px;
+    min-height: 40px;
+    padding: 5px 8px;
+  }
+  .global-sync-network {
+    gap: 4px;
+    font-size: 10px;
+  }
+  .global-sync-summary {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .global-sync-summary strong {
+    max-width: 125px;
+    font-size: 10px;
+  }
+  .global-sync-summary span {
+    max-width: 130px;
+    font-size: 9px;
+  }
+  .global-sync-progress {
+    gap: 4px;
+    padding: 3px 5px;
+    font-size: 9px;
+  }
+  .global-sync-pending {
+    padding: 3px 5px;
+    font-size: 9px;
+  }
+  .global-sync-last {
+    display: none;
+  }
+  .global-sync-status-bar[data-state="downloading"] .global-sync-pending,
+  .global-sync-status-bar[data-state="uploading"] .global-sync-pending,
+  .global-sync-status-bar[data-state="synchronizing"] .global-sync-pending {
+    display: none;
+  }
+  .global-sync-chevron {
+    font-size: 9px;
+  }
+}
 
 /* ── Sync status controls in the sync panel ──────────────────────── */
 .sync-status-bar {
@@ -7902,6 +8163,41 @@ body[data-firebase-env="development"] #dev-regression-link {
   padding: 0 18px 16px;
   max-height: 55vh;
   overflow-y: auto;
+}
+#page-settings .settings-tab-nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+#page-settings .settings-tab-nav button {
+  min-height: var(--md-touch);
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--muted);
+  font: 700 13px var(--sans);
+  cursor: pointer;
+}
+#page-settings .settings-tab-nav button[aria-selected="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+#page-settings .settings-tab-panel[hidden] {
+  display: none !important;
+}
+#settings-panel-plugins > .sec-label:first-child {
+  margin-top: 0;
+}
+#settings-panel-plugins #plugin-manager-card {
+  margin-bottom: 16px;
 }
 #page-settings .plugin-manager-list {
   display: grid;
