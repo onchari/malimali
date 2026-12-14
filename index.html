@@ -799,6 +799,21 @@
      renderDashboard() in app.js populates all the *id* elements.
      ============================================================== -->
     <div class="page active" id="page-dash">
+      <div class="dash-welcome">
+        <div>
+          <h1>Dashboard</h1>
+          <p>Sales, stock, and business-day status at a glance.</p>
+        </div>
+        <button
+          type="button"
+          class="dash-welcome-action"
+          onclick="showPage('sell')"
+        >
+          <i class="fa-solid fa-plus" aria-hidden="true"></i>
+          <span>New sale</span>
+        </button>
+      </div>
+
       <!-- ── Global search ────────────────────────────────────────── -->
       <div class="gsc-wrap" id="gsc-wrap">
         <div class="gsc-bar">
