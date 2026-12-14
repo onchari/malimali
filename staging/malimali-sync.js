@@ -82,6 +82,15 @@
     dispatchStatus();
   }
 
+  function sessionStorageKey() {
+    const path = String(global.location.pathname || "").replace(/\/+/g, "/");
+    if (/(^|\/)staging(?:\/|$)/.test(path)) return "mg_session_staging";
+    if (["localhost", "127.0.0.1", ""].includes(global.location.hostname)) {
+      return "mg_session_development";
+    }
+    return "mg_session";
+  }
+
   function uuid() {
     if (global.crypto && typeof global.crypto.randomUUID === "function") {
       return global.crypto.randomUUID();
@@ -1027,7 +1036,7 @@
     scheduledSync = global.setTimeout(function () {
       scheduledSync = null;
       if (!global.navigator.onLine) return;
-      const session = global.localStorage.getItem("mg_session");
+      const session = global.localStorage.getItem(sessionStorageKey());
       if (!session) return;
       ensureFirebase().then(function (enabled) {
         return enabled ? firstSyncState() : null;
@@ -1045,9 +1054,12 @@
 
   global.addEventListener("malimali-local-change", scheduleSync);
   global.addEventListener("online", scheduleSync);
-  global.addEventListener("visibilitychange", function () {
+  const onVisibilityChange = function () {
     if (global.document.visibilityState === "visible") scheduleSync();
-  });
+  };
+  if (global.document && typeof global.document.addEventListener === "function") {
+    global.document.addEventListener("visibilitychange", onVisibilityChange);
+  }
   global.MaliMaliSync = Object.freeze({
     getStatus: getStatus,
     startFirstSync: startFirstSync,

@@ -89,6 +89,10 @@ The staging workflow serves this template at `/malimali/staging/`; that path
 selects the separate staging database and `stage_` Firestore collections. The
 workflow publishes only the repository's `staging/` subtree.
 
+Automatic sync uses the browser session key for the current environment, so
+staging does not depend on a production login. It retries on local changes,
+network recovery, and when the app becomes visible.
+
 Before pull cursors are committed, sync now checks that shoe sizes reference
 items and customer transactions reference customers. Failed relationship checks
 retain the previous cursors and stop the run; local stock-ledger drift is
