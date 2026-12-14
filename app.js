@@ -3285,6 +3285,7 @@ async function migrateData() {
 let types = [];
 let allItems = [];
 let activeTypeFilter = "all";
+let _inventoryFiltersOpen = false;
 let selectedEmoji = "📦";
 const currency = "KES";
 let currentDetailId = null;
@@ -3531,6 +3532,29 @@ function resolvePageRoute(id) {
   return id;
 }
 
+function toggleMoreNavMenu(forceOpen, returnFocus = false) {
+  const button = document.getElementById("nav-more-button");
+  const menu = document.getElementById("nav-more-menu");
+  if (!button || !menu) return;
+
+  const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : menu.hidden;
+  if (shouldOpen && button.hidden) return;
+
+  menu.hidden = !shouldOpen;
+  button.setAttribute("aria-expanded", String(shouldOpen));
+  if (shouldOpen) {
+    const firstItem = menu.querySelector('button:not([hidden])');
+    if (firstItem) firstItem.focus();
+  } else if (returnFocus) {
+    button.focus();
+  }
+}
+
+function openMoreNavPage(id) {
+  toggleMoreNavMenu(false);
+  showPage(id);
+}
+
 function showPage(id) {
   id = resolvePageRoute(id);
   document
@@ -3557,6 +3581,12 @@ function showPage(id) {
         : id;
   const tabEl = document.getElementById("tab-" + tabId);
   if (tabEl) tabEl.classList.add("active");
+  const moreNavButton = document.getElementById("nav-more-button");
+  if (
+    moreNavButton &&
+    ["customers", "customer-detail", "settings", "sync-management"].includes(id)
+  )
+    moreNavButton.classList.add("active");
   if (id === "dash") renderDashboard();
   if (id === "inventory") showInventoryTab(_activeInventoryTab);
   if (id === "operations") showOperationsTab(_activeOperationsTab);
@@ -3600,6 +3630,7 @@ showPage = function (id) {
     toast("Access denied", "err");
     return;
   }
+  toggleMoreNavMenu(false);
   if (currentUser) localStorage.setItem(KEY_LAST_PAGE, navAccessKey(id));
   clearDayTabLocks();
   _origShowPage(id);
@@ -5396,23 +5427,64 @@ function renderTypeSelect() {
 }
 
 function renderTypeChips() {
-  const chipContainers = document.querySelectorAll("[data-stocklist-chips]");
-  activeTypeFilter = "all";
+  const chipContainers = document.querySelectorAll(
+    "#page-list [data-stocklist-chips]",
+  );
   chipContainers.forEach((chips) => {
     chips.innerHTML = "";
-    chips.hidden = true;
+    chips.id = "inventory-type-filters";
+    chips.hidden = !_inventoryFiltersOpen;
+
+    const options = [
+      { name: "all", label: "All items" },
+      ...(Array.isArray(types)
+        ? types
+            .filter(
+              (type) =>
+                type &&
+                type.active !== false &&
+                typeof type.name === "string" &&
+                type.name.trim() &&
+                type.name.toLowerCase() !== "all",
+            )
+            .map((type) => ({ name: type.name, label: type.name }))
+        : []),
+    ];
+
+    options.forEach(({ name, label }) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.classList.toggle("active", activeTypeFilter === name);
+      chip.textContent = label;
+      chip.addEventListener("click", () => setTypeFilter(name, chip));
+      chips.appendChild(chip);
+    });
   });
+  const toggle = document.querySelector(".inventory-filter-toggle");
+  if (toggle) {
+    toggle.setAttribute("aria-expanded", String(_inventoryFiltersOpen));
+    toggle.classList.toggle("is-active", activeTypeFilter !== "all");
+  }
+}
+
+function toggleInventoryFilters() {
+  _inventoryFiltersOpen = !_inventoryFiltersOpen;
+  renderTypeChips();
 }
 
 function setTypeFilter(name, el) {
-  activeTypeFilter = name;
+  activeTypeFilter = name || "all";
   if (typeof _inventoryPage !== "undefined") _inventoryPage = 1;
   document
-    .querySelectorAll("[data-stocklist-chips] .chip")
+    .querySelectorAll("#page-list [data-stocklist-chips] .chip")
     .forEach((c) => c.classList.remove("active"));
   if (el) el.classList.add("active");
   renderList();
 }
+
+window.toggleInventoryFilters = toggleInventoryFilters;
+window.setTypeFilter = setTypeFilter;
 
 async function renderCategorySettings() {
   try {
@@ -9420,18 +9492,24 @@ async function renderList() {
     const emptyMarkup = hasNoItems
       ? `<div class="inventory-empty-state inventory-empty-first">
           <div class="inventory-empty-art" aria-hidden="true">
-            <i class="fa-solid fa-box-open"></i>
-            <span><i class="fa-solid fa-plus"></i></span>
+            <svg viewBox="0 0 300 190" preserveAspectRatio="none" focusable="false">
+              <ellipse cx="150" cy="170" rx="120" ry="10" fill="#c7f1dc"/>
+              <g fill="#b9efda" opacity=".62">
+                <path d="M48 137h34v23H48zM56 116h18v21H56zM82 144h28v16H82z"/>
+                <path d="M218 139h36v21h-36zM224 113h20v26h-20zM192 147h25v13h-25z"/>
+              </g>
+              <path d="m105 87 46 19v56l-44-21z" fill="#55df55"/>
+              <path d="m151 106 48-19-3 54-45 21z" fill="#00a956"/>
+              <path d="m105 87 25-29 21 17v31z" fill="#8fe96b"/>
+              <path d="m151 106V75l25-17 23 29z" fill="#39c961"/>
+              <path d="m130 87 21-12 25 12-25 18z" fill="#148745"/>
+              <path d="m105 87 46 19-21 26-53-24z" fill="#a9fa7a"/>
+              <path d="m151 106 48-19 29 21-51 26z" fill="#71e752"/>
+              <path d="M150 41V24M122 49l-12-14M179 49l12-14" fill="none" stroke="#00b65a" stroke-linecap="round" stroke-width="5"/>
+            </svg>
           </div>
           <h2>No items to display</h2>
-          <div class="inventory-empty-actions">
-            <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()" aria-label="Add stock from photo" title="Add stock from photo">
-              <i class="fa-solid fa-camera"></i> Add Photo
-            </button>
-            <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
-              <i class="fa-solid fa-plus"></i> Add items
-            </button>
-          </div>
+          <p>Add items manually or use the Import option to load your stock.</p>
         </div>`
       : `<div class="inventory-empty-state inventory-empty-no-match">
           <div class="inventory-empty-art" aria-hidden="true"><i class="fa-solid fa-magnifying-glass"></i></div>
@@ -9439,7 +9517,6 @@ async function renderList() {
           <p>Try another search.</p>
         </div>`;
     lists.forEach((list) => {
-      list.style.border = "none";
       list.innerHTML = emptyMarkup;
     });
     renderStockMonitorSummary();
@@ -11384,6 +11461,21 @@ function _filterSalesByRange(allSales, range) {
 
 function _dashSumCard(icon, val, lbl, note, tone, navTarget) {
   const toneStyle = tone ? ` style="color:${tone};"` : "";
+  const iconClass =
+    lbl === "Current business day"
+      ? icon === "Open"
+        ? "fa-calendar-check"
+        : icon === "Locked"
+          ? "fa-calendar-xmark"
+          : "fa-calendar-day"
+      : {
+          "Items sold for this period": "fa-boxes-stacked",
+          "Sale lines": "fa-receipt",
+          Wishlist: "fa-heart",
+          "Needs attention": "fa-triangle-exclamation",
+          "Business pool": "fa-coins",
+        }[lbl] ||
+        (lbl.endsWith(" revenue") ? "fa-chart-line" : "fa-chart-column");
   const navAttr = navTarget
     ? ' class="dash-sum-card dash-sum-card-link" role="button" tabindex="0" onclick="goDashNav(\'' +
       navTarget +
@@ -11395,19 +11487,18 @@ function _dashSumCard(icon, val, lbl, note, tone, navTarget) {
     "<div" +
     navAttr +
     ">" +
-    '<div class="dash-sum-card-icon">' +
-    icon +
-    "</div>" +
-    '<div class="dash-sum-card-val"' +
+    '<div class="dash-widget"><div class="dash-widgetimg"><span><i class="fa-solid ' +
+    iconClass +
+    '" aria-hidden="true"></i></span></div><div class="dash-widgetcontent"><h5 class="dash-sum-card-val"' +
     toneStyle +
     ">" +
     val +
-    "</div>" +
-    '<div class="dash-sum-card-lbl">' +
+    "</h5>" +
+    '<h6 class="dash-sum-card-lbl">' +
     lbl +
-    "</div>" +
-    (note ? '<div class="dash-sum-card-note">' + note + "</div>" : "") +
-    "</div>"
+    "</h6>" +
+    (note ? '<p class="dash-sum-card-note">' + note + "</p>" : "") +
+    "</div></div></div>"
   );
 }
 
@@ -11491,6 +11582,15 @@ async function _renderDashSummary(ctx) {
     : dayOpen
       ? "Day open"
       : "Day " + dayStatus.toLowerCase();
+  const dayNote =
+    _dashPeriod === "today" && todayDashSales.length
+      ? fmtN(todayDashSales.length) +
+        " sale line" +
+        (todayDashSales.length === 1 ? "" : "s") +
+        " - " +
+        fmt(todayDashProf) +
+        " profit today"
+      : dayLabel;
 
   const prevRange = _dashPrevDateRange();
   const prevSales = _filterSalesByRange(allSales, prevRange);
@@ -11531,7 +11631,12 @@ async function _renderDashSummary(ctx) {
     if (totalSalesCount > 0) {
       headlineChips.push({
         icon: "chart-line",
-        text: fmtN(totalSalesCount) + " sales · " + fmt(totalRevenue),
+        text:
+          fmtN(totalSalesCount) +
+          " sale line" +
+          (totalSalesCount === 1 ? "" : "s") +
+          " · " +
+          fmt(totalRevenue),
         tone: "sales",
       });
     }
@@ -11590,9 +11695,9 @@ async function _renderDashSummary(ctx) {
     _dashSumCard(
       "",
       fmtN(totalSalesCount),
-      "Sales",
+      "Sale lines",
       totalSalesCount
-        ? "Avg " + fmt(totalRevenue / totalSalesCount) + " per sale"
+        ? "Avg " + fmt(totalRevenue / totalSalesCount) + " per line"
         : "No sales in period",
     ),
   );
@@ -11600,15 +11705,8 @@ async function _renderDashSummary(ctx) {
     _dashSumCard(
       dayOpen ? "Open" : activeDay ? "Locked" : "Paused",
       dayOpen ? "Open" : activeDay ? activeDay.status : "-",
-      "Business day",
-      _dashPeriod === "today" && todayDashSales.length
-        ? fmtN(todayDashSales.length) +
-            " sales - " +
-            fmt(todayDashProf) +
-            " profit today"
-        : money
-          ? "Pool " + fmt(money.businessPool)
-          : dayLabel,
+      "Current business day",
+      dayNote,
     ),
   );
   if (wishCount > 0) {
@@ -14718,29 +14816,27 @@ function _updateFirstSyncStatus(state) {
       : 100;
   const complete = state?.status === "completed" || _firstSyncCompleted;
   const savedProgress =
-    syncProgress.downloadedRecords +
-    " records downloaded; total is calculated from downloaded pages";
+    syncProgress.downloadedRecords + " records downloaded so far";
   const counting =
     state?.status === "in_progress" && state.phase === "counting";
-  let title = "First sync required";
+  let title = "First Sync required";
   let countText = "Waiting to start";
   let message =
-    "Downloading business data before normal sync starts. Local progress will be saved.";
-  let barText = "First sync required";
+    "Downloading and verifying business data before normal sync starts. Progress is saved for resume.";
+  let barText = "First Sync required";
 
   if (complete) {
-    title = "First sync complete";
+    title = "First Sync complete";
     countText = syncProgress.totalRecords
       ? syncProgress.totalRecords + " of " + syncProgress.totalRecords + " records"
       : "All records verified";
-    message = "Business data is verified. Normal synchronization is active.";
-    barText = "First sync complete";
+    message = "Business data is verified. Normal sync is ready.";
+    barText = "First Sync complete";
   } else if (counting) {
-    title = "First sync · Preparing initial download";
+    title = "First Sync · Preparing download";
     countText = savedProgress;
-    message =
-      "Initial record totals are calculated from downloaded pages; no separate cloud count is requested.";
-    barText = "First sync · Preparing download";
+    message = "Preparing totals from downloaded pages.";
+    barText = "First Sync · Preparing download";
   } else if (state?.status === "in_progress") {
     const entity = (state.currentEntity || "business data").replace(/_/g, " ");
     const phase =
@@ -14758,25 +14854,23 @@ function _updateFirstSyncStatus(state) {
         state.phase === "catchup" ? "catchup" : "initial"
       ];
     const downloaded = checkpoint?.downloadedCount || 0;
-    title = "First sync · " + phase;
+    title = "First Sync · " + phase;
     if (state.phase === "preflight") {
       countText =
         (preflightProgress.checkedCount || 0) +
         " of " +
         (preflightProgress.totalCount || FIRST_SYNC_STORES.length) +
         " Firestore checks";
-      message =
-        "Checking this device and verifying Firestore read access before downloading data.";
-      barText = "First sync · Readiness checks";
+      message = "Checking this device and Firestore access before downloading.";
+      barText = "First Sync · Readiness checks";
     } else if (state.phase === "persistence") {
       countText =
         (persistenceProgress.checkedCount || 0) +
         " of " +
         (persistenceProgress.totalCount || FIRST_SYNC_STORES.length * 2) +
         " checkpoints verified";
-      message =
-        "Verifying that every initial and catch-up checkpoint represents locally persisted data.";
-      barText = "First sync · Persistence verification";
+      message = "Verifying downloaded checkpoints are saved on this device.";
+      barText = "First Sync · Persistence verification";
     } else if (state.phase === "validation") {
       countText =
         validationProgress.status === "in_progress" ||
@@ -14788,7 +14882,7 @@ function _updateFirstSyncStatus(state) {
           : "Preparing verification total";
       message =
         validationProgress.status === "in_progress"
-          ? "Verifying " +
+          ? "Checking " +
             (validationProgress.currentStore || "local records").replace(
               /_/g,
               " ",
@@ -14797,51 +14891,40 @@ function _updateFirstSyncStatus(state) {
             (validationProgress.checkedCount || 0) +
             " of " +
             (validationProgress.totalCount || 0) +
-            " records. Normal sync remains paused until verification passes."
+            " records. Normal sync resumes after checks pass."
           : validationProgress.status === "completed"
-            ? "Local record and relationship checks are complete. Normal sync remains paused until verification passes."
-            : "Loading local records for verification. The percentage will appear when the verification total is ready.";
-      barText =
-        "First sync · Verification" +
-        (validationProgress.currentStore
-          ? ": " + validationProgress.currentStore.replace(/_/g, " ")
-          : "");
+            ? "Local record and relationship checks are complete."
+            : "Preparing the local data checks.";
+      barText = "First Sync · Data validation";
     } else if (state.phase === "catchup") {
       countText =
         catchupProgress.downloaded +
         " changed records downloaded since First Sync started";
       message =
-        "Initial download is complete. Catch-up reads only records whose update timestamp is later than the First Sync start; unchanged records are not downloaded again. " +
-        "Current collection: " +
+        "Downloading records changed since First Sync began. Current collection: " +
         entity +
-        " " +
+        " · " +
         downloaded +
-        " changed record(s) downloaded." +
-        " Normal sync remains paused until verification passes.";
-      barText = "First sync · " + phase + ": " + entity;
+        (downloaded === 1 ? " changed record" : " changed records") +
+        " downloaded. Normal sync resumes after checks pass.";
+      barText = "First Sync · Catch-up: " + entity;
     } else {
       countText = syncProgress.totalsReady
         ? syncProgress.downloadedRecords +
           " of " +
           syncProgress.totalRecords +
           " records"
-        : downloaded +
-          " records downloaded; total is calculated from downloaded pages";
+        : downloaded + " records downloaded so far";
       message =
         "Downloading " +
         entity +
-        " from " +
+        " · " +
         (FIREBASE_ENVIRONMENTS[getFirebaseEnv()]?.label || "Firebase") +
-        ". " +
-        downloaded +
-        (Number.isSafeInteger(checkpoint?.totalCount)
-          ? " of " + checkpoint.totalCount + " records in this collection."
-          : " records in this collection; its total will be known when the paginated download completes.") +
-        " Progress is checkpointed for resume.";
-      barText = "First sync · " + phase + ": " + entity;
+        " · progress saves automatically for resume.";
+      barText = "First Sync · " + phase + ": " + entity;
     }
   } else if (state?.status === "interrupted") {
-    title = "First sync paused";
+    title = "First Sync paused";
     countText = syncProgress.totalsReady
       ? syncProgress.downloadedRecords +
         " of " +
@@ -14849,11 +14932,11 @@ function _updateFirstSyncStatus(state) {
         " records"
       : savedProgress;
     message =
-      (state.error || "The connection was interrupted.") +
-      " Reconnect to continue from the last saved checkpoint.";
-    barText = "First sync paused · Reconnect to resume";
+      (state.error || "Connection interrupted.") +
+      " Reconnect to resume from the last saved checkpoint.";
+    barText = "First Sync paused · reconnect to resume";
   } else if (state?.status === "failed") {
-    title = "First sync needs attention";
+    title = "First Sync needs attention";
     countText = syncProgress.totalsReady
       ? syncProgress.downloadedRecords +
         " of " +
@@ -14861,9 +14944,9 @@ function _updateFirstSyncStatus(state) {
         " records"
       : savedProgress;
     message =
-      (state.error || "The download could not be completed.") +
+      (state.error || "Download could not be completed.") +
       " Retry to resume from the last saved checkpoint.";
-    barText = "First sync needs attention";
+    barText = "First Sync needs attention";
   }
 
   progress.hidden = false;
@@ -14933,6 +15016,19 @@ function _updateFirstSyncStatus(state) {
   }
   const barTextElement = document.getElementById("sync-bar-text");
   if (barTextElement) barTextElement.textContent = barText;
+  const bar = document.getElementById("sync-bar");
+  const barState = complete
+    ? "synced"
+    : state?.status === "failed"
+      ? "error"
+      : state?.status === "interrupted"
+        ? "offline"
+        : state?.status === "in_progress"
+          ? "syncing"
+          : "waiting";
+  if (bar) bar.dataset.state = barState;
+  const barDot = document.getElementById("sync-bar-dot");
+  if (barDot) barDot.dataset.state = barState;
 }
 
 function updateFirstSyncUI(state = null) {
@@ -15934,7 +16030,7 @@ async function startFirstSync() {
 function _setSyncProgress(mode, done, total, activity = "") {
   if (_syncProgressClearTimer) clearTimeout(_syncProgressClearTimer);
   _syncProgressClearTimer = null;
-  const hasTotal = Number.isFinite(total) && total > 0;
+  const hasTotal = mode !== "waiting" && Number.isFinite(total) && total > 0;
   _syncState = {
     ..._syncState,
     phase: mode,
@@ -15960,11 +16056,19 @@ function _setSyncProgress(mode, done, total, activity = "") {
       ? "Downloading"
       : mode === "push"
         ? "Uploading"
-        : mode === "error"
-          ? "Sync needs attention"
-          : "Syncing";
+        : mode === "waiting"
+          ? "Waiting to upload"
+          : mode === "error"
+            ? "Sync needs attention"
+            : "Syncing";
   count.textContent =
-    percent === null ? activity || "Preparing..." : done + " of " + total + " changes";
+    mode === "waiting"
+      ? activity || "Changes queued"
+      : percent === null
+        ? mode === "error"
+          ? "See details below"
+          : "In progress"
+        : done + " of " + total + " changes";
   fill.style.width = percent === null ? "30%" : percent + "%";
   percentEl.textContent = percent === null ? "..." : percent + "%";
   if (percent === null) {
@@ -16213,13 +16317,20 @@ async function updateSyncDot() {
   const badgeLbl = document.getElementById("sync-badge-label");
   const barDot = document.getElementById("sync-bar-dot");
   const barText = document.getElementById("sync-bar-text");
+  const bar = document.getElementById("sync-bar");
 
   // Helper — apply state to all sync UI elements at once
-  function _applySyncState(state, label, barMsg) {
+  function _applySyncState(
+    state,
+    label,
+    barMsg,
+    allowUploadRetry = state === "ahead",
+  ) {
     // Badge next to username
     if (badge) badge.dataset.state = state;
     if (badgeLbl) badgeLbl.textContent = label;
     // Sync bar
+    if (bar) bar.dataset.state = state;
     if (barDot) barDot.dataset.state = state;
     if (barText) barText.textContent = barMsg;
     // Context buttons
@@ -16228,7 +16339,7 @@ async function updateSyncDot() {
     const btnSync = document.getElementById("ssb-btn-sync");
     const btnOffline = document.getElementById("ssb-btn-offline");
     // Sync button remains available whenever Firebase is reachable.
-    if (btnPush) btnPush.style.display = state === "ahead" ? "flex" : "none";
+    if (btnPush) btnPush.style.display = allowUploadRetry ? "flex" : "none";
     if (btnPull) btnPull.style.display = state === "behind" ? "flex" : "none";
     if (btnSync) btnSync.style.display = state !== "offline" ? "flex" : "none";
     if (btnOffline)
@@ -16243,7 +16354,7 @@ async function updateSyncDot() {
     _applySyncState(
       "offline",
       "Offline",
-      "No internet — changes saved locally",
+      "No internet · changes stay on this device",
     );
     return;
   }
@@ -16251,7 +16362,7 @@ async function updateSyncDot() {
     _applySyncState(
       "offline",
       "Not connected",
-      "Firebase not connected — tap Reconnect",
+      "Firebase unavailable · reconnect to sync",
     );
     return;
   }
@@ -16267,23 +16378,23 @@ async function updateSyncDot() {
     if (retainedFailureCount) {
       _applySyncState(
         "error",
-        "Failed operation retained",
+        retainedFailureCount === 1 ? "Failed change" : "Failed changes",
         retainedFailureCount +
-          " failed operation(s) retained for review — open Sync Management",
+          (retainedFailureCount === 1
+            ? " failed change retained for review · open Sync Management"
+            : " failed changes retained for review · open Sync Management"),
       );
       return;
     }
 
     // 1. Push failures
     if (_pushFailCount > 0) {
-      const errMsg = _lastSyncError ? _lastSyncError : "unknown error";
+      const noun = _pushFailCount === 1 ? "change" : "changes";
       _applySyncState(
-        "ahead",
+        "error",
         "Upload failed",
-        _pushFailCount +
-          " change(s) failed: " +
-          errMsg +
-          " — tap Upload to retry",
+        _pushFailCount + " " + noun + " failed to upload · tap Upload to retry",
+        true,
       );
       return;
     }
@@ -16296,7 +16407,9 @@ async function updateSyncDot() {
         "ahead",
         "Not uploaded",
         unsynced.length +
-          " local item(s) waiting — uploads resume when app is open",
+          (unsynced.length === 1
+            ? " item not uploaded yet · retry while the app is open"
+            : " items not uploaded yet · retry while the app is open"),
       );
       return;
     }
@@ -16312,26 +16425,33 @@ async function updateSyncDot() {
       (q) => q.status === "blocked",
     ).length;
     if (pending) {
-      _setSyncProgress("push", 0, pending);
       const noun = pending === 1 ? "change" : "changes";
       if (blockedCount) {
         _applySyncState(
           "ahead",
           "Waiting for dependency",
           blockedCount +
-            " change(s) are waiting for required records — open Sync Management",
+          (blockedCount === 1
+            ? " change is waiting for a required record · see Sync Management"
+            : " changes are waiting for required records · see Sync Management"),
         );
       } else if (_lastSyncError) {
         _applySyncState(
           "error",
-          "Sync error",
+          "Sync needs attention",
           pending + " " + noun + " waiting · " + _lastSyncError,
         );
       } else {
+        _setSyncProgress(
+          "waiting",
+          0,
+          0,
+          pending + " " + noun + " queued",
+        );
         _applySyncState(
           "ahead",
-          "Waiting",
-          pending + " " + noun + " waiting — uploads resume when app is open",
+          "Waiting to upload",
+          "Waiting to upload · resumes while the app is open",
         );
       }
       return;
@@ -16346,15 +16466,15 @@ async function updateSyncDot() {
     _applySyncState(
       "synced",
       "Up to date",
-      "No changes waiting to upload · " + now,
+      "All changes synced · " + now,
     );
     _clearSyncProgress();
   } catch (e) {
     _lastSyncError = e.message || "Could not read local sync state";
     _applySyncState(
       "error",
-      "Sync status unknown",
-      "Could not verify sync status — tap Sync to retry",
+      "Sync status unavailable",
+      "Could not verify sync status · tap Sync to retry",
     );
     console.error("[SYNC] failed to read sync status:", e);
   }
@@ -17104,11 +17224,11 @@ function setFbStatus(status) {
   });
   const envLabel = FIREBASE_ENVIRONMENTS[getFirebaseEnv()]?.label || "";
   const labels = {
-    off: "Not connected",
-    connecting: "Connecting to Firebase...",
-    on: "Synced (" + envLabel + ") · " + now,
-    error: "Sync error — pending changes will retry automatically",
-    syncing: "Syncing...",
+    off: "Not connected · changes stay on this device",
+    connecting: "Connecting to Firebase…",
+    on: "Connected to " + (envLabel || "Firebase") + " · " + now.slice(0, 5),
+    error: "Sync needs attention · queued changes are safe",
+    syncing: "Syncing changes…",
   };
   if (dot) {
     dot.style.background = colors[status];
@@ -17133,24 +17253,11 @@ function setFbStatus(status) {
   const barTxt = document.getElementById("sync-bar-text");
   const barTime = document.getElementById("sync-bar-time");
   if (!bar) return;
-  const barColors = {
-    off: "#888",
-    connecting: "#f59e0b",
-    on: "#4ade80",
-    error: "#f87171",
-    syncing: "#60a5fa",
-  };
-  const barLabels = {
-    off: "Offline",
-    connecting: "Connecting...",
-    on: "Up to date",
-    error: "Sync error",
-    syncing: "Syncing...",
-  };
   if (status === "syncing")
     _setSyncProgress("sync", 0, 0, "Preparing synchronization");
-  if (barDot) barDot.style.background = barColors[status] || "#888";
-  if (barTxt) barTxt.textContent = barLabels[status] || status;
+  if (bar) bar.dataset.state = status;
+  if (barDot) barDot.dataset.state = status;
+  if (barTxt) barTxt.textContent = labels[status] || status;
   if (barTime && (status === "on" || status === "syncing"))
     barTime.textContent = now;
 }
@@ -22465,6 +22572,40 @@ function userCanAccessNav(id, user) {
   return user.tabs.includes(key);
 }
 
+function updateMobileMoreMenu(user) {
+  const targets = [
+    ["customers", "nav-more-customers"],
+    ["settings", "nav-more-settings"],
+  ];
+  let availableTargets = 0;
+  targets.forEach(([page, elementId]) => {
+    const item = document.getElementById(elementId);
+    const allowed = !!user && userCanAccessNav(page, user);
+    if (item) item.hidden = !allowed;
+    if (allowed) availableTargets += 1;
+  });
+
+  const button = document.getElementById("nav-more-button");
+  const menu = document.getElementById("nav-more-menu");
+  const nav = document.querySelector(".nav");
+  if (button) button.hidden = availableTargets === 0;
+  if (nav) {
+    const primaryCount = user
+      ? ["dash", "inventory", "sell", "operations"].filter((page) =>
+          userCanAccessNav(page, user),
+        ).length
+      : 4;
+    nav.style.setProperty(
+      "--mobile-nav-columns",
+      String(Math.max(1, primaryCount + (availableTargets > 0 ? 1 : 0))),
+    );
+  }
+  if (availableTargets === 0 && menu) {
+    menu.hidden = true;
+    if (button) button.setAttribute("aria-expanded", "false");
+  }
+}
+
 function resolveLandingPage(user, rawLastPage) {
   if (userCanAccessNav("inventory", user)) {
     _activeInventoryTab = "stock";
@@ -22610,6 +22751,7 @@ function applyRoleRestrictions(user) {
     headerSettingsButton.style.display = user.tabs.includes("settings")
       ? "inline-flex"
       : "none";
+  updateMobileMoreMenu(user);
 
   const header = document.querySelector(".header-title");
   if (header) {
@@ -22649,6 +22791,7 @@ function logout() {
     const btn = document.getElementById("tab-" + tab);
     if (btn) btn.style.display = "";
   });
+  updateMobileMoreMenu(null);
   // Reset header
   const header = document.querySelector(".header-title");
   if (header) header.textContent = "Mandela General Stores";
@@ -23662,21 +23805,35 @@ async function renderPurchaseBudget() {
   }
   const dash = document.getElementById("dash-budget-metrics");
   if (dash) {
-    dash.innerHTML = summary.budget
-      ? "<span>" +
+    if (summary.budget) {
+      const metrics = [
+        ["Budget", summary.budget.amount],
+        ["Planned", summary.planned],
+        ["Purchased", summary.purchased],
+        ["Remaining", summary.remaining],
+      ];
+      dash.innerHTML =
+        '<span class="dash-budget-name">' +
         escapeHtml(summary.budget.name || "Active budget") +
-        "</span><strong>Budget " +
-        fmt(summary.budget.amount) +
-        "</strong><strong>Planned " +
-        fmt(summary.planned) +
-        "</strong><strong>Purchased " +
-        fmt(summary.purchased) +
-        '</strong><strong class="' +
-        (summary.remaining < 0 ? "is-over" : "") +
-        '">Remaining ' +
-        fmt(summary.remaining) +
-        "</strong>"
-      : "No active purchase budget";
+        "</span>" +
+        metrics
+          .map(
+            ([label, amount]) =>
+              '<span class="dash-budget-metric"><span>' +
+              label +
+              '</span><strong' +
+              (label === "Remaining" && summary.remaining < 0
+                ? ' class="is-over"'
+                : "") +
+              ">" +
+              fmt(amount) +
+              "</strong></span>",
+          )
+          .join("");
+    } else {
+      dash.innerHTML =
+        '<span class="dash-budget-empty">No active purchase budget</span>';
+    }
   }
   return summary;
 }
@@ -25836,6 +25993,8 @@ window.showInventoryTab = showInventoryTab;
 window.showStockControlTab = showStockControlTab;
 window.showOperationsTab = showOperationsTab;
 window.showUserProfile = showUserProfile;
+window.openMoreNavPage = openMoreNavPage;
+window.toggleMoreNavMenu = toggleMoreNavMenu;
 window.toggleNotifPanel = toggleNotifPanel;
 window.toggleRestock = toggleRestock;
 window.toggleUserMenu = toggleUserMenu;

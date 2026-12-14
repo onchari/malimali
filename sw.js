@@ -1,10 +1,10 @@
-// ===== MANDELA GENERAL STORES SERVICE WORKER v15 =====
+// ===== MANDELA GENERAL STORES SERVICE WORKER v19 =====
 // Strategy:
 //   App files   to  Network-first (always try fresh, fallback to cache offline)
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const APP_VERSION = "2026.12.13.07";
+const APP_VERSION = "2026.12.13.27";
 const CACHE_NAME = `mandela-${APP_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
 
@@ -12,21 +12,25 @@ const APP_FILES = [
   "./",
   "./index.html",
   "./app.css",
-  "./app.css?v=20261213.06",
+  "./app.css?v=20261213.19",
+  "./dreams-pos-main/assets/css/style.css",
   "./app.js",
-  "./app.js?v=20261213.06",
+  "./app.js?v=20261213.16",
   "./stock-reconciliation.js",
   "./stock-reconciliation.js?v=20261212.01",
   "./Inventory/inventory.html",
-  "./Inventory/stocklist.html?v=20261213.01",
+  "./Inventory/inventory.html?v=20261213.02",
+  "./Inventory/stocklist.html?v=20261213.02",
   "./Inventory/inventory.css",
-  "./Inventory/inventory.css?v=20261213.03",
+  "./Inventory/inventory.css?v=20261213.13",
   "./Inventory/navigation.js",
   "./Inventory/inventory-items.js",
-  "./Inventory/inventory-items.js?v=20261213.03",
+  "./Inventory/inventory-items.js?v=20261213.07",
   "./Inventory/inventory-planning.js",
   "./Sales/sales.html",
+  "./Sales/sales.html?v=20261213.10",
   "./Sales/sales.css",
+  "./Sales/sales.css?v=20261213.13",
   "./Sales/sales.js",
   "./manifest.json",
   "./version.json",

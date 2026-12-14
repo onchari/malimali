@@ -408,6 +408,136 @@
   }
 }
 
+/* Dreams POS sales adapter; retain the shared search and checkout logic. */
+.sales-flow-page[hidden],
+.quick-sell-page[hidden] {
+  display: none !important;
+}
+
+#page-sell .sales-template-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+#page-sell .sales-cart-shortcut {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid #007a49;
+  border-radius: 6px;
+  background: #007a49;
+  color: #fff;
+  box-shadow: none;
+  font: 700 13px/1.2 Nunito, var(--sans);
+}
+
+#page-sell .sales-cart-shortcut:hover {
+  background: #0f573e;
+}
+
+#page-sell .dreams-template-stocklist {
+  margin: 0;
+  border: 1px solid #e8ebed;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(46, 55, 69, 0.06);
+}
+
+#page-sell .dreams-template-stocklist > .card-body {
+  padding: 16px;
+}
+
+#page-sell .inventory-search-row {
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+
+#page-sell .inventory-search-row .search-wrap {
+  width: 100%;
+  max-width: 560px;
+}
+
+#page-sell .inventory-search-row .search-input {
+  min-height: 42px;
+  border: 1px solid #e8ebed;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: none;
+  font-size: 14px;
+}
+
+#page-sell .dreams-template-stocklist [data-stocklist-chips] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+#page-sell .dreams-template-stocklist [data-stocklist-chips] .chip {
+  min-height: 32px;
+  padding: 5px 11px;
+  border: 1px solid #e8ebed;
+  border-radius: 6px;
+  color: #637381;
+  font: 700 12px/1.2 Nunito, var(--sans);
+}
+
+#page-sell .dreams-template-stocklist [data-stocklist-chips] .chip.active {
+  border-color: #007a49;
+  background: #007a49;
+  color: #fff;
+}
+
+#page-sell .dreams-template-stocklist [data-stocklist-items] {
+  min-height: 0;
+  display: block;
+  overflow: hidden;
+  border: 0;
+  border-top: 1px solid #e8ebed;
+  border-radius: 0;
+}
+
+#page-sell .dreams-sales-history-card {
+  overflow: hidden;
+  border: 1px solid #e8ebed;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(46, 55, 69, 0.06);
+}
+
+.sales-flow-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e8ebed;
+}
+
+.sales-flow-card {
+  border: 1px solid #e8ebed;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(46, 55, 69, 0.06);
+}
+
+@media (max-width: 760px) {
+  #page-sell .sales-template-header {
+    align-items: flex-start;
+  }
+
+  #page-sell .dreams-template-stocklist > .card-body {
+    padding: 12px;
+  }
+
+  .sales-flow-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
 .sales-tabs {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
@@ -1800,6 +1930,26 @@
 }
 
 @media (max-width: 480px) {
+  .sales-cart-line {
+    align-items: flex-start;
+  }
+  .sales-cart-line-actions {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .sales-flow-card {
+    overflow: visible;
+  }
+  .sales-flow-actions {
+    position: sticky;
+    bottom: calc(72px + env(safe-area-inset-bottom));
+    z-index: 5;
+    margin-right: -12px;
+    margin-left: -12px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+  }
   .hist-table-wrap,
   .hist-days-table-wrap,
   .hist-day-detail-tr .hist-table-wrap {
@@ -1916,6 +2066,26 @@
 
 #hist-records-list .hist-table td:nth-child(2) {
   font-size: 14px;
+}
+
+@media (max-width: 480px) {
+  #hist-records-list .hist-table-wrap,
+  #hist-records-list .hist-days-table-wrap,
+  #hist-records-list .hist-day-detail-tr .hist-table-wrap {
+    overflow-x: hidden;
+  }
+  #hist-records-list .hist-table,
+  #hist-records-list .hist-days-table {
+    width: 100%;
+    min-width: 0;
+  }
+  #hist-records-list .hist-table th,
+  #hist-records-list .hist-table td,
+  #hist-records-list .hist-days-table th,
+  #hist-records-list .hist-days-table td {
+    min-width: 0;
+    padding: 4px 2px;
+  }
 }
 
 #hist-records-list .hist-table .hist-num {

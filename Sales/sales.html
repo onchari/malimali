@@ -1,24 +1,24 @@
 <!-- Sales-owned page and sheet markup, mounted by the shared shell. -->
 <template id="sales-page-template">
-  <div class="page" id="page-sell" style="padding: 12px 12px 0">
+  <div class="page dreams-template-page" id="page-sell">
     <div id="sales-main-view">
-      <div class="stock-toolbar">
-        <div>
-          <div class="stock-title">Sales</div>
-          <div class="stock-sub" id="sales-sub">
+      <header class="page-header sales-template-header">
+        <div class="page-title">
+          <h4>Sales</h4>
+          <h6 id="sales-sub">
             Record sales and view history
-          </div>
+          </h6>
         </div>
         <button
           type="button"
-          class="sales-cart-shortcut"
+          class="btn btn-added sales-cart-shortcut"
           id="sales-cart-open-btn"
           onclick="openSalesCartPage()"
         >
           <i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>
           Cart <span id="sales-cart-open-count">0</span>
         </button>
-      </div>
+      </header>
 
       <div class="ops-tabs sales-tabs">
         <button
@@ -107,12 +107,14 @@
               onchange="changeSalesCustomRange()"
           /></label>
         </div>
-        <div id="hist-records-list" style="padding: 0 0 80px"></div>
+        <div class="card dreams-sales-history-card">
+          <div id="hist-records-list" style="padding: 0 0 80px"></div>
+        </div>
       </div>
     </div>
     <section
       id="sales-cart-page"
-      class="sales-flow-page"
+      class="sales-flow-page dreams-template-page"
       aria-labelledby="sales-cart-title"
       hidden
     >
@@ -129,7 +131,7 @@
           Clear cart
         </button>
       </header>
-      <section class="add-card sales-flow-card" aria-label="Cart items">
+      <section class="add-card sales-flow-card card" aria-label="Cart items">
         <div id="sales-cart-lines" class="sales-cart-lines"></div>
         <div class="sales-flow-total">
           <span>Cart total</span><span id="sales-cart-total">KES 0</span>
@@ -155,7 +157,7 @@
     </section>
     <section
       id="sales-receipt-page"
-      class="sales-flow-page"
+      class="sales-flow-page dreams-template-page"
       aria-labelledby="sales-receipt-title"
       hidden
     >
@@ -172,7 +174,7 @@
           Back to cart
         </button>
       </header>
-      <section class="add-card sales-flow-card" aria-label="Receipt options">
+      <section class="add-card sales-flow-card card" aria-label="Receipt options">
         <div class="sales-flow-total">
           <span><span id="sales-receipt-item-count">0</span> item(s)</span>
           <span id="sales-receipt-total">KES 0</span>
@@ -201,7 +203,7 @@
     </section>
     <section
       id="quick-sell-page"
-      class="quick-sell-page"
+      class="quick-sell-page dreams-template-page"
       aria-labelledby="quick-sell-title"
       hidden
     >
@@ -221,7 +223,7 @@
       </header>
       <input id="quick-sell-item-id" type="hidden" />
       <section
-        class="add-card add-entry-card quick-sell-card"
+        class="add-card add-entry-card quick-sell-card card"
         aria-label="Sale details"
       >
         <label

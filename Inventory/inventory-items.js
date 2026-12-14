@@ -920,25 +920,29 @@ async function renderList() {
   if (!list) return;
 
   if (!filtered.length) {
-    list.style.border = "none";
     const hasNoItems =
       allItems.length === 0 && !search && activeTypeFilter === "all";
     list.innerHTML = hasNoItems
       ? `<div class="inventory-empty-state inventory-empty-first">
           <div class="inventory-empty-art" aria-hidden="true">
-            <i class="fa-solid fa-box-open"></i>
-            <span><i class="fa-solid fa-plus"></i></span>
+            <svg viewBox="0 0 300 190" preserveAspectRatio="none" focusable="false">
+              <ellipse cx="150" cy="170" rx="120" ry="10" fill="#c7f1dc"/>
+              <g fill="#b9efda" opacity=".62">
+                <path d="M48 137h34v23H48zM56 116h18v21H56zM82 144h28v16H82z"/>
+                <path d="M218 139h36v21h-36zM224 113h20v26h-20zM192 147h25v13h-25z"/>
+              </g>
+              <path d="m105 87 46 19v56l-44-21z" fill="#55df55"/>
+              <path d="m151 106 48-19-3 54-45 21z" fill="#00a956"/>
+              <path d="m105 87 25-29 21 17v31z" fill="#8fe96b"/>
+              <path d="m151 106V75l25-17 23 29z" fill="#39c961"/>
+              <path d="m130 87 21-12 25 12-25 18z" fill="#148745"/>
+              <path d="m105 87 46 19-21 26-53-24z" fill="#a9fa7a"/>
+              <path d="m151 106 48-19 29 21-51 26z" fill="#71e752"/>
+              <path d="M150 41V24M122 49l-12-14M179 49l12-14" fill="none" stroke="#00b65a" stroke-linecap="round" stroke-width="5"/>
+            </svg>
           </div>
           <h2>No items to display</h2>
-          <p>Add items manually or using a photo</p>
-          <div class="inventory-empty-actions">
-            <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()" aria-label="Add stock from photo" title="Add stock from photo">
-              <i class="fa-solid fa-camera"></i> Add Photo
-            </button>
-            <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
-              <i class="fa-solid fa-plus"></i> Add items
-            </button>
-          </div>
+          <p>Add items manually or use the Import option to load your stock.</p>
         </div>`
       : `<div class="inventory-empty-state inventory-empty-no-match">
           <div class="inventory-empty-art" aria-hidden="true"><i class="fa-solid fa-magnifying-glass"></i></div>
@@ -1436,19 +1440,24 @@ async function renderInventoryStockTable() {
     const emptyMarkup = hasNoItems
       ? `<div class="inventory-empty-state inventory-empty-first">
           <div class="inventory-empty-art" aria-hidden="true">
-            <i class="fa-solid fa-box-open"></i>
-            <span><i class="fa-solid fa-plus"></i></span>
+            <svg viewBox="0 0 300 190" preserveAspectRatio="none" focusable="false">
+              <ellipse cx="150" cy="170" rx="120" ry="10" fill="#c7f1dc"/>
+              <g fill="#b9efda" opacity=".62">
+                <path d="M48 137h34v23H48zM56 116h18v21H56zM82 144h28v16H82z"/>
+                <path d="M218 139h36v21h-36zM224 113h20v26h-20zM192 147h25v13h-25z"/>
+              </g>
+              <path d="m105 87 46 19v56l-44-21z" fill="#55df55"/>
+              <path d="m151 106 48-19-3 54-45 21z" fill="#00a956"/>
+              <path d="m105 87 25-29 21 17v31z" fill="#8fe96b"/>
+              <path d="m151 106V75l25-17 23 29z" fill="#39c961"/>
+              <path d="m130 87 21-12 25 12-25 18z" fill="#148745"/>
+              <path d="m105 87 46 19-21 26-53-24z" fill="#a9fa7a"/>
+              <path d="m151 106 48-19 29 21-51 26z" fill="#71e752"/>
+              <path d="M150 41V24M122 49l-12-14M179 49l12-14" fill="none" stroke="#00b65a" stroke-linecap="round" stroke-width="5"/>
+            </svg>
           </div>
           <h2>No items to display</h2>
-          <p>Add items manually or using a photo</p>
-          <div class="inventory-empty-actions">
-            <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()" aria-label="Add stock from photo" title="Add stock from photo">
-              <i class="fa-solid fa-camera"></i> Add Photo
-            </button>
-            <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
-              <i class="fa-solid fa-plus"></i> Add items
-            </button>
-          </div>
+          <p>Add items manually or use the Import option to load your stock.</p>
         </div>`
       : `<div class="inventory-empty-state inventory-empty-no-match">
           <div class="inventory-empty-art" aria-hidden="true"><i class="fa-solid fa-magnifying-glass"></i></div>
@@ -1456,7 +1465,6 @@ async function renderInventoryStockTable() {
           <p>Try another search.</p>
         </div>`;
     lists.forEach((list) => {
-      list.style.border = "none";
       list.innerHTML = emptyMarkup;
     });
     renderStockMonitorSummary();
@@ -3124,3 +3132,158 @@ function renderShoeSummary() {
 
 var _piExtractedRows = [];
 var _piImageDataUrl = "";
+
+let _inventoryScanStream = null;
+let _inventoryScanDetector = null;
+let _inventoryScanTimer = null;
+
+function openInventoryScan() {
+  const dialog = document.getElementById("inventory-scan-dialog");
+  const status = document.getElementById("inventory-scan-status");
+  const codeInput = document.getElementById("inventory-scan-code");
+  if (!dialog || !status || !codeInput) {
+    toast("Barcode scanner is unavailable", "err");
+    return;
+  }
+
+  if (!dialog.open) dialog.showModal();
+  status.textContent = "Starting camera...";
+  codeInput.value = "";
+  codeInput.focus();
+  startInventoryBarcodeScan();
+}
+
+async function startInventoryBarcodeScan() {
+  const status = document.getElementById("inventory-scan-status");
+  const video = document.getElementById("inventory-scan-video");
+  if (!status || !video) return;
+
+  if (typeof window.BarcodeDetector !== "function") {
+    status.textContent =
+      "Barcode scanning is not supported here. Use a barcode reader or enter the item code below.";
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    status.textContent =
+      "Camera access is unavailable. Use a barcode reader or enter the item code below.";
+    return;
+  }
+
+  try {
+    const supportedFormats = await window.BarcodeDetector.getSupportedFormats();
+    const formats = [
+      "ean_13",
+      "ean_8",
+      "upc_a",
+      "upc_e",
+      "code_128",
+      "code_39",
+      "qr_code",
+    ].filter((format) => supportedFormats.includes(format));
+    if (!formats.length) {
+      status.textContent =
+        "This browser cannot read supported barcode formats. Enter the item code below.";
+      return;
+    }
+
+    _inventoryScanDetector = new window.BarcodeDetector({ formats });
+    _inventoryScanStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" } },
+    });
+    video.srcObject = _inventoryScanStream;
+    await video.play();
+    status.textContent = "Point the camera at an item's barcode.";
+    scanInventoryBarcodeFrame();
+  } catch (error) {
+    const message =
+      error && error.name === "NotAllowedError"
+        ? "Camera access was denied. Allow camera access or enter the item code below."
+        : error && error.name === "NotFoundError"
+          ? "No camera was found. Use a barcode reader or enter the item code below."
+          : "Camera scanner failed: " +
+            (error && error.message ? error.message : "unknown error");
+    status.textContent = message;
+    stopInventoryBarcodeScan();
+  }
+}
+
+async function scanInventoryBarcodeFrame() {
+  const video = document.getElementById("inventory-scan-video");
+  const status = document.getElementById("inventory-scan-status");
+  const dialog = document.getElementById("inventory-scan-dialog");
+  if (!video || !status || !dialog?.open || !_inventoryScanDetector) return;
+
+  if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+    try {
+      const detections = await _inventoryScanDetector.detect(video);
+      const code = detections.find((result) => result.rawValue)?.rawValue;
+      if (code) {
+        applyInventoryScannedCode(code);
+        return;
+      }
+    } catch (error) {
+      status.textContent =
+        "Barcode scan failed: " +
+        (error && error.message ? error.message : "unknown error");
+      stopInventoryBarcodeScan();
+      return;
+    }
+  }
+
+  _inventoryScanTimer = window.setTimeout(scanInventoryBarcodeFrame, 150);
+}
+
+function stopInventoryBarcodeScan() {
+  if (_inventoryScanTimer !== null) {
+    window.clearTimeout(_inventoryScanTimer);
+    _inventoryScanTimer = null;
+  }
+  if (_inventoryScanStream) {
+    _inventoryScanStream.getTracks().forEach((track) => track.stop());
+    _inventoryScanStream = null;
+  }
+  const video = document.getElementById("inventory-scan-video");
+  if (video) video.srcObject = null;
+  _inventoryScanDetector = null;
+}
+
+function closeInventoryScan() {
+  const dialog = document.getElementById("inventory-scan-dialog");
+  stopInventoryBarcodeScan();
+  if (dialog?.open) dialog.close();
+}
+
+function submitInventoryScanCode(event) {
+  event.preventDefault();
+  const codeInput = document.getElementById("inventory-scan-code");
+  const code = codeInput?.value.trim();
+  if (!code) {
+    codeInput?.focus();
+    return;
+  }
+  applyInventoryScannedCode(code);
+}
+
+function applyInventoryScannedCode(code) {
+  const search = document.querySelector(
+    "#page-list [data-stocklist-search]",
+  );
+  const status = document.getElementById("inventory-scan-status");
+  if (!search) {
+    if (status) status.textContent = "Inventory search is unavailable.";
+    return;
+  }
+  search.value = code;
+  onInventorySearch(code, search);
+  closeInventoryScan();
+  search.focus();
+}
+
+document
+  .getElementById("inventory-scan-dialog")
+  ?.addEventListener("close", stopInventoryBarcodeScan);
+
+window.openInventoryScan = openInventoryScan;
+window.closeInventoryScan = closeInventoryScan;
+window.submitInventoryScanCode = submitInventoryScanCode;

@@ -12,7 +12,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-    <meta name="theme-color" content="#176b4d" />
+    <meta name="theme-color" content="#008f55" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Mandela General Stores" />
@@ -36,30 +36,16 @@
 
     <!-- ── External CSS ─────────────────────────────────────────── -->
     <!-- Animate.css - used for shake/pulse animations -->
-    <link
-      rel="stylesheet"
-      href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css"
-    />
     <!-- Font Awesome 6 - nav icons, action icons -->
     <link
       rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
     />
-    <!-- Material 3 template typography/icons -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap"
-    />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0"
-    />
     <!-- App styles -->
-    <link rel="stylesheet" href="app.css?v=20261213.06" />
-    <link rel="stylesheet" href="Inventory/inventory.css?v=20261213.03" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261123.09" />
+    <link rel="stylesheet" href="dreams-pos-main/assets/css/style.css" />
+    <link rel="stylesheet" href="app.css?v=20261213.19" />
+    <link rel="stylesheet" href="Inventory/inventory.css?v=20261213.13" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261213.13" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -606,8 +592,8 @@
 
     <!-- ==============================================================
      SYNC STATUS BAR
-     Thin green bar below header. Shows Firebase connection state and
-     provides only the action needed for the current sync state.
+     Compact status card below header. Shows sync state, stage progress,
+     and the action needed for the current state.
      setFbStatus() in app.js controls this.
      ============================================================== -->
     <!-- ── SYNC STATUS BAR ──────────────────────────────────────────── -->
@@ -628,6 +614,7 @@
           title="Upload changes"
         >
           <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>
+          <span class="ssb-btn-label">Upload</span>
         </button>
         <button
           id="ssb-btn-pull"
@@ -638,6 +625,7 @@
           title="Download changes"
         >
           <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
+          <span class="ssb-btn-label">Download</span>
         </button>
         <button
           id="ssb-btn-sync"
@@ -647,6 +635,7 @@
           title="Sync changes"
         >
           <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+          <span class="ssb-btn-label">Sync</span>
         </button>
         <button
           id="ssb-btn-offline"
@@ -657,6 +646,7 @@
           title="Reconnect to Firebase"
         >
           <i class="fa-solid fa-wifi" aria-hidden="true"></i>
+          <span class="ssb-btn-label">Reconnect</span>
         </button>
       </div>
       <div
@@ -664,6 +654,7 @@
         class="sync-progress"
         role="status"
         aria-live="polite"
+        hidden
       >
         <div class="sync-progress-heading">
           <span id="sync-progress-label" class="sync-progress-label"
@@ -801,20 +792,27 @@
 
     <!-- ==============================================================
      BOTTOM NAVIGATION BAR
-     Nav: Dashboard - Inventory - Sales - Operations - Settings
-     Role-gated: app.js hides tabs based on currentUser.tabs[]
+     Nav: Home - Inventory - Sales - Operations, with secondary destinations in More
+     Role-gated: app.js exposes only destinations in currentUser.tabs[]
      Day open/close (Operations) does not lock or gray out these tabs
      ============================================================== -->
     <div class="nav">
+      <div class="nav-template-brand" aria-hidden="true">
+        <img src="dreams-pos-main/assets/img/logo-small.png" alt="" />
+        <div>
+          <strong>Mandela</strong>
+          <span>General Stores</span>
+        </div>
+      </div>
       <button
         class="nav-btn active"
         onclick="showPage('dash')"
         id="tab-dash"
-        aria-label="Dashboard"
-        title="Dashboard"
+        aria-label="Home"
+        title="Home"
       >
         <span class="icon"><i class="fa-solid fa-house"></i></span>
-        <span class="nav-label">Dashboard</span>
+        <span class="nav-label">Home</span>
       </button>
       <button
         class="nav-btn"
@@ -845,6 +843,47 @@
       <button class="nav-btn" onclick="showPage('settings')" id="tab-settings">
         <span class="icon"><i class="fa-solid fa-gear"></i></span>Settings
       </button>
+      <button
+        class="nav-btn nav-more-button"
+        id="nav-more-button"
+        type="button"
+        onclick="toggleMoreNavMenu()"
+        aria-label="More destinations"
+        aria-controls="nav-more-menu"
+        aria-expanded="false"
+        title="More"
+        hidden
+      >
+        <span class="icon"><i class="fa-solid fa-ellipsis"></i></span>
+        <span class="nav-label">More</span>
+      </button>
+      <div
+        class="nav-more-menu"
+        id="nav-more-menu"
+        role="group"
+        aria-label="More destinations"
+        hidden
+        onkeydown="if(event.key === 'Escape') { event.stopPropagation(); toggleMoreNavMenu(false, true); }"
+      >
+        <button
+          id="nav-more-customers"
+          type="button"
+          onclick="openMoreNavPage('customers')"
+          hidden
+        >
+          <i class="fa-solid fa-users" aria-hidden="true"></i>
+          <span>Customers</span>
+        </button>
+        <button
+          id="nav-more-settings"
+          type="button"
+          onclick="openMoreNavPage('settings')"
+          hidden
+        >
+          <i class="fa-solid fa-gear" aria-hidden="true"></i>
+          <span>Settings</span>
+        </button>
+      </div>
     </div>
 
     <!-- ==============================================================
@@ -956,66 +995,66 @@
      Shows high-level KPIs, stock values, sales totals, insights.
      renderDashboard() in app.js populates all the *id* elements.
      ============================================================== -->
-    <div class="page active" id="page-dash">
-      <header class="dash-page-heading">
-        <h1 class="dash-page-title">Dashboard</h1>
-        <div class="dash-page-heading-meta">
-          <i class="fa-solid fa-bell" aria-hidden="true"></i>
-          <span class="dash-profile-dot" aria-hidden="true"></span>
+    <div class="page active dreams-dashboard-page" id="page-dash">
+      <header class="page-header dreams-dashboard-header">
+        <div class="page-title">
+          <h4>Dashboard</h4>
+          <h6>Business overview and daily performance</h6>
         </div>
-      </header>
 
-      <!-- ── Period selector ──────────────────────────────────────── -->
-      <div class="dash-period-bar">
+      <div class="dash-period-bar dreams-dashboard-period" role="group" aria-label="Dashboard period">
         <button
           onclick="dashSetPeriod('today')"
           id="dash-period-today"
-          class="fin-filter-btn active"
+          class="btn btn-white btn-sm fin-filter-btn active"
         >
           Today
         </button>
         <button
           onclick="dashSetPeriod('week')"
           id="dash-period-week"
-          class="fin-filter-btn"
+          class="btn btn-white btn-sm fin-filter-btn"
         >
           This Week
         </button>
         <button
           onclick="dashSetPeriod('month')"
           id="dash-period-month"
-          class="fin-filter-btn"
+          class="btn btn-white btn-sm fin-filter-btn"
         >
           This Month
         </button>
         <button
           onclick="dashSetPeriod('all')"
           id="dash-period-all"
-          class="fin-filter-btn"
+          class="btn btn-white btn-sm fin-filter-btn"
         >
           All Time
         </button>
       </div>
 
       <!-- ── App overview & summary ───────────────────────────────── -->
-      <section class="dash-summary" id="d-summary-wrap">
-        <div class="dash-summary-head">
-          <div>
-            <div class="dash-summary-title">Overview</div>
-            <div id="d-summary-sub" class="dash-summary-sub">
+      <section class="card dash-summary dreams-dashboard-summary" id="d-summary-wrap">
+        <div class="card-header dash-summary-head">
+          <div class="page-title">
+            <h5 class="card-title mb-0">Business overview</h5>
+            <h6 id="d-summary-sub" class="dash-summary-sub">
               Business snapshot
-            </div>
+            </h6>
           </div>
           <span id="d-summary-period" class="dash-summary-period"></span>
         </div>
-        <p id="d-summary-headline" class="dash-summary-headline"></p>
-        <div id="d-summary-cards" class="dash-summary-cards"></div>
+        <div class="card-body">
+          <p id="d-summary-headline" class="dash-summary-headline"></p>
+          <div id="d-summary-cards" class="dash-summary-cards"></div>
+        </div>
       </section>
-      <section class="dash-budget" aria-labelledby="dash-budget-title">
-        <div class="dash-budget-head">
-          <span id="dash-budget-title">Purchase budget</span>
+      <section class="card dash-budget dreams-dashboard-budget" aria-labelledby="dash-budget-title">
+        <div class="card-header dash-budget-head">
+          <h5 class="card-title mb-0" id="dash-budget-title">Purchase budget</h5>
           <button
             type="button"
+            class="btn btn-primary btn-sm"
             onclick="
               showPage('inventory');
               showInventoryTab('wishlist');
@@ -1024,60 +1063,26 @@
             Manage
           </button>
         </div>
-        <div id="dash-budget-metrics" class="dash-budget-metrics">
-          No active purchase budget
+        <div class="card-body">
+          <div id="dash-budget-metrics" class="dash-budget-metrics">
+            No active purchase budget
+          </div>
         </div>
       </section>
 
-      <!-- ── 7-day revenue spark line ─────────────────────────────── -->
       <div
         id="d-sparkline-wrap"
-        class="dash-extra"
-        style="
-          margin: 0 12px 8px;
-          background: var(--surface);
-          border: 1px solid var(--border);
-          border-radius: var(--r-lg);
-          padding: 12px 14px;
-          display: none;
-        "
+        class="card dash-extra dreams-dashboard-sparkline"
+        style="display: none"
       >
-        <div
-          style="
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 8px;
-          "
-        >
-          <span
-            style="
-              font-size: 11px;
-              font-weight: 700;
-              color: var(--muted);
-              text-transform: uppercase;
-              letter-spacing: 0.5px;
-            "
-            >7-Day Revenue</span
-          >
-          <span
-            id="d-spark-total"
-            style="
-              font-size: 12px;
-              font-weight: 800;
-              font-family: var(--mono);
-              color: var(--accent);
-            "
-          ></span>
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <h5 class="card-title mb-0">7-day revenue</h5>
+          <strong id="d-spark-total" class="dash-spark-total"></strong>
         </div>
-        <div
-          id="d-sparkline"
-          style="display: flex; align-items: flex-end; gap: 3px; height: 48px"
-        ></div>
-        <div
-          id="d-sparkline-labels"
-          style="display: flex; gap: 3px; margin-top: 4px"
-        ></div>
+        <div class="card-body">
+          <div id="d-sparkline" class="dash-sparkline-bars"></div>
+          <div id="d-sparkline-labels" class="dash-sparkline-labels"></div>
+        </div>
       </div>
     </div>
     <!-- /page-dash -->
@@ -1088,13 +1093,13 @@
      PAGE: OPERATIONS  (id="page-operations")
      Contains Day and Finance as inner tabs.
      ============================================================== -->
-    <div class="page" id="page-operations" style="padding: 12px 12px 0">
-      <div class="ops-header">
-        <div>
-          <div class="stock-title">Operations</div>
-          <div class="stock-sub">Day control and business money flow</div>
+    <div class="page dreams-template-page" id="page-operations">
+      <header class="page-header ops-header">
+        <div class="page-title">
+          <h4>Operations</h4>
+          <h6>Day control and business money flow</h6>
         </div>
-      </div>
+      </header>
       <div class="ops-tabs">
         <button
           class="ops-tab active"
@@ -1121,7 +1126,13 @@
      PAGE: FINANCE  (id="page-finance")
      Money flow: investments, expenses, withdrawals, net position
      ============================================================== -->
-    <div class="page" id="page-finance">
+    <div class="page dreams-template-page" id="page-finance">
+      <header class="page-header business-template-header">
+        <div class="page-title">
+          <h4>Finance</h4>
+          <h6>Track business money and cash flow.</h6>
+        </div>
+      </header>
       <!-- ── KPI summary (2 rows × 3 cards) ─────────────────────── -->
       <div class="fin-kpi-row fin-kpi-grid" style="padding: 10px 12px 4px">
         <div class="fin-kpi" id="fin-net-kpi">
@@ -1352,7 +1363,13 @@
      Super-user only tab.
      Sections: System - Cloud Sync - Diagnostics - Shop Setup - Danger Zone - About
      ============================================================== -->
-    <div class="page" id="page-settings">
+    <div class="page dreams-template-page" id="page-settings">
+      <header class="page-header business-template-header">
+        <div class="page-title">
+          <h4>Settings</h4>
+          <h6>Configure this device and shop preferences.</h6>
+        </div>
+      </header>
       <!-- ── AI Assistant ───────────────────────────────────────── -->
       <div class="sec-label">AI Assistant</div>
       <div class="card settings-card ai-settings-card">
@@ -2256,8 +2273,8 @@
     </div>
     <!-- /page-settings -->
 
-    <div class="page" id="page-sync-management">
-      <div class="sync-manager-header">
+    <div class="page dreams-template-page" id="page-sync-management">
+      <div class="sync-manager-header page-header">
         <div>
           <div class="sec-label">Sync Management</div>
           <p class="settings-hint">
@@ -2895,11 +2912,11 @@
     <!-- ==============================================================
      PAGE: DAY CASH FLOW  (id="page-day")
      ============================================================== -->
-    <div class="page" id="page-day">
+    <div class="page dreams-template-page" id="page-day">
       <!-- ── Date header (always visible) ────────────────────── -->
       <div
         id="day-header-bar"
-        class="day-banner-card"
+        class="day-banner-card card"
         style="margin-bottom: 8px"
       >
         <div class="day-banner-inner" style="margin-bottom: 0">
@@ -3554,37 +3571,21 @@
      Credit tracking, balances, transaction history
      ============================================================== -->
     <!-- ── CUSTOMERS PAGE ──────────────────────────────────────────── -->
-    <div class="page" id="page-customers">
-      <div
-        style="
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 14px 14px 8px;
-        "
-      >
-        <div style="font-size: 18px; font-weight: 900">Customers</div>
+    <div class="page dreams-template-page" id="page-customers">
+      <div class="customer-page-header page-header">
+        <div class="page-title">
+          <h4 class="customer-page-title">Customers</h4>
+          <h6>Manage customer balances and transactions.</h6>
+        </div>
         <button
           onclick="openAddCustomerSheet()"
-          style="
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            background: var(--accent);
-            color: white;
-            border: none;
-            border-radius: var(--r);
-            padding: 8px 14px;
-            font-size: 13px;
-            font-weight: 700;
-            cursor: pointer;
-          "
+          class="customer-add-btn btn btn-added"
         >
           <i class="fa-solid fa-plus"></i> Add
         </button>
       </div>
 
-      <div class="search-wrap" style="margin: 0 12px 8px">
+      <div class="search-wrap customer-search-wrap">
         <span class="s-icon"><i class="fa-solid fa-magnifying-glass"></i></span>
         <input
           class="search-input"
@@ -3721,7 +3722,7 @@
     </div>
 
     <!-- ── CUSTOMER DETAIL PAGE ────────────────────────────────────── -->
-    <div class="page cust-detail-page" id="page-customer-detail">
+    <div class="page cust-detail-page dreams-template-page" id="page-customer-detail">
       <!-- Header -->
       <div class="cust-detail-hdr">
         <div style="display: flex; align-items: center; gap: 10px">
@@ -4148,7 +4149,9 @@
 
     <script>
       (async function loadInventoryAndApp() {
-        const response = await fetch("Inventory/inventory.html");
+        const response = await fetch(
+          "Inventory/inventory.html?v=20261213.02",
+        );
         if (!response.ok) {
           throw new Error(
             "Inventory markup request failed: " + response.status,
@@ -4174,7 +4177,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261213.01",
+          "Inventory/stocklist.html?v=20261213.02",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4190,7 +4193,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261123.09");
+        const salesResponse = await fetch("Sales/sales.html?v=20261213.10");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -4249,6 +4252,21 @@
               search.setAttribute("aria-describedby", "sell-search-status");
               results.id = "sell-results";
               status.id = "sell-search-status";
+            } else if (mountId === "stocklist-inventory-mount") {
+              const search = stocklist.querySelector("[data-stocklist-search]");
+              if (!search) {
+                throw new Error(
+                  "Inventory stock list is missing its search control",
+                );
+              }
+              const updateSearchPlaceholder = () => {
+                search.placeholder =
+                  window.innerWidth <= 560
+                    ? "Search items..."
+                    : "Search items by name, code or category...";
+              };
+              updateSearchPlaceholder();
+              window.addEventListener("resize", updateSearchPlaceholder);
             }
             mount.replaceWith(stocklist);
           },
@@ -4267,10 +4285,10 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261213.06"
+                ? "app.js?v=20261213.16"
                 : path === "stock-reconciliation.js"
                   ? "stock-reconciliation.js?v=20261212.01"
-                : path + "?v=20261213.03";
+                : path + "?v=20261213.07";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

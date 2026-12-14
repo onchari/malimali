@@ -1895,6 +1895,21 @@ test("sync progress is indeterminate when the work total is unknown", () => {
     attributes["aria-valuetext"],
     "Preparing cloud download",
   );
+
+  context._setSyncProgress("waiting", 0, 0, "3 changes queued");
+  assert.equal(elements.get("sync-progress").dataset.mode, "waiting");
+  assert.equal(
+    elements.get("sync-progress-label").textContent,
+    "Waiting to upload",
+  );
+  assert.equal(
+    elements.get("sync-progress-count").textContent,
+    "3 changes queued",
+  );
+  assert.match(
+    appCssSource,
+    /#sync-bar \.sync-progress\[data-mode="waiting"\] \.sync-progress-row,\s*#sync-bar \.sync-progress\[data-mode="first-sync-counting"\]/,
+  );
 });
 
 test("sync stage results use persistent inline indicators instead of popups", () => {
@@ -3181,15 +3196,52 @@ test("sync management page is present in production and isolated staging shells"
     serviceWorkerSource,
     /\.\/stock-reconciliation\.js\?v=20261212\.01/,
   );
-  assert.match(serviceWorkerSource, /\.\/app\.js\?v=20261213\.06/);
+  assert.match(serviceWorkerSource, /\.\/app\.js\?v=20261213\.16/);
+  assert.match(indexHtml, /dreams-pos-main\/assets\/css\/style\.css/);
+  assert.match(appCssSource, /nav-template-brand[\s\S]*?display:\s*none/);
   assert.match(stagingPublishWorkflow, /stock-reconciliation\.js/);
   assert.match(appSource, /if \(id === "sync-management"\) return "settings"/);
+});
+
+test("Dreams POS page adapters stay aligned in production and staging", () => {
+  const adaptedPages = [
+    "operations",
+    "finance",
+    "settings",
+    "sync-management",
+    "day",
+    "customers",
+    "customer-detail",
+  ];
+
+  for (const html of [indexHtml, stagingHtml]) {
+    for (const page of adaptedPages) {
+      assert.match(
+        html,
+        new RegExp(
+          `<div class="[^"]*dreams-template-page[^"]*" id="page-${page}"`,
+        ),
+      );
+    }
+    assert.match(html, /class="page-header ops-header"/);
+    assert.match(html, /class="page-header business-template-header"/);
+    assert.match(html, /class="day-banner-card card"/);
+    assert.match(html, /class="customer-page-header page-header"/);
+  }
+
+  assert.match(inventoryHtml, /class="table-top dreams-inventory-toolbar"/);
+  assert.match(stocklistHtml, /class="card-body"/);
+  assert.match(salesHtml, /class="page-header sales-template-header"/);
+  assert.match(inventoryCss, /#page-list \.dreams-inventory-toolbar/);
+  assert.match(salesCss, /#page-sell \.dreams-template-stocklist/);
+  assert.match(salesCss, /\.sales-flow-page\[hidden\][\s\S]*display:\s*none\s*!important/);
 });
 
 test("sync status directs retained failures to management instead of retrying upload", async () => {
   const ids = [
     "sync-dot",
     "sync-badge-label",
+    "sync-bar",
     "sync-bar-dot",
     "sync-bar-text",
     "ssb-btn-push",
@@ -3210,6 +3262,7 @@ test("sync status directs retained failures to management instead of retrying up
       db: { objectStoreNames: { contains: () => true } },
       dbAll: async () => [],
       _readDeadLetters: async () => [{ id: 1 }],
+      _pushFailCount: 0,
       document: { getElementById: (id) => elements[id] || null },
     },
   );
@@ -3217,10 +3270,95 @@ test("sync status directs retained failures to management instead of retrying up
   await context.updateSyncDot();
 
   assert.equal(elements["sync-bar-dot"].dataset.state, "error");
+  assert.equal(elements["sync-bar"].dataset.state, "error");
   assert.match(elements["sync-bar-text"].textContent, /retained for review/);
   assert.match(elements["sync-bar-text"].textContent, /Sync Management/);
   assert.equal(elements["ssb-btn-push"].style.display, "none");
   assert.equal(elements["ssb-btn-sync"].style.display, "flex");
+});
+
+test("offline sync banner explains local saving and offers reconnect", async () => {
+  const elements = Object.fromEntries(
+    [
+      "sync-bar",
+      "sync-bar-dot",
+      "sync-bar-text",
+      "sync-dot",
+      "sync-badge-label",
+      "ssb-btn-push",
+      "ssb-btn-pull",
+      "ssb-btn-sync",
+      "ssb-btn-offline",
+    ].map((id) => [id, { dataset: {}, style: {}, textContent: "" }]),
+  );
+  const context = createContext(
+    [extractFunction(appSource, "updateSyncDot")],
+    {
+      _scheduleSyncManagementRefresh() {},
+      navigator: { onLine: false },
+      document: { getElementById: (id) => elements[id] || null },
+    },
+  );
+
+  await context.updateSyncDot();
+
+  assert.equal(elements["sync-bar"].dataset.state, "offline");
+  assert.equal(elements["sync-bar-dot"].dataset.state, "offline");
+  assert.equal(
+    elements["sync-bar-text"].textContent,
+    "No internet · changes stay on this device",
+  );
+  assert.equal(elements["ssb-btn-offline"].style.display, "flex");
+  assert.equal(elements["ssb-btn-sync"].style.display, "none");
+});
+
+test("upload failures use the error style and keep retry available", async () => {
+  const elements = Object.fromEntries(
+    [
+      "sync-bar",
+      "sync-bar-dot",
+      "sync-bar-text",
+      "sync-dot",
+      "sync-badge-label",
+      "ssb-btn-push",
+      "ssb-btn-pull",
+      "ssb-btn-sync",
+      "ssb-btn-offline",
+    ].map((id) => [id, { dataset: {}, style: {}, textContent: "" }]),
+  );
+  const context = createContext(
+    [extractFunction(appSource, "updateSyncDot")],
+    {
+      _scheduleSyncManagementRefresh() {},
+      navigator: { onLine: true },
+      fbReady: true,
+      fbDb: {},
+      db: { objectStoreNames: { contains: () => true } },
+      dbAll: async () => [],
+      _readDeadLetters: async () => [],
+      _pushFailCount: 2,
+      _lastSyncError: "Temporary network error",
+      document: { getElementById: (id) => elements[id] || null },
+    },
+  );
+
+  await context.updateSyncDot();
+
+  assert.equal(elements["sync-bar"].dataset.state, "error");
+  assert.match(elements["sync-bar-text"].textContent, /2 changes failed to upload/);
+  assert.equal(elements["ssb-btn-push"].style.display, "flex");
+  assert.equal(elements["ssb-btn-sync"].style.display, "flex");
+});
+
+test("sync banner presents labeled actions and starts without stale progress", () => {
+  for (const html of [indexHtml, stagingHtml]) {
+    assert.match(html, /class="ssb-btn-label">Upload<\/span>/);
+    assert.match(html, /class="ssb-btn-label">Download<\/span>/);
+    assert.match(html, /class="ssb-btn-label">Sync<\/span>/);
+    assert.match(html, /id="sync-progress"[\s\S]*?hidden/);
+  }
+  assert.match(appCssSource, /#sync-bar\[data-state="offline"\]/);
+  assert.match(appCssSource, /#sync-bar \.ssb-text[\s\S]*?overflow-wrap:\s*anywhere/);
 });
 
 test("sync panel toggles from the header and status updates do not open it", () => {
@@ -4452,7 +4590,7 @@ test("first-sync status explains the active phase and saved progress", () => {
   assert.equal(elements["sync-progress"].dataset.indeterminate, "true");
   assert.match(
     elements["sync-progress-activity"].textContent,
-    /Current collection: sales 250 changed record\(s\) downloaded/,
+    /Current collection: sales · 250 changed records downloaded/,
   );
   assert.match(elements["sync-bar-text"].textContent, /sales/);
 
@@ -4472,7 +4610,7 @@ test("first-sync status explains the active phase and saved progress", () => {
   assert.equal(elements["sync-progress-percent"].textContent, "...");
   assert.match(
     elements["sync-progress-activity"].textContent,
-    /Current collection: sales 250 changed record\(s\) downloaded/,
+    /Current collection: sales · 250 changed records downloaded/,
   );
 
   context._updateFirstSyncStatus({
@@ -4602,6 +4740,18 @@ test("first-sync validation accepts footwear itemId links and reports ledger var
   );
 });
 
+test("dashboard summary cards use the Dreams POS card layout and retain actions", () => {
+  const cardMarkup = vm.runInNewContext(
+    extractFunction(appSource, "_dashSumCard") +
+      '; _dashSumCard("", "5", "Items sold for this period", null, null, "itemsSold")',
+  );
+
+  assert.match(cardMarkup, /class="dash-widget"/);
+  assert.match(cardMarkup, /class="dash-widgetcontent"/);
+  assert.match(cardMarkup, /role="button"/);
+  assert.match(cardMarkup, /goDashNav\('itemsSold'\)/);
+});
+
 test("staging deployment uses an isolated app bundle under the staging path", () => {
   assert.match(stagingHtml, /<base href="\.\/"/);
   assert.match(stagingHtml, /id="sync-progress-activity"/);
@@ -4615,19 +4765,40 @@ test("staging deployment uses an isolated app bundle under the staging path", ()
   assert.doesNotMatch(stagingHtml, /id="gsc-wrap"/);
   assert.doesNotMatch(inventoryHtml, /Back to App/);
   assert.doesNotMatch(salesHtml, /Back to App/);
-  assert.match(indexHtml, /id="tab-dash"[\s\S]*?aria-label="Dashboard"/);
-  assert.match(stagingHtml, /id="tab-dash"[\s\S]*?aria-label="Dashboard"/);
+  assert.match(indexHtml, /id="tab-dash"[\s\S]*?aria-label="Home"/);
+  assert.match(stagingHtml, /id="tab-dash"[\s\S]*?aria-label="Home"/);
   assert.match(indexHtml, /<button[\s\S]*?id="sync-dot"[\s\S]*?aria-controls="sync-bar"/);
   assert.match(stagingHtml, /<button[\s\S]*?id="sync-dot"[\s\S]*?aria-controls="sync-bar"/);
   assert.match(indexHtml, /id="user-pill"[\s\S]*?aria-label="Open profile menu"/);
   assert.match(stagingHtml, /id="user-pill"[\s\S]*?aria-label="Open profile menu"/);
   assert.match(indexHtml, /Smart Stock • Better Business/);
   assert.match(stagingHtml, /Smart Stock • Better Business/);
-  assert.match(indexHtml, /<h1 class="dash-page-title">Dashboard<\/h1>/);
-  assert.match(stagingHtml, /<h1 class="dash-page-title">Dashboard<\/h1>/);
+  assert.match(indexHtml, /class="page-header dreams-dashboard-header"[\s\S]*?<h4>Dashboard<\/h4>/);
+  assert.match(stagingHtml, /class="page-header dreams-dashboard-header"[\s\S]*?<h4>Dashboard<\/h4>/);
+  assert.match(indexHtml, /class="card dash-summary dreams-dashboard-summary"/);
+  assert.match(stagingHtml, /class="card dash-summary dreams-dashboard-summary"/);
+  assert.doesNotMatch(indexHtml, /dash-page-heading-meta|dash-profile-dot/);
+  assert.doesNotMatch(stagingHtml, /dash-page-heading-meta|dash-profile-dot/);
   assert.doesNotMatch(indexHtml, /dash-page-eyebrow/);
   assert.doesNotMatch(stagingHtml, /dash-page-eyebrow/);
-  assert.match(appCssSource, /\.dash-page-title\s*\{[^}]*clip-path:\s*inset\(50%\)/);
+  assert.match(
+    appCssSource,
+    /\.dash-page-title\s*\{[^}]*position:\s*static;[^}]*clip-path:\s*none;/,
+  );
+  assert.match(
+    appCssSource,
+    /\.dash-period-bar\s*\{[^}]*flex-wrap:\s*wrap;[^}]*overflow:\s*visible;/,
+  );
+  assert.match(
+    appCssSource,
+    /@media \(min-width: 761px\) and \(max-width: 1199px\)[\s\S]*?#page-dash \.dash-summary-cards\s*\{\s*grid-template-columns: repeat\(2,/,
+  );
+  assert.match(
+    appCssSource,
+    /@media \(max-width: 359px\)[\s\S]*?#page-dash \.dash-summary-cards\s*\{\s*grid-template-columns: minmax\(0, 1fr\)/,
+  );
+  assert.match(appSource, /"Sale lines"/);
+  assert.match(appSource, /" per line"/);
   assert.match(appCssSource, /@media \(max-width: 760px\)[\s\S]*?#tab-dash \.nav-label\s*\{\s*display:\s*none;/);
   assert.match(indexHtml, /id="user-pill"[\s\S]*?id="header-settings-btn"[\s\S]*?aria-label="Settings"/);
   assert.match(stagingHtml, /id="user-pill"[\s\S]*?id="header-settings-btn"[\s\S]*?aria-label="Settings"/);
@@ -4636,14 +4807,30 @@ test("staging deployment uses an isolated app bundle under the staging path", ()
   assert.doesNotMatch(stagingHtml, /id="ai-fab"/);
   assert.match(appCssSource, /\.nav-btn:not\(\.active\)[\s\S]*?background:\s*var\(--surface\)/);
   assert.match(appCssSource, /\.nav-btn\.active\s*\{[^}]*background:\s*var\(--accent-light\)/);
+  assert.doesNotMatch(appCssSource, /\.item-card:nth-child\(even\)|\.type-group-child-row:nth-child\(even\)|\.shoe-size-row:nth-child\((?:even|odd)\)|\.day-txn-row:nth-child\(even\)/);
+  assert.doesNotMatch(inventoryCss, /\.inventory-stock-table tbody tr:nth-child\(even\)/);
+  assert.match(inventoryCss, /@media \(max-width: 1199px\)[\s\S]*?\.inventory-stock-table-wrap\s*\{[^}]*overflow-x:\s*hidden;/);
+  assert.match(inventoryCss, /@media \(max-width: 640px\)[\s\S]*?\.inventory-stock-table th:nth-child\(5\)/);
+  assert.match(salesCss, /@media \(max-width: 480px\)[\s\S]*?\.sales-flow-actions\s*\{[^}]*position:\s*sticky;/);
+  assert.match(salesCss, /@media \(max-width: 480px\)[\s\S]*?#hist-records-list \.hist-table-wrap[\s\S]*?overflow-x:\s*hidden/);
   assert.match(inventorySource, /<h2>No items to display<\/h2>/);
-  assert.match(inventorySource, /Add items manually or using a photo/);
-  assert.match(inventorySource, /fa-plus"><\/i> Add items/);
-  assert.match(inventorySource, /fa-camera"><\/i> Add Photo/);
-  assert.match(inventoryHtml, /fa-camera"><\/i> Add Photo/);
+  assert.match(
+    inventorySource,
+    /Add items manually or use the Import option to load your stock\./,
+  );
+  assert.match(inventoryHtml, /class="inventory-filter-toggle"/);
+  assert.match(inventoryHtml, /onclick="toggleInventoryFilters\(\)"/);
+  assert.match(inventoryHtml, /class="[^"]*inventory-scan-action[^"]*"/);
+  assert.match(inventoryHtml, /onclick="openInventoryScan\(\)"/);
+  assert.match(inventoryHtml, /id="inventory-scan-dialog"/);
+  assert.match(inventorySource, /function openInventoryScan\(\)/);
+  assert.match(inventorySource, /BarcodeDetector/);
+  assert.match(inventorySource, /function submitInventoryScanCode\(event\)/);
   assert.doesNotMatch(inventorySource, /choose a category/);
   assert.match(stocklistHtml, /placeholder="Search items…"/);
   assert.match(stocklistHtml, /aria-label="Search items by name, code, type or size"/);
+  assert.match(indexHtml, /Search items by name, code or category\.\.\./);
+  assert.match(stagingHtml, /Search items by name, code or category\.\.\./);
   assert.match(inventoryCss, /inventory-stock-actions \.inventory-photo-import-btn\s*\{[^}]*font-size:\s*11px/);
   assert.match(inventoryCss, /@media \(max-width: 560px\)[\s\S]*?inventory-search-row \.search-wrap\s*\{\s*width:\s*calc\(100% - 24px\)/);
   assert.match(inventoryCss, /@media \(max-width: 420px\)[\s\S]*?inventory-empty-actions\s*\{\s*flex-wrap:\s*nowrap;/);
@@ -4675,26 +4862,154 @@ test("staging deployment uses an isolated app bundle under the staging path", ()
   );
 });
 
-test("inventory category filters are hidden and reset to show all items", () => {
-  const chips = [{ hidden: false, innerHTML: "filter buttons" }];
+test("inventory filters stay collapsed until opened and retain the selection", () => {
+  const chips = {
+    hidden: true,
+    id: "",
+    children: [],
+    _html: "",
+    set innerHTML(value) {
+      this._html = value;
+      this.children = [];
+    },
+    get innerHTML() {
+      return this._html;
+    },
+    appendChild(child) {
+      this.children.push(child);
+    },
+  };
+  const filterToggle = {
+    attributes: {},
+    classes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
+    classList: {
+      toggle(name, active) {
+        filterToggle.classes[name] = active;
+      },
+    },
+  };
   const context = createContext(
-    [extractFunction(appSource, "renderTypeChips")],
+    [
+      extractFunction(appSource, "renderTypeChips"),
+      extractFunction(appSource, "toggleInventoryFilters"),
+    ],
     {
       activeTypeFilter: "Footwear",
+      _inventoryFiltersOpen: false,
+      types: [{ name: "Footwear", active: true }],
       document: {
         querySelectorAll: (selector) => {
-          assert.equal(selector, "[data-stocklist-chips]");
-          return chips;
+          assert.equal(selector, "#page-list [data-stocklist-chips]");
+          return [chips];
         },
+        querySelector: () => filterToggle,
+        createElement: () => ({
+          classList: {
+            toggle() {},
+          },
+          addEventListener() {},
+        }),
       },
     },
   );
 
   context.renderTypeChips();
 
-  assert.equal(context.activeTypeFilter, "all");
-  assert.equal(chips[0].hidden, true);
-  assert.equal(chips[0].innerHTML, "");
+  assert.equal(context.activeTypeFilter, "Footwear");
+  assert.equal(chips.hidden, true);
+  assert.equal(chips.children.length, 2);
+  assert.equal(filterToggle.attributes["aria-expanded"], "false");
+
+  context.toggleInventoryFilters();
+
+  assert.equal(chips.hidden, false);
+  assert.equal(context.activeTypeFilter, "Footwear");
+  assert.equal(filterToggle.attributes["aria-expanded"], "true");
+});
+
+test("inventory scanner submits typed barcode input through inventory search", () => {
+  const search = {
+    value: "",
+    focused: false,
+    focus() {
+      this.focused = true;
+    },
+  };
+  const codeInput = {
+    value: "  SKU-42  ",
+    focused: false,
+    focus() {
+      this.focused = true;
+    },
+  };
+  const submitted = [];
+  const context = vm.createContext({
+    document: {
+      getElementById: (id) =>
+        id === "inventory-scan-code" ? codeInput : null,
+      querySelector: (selector) => {
+        assert.equal(selector, "#page-list [data-stocklist-search]");
+        return search;
+      },
+    },
+    onInventorySearch: (code, input) => submitted.push({ code, input }),
+    closeInventoryScan: () => submitted.push({ closed: true }),
+  });
+  vm.runInContext(
+    [
+      extractFunction(inventorySource, "submitInventoryScanCode"),
+      extractFunction(inventorySource, "applyInventoryScannedCode"),
+    ].join("\n"),
+    context,
+  );
+  let prevented = false;
+
+  context.submitInventoryScanCode({
+    preventDefault() {
+      prevented = true;
+    },
+  });
+
+  assert.equal(prevented, true);
+  assert.equal(search.value, "SKU-42");
+  assert.equal(search.focused, true);
+  assert.equal(submitted[0].code, "SKU-42");
+  assert.equal(submitted[0].input, search);
+  assert.equal(submitted[1].closed, true);
+
+  codeInput.value = "";
+  context.submitInventoryScanCode({ preventDefault() {} });
+  assert.equal(codeInput.focused, true);
+  assert.equal(submitted.length, 2);
+});
+
+test("inventory scanner gives a clear code-entry fallback without BarcodeDetector", async () => {
+  const status = { textContent: "" };
+  const video = {};
+  const context = vm.createContext({
+    window: {},
+    navigator: {},
+    document: {
+      getElementById: (id) =>
+        id === "inventory-scan-status"
+          ? status
+          : id === "inventory-scan-video"
+            ? video
+            : null,
+    },
+  });
+  vm.runInContext(
+    extractFunction(inventorySource, "startInventoryBarcodeScan"),
+    context,
+  );
+
+  await context.startInventoryBarcodeScan();
+
+  assert.match(status.textContent, /not supported/i);
+  assert.match(status.textContent, /enter the item code/i);
 });
 
 test("quick sale without inventory writes only the sale and its sync record", async () => {
@@ -4978,4 +5293,101 @@ test("cart and receipt steps switch views and receipt printing defaults off", ()
     salesHtml,
     /<input id="sales-print-receipt" type="checkbox" \/>/,
   );
+});
+
+test("mobile More navigation only exposes role-allowed destinations", () => {
+  for (const html of [indexHtml, stagingHtml]) {
+    assert.match(html, /id="nav-more-button"[\s\S]*?aria-controls="nav-more-menu"/);
+    assert.match(html, /id="nav-more-customers"/);
+    assert.match(html, /id="nav-more-settings"/);
+  }
+
+  const elements = {
+    "nav-more-button": {
+      hidden: true,
+      attributes: {},
+      setAttribute(name, value) {
+        this.attributes[name] = value;
+      },
+    },
+    "nav-more-menu": { hidden: false },
+    "nav-more-customers": { hidden: true },
+    "nav-more-settings": { hidden: true },
+  };
+  const nav = {
+    style: {
+      values: {},
+      setProperty(name, value) {
+        this.values[name] = value;
+      },
+    },
+  };
+  const context = createContext(
+    [
+      extractFunction(appSource, "navAccessKey"),
+      extractFunction(appSource, "userCanAccessNav"),
+      extractFunction(appSource, "updateMobileMoreMenu"),
+    ],
+    {
+      document: {
+        getElementById: (id) => elements[id] || null,
+        querySelector: () => nav,
+      },
+    },
+  );
+
+  context.updateMobileMoreMenu({
+    tabs: ["dash", "inventory", "sell", "operations", "customers"],
+  });
+  assert.equal(elements["nav-more-button"].hidden, false);
+  assert.equal(elements["nav-more-customers"].hidden, false);
+  assert.equal(elements["nav-more-settings"].hidden, true);
+  assert.equal(nav.style.values["--mobile-nav-columns"], "5");
+
+  context.updateMobileMoreMenu({ tabs: ["inventory", "sell"] });
+  assert.equal(elements["nav-more-button"].hidden, true);
+  assert.equal(elements["nav-more-customers"].hidden, true);
+  assert.equal(elements["nav-more-settings"].hidden, true);
+  assert.equal(elements["nav-more-menu"].hidden, true);
+  assert.equal(elements["nav-more-button"].attributes["aria-expanded"], "false");
+  assert.equal(nav.style.values["--mobile-nav-columns"], "2");
+});
+
+test("More navigation disclosure opens accessibly and returns focus on Escape", () => {
+  let itemFocusCount = 0;
+  let buttonFocusCount = 0;
+  const button = {
+    hidden: false,
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
+    focus() {
+      buttonFocusCount += 1;
+    },
+  };
+  const firstItem = { focus: () => (itemFocusCount += 1) };
+  const menu = {
+    hidden: true,
+    querySelector: () => firstItem,
+  };
+  const context = createContext(
+    [extractFunction(appSource, "toggleMoreNavMenu")],
+    {
+      document: {
+        getElementById: (id) =>
+          id === "nav-more-button" ? button : id === "nav-more-menu" ? menu : null,
+      },
+    },
+  );
+
+  context.toggleMoreNavMenu();
+  assert.equal(menu.hidden, false);
+  assert.equal(button.attributes["aria-expanded"], "true");
+  assert.equal(itemFocusCount, 1);
+
+  context.toggleMoreNavMenu(false, true);
+  assert.equal(menu.hidden, true);
+  assert.equal(button.attributes["aria-expanded"], "false");
+  assert.equal(buttonFocusCount, 1);
 });
