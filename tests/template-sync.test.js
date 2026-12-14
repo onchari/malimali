@@ -473,3 +473,38 @@ test("dismissing a sync conflict keeps current local data and does not enqueue a
   assert.equal(stores.get("items").get("1").qty, 9);
   assert.equal(stores.get("sync_queue").size, 0);
 });
+
+test("sync conflict actions reject validation dead letters and delete restores", async () => {
+  const { window, stores } = createHarness({
+    firstSyncCompleted: true,
+    conflictDeadLetter: {
+      errorCategory: "validation",
+    },
+  });
+
+  await assert.rejects(
+    window.MaliMaliSync.resolveConflict(7, "dismiss"),
+    /no longer available/,
+  );
+  assert.equal(stores.get("sync_dead_letters").size, 1);
+
+  const deleteConflict = createHarness({
+    firstSyncCompleted: true,
+    conflictDeadLetter: {
+      operation: "delete",
+      payload: {
+        fbId: "itm_alpha_std",
+        _syncDeleted: true,
+        _syncSchemaVersion: 1,
+        _syncVersion: 4,
+      },
+    },
+  });
+  const status = await deleteConflict.window.MaliMaliSync.getStatus();
+  assert.equal(status.conflicts[0].canRestoreLocal, false);
+  await assert.rejects(
+    deleteConflict.window.MaliMaliSync.resolveConflict(7, "restore-local"),
+    /cannot restore a local upsert/,
+  );
+  assert.equal(deleteConflict.stores.get("sync_dead_letters").size, 1);
+});

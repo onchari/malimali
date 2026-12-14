@@ -1084,6 +1084,17 @@
         throw new Error("The selected sync conflict is no longer available.");
       }
       if (resolution === "restore-local") {
+        const currentValidationError = validQueueEntry({
+          collection: current.collection,
+          recordKey: current.recordKey,
+          operation: current.operation,
+          payload: current.payload,
+        });
+        if (currentValidationError || current.operation !== "upsert" ||
+          current.payload._syncDeleted === true || hasInvalidNumber(current.payload)) {
+          throw new Error(currentValidationError ||
+            "Archived local data can no longer be restored safely.");
+        }
         const rows = stores.getAll(current.collection);
         const existing = rows.find(function (record) {
           return String(record.fbId || "") === String(current.recordKey) ||
