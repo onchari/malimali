@@ -55,9 +55,13 @@ ledgers for items, returns and payments, customer-credit checkout, transactional
 sale edits, partial returns/refunds, sales history, and daily sales reports.
 Sale edits and returns reconcile tracked stock and footwear sizes; linked credit
 sales update customer balances, and refunds flow into daily revenue and cash
-reconciliation. Template pages with equivalent workflows route to these shared
-views. Unmatched demo-only pages show an explicit not-migrated notice instead
-of presenting template demo data as shop records.
+reconciliation. Business-day close records opening cash/till/M-Pesa, closing
+balances and adjustments, paid sales tender totals, and the total-money
+variance; customer-credit sales are excluded from expected physical funds.
+Reconciliation is stored on the syncable business-day record. Template pages
+with equivalent workflows route to these shared views. Unmatched demo-only
+pages show an explicit not-migrated notice instead of presenting template demo
+data as shop records.
 
 Syncable SQLite writes now add durable outbox operations in the same local
 transaction. The sync module supports versioned Firestore writes, tombstones,
@@ -70,10 +74,9 @@ workflow publishes only the repository's `staging/` subtree.
 
 This is not yet a complete cutover. Verify the Firestore rules, production data
 mapping, multi-device conflict cases, and authenticated browser workflows before
-enabling production sync broadly. Full source-app reconciliation parity,
-user/PIN administration, and other source-app workflows still need migration.
-Keep the original app and its data; do not remove them until these gaps and the
-production cutover have been validated.
+enabling production sync broadly. User/PIN administration and other source-app
+workflows still need migration. Keep the original app and its data; do not
+remove them until these gaps and the production cutover have been validated.
 
 SQLite runs through the vendored `sql.js` WASM runtime in
 `assets\js\sql-wasm.js` and `assets\js\sql-wasm.wasm`; see

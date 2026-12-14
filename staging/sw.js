@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "malimali-template-v9-empty-fallback-route";
+const CACHE_NAME = "malimali-template-v10-business-day-reconciliation";
 const PRECACHE = [
   "./productlist.html",
   "./inventoryreport.html",

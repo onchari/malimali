@@ -1501,6 +1501,112 @@
     });
   }
 
+  function businessDaySalesTotals(sales) {
+    const totals = {
+      revenue: 0,
+      profit: 0,
+      itemsSold: 0,
+      unknownRevenue: 0,
+      unknownProfit: 0,
+    };
+    sales.forEach(function (sale) {
+      const rawQty = sale.qty;
+      const qty = rawQty == null || rawQty === "" ? 1 :
+        Number.isFinite(Number(rawQty)) && Number(rawQty) >= 0 ? Number(rawQty) : 0;
+      const unitPrice = [sale.actualPrice, sale.priceUsed, sale.sellPrice, sale.sell]
+        .map(function (value) { return value == null || value === "" ? NaN : Number(value); })
+        .find(function (value) { return Number.isFinite(value) && value >= 0; });
+      const recordedRevenue = sale.revenue == null || sale.revenue === "" ? NaN : Number(sale.revenue);
+      const revenue = Number.isFinite(recordedRevenue) ? recordedRevenue :
+        Number.isFinite(unitPrice) ? unitPrice * qty : NaN;
+      if (Number.isFinite(revenue)) totals.revenue += revenue;
+      else totals.unknownRevenue++;
+
+      const recordedProfit = sale.profit == null || sale.profit === "" ? NaN : Number(sale.profit);
+      const rawBuyPrice = sale.buyPrice != null ? sale.buyPrice : sale.buy;
+      const buyPrice = rawBuyPrice == null || rawBuyPrice === "" ? NaN : Number(rawBuyPrice);
+      const profit = Number.isFinite(recordedProfit) ? recordedProfit :
+        Number.isFinite(unitPrice) && Number.isFinite(buyPrice) && buyPrice >= 0 ?
+          qty * (unitPrice - buyPrice) : NaN;
+      if (Number.isFinite(profit)) totals.profit += profit;
+      else totals.unknownProfit++;
+      totals.itemsSold += qty;
+    });
+    return totals;
+  }
+
+  function businessDayPaymentTotal(sales, method) {
+    return sales.reduce(function (sum, sale, index) {
+      if (Array.isArray(sale.paymentBreakdown)) {
+        return sum + sale.paymentBreakdown.filter(function (entry) {
+          return entry && entry.method === method && Number.isFinite(Number(entry.amount));
+        }).reduce(function (amount, entry) { return amount + Number(entry.amount); }, 0);
+      }
+      if ((sale.paymentMethod || "cash") !== method) return sum;
+      const saleRevenue = sale.revenue == null || sale.revenue === "" ?
+        (() => {
+          const qty = sale.qty == null || sale.qty === "" ? 1 : Number(sale.qty);
+          const price = [sale.actualPrice, sale.priceUsed, sale.sellPrice, sale.sell]
+            .map(Number).find(function (value) { return Number.isFinite(value) && value >= 0; });
+          return Number.isFinite(qty) && Number.isFinite(price) ? qty * price : NaN;
+        })() : Number(sale.revenue);
+      return sum + (Number.isFinite(saleRevenue) ? saleRevenue : 0);
+    }, 0);
+  }
+
+  function businessDayFinanceTotals(finances, businessDate) {
+    return finances.filter(function (entry) {
+      const date = entry.date || String(entry.createdAt || "").slice(0, 10);
+      return String(date).slice(0, 10) === businessDate;
+    }).reduce(function (totals, entry) {
+      const amount = Number(entry.amount || 0);
+      if (!Number.isFinite(amount)) return totals;
+      if (entry.type === "investment") {
+        totals.investments += amount;
+        totals.injected += amount;
+      } else if (entry.type === "injection") {
+        totals.injected += amount;
+      } else if (entry.type === "expense") {
+        totals.expenses += amount;
+      } else if (entry.type === "withdrawal") {
+        totals.withdrawn += amount;
+      }
+      return totals;
+    }, { investments: 0, injected: 0, expenses: 0, withdrawn: 0 });
+  }
+
+  function readDayMoney(id) {
+    const element = document.getElementById(id);
+    const raw = element ? String(element.value).trim() : "";
+    if (!raw || !Number.isFinite(Number(raw)) || Number(raw) < 0 || Number(raw) > 99999999) {
+      throw new Error("Enter a valid non-negative amount for " + id.replace(/^malimali-/, "").replace(/-/g, " ") + ".");
+    }
+    return Number(raw);
+  }
+
+  async function saveBusinessDayOpening() {
+    const businessDate = localDate();
+    const day = (await global.MaliMaliSQLite.getAll("business_days"))
+      .find(function (entry) { return entry.businessDate === businessDate; });
+    if (!day || day.status !== "OPEN") throw new Error("Open today's business day first.");
+    const cash = readDayMoney("malimali-opening-cash");
+    const till = readDayMoney("malimali-opening-till");
+    const mpesa = readDayMoney("malimali-opening-mpesa");
+    const now = new Date().toISOString();
+    day.float = cash;
+    day.reconciliation = {
+      step: "opening_locked",
+      date: businessDate,
+      lockedAt: now,
+      opening: { cash: cash, till: till, mpesa: mpesa, total: cash + till + mpesa },
+    };
+    await global.MaliMaliSQLite.runStoreTransaction(function (stores) {
+      stores.put("business_days", day);
+    });
+    notify("Opening balances saved.", "success");
+    await renderBusinessDay();
+  }
+
   async function openBusinessDay() {
     const businessDate = localDate();
     const items = await global.MaliMaliSQLite.getAll("items");
@@ -1509,19 +1615,18 @@
     if (existing && existing.status === "LOCKED") {
       return notify("This business day is locked and cannot be reopened.", "danger");
     }
-    if (existing && existing.status === "OPEN") return;
-    const floatInput = global.prompt("Opening float (KES)", String(existing && existing.float || 0));
-    if (floatInput === null) return;
-    const float = Number(floatInput);
-    if (!Number.isFinite(float) || float < 0) return notify("Enter a valid opening float.", "danger");
+    if (existing && existing.status === "OPEN") return renderBusinessDay();
     const timestamp = new Date().toISOString();
     const day = Object.assign({}, existing || {}, {
       businessDate: businessDate,
       status: "OPEN",
-      openedBy: currentUser.username,
-      float: float,
+      openedBy: currentUser && currentUser.username || "",
       opened_at: existing && existing.opened_at || timestamp,
       last_opened_at: timestamp,
+      reconciliation: existing && existing.reconciliation || {
+        step: "opening_form",
+        date: businessDate,
+      },
       openingStockCost: items.reduce(function (sum, item) {
         return sum + Number(item.buyPrice || 0) * Number(item.qty || 0);
       }, 0),
@@ -1529,10 +1634,12 @@
         return sum + Number(item.sellPrice || 0) * Number(item.qty || 0);
       }, 0),
     });
-    if (existing) await global.MaliMaliSQLite.put("business_days", day);
-    else await global.MaliMaliSQLite.add("business_days", day);
-    notify("Business day opened.", "success");
-    await loadPos();
+    if (existing) {
+      day.reopenedCount = Number(existing.reopenedCount || 0) + 1;
+      await global.MaliMaliSQLite.put("business_days", day);
+    } else await global.MaliMaliSQLite.add("business_days", day);
+    notify(existing ? "Business day reopened." : "Business day opened.", "success");
+    await renderBusinessDay();
   }
 
   async function autoLockPastDays() {
@@ -1549,59 +1656,156 @@
     });
   }
 
-  async function closeBusinessDay() {
+  async function beginBusinessDayClose() {
     const businessDate = localDate();
     const day = (await global.MaliMaliSQLite.getAll("business_days"))
       .find(function (entry) { return entry.businessDate === businessDate; });
     if (!day || day.status !== "OPEN") throw new Error("There is no open business day to close.");
-    const sales = (await global.MaliMaliSQLite.getAll("sales")).filter(function (sale) {
-      return sale.businessDate === businessDate && !sale.voided;
+    if (!day.reconciliation || !day.reconciliation.opening) {
+      throw new Error("Record opening balances before closing the business day.");
+    }
+    day.reconciliation.step = "closing_form";
+    await global.MaliMaliSQLite.runStoreTransaction(function (stores) {
+      stores.put("business_days", day);
     });
-    const finances = (await global.MaliMaliSQLite.getAll("finances")).filter(function (entry) {
-      return String(entry.date || "").slice(0, 10) === businessDate;
+    await renderBusinessDay();
+  }
+
+  async function reconcileBusinessDay(closingInput) {
+    const businessDate = localDate();
+    const day = (await global.MaliMaliSQLite.getAll("business_days"))
+      .find(function (entry) { return entry.businessDate === businessDate; });
+    if (!day || day.status !== "OPEN") throw new Error("There is no open business day to reconcile.");
+    const reconciliation = day.reconciliation || {};
+    const opening = reconciliation.opening;
+    if (!opening) throw new Error("Record opening balances before closing the business day.");
+
+    const closing = {};
+    ["injected", "cash", "till", "mpesa", "expenses", "withdrawn"].forEach(function (field) {
+      const raw = closingInput && closingInput[field];
+      if (raw == null || String(raw).trim() === "" || !Number.isFinite(Number(raw)) ||
+        Number(raw) < 0 || Number(raw) > 99999999) {
+        throw new Error("Enter a valid non-negative amount for " + field + ".");
+      }
+      closing[field] = Number(raw);
     });
-    const totals = sales.reduce(function (result, sale) {
-      const value = Number(sale.revenue != null ? sale.revenue : Number(sale.qty || 0) * Number(sale.priceUsed || 0));
-      result.revenue += value;
-      if (Array.isArray(sale.paymentBreakdown)) {
-        result.cash += sale.paymentBreakdown.filter(function (entry) {
-          return entry.method === "cash";
-        }).reduce(function (sum, entry) { return sum + Number(entry.amount || 0); }, 0);
-      } else if (sale.paymentMethod === "cash") result.cash += value;
-      if (sale.profit == null) result.unknownProfit += 1;
-      else result.profit += Number(sale.profit);
-      result.itemsSold += Number(sale.qty || 0);
-      return result;
-    }, { revenue: 0, cash: 0, profit: 0, unknownProfit: 0, itemsSold: 0 });
-    const countedInput = global.prompt(
-      "Cash counted (KES). Expected cash including opening float: " +
-        (Number(day.float || 0) + totals.cash).toFixed(2),
-      (Number(day.float || 0) + totals.cash).toFixed(2),
-    );
-    if (countedInput === null) return;
-    const counted = Number(countedInput);
-    if (!Number.isFinite(counted) || counted < 0) throw new Error("Enter a valid cash count.");
+
+    const allSales = await global.MaliMaliSQLite.getAll("sales");
+    const sales = allSales.filter(function (sale) {
+      return saleBusinessDate(sale) === businessDate && !sale.voided;
+    });
+    const totals = businessDaySalesTotals(sales);
+    if (totals.unknownRevenue > 0) {
+      throw new Error("Cannot reconcile: " + totals.unknownRevenue +
+        " sale(s) have no usable revenue or price. Fix those sales first.");
+    }
+    const allFinances = await global.MaliMaliSQLite.getAll("finances");
+    const financeTotals = businessDayFinanceTotals(allFinances, businessDate);
+
+    const paymentTotals = {
+      cash: businessDayPaymentTotal(sales, "cash"),
+      mpesa: businessDayPaymentTotal(sales, "mpesa"),
+      till: businessDayPaymentTotal(sales, "till"),
+    };
+    const receivedRevenue = paymentTotals.cash + paymentTotals.mpesa + paymentTotals.till;
+    const openingTotal = Number(opening.cash || 0) + Number(opening.till || 0) + Number(opening.mpesa || 0);
+    const expectedTotal = openingTotal + receivedRevenue;
+    const actualTotal = closing.injected + closing.cash + closing.till + closing.mpesa +
+      closing.expenses + closing.withdrawn;
+    const variance = actualTotal - expectedTotal;
+    const netMovement = receivedRevenue + closing.injected - closing.expenses - closing.withdrawn;
+    if (localDate() !== businessDate) throw new Error("The business date changed. Review today's closing details and retry.");
+
     const now = new Date().toISOString();
+    const margin = totals.unknownProfit > 0 ? null :
+      totals.revenue > 0 ? (totals.profit / totals.revenue) * 100 : 0;
     day.status = "CLOSED";
-    day.closedBy = currentUser.username;
+    day.closedBy = currentUser && currentUser.username || "";
     day.closed_at = now;
-    day.cashCounted = counted;
-    day.expectedCash = Number(day.float || 0) + totals.cash;
-    day.cashVariance = counted - day.expectedCash;
     day.salesRevenue = totals.revenue;
     day.salesProfit = totals.unknownProfit ? null : totals.profit;
     day.itemsSold = totals.itemsSold;
     day.saleCount = sales.length;
-    day.financesSummary = finances.reduce(function (summary, entry) {
-      const amount = Number(entry.amount || 0);
-      if (entry.type === "investment") summary.investments += amount;
-      else if (entry.type === "expense") summary.expenses += amount;
-      else if (entry.type === "withdrawal") summary.withdrawals += amount;
-      return summary;
-    }, { investments: 0, expenses: 0, withdrawals: 0 });
-    await global.MaliMaliSQLite.put("business_days", day);
-    notify("Business day closed. Cash variance: KES " + day.cashVariance.toFixed(2), "success");
-    renderBusinessDay();
+    day.cashCounted = closing.cash;
+    day.expectedCash = Number(opening.cash || 0) + paymentTotals.cash;
+    day.cashVariance = closing.cash - day.expectedCash;
+    day.financesSummary = {
+      investments: financeTotals.investments,
+      expenses: financeTotals.expenses,
+      withdrawals: financeTotals.withdrawn,
+      injected: financeTotals.injected,
+      withdrawn: financeTotals.withdrawn,
+    };
+    day.reconciliation = Object.assign({}, reconciliation, {
+      step: "reconciled",
+      date: businessDate,
+      reconciledAt: now,
+      closing: closing,
+      system: {
+        cashRevenue: paymentTotals.cash,
+        mpesaRevenue: paymentTotals.mpesa,
+        tillRevenue: paymentTotals.till,
+        receivedRevenue: receivedRevenue,
+        totalRevenue: totals.revenue,
+        totalProfit: totals.unknownProfit ? null : totals.profit,
+        unknownProfitCount: totals.unknownProfit,
+        salesCount: sales.length,
+        itemsSold: totals.itemsSold,
+        margin: margin,
+      },
+      analysis: {
+        openingTotal: openingTotal,
+        expectedTotal: expectedTotal,
+        actualTotal: actualTotal,
+        variance: variance,
+        netMovement: netMovement,
+      },
+    });
+    await global.MaliMaliSQLite.runStoreTransaction(function (stores) {
+      stores.put("business_days", day);
+    });
+    return day;
+  }
+
+  async function closeBusinessDay() {
+    const values = {
+      injected: readDayMoney("malimali-closing-injected"),
+      cash: readDayMoney("malimali-closing-cash"),
+      till: readDayMoney("malimali-closing-till"),
+      mpesa: readDayMoney("malimali-closing-mpesa"),
+      expenses: readDayMoney("malimali-closing-expenses"),
+      withdrawn: readDayMoney("malimali-closing-withdrawn"),
+    };
+    const day = await reconcileBusinessDay(values);
+    const variance = Number(day.reconciliation.analysis.variance || 0);
+    notify("Day reconciled. Total-money variance: KES " + variance.toFixed(2), "success");
+    await renderBusinessDay();
+  }
+
+  async function resetBusinessDayReconciliation() {
+    const businessDate = localDate();
+    const day = (await global.MaliMaliSQLite.getAll("business_days"))
+      .find(function (entry) { return entry.businessDate === businessDate; });
+    if (!day || day.status === "LOCKED") throw new Error("This business day cannot be reopened.");
+    const opening = day.reconciliation && day.reconciliation.opening;
+    if (!opening) throw new Error("Opening balances are missing. Record them before reconciling.");
+    day.status = "OPEN";
+    day.closed_at = null;
+    ["closedBy", "salesRevenue", "salesProfit", "itemsSold", "saleCount",
+      "cashCounted", "expectedCash", "cashVariance", "financesSummary"].forEach(function (field) {
+      delete day[field];
+    });
+    day.reconciliation = {
+      step: "opening_locked",
+      date: businessDate,
+      lockedAt: day.reconciliation.lockedAt,
+      opening: opening,
+    };
+    await global.MaliMaliSQLite.runStoreTransaction(function (stores) {
+      stores.put("business_days", day);
+    });
+    notify("Closing details cleared. Opening balances were kept.", "success");
+    await renderBusinessDay();
   }
 
   async function lockBusinessDay() {
@@ -1616,7 +1820,7 @@
     day.lockedBy = currentUser.username;
     await global.MaliMaliSQLite.put("business_days", day);
     notify("Business day locked.", "success");
-    renderBusinessDay();
+    await renderBusinessDay();
   }
 
   async function renderBusinessDay() {
@@ -1624,31 +1828,132 @@
     const days = (await global.MaliMaliSQLite.getAll("business_days"))
       .sort(function (a, b) { return b.businessDate.localeCompare(a.businessDate); });
     const today = days.find(function (day) { return day.businessDate === localDate(); });
+    const reconciliation = today && today.reconciliation || {};
+    const opening = reconciliation.opening;
+    const moneyField = function (id, label, value) {
+      return '<div class="col-md-4"><label for="' + id + '">' + label + ' (KES)</label>' +
+        '<input id="' + id + '" class="form-control" type="number" min="0" max="99999999" step="0.01" value="' +
+        esc(value == null ? "0" : value) + '" required></div>';
+    };
+    const moneyText = function (value) {
+      return "KES " + Number(value || 0).toFixed(2);
+    };
+    let workflowHtml = "";
+    if (!today) {
+      workflowHtml = '<button id="malimali-open-day" class="btn btn-submit">Open business day</button>';
+    } else if (today.status === "OPEN" && !opening) {
+      workflowHtml = '<h6>Opening balances</h6><p>Record the opening cash, till and M-Pesa balances before reconciliation.</p>' +
+        '<div class="row">' + moneyField("malimali-opening-cash", "Cash", today.float || 0) +
+        moneyField("malimali-opening-till", "Till", 0) + moneyField("malimali-opening-mpesa", "M-Pesa", 0) + '</div>' +
+        '<button id="malimali-save-opening" class="btn btn-submit mt-3">Save opening balances</button>';
+    } else if (today.status === "OPEN" && reconciliation.step === "closing_form") {
+      const financeTotals = businessDayFinanceTotals(await global.MaliMaliSQLite.getAll("finances"), localDate());
+      const currentSales = (await global.MaliMaliSQLite.getAll("sales")).filter(function (sale) {
+        return saleBusinessDate(sale) === localDate() && !sale.voided;
+      });
+      const currentSalesTotals = businessDaySalesTotals(currentSales);
+      const currentReceived = ["cash", "mpesa", "till"].reduce(function (sum, method) {
+        return sum + businessDayPaymentTotal(currentSales, method);
+      }, 0);
+      workflowHtml = '<h6>Closing reconciliation</h6><p>Count each physical balance. Expected total is opening balances plus sales payments received; customer-credit sales are excluded. Include expenses and withdrawals in the actual total.</p>' +
+        '<p>Opening: ' + moneyText(opening.total) + ' · Sales: ' + moneyText(currentSalesTotals.revenue) +
+        ' · Payments received: ' + moneyText(currentReceived) + '</p>' +
+        '<div class="row">' + moneyField("malimali-closing-injected", "Injected", 0) +
+        moneyField("malimali-closing-cash", "Cash counted", 0) + moneyField("malimali-closing-till", "Till counted", 0) +
+        moneyField("malimali-closing-mpesa", "M-Pesa counted", 0) + moneyField("malimali-closing-expenses", "Expenses", 0) +
+        moneyField("malimali-closing-withdrawn", "Withdrawals", 0) + '</div>' +
+        '<p class="mt-2">Finance entries today · Injected: ' + moneyText(financeTotals.injected) +
+        ' · Expenses: ' + moneyText(financeTotals.expenses) + ' · Withdrawals: ' + moneyText(financeTotals.withdrawn) + '</p>' +
+        '<button id="malimali-use-finance-totals" class="btn btn-light">Use finance totals for these entries</button> ' +
+        '<button id="malimali-reconcile-day" class="btn btn-submit">Reconcile and close day</button> ' +
+        '<button id="malimali-cancel-close-day" class="btn btn-light">Cancel</button>';
+    } else if (today.status === "OPEN" && opening && reconciliation.step !== "reconciled") {
+      workflowHtml = '<p>Opening balances · Cash: ' + moneyText(opening.cash) + ' · Till: ' + moneyText(opening.till) +
+        ' · M-Pesa: ' + moneyText(opening.mpesa) + ' · Total: <strong>' + moneyText(opening.total) + '</strong></p>' +
+        '<button id="malimali-close-day" class="btn btn-submit">Continue to closing reconciliation</button>';
+    } else if (reconciliation.analysis) {
+      const analysis = reconciliation.analysis;
+      const system = reconciliation.system || {};
+      workflowHtml = '<div class="row"><div class="col-md-4"><h6>Sales summary</h6><p>Sales: ' +
+        esc(system.salesCount || 0) + '<br>Items sold: ' + esc(system.itemsSold || 0) +
+        '<br>Revenue: ' + moneyText(system.totalRevenue) + '<br>Profit: ' +
+        (system.totalProfit == null ? "Unavailable" : moneyText(system.totalProfit)) +
+        '<br>Margin: ' + (system.margin == null ? "N/A" : esc(system.margin.toFixed(1)) + "%") + '</p></div>' +
+        '<div class="col-md-4"><h6>Day money check</h6><p>Should have: ' + moneyText(analysis.expectedTotal) +
+        '<br>Actually have: ' + moneyText(analysis.actualTotal) + '<br>Variance: <strong>' +
+        (analysis.variance > 0 ? "+" : "") + moneyText(analysis.variance) +
+        '</strong></p></div><div class="col-md-4"><h6>Net movement</h6><p>' +
+        moneyText(analysis.netMovement) + '</p></div></div>' +
+        (today.status === "CLOSED" ? '<button id="malimali-open-day" class="btn btn-submit">Reopen business day</button> ' : "") +
+        (today.status !== "LOCKED" ? '<button id="malimali-redo-close-day" class="btn btn-light">Redo closing reconciliation</button> ' : "") +
+        (currentUser && currentUser.role === "super" && today.status === "CLOSED" ?
+          '<button id="malimali-lock-day" class="btn btn-danger">Lock business day</button>' : "");
+    } else {
+      workflowHtml = '<p>Sales: ' + moneyText(today.salesRevenue) + '<br>Cash counted: ' +
+        moneyText(today.cashCounted) + '<br>Cash variance: ' + moneyText(today.cashVariance) + '</p>' +
+        (today.status === "CLOSED" ? '<button id="malimali-open-day" class="btn btn-submit">Reopen business day</button> ' : "") +
+        (currentUser && currentUser.role === "super" && today.status === "CLOSED" ?
+          '<button id="malimali-lock-day" class="btn btn-danger">Lock business day</button>' : "");
+    }
     content.innerHTML = '<div class="page-header"><div class="page-title"><h4>Business day</h4><h6>Open, reconcile and archive daily sessions</h6></div><a class="btn btn-added" href="pos.html">Point of Sale</a></div>' +
       '<div class="card"><div class="card-body"><h5>Today · ' + esc(localDate()) + '</h5>' +
-      '<p>Status: <strong>' + esc(today && today.status || "NOT OPEN") + '</strong></p>' +
-      (today ? '<p>Opening float: KES ' + esc(Number(today.float || 0).toFixed(2)) +
-        (today.status === "CLOSED" || today.status === "LOCKED" ? '<br>Sales: KES ' +
-        esc(Number(today.salesRevenue || 0).toFixed(2)) + '<br>Cash counted: KES ' +
-        esc(Number(today.cashCounted || 0).toFixed(2)) + '<br>Variance: KES ' +
-        esc(Number(today.cashVariance || 0).toFixed(2)) : "") + '</p>' : "") +
-      '<div class="d-flex flex-wrap gap-2">' +
-      (today && today.status === "OPEN" ? '<button id="malimali-close-day" class="btn btn-submit">Close business day</button>' :
-      (!today || today.status === "CLOSED" ? '<button id="malimali-open-day" class="btn btn-submit">' +
-      (today ? "Reopen business day" : "Open business day") + '</button>' : "")) +
-      (currentUser.role === "super" && today && today.status === "CLOSED" ? '<button id="malimali-lock-day" class="btn btn-danger">Lock business day</button>' : "") +
-      '</div></div></div><div class="card"><div class="card-body"><h5>Business-day history</h5><div class="table-responsive"><table class="table"><thead><tr><th>Date</th><th>Status</th><th>Revenue</th><th>Cash variance</th><th>Closed by</th></tr></thead><tbody>' +
+      '<p>Status: <strong>' + esc(today && today.status || "NOT OPEN") + '</strong></p>' + workflowHtml +
+      '</div></div><div class="card"><div class="card-body"><h5>Business-day history</h5><div class="table-responsive"><table class="table"><thead><tr><th>Date</th><th>Status</th><th>Revenue</th><th>Total variance</th><th>Closed by</th></tr></thead><tbody>' +
       days.map(function (day) {
+        const analysis = day.reconciliation && day.reconciliation.analysis;
         return "<tr><td>" + esc(day.businessDate) + "</td><td>" + esc(day.status) +
-          "</td><td>KES " + esc(Number(day.salesRevenue || 0).toFixed(2)) +
-          "</td><td>KES " + esc(Number(day.cashVariance || 0).toFixed(2)) +
+          "</td><td>" + esc(moneyText(day.salesRevenue)) +
+          "</td><td>" + esc(moneyText(analysis ? analysis.variance : day.cashVariance)) +
           "</td><td>" + esc(day.closedBy || "-") + "</td></tr>";
       }).join("") + '</tbody></table></div></div></div>';
     const openButton = document.getElementById("malimali-open-day");
-    if (openButton) openButton.addEventListener("click", openBusinessDay);
+    if (openButton) openButton.addEventListener("click", function () {
+      openBusinessDay().catch(function (error) { notify(error.message, "danger"); });
+    });
+    const openingButton = document.getElementById("malimali-save-opening");
+    if (openingButton) openingButton.addEventListener("click", function () {
+      saveBusinessDayOpening().catch(function (error) { notify(error.message, "danger"); });
+    });
     const closeButton = document.getElementById("malimali-close-day");
     if (closeButton) closeButton.addEventListener("click", function () {
+      beginBusinessDayClose().catch(function (error) { notify(error.message, "danger"); });
+    });
+    const reconcileButton = document.getElementById("malimali-reconcile-day");
+    if (reconcileButton) reconcileButton.addEventListener("click", function () {
       closeBusinessDay().catch(function (error) { notify(error.message, "danger"); });
+    });
+    const financeButton = document.getElementById("malimali-use-finance-totals");
+    if (financeButton) financeButton.addEventListener("click", function () {
+      global.MaliMaliSQLite.getAll("finances")
+        .then(function (finances) {
+          return businessDayFinanceTotals(finances, localDate());
+        })
+        .then(function (totals) {
+          document.getElementById("malimali-closing-injected").value = String(totals.injected);
+          document.getElementById("malimali-closing-expenses").value = String(totals.expenses);
+          document.getElementById("malimali-closing-withdrawn").value = String(totals.withdrawn);
+        })
+        .catch(function (error) { notify(error.message || "Finance totals could not be loaded.", "danger"); });
+    });
+    const cancelCloseButton = document.getElementById("malimali-cancel-close-day");
+    if (cancelCloseButton) cancelCloseButton.addEventListener("click", async function () {
+      try {
+        const day = (await global.MaliMaliSQLite.getAll("business_days"))
+          .find(function (entry) { return entry.businessDate === localDate(); });
+        if (day && day.reconciliation) {
+          day.reconciliation.step = "opening_locked";
+          await global.MaliMaliSQLite.runStoreTransaction(function (stores) {
+            stores.put("business_days", day);
+          });
+        }
+        await renderBusinessDay();
+      } catch (error) {
+        notify(error.message || "Closing reconciliation could not be canceled.", "danger");
+      }
+    });
+    const redoButton = document.getElementById("malimali-redo-close-day");
+    if (redoButton) redoButton.addEventListener("click", function () {
+      resetBusinessDayReconciliation().catch(function (error) { notify(error.message, "danger"); });
     });
     const lockButton = document.getElementById("malimali-lock-day");
     if (lockButton) lockButton.addEventListener("click", function () {
@@ -4018,6 +4323,7 @@
     logout: logout,
     todayDate: localDate,
     openBusinessDay: openBusinessDay,
+    reconcileBusinessDay: reconcileBusinessDay,
     completeSale: checkout,
     editSale: editSale,
     returnSale: returnSale,
