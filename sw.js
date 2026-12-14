@@ -4,7 +4,7 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const APP_VERSION = "2026.12.12.06";
+const APP_VERSION = "2026.12.14.01";
 const CACHE_NAME = `mandela-${APP_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
 
@@ -13,6 +13,7 @@ const APP_FILES = [
   "./index.html",
   "./app.css",
   "./app.js",
+  "./app.js?v=20261214.01",
   "./Inventory/inventory.html",
   "./Inventory/stocklist.html?v=20261123.09",
   "./Inventory/inventory.css",
@@ -22,6 +23,37 @@ const APP_FILES = [
   "./Sales/sales.html",
   "./Sales/sales.css",
   "./Sales/sales.js",
+  "./Sync_UI_plugin/src/sync-plugin.js",
+  "./Sync_UI_plugin/src/sync-plugin.css",
+  "./Sync_UI_plugin/assets/icons/authenticating.svg",
+  "./Sync_UI_plugin/assets/icons/blocked.svg",
+  "./Sync_UI_plugin/assets/icons/cancelled.svg",
+  "./Sync_UI_plugin/assets/icons/checking-connection.svg",
+  "./Sync_UI_plugin/assets/icons/completed.svg",
+  "./Sync_UI_plugin/assets/icons/conflict.svg",
+  "./Sync_UI_plugin/assets/icons/connected.svg",
+  "./Sync_UI_plugin/assets/icons/download-queued.svg",
+  "./Sync_UI_plugin/assets/icons/downloading.svg",
+  "./Sync_UI_plugin/assets/icons/duplicate-detected.svg",
+  "./Sync_UI_plugin/assets/icons/finalising.svg",
+  "./Sync_UI_plugin/assets/icons/initialising.svg",
+  "./Sync_UI_plugin/assets/icons/not-connected.svg",
+  "./Sync_UI_plugin/assets/icons/paused.svg",
+  "./Sync_UI_plugin/assets/icons/pending.svg",
+  "./Sync_UI_plugin/assets/icons/permission-denied.svg",
+  "./Sync_UI_plugin/assets/icons/preparing-queue.svg",
+  "./Sync_UI_plugin/assets/icons/processing.svg",
+  "./Sync_UI_plugin/assets/icons/reconnected.svg",
+  "./Sync_UI_plugin/assets/icons/restoring.svg",
+  "./Sync_UI_plugin/assets/icons/retrying.svg",
+  "./Sync_UI_plugin/assets/icons/saving-locally.svg",
+  "./Sync_UI_plugin/assets/icons/sync-error.svg",
+  "./Sync_UI_plugin/assets/icons/timeout.svg",
+  "./Sync_UI_plugin/assets/icons/upload-queued.svg",
+  "./Sync_UI_plugin/assets/icons/uploading.svg",
+  "./Sync_UI_plugin/assets/icons/validating.svg",
+  "./Sync_UI_plugin/assets/icons/verified.svg",
+  "./Sync_UI_plugin/assets/icons/waiting-for-network.svg",
   "./manifest.json",
   "./version.json",
   "./icon-192.png",

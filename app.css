@@ -7185,16 +7185,26 @@ body[data-firebase-env="development"] #dev-regression-link {
 .sync-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   padding: 3px 8px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.12);
   border: 1px solid rgba(255, 255, 255, 0.2);
+  color: inherit;
+  font: inherit;
   cursor: pointer;
   margin-right: 4px;
   transition: background 0.15s;
   user-select: none;
   -webkit-user-select: none;
+}
+.header-brand-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sync-badge-icon {
+  font-size: 11px;
 }
 .sync-badge:active {
   background: rgba(255, 255, 255, 0.22);
@@ -7234,7 +7244,7 @@ body[data-firebase-env="development"] #dev-regression-link {
   box-shadow: 0 0 4px #dc262699;
 }
 
-/* ── Sync status bar (below header) ──────────────────────────────── */
+/* ── Sync status controls in the sync panel ──────────────────────── */
 .sync-status-bar {
   display: none; /* shown by setFbStatus / openSyncPanel */
   background: #1a3a2e;
@@ -7385,6 +7395,12 @@ body[data-firebase-env="development"] #dev-regression-link {
 }
 
 @media (max-width: 620px) {
+  .sync-badge {
+    padding: 6px;
+  }
+  .sync-badge-label {
+    display: none;
+  }
   .sync-status-bar {
     flex-wrap: wrap;
     padding: 6px 8px;
@@ -7886,6 +7902,87 @@ body[data-firebase-env="development"] #dev-regression-link {
   padding: 0 18px 16px;
   max-height: 55vh;
   overflow-y: auto;
+}
+#page-settings .plugin-manager-list {
+  display: grid;
+  gap: 10px;
+}
+#page-settings .plugin-manager-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface2);
+}
+#page-settings .plugin-manager-details {
+  min-width: 0;
+  flex: 1;
+}
+#page-settings .plugin-manager-title {
+  font-size: 14px;
+  font-weight: 800;
+}
+#page-settings .plugin-manager-description {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#page-settings .plugin-manager-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+#page-settings .plugin-manager-status {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--green-light);
+  color: var(--green);
+  font-weight: 700;
+}
+#page-settings .plugin-manager-status--missing {
+  background: var(--surface);
+  color: var(--muted);
+}
+#page-settings .plugin-manager-status--error {
+  background: var(--red-light);
+  color: var(--red);
+}
+#page-settings .plugin-manager-error {
+  margin: 0 0 8px;
+  color: var(--red);
+  font-size: 12px;
+}
+.sync-plugin-disabled {
+  width: 100%;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.sync-plugin-disabled h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.sync-plugin-disabled p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.sync-plugin-disabled button {
+  min-height: var(--md-touch);
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--r);
+  background: var(--accent);
+  color: white;
+  font: 700 13px var(--sans);
+  cursor: pointer;
 }
 .notif-empty {
   text-align: center;

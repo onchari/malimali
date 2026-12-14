@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.12.06";
+const APP_VERSION = "2026.12.14.01";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -17,6 +17,7 @@ const KEY_SESSION = "mg_session";
 const KEY_LAST_PAGE = "mg_last_page";
 const KEY_LAST_VIEW = "mg_last_view";
 const KEY_FIREBASE_ENV = "mg_firebase_env";
+const KEY_INSTALLED_PLUGINS = "mgs_installed_plugins_v1";
 const KEY_SHOE_GROUPS = "mgs_shoe_groups";
 const KEY_DELETED_FIN = "mgs_deleted_finances";
 const KEY_DELETED_SALE = "mgs_deleted_sales";
@@ -11098,6 +11099,247 @@ function addNotif(msg) {
     msg;
   l.insertBefore(e, l.firstChild);
 }
+
+const BUNDLED_PLUGIN_CATALOG = Object.freeze([
+  Object.freeze({
+    id: "sync-ui",
+    name: "Sync & Connection UI",
+    version: "1.0.0",
+    description:
+      "Connection health, synchronization progress, queue counts, and event history.",
+  }),
+]);
+const DEFAULT_INSTALLED_PLUGIN_IDS = Object.freeze(["sync-ui"]);
+let _pluginSettingsError = null;
+let _syncPluginLoadError = null;
+let _lastPluginFirebaseStatus = null;
+
+function _readInstalledPluginIds() {
+  try {
+    const raw = localStorage.getItem(KEY_INSTALLED_PLUGINS);
+    _pluginSettingsError = null;
+    if (raw === null) return [...DEFAULT_INSTALLED_PLUGIN_IDS];
+    const installed = JSON.parse(raw);
+    if (!Array.isArray(installed))
+      throw new Error("Installed plugin settings must be a list.");
+    return [
+      ...new Set(
+        installed.filter((id) =>
+          BUNDLED_PLUGIN_CATALOG.some((plugin) => plugin.id === id),
+        ),
+      ),
+    ];
+  } catch (error) {
+    _pluginSettingsError = error;
+    console.error("[PLUGINS] Unable to read installed plugin settings:", error);
+    return [];
+  }
+}
+
+function _publishSyncPluginState(detail) {
+  if (!window.maliMaliSyncUI) return;
+  document.dispatchEvent(
+    new CustomEvent("malimali:sync-state", { detail }),
+  );
+}
+
+function renderBundledPluginManager() {
+  const container = document.getElementById("plugin-manager-list");
+  if (!container) return;
+  container.replaceChildren();
+  const installedIds = new Set(_readInstalledPluginIds());
+
+  if (_pluginSettingsError) {
+    const error = document.createElement("p");
+    error.className = "plugin-manager-error";
+    error.setAttribute("role", "alert");
+    error.textContent =
+      "Saved plugin settings could not be read. Install a bundled plugin to replace them.";
+    container.appendChild(error);
+  }
+
+  BUNDLED_PLUGIN_CATALOG.forEach((plugin) => {
+    const installed = installedIds.has(plugin.id);
+    const item = document.createElement("article");
+    item.className = "plugin-manager-item";
+
+    const details = document.createElement("div");
+    details.className = "plugin-manager-details";
+    const title = document.createElement("div");
+    title.className = "plugin-manager-title";
+    title.textContent = plugin.name;
+    const description = document.createElement("p");
+    description.className = "plugin-manager-description";
+    description.textContent = plugin.description;
+    const metadata = document.createElement("div");
+    metadata.className = "plugin-manager-meta";
+    const version = document.createElement("span");
+    version.textContent = "Version " + plugin.version;
+    const status = document.createElement("span");
+    status.className = "plugin-manager-status";
+    if (_syncPluginLoadError && installed) {
+      status.classList.add("plugin-manager-status--error");
+    } else if (!installed) {
+      status.classList.add("plugin-manager-status--missing");
+    }
+    status.textContent = _syncPluginLoadError && installed
+      ? "Failed to load"
+      : installed
+        ? "Installed"
+        : "Not installed";
+    metadata.append(version, status);
+    details.append(title, description, metadata);
+
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className =
+      "settings-btn " +
+      (installed ? "settings-btn--ghost" : "settings-btn--primary");
+    action.textContent =
+      installed && _syncPluginLoadError
+        ? "Retry"
+        : installed
+          ? "Uninstall"
+          : "Install";
+    action.setAttribute(
+      "aria-label",
+      (installed ? "Uninstall " : "Install ") + plugin.name,
+    );
+    action.addEventListener("click", () => {
+      if (installed && _syncPluginLoadError) {
+        initializeBundledPlugins();
+      } else {
+        toggleBundledPlugin(plugin.id);
+      }
+    });
+
+    item.append(details, action);
+    container.appendChild(item);
+  });
+}
+
+async function initializeBundledPlugins() {
+  renderBundledPluginManager();
+  const root = document.getElementById("sync-plugin-root");
+  const fallback = document.getElementById("sync-plugin-disabled");
+  const message = document.getElementById("sync-plugin-disabled-message");
+  if (!root || !fallback) return false;
+
+  const installed = _readInstalledPluginIds().includes("sync-ui");
+  if (!installed) {
+    _syncPluginLoadError = null;
+    window.maliMaliSyncUI?.destroy();
+    window.maliMaliSyncUI = null;
+    root.hidden = true;
+    fallback.hidden = false;
+    if (message) message.textContent = "The Sync UI plugin is not installed.";
+    renderBundledPluginManager();
+    return true;
+  }
+
+  try {
+    if (!window.maliMaliSyncUI) {
+      const moduleUrl = new URL(
+        "Sync_UI_plugin/src/sync-plugin.js",
+        location.href,
+      );
+      const { MaliMaliSyncPlugin } = await import(moduleUrl.href);
+      window.maliMaliSyncUI = new MaliMaliSyncPlugin({
+        mountTo: "#sync-plugin-root",
+        title: "Sync & Connection",
+        deviceName: navigator.userAgentData?.platform || navigator.platform,
+        iconPath: new URL(
+          "Sync_UI_plugin/assets/icons/",
+          location.href,
+        ).href,
+        onSyncNow: () => window.runForceSync(),
+        onRetry: () => window.syncPushOnly(),
+        onClose: () => toggleNotifPanel(),
+      }).mount();
+    }
+
+    _syncPluginLoadError = null;
+    root.hidden = false;
+    fallback.hidden = true;
+    if (typeof updateSyncDot === "function") await updateSyncDot();
+    renderBundledPluginManager();
+    return true;
+  } catch (error) {
+    _syncPluginLoadError = error;
+    console.error("[PLUGINS] Unable to load the Sync UI plugin:", error);
+    root.hidden = true;
+    fallback.hidden = false;
+    if (message)
+      message.textContent =
+        "The Sync UI plugin could not be loaded: " + error.message;
+    renderBundledPluginManager();
+    toast("Sync UI plugin failed to load: " + error.message, "err");
+    return false;
+  }
+}
+
+async function toggleBundledPlugin(pluginId) {
+  const plugin = BUNDLED_PLUGIN_CATALOG.find(
+    (entry) => entry.id === pluginId,
+  );
+  if (!plugin) {
+    toast("This plugin is not in the trusted bundled catalog.", "err");
+    return;
+  }
+
+  const installed = new Set(_readInstalledPluginIds());
+  const shouldInstall = !installed.has(plugin.id);
+  if (!shouldInstall) {
+    const confirmed = confirm(
+      "Uninstall " +
+        plugin.name +
+        " from this device?\n\nYou can reinstall it later from Settings. The app's sync services and data are not removed.",
+    );
+    if (!confirmed) return;
+    installed.delete(plugin.id);
+  } else {
+    installed.add(plugin.id);
+  }
+
+  try {
+    localStorage.setItem(
+      KEY_INSTALLED_PLUGINS,
+      JSON.stringify([...installed]),
+    );
+    _pluginSettingsError = null;
+  } catch (error) {
+    console.error("[PLUGINS] Unable to save plugin settings:", error);
+    toast("Could not save plugin settings: " + error.message, "err");
+    renderBundledPluginManager();
+    return;
+  }
+
+  const loaded = await initializeBundledPlugins();
+  renderBundledPluginManager();
+  if (shouldInstall && !loaded) return;
+  toast(
+    plugin.name + (shouldInstall ? " installed." : " uninstalled."),
+    "ok",
+  );
+}
+
+function openPluginManager() {
+  const panel = document.getElementById("notif-panel");
+  if (panel && panel.style.display !== "none") toggleNotifPanel();
+  showPage("settings");
+  setTimeout(() => {
+    document.getElementById("plugins-section")?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  }, 0);
+}
+
+window.initializeBundledPlugins = initializeBundledPlugins;
+window.renderBundledPluginManager = renderBundledPluginManager;
+window.toggleBundledPlugin = toggleBundledPlugin;
+window.openPluginManager = openPluginManager;
+
 function closePastSessionSheet() {
   const s = document.getElementById("past-session-sheet");
   if (s) s.classList.remove("open");
@@ -12805,6 +13047,38 @@ function _syncMetaPut(value) {
 function _setSyncProgress(mode, done, total) {
   _syncState = { ..._syncState, phase: mode, done, total: total || 0 };
   _broadcastSyncStatus();
+  const percent =
+    total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
+  const operation =
+    mode === "pull"
+      ? "downloading"
+      : mode === "push"
+        ? "uploading"
+        : "processing";
+  _publishSyncPluginState({
+    operation,
+    stage: mode === "pull" ? "Downloading changes" : "Uploading changes",
+    message:
+      total > 0
+        ? done + " of " + total + " changes"
+        : "Preparing synchronization.",
+    progress: {
+      percent,
+      processed: done,
+      total: total || 0,
+      stage: mode === "pull" ? "Download" : "Upload",
+    },
+    counts:
+      mode === "pull"
+        ? {
+            pendingDownloads: Math.max((total || 0) - done, 0),
+            successful: done,
+          }
+        : {
+            pendingUploads: Math.max((total || 0) - done, 0),
+            successful: done,
+          },
+  });
   const el = document.getElementById("sync-progress");
   const fill = document.getElementById("sync-progress-fill");
   const label = document.getElementById("sync-progress-label");
@@ -12812,8 +13086,6 @@ function _setSyncProgress(mode, done, total) {
   const percentEl = document.getElementById("sync-progress-percent");
   const track = el && el.querySelector(".sync-progress-track");
   if (!el || !fill || !label || !count || !percentEl || !track) return;
-  const percent =
-    total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
   el.hidden = false;
   el.dataset.mode = mode;
   label.textContent =
@@ -12826,6 +13098,17 @@ function _setSyncProgress(mode, done, total) {
 }
 
 function _clearSyncProgress() {
+  _publishSyncPluginState({
+    operation: "idle",
+    message: "No changes waiting to upload.",
+    progress: {
+      percent: 0,
+      processed: 0,
+      total: 0,
+      stage: "Idle",
+    },
+    counts: { pendingUploads: 0, pendingDownloads: 0 },
+  });
   const el = document.getElementById("sync-progress");
   const fill = document.getElementById("sync-progress-fill");
   const label = document.getElementById("sync-progress-label");
@@ -12884,31 +13167,39 @@ window._readDeadLetters = _readDeadLetters;
 async function updateSyncDot() {
   const badge = document.getElementById("sync-dot");
   const badgeLbl = document.getElementById("sync-badge-label");
-  const barDot = document.getElementById("sync-bar-dot");
-  const barText = document.getElementById("sync-bar-text");
 
-  // Helper — apply state to all sync UI elements at once
   function _applySyncState(state, label, barMsg) {
-    // Badge next to username
     if (badge) badge.dataset.state = state;
     if (badgeLbl) badgeLbl.textContent = label;
-    // Sync bar
-    if (barDot) barDot.dataset.state = state;
-    if (barText) barText.textContent = barMsg;
-    // Context buttons
-    const btnPush = document.getElementById("ssb-btn-push");
-    const btnPull = document.getElementById("ssb-btn-pull");
-    const btnSync = document.getElementById("ssb-btn-sync");
-    const btnOffline = document.getElementById("ssb-btn-offline");
-    // Sync button remains available whenever Firebase is reachable.
-    if (btnPush) btnPush.style.display = state === "ahead" ? "flex" : "none";
-    if (btnPull) btnPull.style.display = state === "behind" ? "flex" : "none";
-    if (btnSync) btnSync.style.display = state !== "offline" ? "flex" : "none";
-    if (btnOffline)
-      btnOffline.style.display = state === "offline" ? "flex" : "none";
-    // Highlight Sync in red when there's an error.
-    if (btnSync)
-      btnSync.style.borderColor = state === "error" ? "rgba(220,38,38,.6)" : "";
+
+    const connection =
+      getFirebaseEnv() === "development"
+        ? "disabled"
+        : state === "offline"
+          ? navigator.onLine
+            ? "error"
+            : "offline"
+          : state === "error"
+            ? "error"
+            : "connected";
+    _publishSyncPluginState({
+      connection,
+      connectionMessage:
+        connection === "disabled"
+          ? "Cloud sync is disabled in Development; data remains on this device."
+          : connection === "connected"
+            ? ""
+            : barMsg,
+      operation:
+        state === "error" || label === "Upload failed"
+          ? "failed"
+          : state === "ahead"
+            ? "preparing"
+            : state === "synced"
+              ? "idle"
+              : undefined,
+      message: connection === "disabled" ? undefined : barMsg,
+    });
   }
 
   // Offline / not connected
@@ -12933,6 +13224,12 @@ async function updateSyncDot() {
     // 1. Push failures
     if (_pushFailCount > 0) {
       const errMsg = _lastSyncError ? _lastSyncError : "unknown error";
+      const pending = db.objectStoreNames.contains("sync_queue")
+        ? (await dbAll("sync_queue")).filter((q) => q.status !== "done").length
+        : _pushFailCount;
+      _publishSyncPluginState({
+        counts: { pendingUploads: pending, failed: _pushFailCount },
+      });
       _applySyncState(
         "ahead",
         "Upload failed",
@@ -12948,6 +13245,9 @@ async function updateSyncDot() {
     const localItems = await dbAll("items");
     const unsynced = localItems.filter((i) => i.id && !i.fbId);
     if (unsynced.length) {
+      _publishSyncPluginState({
+        counts: { pendingUploads: unsynced.length, failed: _pushFailCount },
+      });
       _applySyncState(
         "ahead",
         "Not uploaded",
@@ -12961,6 +13261,9 @@ async function updateSyncDot() {
     const pending = db.objectStoreNames.contains("sync_queue")
       ? (await dbAll("sync_queue")).filter((q) => q.status !== "done").length
       : 0;
+    _publishSyncPluginState({
+      counts: { pendingUploads: pending, failed: _pushFailCount },
+    });
     if (pending) {
       _setSyncProgress("push", 0, pending);
       const noun = pending === 1 ? "change" : "changes";
@@ -13056,13 +13359,13 @@ async function retryConnection() {
 }
 window.retryConnection = retryConnection;
 
-/** Open the sync bar visibly (for badge tap) */
+/** Open the sync panel from the header sync badge. */
 function openSyncPanel() {
-  const bar = document.getElementById("sync-bar");
-  if (bar) {
-    bar.style.display = "flex";
-    updateSyncDot();
-  }
+  const panel = document.getElementById("notif-panel");
+  const backdrop = document.getElementById("notif-backdrop");
+  if (panel) panel.style.display = "block";
+  if (backdrop) backdrop.style.display = "block";
+  updateSyncDot();
 }
 window.openSyncPanel = openSyncPanel;
 
@@ -13238,15 +13541,6 @@ async function _onVisibilityChange() {
 window._onVisibilityChange = _onVisibilityChange;
 
 function setFbStatus(status) {
-  const dot = document.getElementById("fb-status-dot");
-  const txt = document.getElementById("fb-status-text");
-  const colors = {
-    off: "var(--muted)",
-    connecting: "var(--amber)",
-    on: "var(--green)",
-    error: "var(--red)",
-    syncing: "#3b82f6",
-  };
   const now = new Date().toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
@@ -13260,11 +13554,58 @@ function setFbStatus(status) {
     error: "Sync error — pending changes will retry automatically",
     syncing: "Syncing...",
   };
-  if (dot) {
-    dot.style.background = colors[status];
-    dot.style.boxShadow = status === "on" ? "0 0 6px var(--green)" : "none";
+
+  const previousStatus = _lastPluginFirebaseStatus;
+  const pluginConnection =
+    getFirebaseEnv() === "development"
+      ? "disabled"
+      : status === "error"
+        ? "error"
+        : status === "off"
+          ? navigator.onLine
+            ? "error"
+            : "offline"
+          : status === "connecting"
+            ? "connecting"
+            : "connected";
+  let operation;
+  if (status === "connecting" && previousStatus !== "connecting") {
+    operation = "checking";
+  } else if (status === "syncing" && previousStatus !== "syncing") {
+    operation = "preparing";
+  } else if (status === "error") {
+    operation = "failed";
+  } else if (status === "on" && previousStatus === "syncing") {
+    operation = "completed";
+  } else if (
+    status === "on" &&
+    ["off", "connecting", "error"].includes(previousStatus)
+  ) {
+    operation = "idle";
+  } else if (status === "off") {
+    operation = "idle";
   }
-  if (txt) txt.textContent = labels[status];
+  _publishSyncPluginState({
+    connection: pluginConnection,
+    connectionMessage:
+      pluginConnection === "connected"
+        ? "Firebase connection is available in " + envLabel + "."
+        : pluginConnection === "disabled"
+          ? "Cloud sync is disabled in Development; data remains on this device."
+          : labels[status],
+    operation,
+    message:
+      operation === "completed"
+        ? "Synchronization completed successfully."
+        : operation === "failed"
+          ? labels[status]
+          : operation === "checking"
+            ? labels.connecting
+            : operation === "preparing"
+              ? labels.syncing
+              : undefined,
+  });
+  _lastPluginFirebaseStatus = status;
 
   // Reconnect/Disconnect is a single button whose label/action flips with state
   const toggleBtn = document.getElementById("fb-connection-toggle");
@@ -13277,32 +13618,7 @@ function setFbStatus(status) {
     toggleBtn.classList.toggle("settings-btn--danger-text", connected);
   }
 
-  // Update sync bar under header
-  const bar = document.getElementById("sync-bar");
-  const barDot = document.getElementById("sync-bar-dot");
-  const barTxt = document.getElementById("sync-bar-text");
-  const barTime = document.getElementById("sync-bar-time");
-  if (!bar) return;
-  const barColors = {
-    off: "#888",
-    connecting: "#f59e0b",
-    on: "#4ade80",
-    error: "#f87171",
-    syncing: "#60a5fa",
-  };
-  const barLabels = {
-    off: "Offline",
-    connecting: "Connecting...",
-    on: "Up to date",
-    error: "Sync error",
-    syncing: "Syncing...",
-  };
   if (status === "syncing") _setSyncProgress("sync", 0, 1);
-  bar.style.display = "flex";
-  if (barDot) barDot.style.background = barColors[status] || "#888";
-  if (barTxt) barTxt.textContent = barLabels[status] || status;
-  if (barTime && (status === "on" || status === "syncing"))
-    barTime.textContent = now;
 }
 
 // ===== FIREBASE ENVIRONMENTS =====
