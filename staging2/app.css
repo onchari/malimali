@@ -12383,35 +12383,14 @@ textarea:focus-visible,
   #page-dash .dash-page-heading {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    min-height: 54px;
-  }
-
-  .dash-page-heading h1 {
-    margin: 2px 0 0;
-    font-size: 24px;
-    line-height: 1.1;
-  }
-
-  .dash-page-eyebrow {
-    margin: 0;
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 700;
+    justify-content: flex-end;
+    min-height: 36px;
   }
 
   .dash-page-heading-meta {
     display: flex;
     align-items: center;
     gap: 12px;
-  }
-
-  .dash-profile-dot {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: var(--md-primary-container);
-    border: 2px solid var(--md-on-primary-container);
   }
 
   #page-dash .dash-period-bar {
@@ -12454,36 +12433,15 @@ textarea:focus-visible,
   .dash-page-heading {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    min-height: 48px;
-    margin: 2px 0 8px;
-  }
-
-  .dash-page-heading h1 {
-    margin: 2px 0 0;
-    font-size: 20px;
-    line-height: 1.1;
-  }
-
-  .dash-page-eyebrow {
-    margin: 0;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 700;
+    justify-content: flex-end;
+    min-height: 36px;
+    margin: 0 0 8px;
   }
 
   .dash-page-heading-meta {
     display: flex;
     align-items: center;
     gap: 10px;
-  }
-
-  .dash-profile-dot {
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    background: var(--md-primary-container);
-    border: 2px solid var(--md-on-primary-container);
   }
 
   .header {
