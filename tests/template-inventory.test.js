@@ -115,13 +115,13 @@ function createInventoryHarness(seed) {
   return { api, workflows: window.MaliMaliWorkflows };
 }
 
-test("staging directory URL resolves to the app index instead of the unavailable fallback", () => {
+function startWorkflowAt(pathname, search) {
   let start;
   let redirectedTo = "";
   const window = {
     location: {
-      pathname: "/malimali/staging/dreams-pos-main/",
-      search: "",
+      pathname: pathname,
+      search: search,
       replace(destination) { redirectedTo = destination; },
     },
     localStorage: {
@@ -146,7 +146,24 @@ test("staging directory URL resolves to the app index instead of the unavailable
 
   start();
 
-  assert.equal(redirectedTo, "signin.html");
+  return redirectedTo;
+}
+
+test("staging directory URL resolves to the app index instead of the unavailable fallback", () => {
+  assert.equal(
+    startWorkflowAt("/malimali/staging/dreams-pos-main/", ""),
+    "signin.html",
+  );
+});
+
+test("empty unavailable route returns to the app entry", () => {
+  assert.equal(
+    startWorkflowAt(
+      "/malimali/staging/dreams-pos-main/index.html",
+      "?view=unavailable&source=",
+    ),
+    "index.html",
+  );
 });
 
 test("footwear product creation and stock receipt preserve per-size quantities and ledger", async () => {

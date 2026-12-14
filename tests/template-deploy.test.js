@@ -12,7 +12,8 @@ test("template updates publish beneath staging without staging production files"
   assert.match(workflow, /- dreams-pos-main\/\*\*/);
   assert.match(
     workflow,
-    /cp -R source\/dreams-pos-main\/\. site\/staging\/dreams-pos-main\//,
+    /cp -R source\/dreams-pos-main\/\. site\/staging\//,
   );
+  assert.match(workflow, /rm -rf site\/staging\/dreams-pos-main/);
   assert.match(workflow, /git add staging\//);
 });

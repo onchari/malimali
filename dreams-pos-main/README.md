@@ -64,10 +64,9 @@ transaction. The sync module supports versioned Firestore writes, tombstones,
 retry/dead-letter tracking, incremental pulls, and a resumable First Sync that
 merges cloud records before uploading local-only or newer records. Development
 remains local-only; production/staging sync is started explicitly from Settings.
-The staging workflow serves this template at
-`/malimali/staging/dreams-pos-main/`; that path selects the separate staging
-database and `stage_` Firestore collections. The workflow publishes only the
-repository's `staging/` subtree.
+The staging workflow serves this template at `/malimali/staging/`; that path
+selects the separate staging database and `stage_` Firestore collections. The
+workflow publishes only the repository's `staging/` subtree.
 
 This is not yet a complete cutover. Verify the Firestore rules, production data
 mapping, multi-device conflict cases, and authenticated browser workflows before

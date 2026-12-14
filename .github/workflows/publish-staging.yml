@@ -57,8 +57,6 @@ jobs:
           mkdir -p site/staging/Inventory site/staging/Sales
           cp -R source/Inventory/. site/staging/Inventory/
           cp -R source/Sales/. site/staging/Sales/
-          mkdir -p site/staging/dreams-pos-main
-          cp -R source/dreams-pos-main/. site/staging/dreams-pos-main/
           python - <<'PY'
           import os
           from pathlib import Path
@@ -73,6 +71,8 @@ jobs:
               encoding="utf-8",
           )
           PY
+          cp -R source/dreams-pos-main/. site/staging/
+          rm -rf site/staging/dreams-pos-main
 
       - name: Publish only the staging subfolder
         env:

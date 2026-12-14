@@ -3947,7 +3947,12 @@
     }
     if (redirectTemplateAlias()) return;
     if (page === "index.html") {
-      const view = new URLSearchParams(global.location.search).get("view");
+      const params = new URLSearchParams(global.location.search);
+      const view = params.get("view");
+      if (view === "unavailable" && !params.get("source")) {
+        global.location.replace("index.html");
+        return;
+      }
       const supportedViews = [
         "businessday", "finance", "wishlist", "categories", "customers",
         "reports", "inventory-report", "stock", "stock-monitor",
