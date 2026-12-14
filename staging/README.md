@@ -28,6 +28,16 @@ shows the development-only template product seed. Template seed rows are kept
 separate from imported operational records. Staging and production databases do
 not receive the template demo seed.
 
+Development and staging also receive a separate operational sample dataset:
+categories and brands, products and footwear sizes, placeholder product images, inventory movements,
+sales and tenders, customer accounts and ledgers, finance entries, an active
+purchase budget, wishlist items, and open/reconciled business days. It is
+inserted only when the environment has no operational business records, uses
+generated SQLite IDs and linked references, and does not create sync outbox
+entries. Production is excluded. A persistent seed-version marker prevents
+deleted sample rows from being recreated; removing or replacing samples is
+therefore safe and does not overwrite real records.
+
 The first template seed export is generated from the existing HTML tables with:
 
 ```powershell
