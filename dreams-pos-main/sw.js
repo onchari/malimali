@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "malimali-template-v10-business-day-reconciliation";
+const CACHE_NAME = "malimali-template-v11-operational-demo-seed";
 const PRECACHE = [
   "./productlist.html",
   "./inventoryreport.html",
@@ -34,6 +34,7 @@ const PRECACHE = [
   "./assets/js/sql-wasm.js",
   "./assets/js/sql-wasm.wasm",
   "./assets/data/template-seed.json",
+  "./assets/data/malimali-operational-seed.json",
   "./malimali-sqlite.js",
   "./malimali-productlist.js",
   "./malimali-workflows.js",

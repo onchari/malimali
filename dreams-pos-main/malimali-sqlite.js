@@ -2,6 +2,19 @@
   "use strict";
 
   const SEED_VERSION = 1;
+  const OPERATIONAL_SEED_VERSION = 1;
+  const OPERATIONAL_SEED_STORES = [
+    "items",
+    "shoe_sizes",
+    "sales",
+    "stock_moves",
+    "finances",
+    "business_days",
+    "wishlist",
+    "purchase_budgets",
+    "customers",
+    "customer_txns",
+  ];
   const SYNCABLE_STORES = new Set([
     "items",
     "sales",
@@ -935,6 +948,636 @@
     return recordCount;
   }
 
+  function operationalSeedDate(offsetDays) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Africa/Nairobi",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const values = {};
+    parts.forEach(function (part) {
+      values[part.type] = part.value;
+    });
+    return new Date(Date.UTC(
+      Number(values.year),
+      Number(values.month) - 1,
+      Number(values.day) + offsetDays,
+      12,
+    )).toISOString().slice(0, 10);
+  }
+
+  function operationalSeedTimestamp(date, time) {
+    return new Date(date + "T" + time + ":00+03:00").toISOString();
+  }
+
+  function operationalSeedMoney(value) {
+    return Math.round(Number(value || 0) * 100) / 100;
+  }
+
+  function operationalSeedPhotoUrl(label, color) {
+    const safeColor = /^#[0-9a-f]{6}$/i.test(color) ? color : "#475569";
+    const safeLabel = String(label).replace(/[&<>"]/g, function (character) {
+      return {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+      }[character];
+    });
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320">' +
+      '<rect width="480" height="320" rx="24" fill="' + safeColor + '"/>' +
+      '<circle cx="240" cy="112" r="52" fill="#ffffff" fill-opacity=".18"/>' +
+      '<path d="M206 112h68m-34-34v68" stroke="#fff" stroke-width="10" stroke-linecap="round"/>' +
+      '<text x="240" y="235" text-anchor="middle" fill="#fff" font-family="Arial,sans-serif" ' +
+      'font-size="26" font-weight="700">' + safeLabel + "</text></svg>";
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
+  async function seedOperationalDatabase(database, environment) {
+    if (environment !== "development" && environment !== "staging") return 0;
+
+    const marker = queryValue(
+      database,
+      "SELECT meta_value FROM app_meta WHERE meta_key = ?",
+      ["operational_demo_seed_version"],
+    );
+    const currentVersion = marker ? Number(marker.meta_value) : 0;
+    if (currentVersion > OPERATIONAL_SEED_VERSION) {
+      throw new Error("The local database has a newer operational demo seed version.");
+    }
+    if (currentVersion === OPERATIONAL_SEED_VERSION) return 0;
+
+    const stores = createStoreTransaction(database, { suppressSync: true });
+    if (!marker && OPERATIONAL_SEED_STORES.some(function (storeName) {
+      return stores.getAll(storeName).length > 0;
+    })) {
+      return 0;
+    }
+
+    const seedUrl = new URL(
+      "./assets/data/malimali-operational-seed.json",
+      global.location.href,
+    ).toString();
+    const response = await global.fetch(seedUrl, { cache: "no-cache" });
+    if (!response.ok) {
+      throw new Error("Could not load operational demo seed: HTTP " + response.status + ".");
+    }
+    const seed = await response.json();
+    if (!seed || seed.version !== OPERATIONAL_SEED_VERSION ||
+      !Array.isArray(seed.types) || !Array.isArray(seed.items) ||
+      !Array.isArray(seed.customers) ||
+      !Array.isArray(seed.sales) || !Array.isArray(seed.finances) ||
+      !Array.isArray(seed.businessDays) || !Array.isArray(seed.wishlist) ||
+      !Array.isArray(seed.customerTransactions) || !Array.isArray(seed.photos)) {
+      throw new Error("The operational demo seed has an unsupported or incomplete format.");
+    }
+
+    database.run("BEGIN IMMEDIATE");
+    let insertedCount = 0;
+    try {
+      function existingDemoRecord(storeName, seedKey) {
+        return stores.getAll(storeName).find(function (record) {
+          return record._demoSeedKey === seedKey;
+        }) || null;
+      }
+
+      function addDemoRecord(storeName, seedKey, record) {
+        const existing = existingDemoRecord(storeName, seedKey);
+        if (existing) return existing;
+        const tagged = Object.assign({}, record, {
+          _demoSeedKey: seedKey,
+          _demoSeedVersion: seed.version,
+        });
+        const id = stores.add(storeName, tagged);
+        insertedCount += 1;
+        return stores.get(storeName, id);
+      }
+
+      function dateForDaysAgo(daysAgo) {
+        return operationalSeedDate(-Number(daysAgo || 0));
+      }
+
+      seed.types.forEach(function (definition) {
+        const existing = stores.getAll("types").some(function (type) {
+          return String(type.name || "").toLowerCase() ===
+            String(definition.name || "").toLowerCase();
+        });
+        if (existing) return;
+        addDemoRecord("types", "type:" + definition.name.toLowerCase(), {
+          name: definition.name,
+          emoji: definition.emoji || "📦",
+          color: definition.color || "#1e293b",
+          active: true,
+          parentId: null,
+          isFootwear: definition.isFootwear === true,
+          sortOrder: Number(definition.sortOrder || 0),
+        });
+      });
+
+      const itemDefinitions = new Map(seed.items.map(function (item) {
+        return [item.key, item];
+      }));
+      const customers = new Map();
+      seed.customers.forEach(function (definition) {
+        const record = addDemoRecord("customers", "customer:" + definition.key, {
+          customerId: definition.customerId,
+          name: definition.name,
+          phone: definition.phone || "",
+          email: definition.email || "",
+          totalTaken: 0,
+          totalReturns: 0,
+          totalPaid: 0,
+          balance: 0,
+          createdAt: operationalSeedTimestamp(operationalSeedDate(0), "08:00"),
+          createdBy: "sample-seed",
+        });
+        customers.set(definition.key, record);
+      });
+
+      const itemRecords = new Map();
+      const sizeRecords = new Map();
+      seed.items.forEach(function (definition) {
+        if (definition.brand && !stores.getAll("brands").some(function (brand) {
+          return String(brand.name || "").toLowerCase() === definition.brand.toLowerCase();
+        })) {
+          addDemoRecord("brands", "brand:" + definition.brand.toLowerCase(), {
+            name: definition.brand,
+            active: true,
+            createdAt: operationalSeedTimestamp(operationalSeedDate(0), "08:00"),
+          });
+        }
+
+        const prior = existingDemoRecord("items", "item:" + definition.key);
+        if (!prior && stores.getAll("items").some(function (item) {
+          return String(item.code || "").toLowerCase() === definition.code.toLowerCase();
+        })) {
+          throw new Error("Operational demo seed item code already exists: " + definition.code + ".");
+        }
+        const sizes = Array.isArray(definition.sizes) ? definition.sizes : [];
+        const initialQty = definition.mode === "record" ? 0 :
+          sizes.length ? sizes.reduce(function (sum, size) {
+            return sum + Number(size.qty || 0);
+          }, 0) : Number(definition.qty || 0);
+        const item = prior || addDemoRecord("items", "item:" + definition.key, {
+          code: definition.code,
+          name: definition.name,
+          type: definition.type,
+          category: definition.type,
+          brand: definition.brand || "",
+          variant: definition.variantType || "",
+          variantType: definition.variantType || "",
+          unit: definition.unit || "pcs",
+          description: definition.description || "",
+          buyPrice: Number(definition.buyPrice),
+          sellPrice: Number(definition.sellPrice),
+          profit: Number(definition.sellPrice) - Number(definition.buyPrice),
+          qty: initialQty,
+          qtyCache: initialQty,
+          minQty: Number(definition.minQty || 0),
+          isRecord: definition.mode === "record",
+          isShoe: definition.mode === "shoe",
+          hasVariants: definition.mode === "variants",
+          active: true,
+          createdAt: operationalSeedTimestamp(operationalSeedDate(0), "08:00"),
+          updatedAt: operationalSeedTimestamp(operationalSeedDate(0), "08:00"),
+          updatedBy: "sample-seed",
+        });
+        itemRecords.set(definition.key, item);
+
+        sizes.forEach(function (sizeDefinition) {
+          const sizeKey = definition.key + ":" + sizeDefinition.key;
+          const existingSize = existingDemoRecord("shoe_sizes", "size:" + sizeKey);
+          const sizeRecord = existingSize || addDemoRecord("shoe_sizes", "size:" + sizeKey, {
+            itemId: item.id,
+            itemCode: item.code,
+            codeSize: item.code + "_" + sizeDefinition.label,
+            size: definition.mode === "shoe"
+              ? Number(sizeDefinition.label) : sizeDefinition.label,
+            sizeGroup: definition.mode === "variants" ? sizeDefinition.label : "",
+            buyPrice: Number(sizeDefinition.buyPrice == null
+              ? definition.buyPrice : sizeDefinition.buyPrice),
+            sellPrice: Number(sizeDefinition.sellPrice == null
+              ? definition.sellPrice : sizeDefinition.sellPrice),
+            qty: Number(sizeDefinition.qty || 0),
+            qtyCache: Number(sizeDefinition.qty || 0),
+            profit: Number(definition.sellPrice) - Number(definition.buyPrice),
+            createdAt: operationalSeedTimestamp(operationalSeedDate(0), "08:00"),
+            updatedAt: operationalSeedTimestamp(operationalSeedDate(0), "08:00"),
+          });
+          sizeRecords.set(sizeKey, sizeRecord);
+        });
+      });
+
+      seed.photos.forEach(function (photo) {
+        const item = itemRecords.get(photo.item);
+        if (!item) throw new Error("Operational demo photo refers to an unknown item.");
+        const key = "item_" + item.id;
+        if (!stores.get("photos", key)) {
+          stores.put("photos", {
+            key: key,
+            dataUrl: operationalSeedPhotoUrl(photo.label || item.name, photo.color),
+            mime: "image/svg+xml",
+            updatedAt: operationalSeedTimestamp(operationalSeedDate(0), "08:00"),
+            _demoSeedKey: "photo:" + photo.item,
+            _demoSeedVersion: seed.version,
+          });
+          insertedCount += 1;
+        }
+      });
+
+      const saleRecords = [];
+      seed.sales.forEach(function (definition) {
+        const itemDefinition = itemDefinitions.get(definition.item);
+        const item = itemRecords.get(definition.item);
+        if (!itemDefinition || !item) {
+          throw new Error("Operational demo sale refers to an unknown item.");
+        }
+        const sizeKey = definition.size == null ? null :
+          itemDefinition.key + ":" + String(definition.size);
+        const size = sizeKey == null ? null : sizeRecords.get(sizeKey);
+        if (definition.size != null && !size) {
+          throw new Error("Operational demo sale refers to an unknown size or variant.");
+        }
+        const customer = definition.customer ? customers.get(definition.customer) : null;
+        if (definition.customer && !customer) {
+          throw new Error("Operational demo sale refers to an unknown customer.");
+        }
+        const qty = Number(definition.qty);
+        const unitPrice = Number(size ? size.sellPrice : item.sellPrice);
+        const buyPrice = Number(size ? size.buyPrice : item.buyPrice);
+        const revenue = operationalSeedMoney(qty * unitPrice);
+        const payments = (definition.payments || []).map(function (payment) {
+          return {
+            method: String(payment.method),
+            amount: operationalSeedMoney(payment.amount),
+          };
+        });
+        const paid = payments.reduce(function (sum, payment) {
+          return sum + payment.amount;
+        }, 0);
+        if (definition.paymentMethod !== "credit" &&
+          operationalSeedMoney(paid) !== revenue) {
+          throw new Error("Operational demo payment totals do not match sale revenue.");
+        }
+        const date = dateForDaysAgo(definition.daysAgo);
+        const timestamp = operationalSeedTimestamp(date, definition.time || "10:00");
+        const saved = addDemoRecord("sales", "sale:" + definition.key, {
+          itemId: item.id,
+          itemCode: item.code,
+          itemName: item.name + (size ? " · " + size.size : ""),
+          sizeId: size ? size.id : null,
+          size: size ? size.size : null,
+          qty: qty,
+          priceUsed: unitPrice,
+          buyPrice: buyPrice,
+          revenue: revenue,
+          profit: operationalSeedMoney(revenue - qty * buyPrice),
+          businessDate: date,
+          date: timestamp,
+          soldBy: "sample-clerk",
+          paymentMethod: definition.paymentMethod,
+          paymentBreakdown: payments,
+          customerId: customer ? String(customer.customerId || customer.id) : null,
+          isRecord: item.isRecord === true,
+        });
+        saleRecords.push(saved);
+
+        if (definition.paymentMethod === "credit" && customer) {
+          const transaction = addDemoRecord(
+            "customer_txns",
+            "credit-sale:" + definition.key,
+            {
+              customerId: String(customer.customerId || customer.id),
+              customerName: customer.name || "",
+              type: "item",
+              itemName: saved.itemName,
+              qty: qty,
+              unitPrice: unitPrice,
+              totalValue: revenue,
+              amount: revenue,
+              paymentMethod: "credit",
+              date: date,
+              note: "Credit sale " + saved.id,
+              sourceSaleId: saved.id,
+              createdAt: timestamp,
+              createdBy: saved.soldBy,
+            },
+          );
+          if (saved.customerTxnId !== transaction.id) {
+            saved.customerTxnId = transaction.id;
+            stores.put("sales", saved);
+          }
+        }
+
+        if (itemDefinition.mode !== "record") {
+          const moveId = "demo-seed:sale:" + definition.key;
+          addDemoRecord("stock_moves", "sale:" + definition.key, {
+            id: moveId,
+            itemId: String(item.id),
+            sizeId: size ? String(size.id) : null,
+            delta: -qty,
+            reason: "sale",
+            refId: "sale:" + saved.id,
+            actor: saved.soldBy,
+            source: "sample-seed",
+            createdAt: timestamp,
+          });
+        }
+      });
+
+      seed.items.forEach(function (definition) {
+        const item = itemRecords.get(definition.key);
+        if (definition.mode === "record") return;
+        const matchingSales = seed.sales.filter(function (sale) {
+          return sale.item === definition.key;
+        });
+        const sizes = Array.isArray(definition.sizes) ? definition.sizes : [];
+        if (sizes.length) {
+          sizes.forEach(function (sizeDefinition) {
+            const size = sizeRecords.get(definition.key + ":" + sizeDefinition.key);
+            const sold = matchingSales.filter(function (sale) {
+              return String(sale.size) === String(sizeDefinition.label);
+            }).reduce(function (sum, sale) { return sum + Number(sale.qty || 0); }, 0);
+            const openingQty = Number(size.qty || 0) + sold;
+            if (openingQty > 0) {
+              addDemoRecord("stock_moves", "opening:" + definition.key + ":" + sizeDefinition.key, {
+                id: "demo-seed:opening:" + definition.key + ":" + sizeDefinition.key,
+                itemId: String(item.id),
+                sizeId: String(size.id),
+                delta: openingQty,
+                reason: "opening",
+                refId: "demo-seed:opening:" + definition.key,
+                actor: "sample-seed",
+                source: "sample-seed",
+                createdAt: operationalSeedTimestamp(
+                  operationalSeedDate(-30),
+                  "08:00",
+                ),
+              });
+            }
+          });
+          return;
+        }
+        const sold = matchingSales.reduce(function (sum, sale) {
+          return sum + Number(sale.qty || 0);
+        }, 0);
+        const openingQty = Number(item.qty || 0) + sold;
+        if (openingQty > 0) {
+          addDemoRecord("stock_moves", "opening:" + definition.key, {
+            id: "demo-seed:opening:" + definition.key,
+            itemId: String(item.id),
+            sizeId: null,
+            delta: openingQty,
+            reason: "opening",
+            refId: "demo-seed:opening:" + definition.key,
+            actor: "sample-seed",
+            source: "sample-seed",
+            createdAt: operationalSeedTimestamp(
+              operationalSeedDate(-30),
+              "08:00",
+            ),
+          });
+        }
+      });
+
+      const financeRecords = [];
+      seed.finances.forEach(function (definition) {
+        const date = dateForDaysAgo(definition.daysAgo);
+        const timestamp = operationalSeedTimestamp(date, definition.time || "09:00");
+        financeRecords.push(addDemoRecord("finances", "finance:" + definition.key, {
+          type: definition.type,
+          amount: operationalSeedMoney(definition.amount),
+          description: definition.description,
+          date: timestamp,
+          createdBy: "sample-manager",
+        }));
+      });
+
+      if (seed.budget && !existingDemoRecord("purchase_budgets", "budget:main")) {
+        addDemoRecord("purchase_budgets", "budget:main", {
+          name: seed.budget.name,
+          amount: operationalSeedMoney(seed.budget.amount),
+          startDate: operationalSeedDate(0),
+          endDate: operationalSeedDate(30),
+          status: "active",
+          purchaseHistory: [],
+          createdAt: operationalSeedTimestamp(operationalSeedDate(0), "08:00"),
+          createdBy: "sample-manager",
+        });
+      }
+      const budget = existingDemoRecord("purchase_budgets", "budget:main");
+      seed.wishlist.forEach(function (definition) {
+        addDemoRecord("wishlist", "wish:" + definition.key, {
+          name: definition.name,
+          type: definition.type,
+          category: definition.type,
+          qty: Number(definition.qty),
+          unit: "Pcs",
+          estimatedCost: operationalSeedMoney(definition.estimatedCost),
+          note: definition.note || "",
+          status: "planned",
+          purchaseBudgetId: budget ? budget.id : null,
+          createdAt: operationalSeedTimestamp(operationalSeedDate(0), "08:00"),
+          createdBy: "sample-manager",
+        });
+      });
+
+      seed.customerTransactions.forEach(function (definition) {
+        const customer = customers.get(definition.customer);
+        if (!customer) throw new Error("Operational account entry refers to an unknown customer.");
+        const date = dateForDaysAgo(definition.daysAgo);
+        const timestamp = operationalSeedTimestamp(date, definition.time || "12:00");
+        const isPayment = definition.type === "payment";
+        const quantity = isPayment ? 0 : Number(definition.quantity);
+        const unitPrice = isPayment ? 0 : operationalSeedMoney(definition.unitPrice);
+        const totalValue = isPayment
+          ? 0 : operationalSeedMoney(quantity * unitPrice);
+        const amount = isPayment
+          ? operationalSeedMoney(definition.amount) : totalValue;
+        addDemoRecord("customer_txns", "account:" + definition.key, {
+          customerId: String(customer.customerId || customer.id),
+          customerName: customer.name || "",
+          type: definition.type,
+          itemName: isPayment ? "" : definition.description,
+          qty: quantity,
+          unitPrice: unitPrice,
+          totalValue: totalValue,
+          amount: amount,
+          paymentMethod: isPayment ? definition.paymentMethod || "Cash" : "",
+          note: definition.note || "",
+          date: date,
+          createdAt: timestamp,
+          createdBy: "sample-manager",
+        });
+      });
+
+      customers.forEach(function (customer) {
+        const customerId = String(customer.customerId || customer.id);
+        const transactions = stores.getAll("customer_txns").filter(function (entry) {
+          return String(entry.customerId) === customerId && !entry.voided;
+        });
+        customer.totalTaken = operationalSeedMoney(transactions
+          .filter(function (entry) { return entry.type === "item"; })
+          .reduce(function (sum, entry) {
+            return sum + Number(entry.totalValue || entry.amount || 0);
+          }, 0));
+        customer.totalReturns = operationalSeedMoney(transactions
+          .filter(function (entry) { return entry.type === "return"; })
+          .reduce(function (sum, entry) {
+            return sum + Number(entry.totalValue || entry.amount || 0);
+          }, 0));
+        customer.totalPaid = operationalSeedMoney(transactions
+          .filter(function (entry) { return entry.type === "payment"; })
+          .reduce(function (sum, entry) { return sum + Number(entry.amount || 0); }, 0));
+        customer.balance = operationalSeedMoney(
+          customer.totalTaken - customer.totalReturns - customer.totalPaid,
+        );
+        customer.lastDate = transactions.reduce(function (latest, entry) {
+          return String(entry.date || "") > latest ? String(entry.date || "") : latest;
+        }, "");
+        stores.put("customers", customer);
+      });
+
+      seed.businessDays.forEach(function (definition) {
+        const date = dateForDaysAgo(definition.daysAgo);
+        const opening = {
+          cash: operationalSeedMoney(definition.opening.cash),
+          till: operationalSeedMoney(definition.opening.till),
+          mpesa: operationalSeedMoney(definition.opening.mpesa),
+        };
+        opening.total = opening.cash + opening.till + opening.mpesa;
+        const daySales = saleRecords.filter(function (sale) {
+          return sale.businessDate === date;
+        });
+        const paymentTotals = { cash: 0, till: 0, mpesa: 0 };
+        daySales.forEach(function (sale) {
+          (sale.paymentBreakdown || []).forEach(function (payment) {
+            if (Object.prototype.hasOwnProperty.call(paymentTotals, payment.method)) {
+              paymentTotals[payment.method] += Number(payment.amount || 0);
+            }
+          });
+        });
+        const financeForDay = financeRecords.filter(function (entry) {
+          return String(entry.date || "").slice(0, 10) === date;
+        });
+        const financeTotals = financeForDay.reduce(function (totals, entry) {
+          const amount = Number(entry.amount || 0);
+          if (entry.type === "investment") {
+            totals.investments += amount;
+            totals.injected += amount;
+          } else if (entry.type === "expense") totals.expenses += amount;
+          else if (entry.type === "withdrawal") totals.withdrawn += amount;
+          return totals;
+        }, { investments: 0, expenses: 0, withdrawn: 0, injected: 0 });
+        const revenue = operationalSeedMoney(daySales.reduce(function (sum, sale) {
+          return sum + Number(sale.revenue || 0);
+        }, 0));
+        const profit = operationalSeedMoney(daySales.reduce(function (sum, sale) {
+          return sum + Number(sale.profit || 0);
+        }, 0));
+        const itemsSold = daySales.reduce(function (sum, sale) {
+          return sum + Number(sale.qty || 0);
+        }, 0);
+        const day = {
+          businessDate: date,
+          status: definition.status,
+          openedBy: "sample-manager",
+          opened_at: operationalSeedTimestamp(date, definition.openedAt || "08:00"),
+          float: opening.cash,
+          openingStockCost: seed.items.reduce(function (sum, itemDefinition) {
+            const item = itemRecords.get(itemDefinition.key);
+            return sum + Number(item.buyPrice || 0) * Number(item.qty || 0);
+          }, 0),
+          openingStockRetail: seed.items.reduce(function (sum, itemDefinition) {
+            const item = itemRecords.get(itemDefinition.key);
+            return sum + Number(item.sellPrice || 0) * Number(item.qty || 0);
+          }, 0),
+        };
+        if (definition.status === "OPEN") {
+          day.reconciliation = {
+            step: "opening_locked",
+            date: date,
+            lockedAt: day.opened_at,
+            opening: opening,
+          };
+        } else {
+          const received = paymentTotals.cash + paymentTotals.till + paymentTotals.mpesa;
+          const closing = {
+            injected: operationalSeedMoney(financeTotals.injected),
+            cash: operationalSeedMoney(
+              opening.cash + paymentTotals.cash + financeTotals.injected -
+              financeTotals.expenses - financeTotals.withdrawn,
+            ),
+            till: operationalSeedMoney(opening.till + paymentTotals.till),
+            mpesa: operationalSeedMoney(opening.mpesa + paymentTotals.mpesa),
+            expenses: operationalSeedMoney(financeTotals.expenses),
+            withdrawn: operationalSeedMoney(financeTotals.withdrawn),
+          };
+          const expected = operationalSeedMoney(opening.total + received);
+          const actual = operationalSeedMoney(closing.injected + closing.cash +
+            closing.till + closing.mpesa + closing.expenses + closing.withdrawn);
+          const analysis = {
+            openingTotal: opening.total,
+            expectedTotal: expected,
+            actualTotal: actual,
+            variance: operationalSeedMoney(actual - expected),
+            netMovement: operationalSeedMoney(received + closing.injected -
+              closing.expenses - closing.withdrawn),
+          };
+          day.closedBy = "sample-manager";
+          day.closed_at = operationalSeedTimestamp(date, definition.closedAt || "18:00");
+          day.salesRevenue = revenue;
+          day.salesProfit = profit;
+          day.itemsSold = itemsSold;
+          day.saleCount = daySales.length;
+          day.cashCounted = closing.cash;
+          day.expectedCash = operationalSeedMoney(opening.cash + paymentTotals.cash);
+          day.cashVariance = operationalSeedMoney(closing.cash - day.expectedCash);
+          day.financesSummary = {
+            investments: operationalSeedMoney(financeTotals.investments),
+            expenses: operationalSeedMoney(financeTotals.expenses),
+            withdrawals: operationalSeedMoney(financeTotals.withdrawn),
+            injected: operationalSeedMoney(financeTotals.injected),
+            withdrawn: operationalSeedMoney(financeTotals.withdrawn),
+          };
+          day.reconciliation = {
+            step: "reconciled",
+            date: date,
+            lockedAt: day.opened_at,
+            reconciledAt: day.closed_at,
+            opening: opening,
+            closing: closing,
+            system: {
+              cashRevenue: operationalSeedMoney(paymentTotals.cash),
+              mpesaRevenue: operationalSeedMoney(paymentTotals.mpesa),
+              tillRevenue: operationalSeedMoney(paymentTotals.till),
+              receivedRevenue: operationalSeedMoney(received),
+              totalRevenue: revenue,
+              totalProfit: profit,
+              unknownProfitCount: 0,
+              salesCount: daySales.length,
+              itemsSold: itemsSold,
+              margin: revenue ? profit / revenue * 100 : 0,
+            },
+            analysis: analysis,
+          };
+        }
+        addDemoRecord("business_days", "business-day:" + definition.key, day);
+      });
+
+      database.run(
+        "INSERT OR REPLACE INTO app_meta (meta_key, meta_value) VALUES (?, ?)",
+        ["operational_demo_seed_version", String(seed.version)],
+      );
+      database.run("COMMIT");
+    } catch (error) {
+      database.run("ROLLBACK");
+      throw error;
+    }
+    return insertedCount;
+  }
+
   async function initializeDatabase(environment) {
     const SQL = await getSql();
     const root = await getOpfsRoot();
@@ -949,6 +1592,10 @@
           environment,
         );
         const seededRecords = await seedDevelopmentDatabase(database, environment);
+        const operationalSeededRecords = await seedOperationalDatabase(
+          database,
+          environment,
+        );
         await saveDatabase(root, fileName, database);
         return {
           environment: environment,
@@ -956,6 +1603,7 @@
           importedRecords: importedRecords,
           operationalRecords: operationalRecords,
           seededRecords: seededRecords,
+          operationalSeededRecords: operationalSeededRecords,
         };
       } finally {
         database.close();
