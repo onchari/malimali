@@ -73,6 +73,13 @@ with equivalent workflows route to these shared views. Unmatched demo-only
 pages show an explicit not-migrated notice instead of presenting template demo
 data as shop records.
 
+User administration is available to active super users. The configured shop
+accounts are copied into a local SQLite `users` store on first use; super users
+can create accounts, change roles and PINs, and deactivate/reactivate accounts.
+PINs are hashed, usernames are immutable, and the last active super user cannot
+be deactivated or demoted. Accounts are isolated per browser environment, are
+not synchronized to Firestore, and are excluded from business-data backups.
+
 Syncable SQLite writes now add durable outbox operations in the same local
 transaction. The sync module supports versioned Firestore writes, tombstones,
 retry/dead-letter tracking, incremental pulls, and a resumable First Sync that
@@ -84,8 +91,8 @@ workflow publishes only the repository's `staging/` subtree.
 
 This is not yet a complete cutover. Verify the Firestore rules, production data
 mapping, multi-device conflict cases, and authenticated browser workflows before
-enabling production sync broadly. User/PIN administration and other source-app
-workflows still need migration. Keep the original app and its data; do not
+enabling production sync broadly. Other source-app workflows still need
+migration. Keep the original app and its data; do not
 remove them until these gaps and the production cutover have been validated.
 
 SQLite runs through the vendored `sql.js` WASM runtime in
