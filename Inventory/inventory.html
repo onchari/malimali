@@ -387,66 +387,55 @@
      editItem() pre-fills all fields and loads existing photo.
      ============================================================== -->
     <div class="page page-add" id="page-add">
-      <input type="hidden" id="edit-id" />
-
-      <header class="add-hero">
-        <div class="add-hero-text">
-          <h1 class="add-hero-title" id="form-mode-label" hidden></h1>
-          <p class="add-hero-sub" id="add-form-sub" hidden></p>
-        </div>
-        <button
-          type="button"
-          id="cancel-edit-btn"
-          class="add-cancel-btn"
-          onclick="cancelEdit()"
-          style="display: none"
-        >
-          Cancel
-        </button>
-      </header>
-
-      <div id="restock-view" class="restock-view" hidden>
-        <div class="restock-summary-card">
-          <table
-            class="restock-summary-table"
-            aria-label="Item being restocked"
-          >
-            <tbody>
-              <tr>
-                <th scope="row">Code</th>
-                <td id="rs-code">-</td>
-              </tr>
-              <tr>
-                <th scope="row">Name</th>
-                <td id="rs-name">-</td>
-              </tr>
-              <tr>
-                <th scope="row">Category</th>
-                <td id="rs-category">-</td>
-              </tr>
-              <tr id="rs-size-row">
-                <th scope="row">Size</th>
-                <td id="rs-size">-</td>
-              </tr>
-              <tr>
-                <th scope="row">In stock</th>
-                <td id="rs-stock">-</td>
-              </tr>
-              <tr>
-                <th scope="row">Buy</th>
-                <td id="rs-buy">-</td>
-              </tr>
-              <tr>
-                <th scope="row">Sell</th>
-                <td id="rs-sell">-</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
       <div class="add-flow">
         <section class="add-card add-entry-card" aria-label="Item details">
+           <input type="hidden" id="edit-id" />
+
+           <header class="add-hero">
+             <div class="add-hero-text">
+               <h1 class="add-hero-title" id="form-mode-label" hidden></h1>
+               <p class="add-hero-sub" id="add-form-sub" hidden></p>
+             </div>
+           </header>
+
+          <div id="restock-view" class="restock-view" hidden>
+            <table
+              class="restock-summary-table"
+              aria-label="Item being restocked"
+            >
+              <tbody>
+                <tr>
+                  <th scope="row">Code</th>
+                  <td id="rs-code">-</td>
+                </tr>
+                <tr>
+                  <th scope="row">Name</th>
+                  <td id="rs-name">-</td>
+                </tr>
+                <tr>
+                  <th scope="row">Category</th>
+                  <td id="rs-category">-</td>
+                </tr>
+                <tr id="rs-size-row">
+                  <th scope="row">Size</th>
+                  <td id="rs-size">-</td>
+                </tr>
+                <tr>
+                  <th scope="row">In stock</th>
+                  <td id="rs-stock">-</td>
+                </tr>
+                <tr>
+                  <th scope="row">Buy</th>
+                  <td id="rs-buy">-</td>
+                </tr>
+                <tr>
+                  <th scope="row">Sell</th>
+                  <td id="rs-sell">-</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
           <div class="add-entry-toolbar">
             <div class="add-photo-box add-photo-control" id="add-photo-preview">
               <img
@@ -574,100 +563,49 @@
             <h2 class="add-card-title">
               <span class="add-step-badge">3</span> Sizes
             </h2>
-            <div class="shoe-size-range-settings shoe-size-range-form">
-              <label class="shoe-size-range-field" for="shoe-add-size-range-min">
-                <span>Minimum size</span>
-                <input
-                  id="shoe-add-size-range-min"
-                  type="number"
-                  min="0"
-                  max="60"
-                  step="1"
-                  value="0"
-                  class="add-input add-center"
-                  oninput="invalidateShoeSizeRange()"
-                />
-              </label>
-              <span aria-hidden="true">to</span>
-              <label class="shoe-size-range-field" for="shoe-add-size-range-max">
-                <span>Maximum size</span>
-                <input
-                  id="shoe-add-size-range-max"
-                  type="number"
-                  min="0"
-                  max="60"
-                  step="1"
-                  value="0"
-                  class="add-input add-center"
-                  oninput="invalidateShoeSizeRange()"
-                />
-              </label>
-              <button
-                type="button"
-                class="btn-primary shoe-size-generate-btn"
-                onclick="generateShoeSizesFromForm()"
-              >
-                Generate sizes
-              </button>
-            </div>
+            <p class="shoe-size-fixed-hint">
+              Select one or more footwear sizes from 18 to 45.
+            </p>
             <div
               class="shoe-size-picker-row shoe-size-picker-row-full"
               id="shoe-size-picker"
-              hidden
             >
-              <div class="shoe-size-picker-card" id="shoe-size-picker-card">
-                <div class="shoe-size-picker-head">
-                  <span class="shoe-size-picker-title">Select sizes</span>
-                  <span class="shoe-size-picker-range" id="shoe-size-picker-range"></span>
-                </div>
-                <div
-                  class="shoe-size-picker-buttons"
-                  id="shoe-size-picker-buttons"
-                  hidden
-                ></div>
-              </div>
-            </div>
-
-            <div id="shoe-sizes-grid" hidden aria-hidden="true">
-              <div id="sz-grid"></div>
+              <div
+                class="shoe-size-picker-buttons"
+                id="shoe-size-picker-buttons"
+                aria-label="Choose footwear sizes"
+              ></div>
             </div>
 
             <div id="shoe-rows-wrap">
-              <div
-                class="add-section add-section-inset shoe-pricing-panel"
-                style="padding-bottom: 10px"
-              >
-                <h3 class="shoe-pricing-title">Quantity and pricing</h3>
-                <p class="shoe-pricing-hint">
-                  Enter values for each selected size, or switch to per-size
-                  entry.
-                </p>
-                <div id="shoe-stock-summary" class="shoe-stock-summary">
-                  <div class="shoe-stock-summary-top">
-                    <div
-                      id="shoe-selected-summary"
-                      class="shoe-selected-chips"
-                    >                    </div>
-                  </div>
-                </div>
-
-                <div class="shoe-mode-tabs">
-                  <button
-                    type="button"
-                    id="mode-tab-shared"
-                    class="shoe-mode-tab active"
-                    onclick="setShoeMode('shared')"
+              <div class="shoe-pricing-panel">
+                <div
+                  class="shoe-mode-switch"
+                  role="group"
+                  aria-label="Pricing entry mode"
+                >
+                  <span
+                    class="shoe-mode-switch-label active"
+                    id="shoe-mode-shared-label"
+                  >All sizes</span>
+                  <label
+                    class="shoe-mode-switch-control"
+                    for="shoe-mode-toggle"
                   >
-                    All sizes
-                  </button>
-                  <button
-                    type="button"
-                    id="mode-tab-persize"
-                    class="shoe-mode-tab"
-                    onclick="setShoeMode('persize')"
-                  >
-                    Per size
-                  </button>
+                    <input
+                      type="checkbox"
+                      id="shoe-mode-toggle"
+                      aria-label="Use per-size entry"
+                      onchange="setShoeMode(this.checked ? 'persize' : 'shared')"
+                    />
+                    <span class="shoe-mode-switch-track" aria-hidden="true">
+                      <span></span>
+                    </span>
+                  </label>
+                  <span
+                    class="shoe-mode-switch-label"
+                    id="shoe-mode-persize-label"
+                  >Per size</span>
                 </div>
 
                 <form
@@ -695,6 +633,7 @@
                           id="shoe-shared-buy"
                           type="number"
                           min="0"
+                          step="any"
                           inputmode="decimal"
                           placeholder="0"
                         />
@@ -706,6 +645,7 @@
                           id="shoe-shared-sell"
                           type="number"
                           min="0"
+                          step="any"
                           inputmode="decimal"
                           placeholder="0"
                         />
@@ -759,7 +699,9 @@
                 <input
                   class="add-input"
                   id="f-buy"
-                  type="text"
+                  type="number"
+                  min="0"
+                  step="any"
                   placeholder="What is the buy price?"
                   inputmode="decimal"
                   aria-label="Buy price"
@@ -771,7 +713,9 @@
                 <input
                   class="add-input"
                   id="f-sell"
-                  type="text"
+                  type="number"
+                  min="0"
+                  step="any"
                   placeholder="What is the max sell price?"
                   inputmode="decimal"
                   aria-label="Maximum sell price"
@@ -783,7 +727,9 @@
                 <input
                   class="add-input"
                   id="f-sell-min"
-                  type="text"
+                  type="number"
+                  min="0"
+                  step="any"
                   placeholder="Minimum sell price?"
                   inputmode="decimal"
                   aria-label="Minimum sell price"
@@ -815,29 +761,36 @@
               <span id="pp-qty-lbl" style="display: none"></span>
             </div>
           </div>
+
+          <footer class="add-footer" id="add-footer">
+            <button
+              type="button"
+              class="add-save-btn"
+              id="save-btn"
+              onclick="saveItem(true)"
+            >
+              <i class="fa-solid fa-check"></i> Save &amp; Add New
+            </button>
+            <button
+              type="button"
+              class="add-footer-save"
+              id="save-only-btn"
+              onclick="saveItem(false)"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              class="add-footer-cancel"
+              id="add-cancel-btn"
+              onclick="cancelEdit()"
+            >
+              Cancel
+            </button>
+          </footer>
         </section>
       </div>
       <!-- /add-flow -->
-
-      <footer class="add-footer" id="add-footer">
-        <button
-          type="button"
-          class="add-save-btn"
-          id="save-btn"
-          onclick="saveItem()"
-        >
-          <i class="fa-solid fa-check"></i> Save
-        </button>
-        <button
-          type="button"
-          class="add-footer-cancel"
-          id="restock-cancel-btn"
-          onclick="cancelEdit()"
-          hidden
-        >
-          Cancel
-        </button>
-      </footer>
     </div>
     <!-- /page-add -->
 </template>

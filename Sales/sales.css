@@ -96,8 +96,8 @@
   position: absolute;
   z-index: 20;
   top: 50px;
-  left: 10%;
-  width: 80%;
+  left: 0;
+  width: 100%;
   box-sizing: border-box;
   display: grid;
   gap: 5px;
@@ -193,16 +193,19 @@
 .sell-search-new {
   display: grid;
   justify-content: stretch;
-  gap: 4px;
+  gap: 2px;
   color: var(--red);
   background: rgba(220, 38, 38, 0.08);
-  font-size: 17px;
+  padding: 7px 10px;
+  font-size: 15px;
   font-weight: 800;
+  line-height: 1.2;
 }
 
 .sell-search-new span {
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 500;
+  line-height: 1.2;
 }
 
 .sell-search-new:hover,
@@ -275,9 +278,33 @@
 
 .quick-sell-field-wide { grid-column: 1 / -1; }
 .quick-sell-stock-field[hidden] { display: none !important; }
+#quick-sell-size-field[hidden],
+#quick-sell-buy-unknown-label[hidden] { display: none !important; }
+.quick-sell-mode-toolbar .add-entry-mode[hidden] { display: none !important; }
 .quick-sell-card { padding: 16px; }
 .quick-sell-fields .add-field { min-width: 0; }
 .quick-sell-fields .add-input { min-width: 0; font-size: 16px; }
+.quick-sell-fields .add-input[readonly],
+.quick-sell-fields .add-select:disabled {
+  color: var(--text2);
+  background: var(--surface2);
+}
+
+.quick-sell-inventory-option {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 4px 2px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.quick-sell-inventory-option[hidden] { display: none !important; }
+.quick-sell-inventory-option input { margin-top: 3px; accent-color: var(--green); }
+.quick-sell-inventory-option > span { display: grid; gap: 3px; }
+.quick-sell-inventory-option strong { font-size: 13px; }
+.quick-sell-inventory-option small { color: var(--muted); font-size: 11px; }
 
 .quick-sell-error {
   margin-top: 12px;
@@ -739,8 +766,17 @@
 }
 
 .hist-table .hist-total-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
   margin-top: 2px;
   font-size: 9px;
+  overflow-wrap: normal;
+}
+
+.hist-table .hist-total-meta > span {
+  white-space: nowrap;
 }
 
 .hist-totals-top td:nth-child(2) {
@@ -1658,23 +1694,29 @@
 
   .hist-table th:nth-child(1),
   .hist-table td:nth-child(1) {
-    width: 4%;
+    width: 5%;
   }
 
   .hist-table th:nth-child(2),
   .hist-table td:nth-child(2) {
-    width: 19%;
+    width: 34%;
   }
 
   .hist-table th:nth-child(3),
-  .hist-table td:nth-child(3),
+  .hist-table td:nth-child(3) {
+    width: 12%;
+  }
+
   .hist-table th:nth-child(4),
   .hist-table td:nth-child(4),
   .hist-table th:nth-child(5),
-  .hist-table td:nth-child(5),
+  .hist-table td:nth-child(5) {
+    width: 14%;
+  }
+
   .hist-table th:nth-child(6),
   .hist-table td:nth-child(6) {
-    width: 18%;
+    width: 16%;
   }
 
   .hist-table th:nth-child(7),

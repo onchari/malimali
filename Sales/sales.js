@@ -385,7 +385,7 @@ async function _renderSellMatches(version) {
       results.innerHTML = `
         <button type="button" class="sell-search-new" role="option" id="sell-option-new">
           <strong>“${escapeHtml(raw)}” is NOT in the inventory.</strong>
-          <span>Click to sell it and automatically add it PARTIALLY to the inventory.</span>
+          <span>Click to sell it; choose whether to add it to inventory.</span>
         </button>`;
       results.querySelector("#sell-option-new").addEventListener("click", () => {
         const itemName = input.value.trim();
@@ -412,6 +412,7 @@ async function _renderSellMatches(version) {
       rows.push({
         item,
         size: matchedSize?.size,
+        sizeRec: matchedSize || null,
         name: item.name || item.code || "Unnamed item",
         code: item.code || "No code",
         category,
@@ -445,10 +446,17 @@ async function _renderSellMatches(version) {
           return;
         }
         _hideSellResults();
+        const row = rows.find(
+          (match) => String(match.item.id) === String(item.id),
+        );
         if (item.incomplete) {
-          openQuickSell(item);
-        } else {
+          openQuickSell(item, "", null, row?.quantity);
+        } else if (item.isShoe && row?.sizeRec) {
+          openSellShoeModal(item.id, row.sizeRec.size);
+        } else if (item.isShoe) {
           openSheet(item.id);
+        } else {
+          openSellModal(item.id);
         }
       });
     });
@@ -468,30 +476,101 @@ async function _renderSellMatches(version) {
   }
 }
 
-function openQuickSell(item, typedName) {
+function _showQuickSellPage() {
+  const activePage = document.querySelector(".page.active");
+  if (!activePage || activePage.id === "page-sell") {
+    window._sellFormReturnPage = null;
+    return;
+  }
+  const pageId = activePage.id;
+  window._sellFormReturnPage =
+    pageId === "detail-sheet"
+      ? "item-detail"
+      : pageId === "sell-modal"
+        ? "sell"
+        : pageId.replace(/^page-/, "") || "sell";
+  showPage("sell");
+}
+
+function openQuickSell(item, typedName, sizeRec = null, availableQty = null) {
   const page = document.getElementById("quick-sell-page");
   const salesView = document.getElementById("sales-main-view");
   if (!page || !salesView) return;
   const title = document.getElementById("quick-sell-title");
   const note = document.getElementById("quick-sell-note");
-  if (title) title.textContent = item ? "Sell incomplete item" : "Sell item not in inventory";
+  if (title) title.textContent = "Sell item";
   if (note) {
     note.textContent = item
       ? "Record this sale and update the item's available details."
-      : "This item will be added to inventory as Record Only. Stock quantity will not be tracked. Enter item name and sell price; other details are optional.";
+      : "This sale will be recorded without adding the item to inventory.";
   }
   const setValue = (id, value) => {
     const field = document.getElementById(id);
     if (field) field.value = value == null ? "" : String(value);
   };
   setValue("quick-sell-item-id", item ? item.id : "");
+  setValue("quick-sell-item-incomplete", item?.incomplete ? "true" : "false");
+  setValue("quick-sell-size-id", sizeRec ? sizeRec.id : "");
   setValue("quick-sell-name", item ? item.name : typedName || "");
   setValue("quick-sell-qty", "0");
-  setValue("quick-sell-stock-qty", item && !item.isRecord ? item.qty || 0 : 0);
-  setValue("quick-sell-price", item ? item.sellPrice ?? item.sell ?? "" : "");
-  const existingBuyPrice = item ? item.buyPrice ?? item.buy : 0;
-  setValue("quick-sell-buy", existingBuyPrice ?? 0);
+  const startingStockQty = item
+    ? availableQty ?? sizeRec?.qty ?? item.qty ?? 0
+    : 0;
+  setValue(
+    "quick-sell-stock-qty",
+    startingStockQty,
+  );
+  const existingSellPrice = item
+    ? sizeRec?.sellPrice || item.sellPrice || item.sell || ""
+    : "";
+  setValue("quick-sell-price", existingSellPrice);
+  const existingBuyPrice = item
+    ? sizeRec?.buyPrice ?? item.buyPrice ?? item.buy ?? null
+    : 0;
+  setValue("quick-sell-buy", existingBuyPrice ?? "");
   setValue("quick-sell-code", item ? item.code || "" : "");
+  const completeInventoryItem = !!item && !item.incomplete;
+  const isRecordItem = item
+    ? item.incomplete
+      ? item.isRecord !== false
+      : !!item.isRecord
+    : true;
+  const saleQuantityField = document.getElementById("quick-sell-qty");
+  if (saleQuantityField) {
+    saleQuantityField.max =
+      completeInventoryItem && !isRecordItem
+        ? String(startingStockQty)
+        : "999999";
+  }
+  const setReadOnly = (id, readOnly) => {
+    const field = document.getElementById(id);
+    if (field) field.readOnly = readOnly;
+  };
+  setReadOnly("quick-sell-name", completeInventoryItem);
+  setReadOnly("quick-sell-code", completeInventoryItem);
+  setReadOnly("quick-sell-stock-qty", completeInventoryItem);
+  const categoryField = document.getElementById("quick-sell-category");
+  if (categoryField) categoryField.disabled = completeInventoryItem;
+  setReadOnly(
+    "quick-sell-buy",
+    completeInventoryItem && Number(existingBuyPrice) > 0,
+  );
+  const sizeField = document.getElementById("quick-sell-size-field");
+  if (sizeField) sizeField.hidden = !sizeRec;
+  setValue("quick-sell-size", sizeRec ? sizeRec.size : "");
+  const stockHint = document.getElementById("quick-sell-stock-hint");
+  if (stockHint)
+    stockHint.textContent = completeInventoryItem
+      ? "(current stock)"
+      : "(starts at 0)";
+  const addToInventoryOption = document.getElementById(
+    "quick-sell-inventory-option",
+  );
+  if (addToInventoryOption) addToInventoryOption.hidden = !!item;
+  const addToInventoryToggle = document.getElementById(
+    "quick-sell-add-to-inventory",
+  );
+  if (addToInventoryToggle) addToInventoryToggle.checked = false;
   const category = document.getElementById("quick-sell-category");
   if (category) {
     const options = ['<option value="">Choose category...</option>'];
@@ -503,14 +582,33 @@ function openQuickSell(item, typedName) {
       );
     });
     category.innerHTML = options.join("");
+    if (
+      item?.type &&
+      !Array.from(category.options).some((option) => option.value === item.type)
+    ) {
+      const option = document.createElement("option");
+      option.value = item.type;
+      option.textContent = item.type;
+      category.appendChild(option);
+    }
     category.value = item?.type || "";
   }
   const buyUnknown = document.getElementById("quick-sell-buy-unknown");
+  const buyUnknownLabel = document.getElementById(
+    "quick-sell-buy-unknown-label",
+  );
+  if (buyUnknownLabel)
+    buyUnknownLabel.hidden =
+      completeInventoryItem && Number(existingBuyPrice) > 0;
   if (buyUnknown) {
     buyUnknown.checked = !!item && existingBuyPrice == null;
     toggleQuickSellBuyUnknown(buyUnknown.checked);
   }
-  setQuickSellMode(item ? item.isRecord !== false : true);
+  currentSellItemId = null;
+  _isShoeSale = false;
+  _sellShoeItem = null;
+  _sellShoeSize = null;
+  setQuickSellMode(isRecordItem);
   _quickSellSaving = false;
   const submit = document.getElementById("quick-sell-submit");
   if (submit) {
@@ -522,10 +620,11 @@ function openQuickSell(item, typedName) {
     error.hidden = true;
     error.textContent = "";
   }
+  _showQuickSellPage();
   salesView.hidden = true;
   page.hidden = false;
   window.scrollTo(0, 0);
-  setTimeout(() => document.getElementById("quick-sell-name")?.focus(), 80);
+  setTimeout(() => document.getElementById("quick-sell-name")?.focus(), 240);
 }
 window.openQuickSell = openQuickSell;
 
@@ -540,7 +639,14 @@ function closeQuickSell() {
   const salesView = document.getElementById("sales-main-view");
   if (page) page.hidden = true;
   if (salesView) salesView.hidden = false;
-  document.getElementById("sell-search")?.focus();
+  currentSellItemId = null;
+  _isShoeSale = false;
+  _sellShoeItem = null;
+  _sellShoeSize = null;
+  const returnPage = window._sellFormReturnPage;
+  window._sellFormReturnPage = null;
+  if (returnPage) showPage(returnPage);
+  else document.getElementById("sell-search")?.focus();
 }
 window.closeQuickSell = closeQuickSell;
 
@@ -556,32 +662,62 @@ function setQuickSellMode(isRecord) {
   document
     .getElementById("quick-sell-mode-track")
     ?.classList.toggle("mode-opt-active", !_quickSellIsRecord);
-  const stockField = document.getElementById("quick-sell-stock-field");
-  if (stockField) {
-    stockField.hidden = _quickSellIsRecord;
-    stockField.style.display = _quickSellIsRecord ? "none" : "";
-  }
   const note = document.getElementById("quick-sell-mode-note");
   const message = document.getElementById("quick-sell-mode-message");
   const subtitle = document.getElementById("quick-sell-note");
   const isExistingItem = !!document.getElementById("quick-sell-item-id")?.value;
+  const isExistingIncomplete =
+    document.getElementById("quick-sell-item-incomplete")?.value === "true";
+  const isCompleteInventoryItem =
+    isExistingItem && !isExistingIncomplete;
+  const addToInventory =
+    isExistingItem ||
+    !!document.getElementById("quick-sell-add-to-inventory")?.checked;
+  const modeControl = document.querySelector(
+    "#quick-sell-page .quick-sell-mode-toolbar .add-entry-mode",
+  );
+  if (modeControl)
+    modeControl.hidden =
+      !addToInventory || (isExistingItem && !isExistingIncomplete);
+  const stockField = document.getElementById("quick-sell-stock-field");
+  const showStockField = addToInventory && !_quickSellIsRecord;
+  if (stockField) {
+    stockField.hidden = !showStockField;
+    stockField.style.display = showStockField ? "" : "none";
+  }
   if (note) note.classList.toggle("track-mode-note", !_quickSellIsRecord);
   if (message) {
-    message.textContent = _quickSellIsRecord
-      ? "Qty not tracked - item always shows as available for sale."
-      : "Qty is tracked - enter the stock available before this sale.";
+    message.textContent = !addToInventory
+      ? "This sale will not change inventory."
+      : _quickSellIsRecord
+        ? "Qty not tracked - item always shows as available for sale."
+        : isCompleteInventoryItem
+          ? "Qty is tracked - the quantity sold will be deducted from stock."
+          : "Qty is tracked - enter the stock available before this sale.";
   }
   if (subtitle) {
     subtitle.textContent = isExistingItem
-      ? _quickSellIsRecord
-        ? "Record this sale and update the item's available details."
-        : "Record this sale and reduce the item's tracked stock by the quantity sold."
-      : _quickSellIsRecord
-        ? "This item will be added to inventory as Record Only. Stock quantity will not be tracked. Enter item name and sell price; code is optional."
-        : "This item will be added to inventory with tracked stock, reduced by the quantity sold. Enter item name, stock quantity, and sell price.";
+      ? isCompleteInventoryItem
+        ? _quickSellIsRecord
+          ? "Record a sale for this Record Only inventory item."
+          : "The quantity sold will be deducted from this item's current stock."
+        : _quickSellIsRecord
+          ? "Record this sale and update the item's available details."
+          : "Record this sale and reduce the item's tracked stock by the quantity sold."
+      : !addToInventory
+        ? "This sale will be recorded without adding the item to inventory."
+        : _quickSellIsRecord
+          ? "This item will be added to inventory as Record Only. Stock quantity will not be tracked. Enter item name and sell price; code is optional."
+          : "This item will be added to inventory with tracked stock, reduced by the quantity sold. Enter item name, stock quantity, and sell price.";
   }
 }
 window.setQuickSellMode = setQuickSellMode;
+
+function toggleQuickSellAddToInventory() {
+  setQuickSellMode(_quickSellIsRecord);
+}
+window.toggleQuickSellAddToInventory = toggleQuickSellAddToInventory;
+
 async function submitQuickSell() {
   if (_quickSellSaving) return;
   const name = document.getElementById("quick-sell-name")?.value.trim().replace(/\s+/g, " ") || "";
@@ -601,6 +737,14 @@ async function submitQuickSell() {
   const category = document.getElementById("quick-sell-category")?.value.trim() || "";
   const code = sanitiseCode(document.getElementById("quick-sell-code")?.value || "");
   const itemIdRaw = document.getElementById("quick-sell-item-id")?.value || "";
+  const addToInventory =
+    !!itemIdRaw ||
+    !!document.getElementById("quick-sell-add-to-inventory")?.checked;
+  const isExistingIncomplete =
+    document.getElementById("quick-sell-item-incomplete")?.value === "true";
+  const isExistingInventoryItem =
+    !!itemIdRaw && !isExistingIncomplete;
+  const tracksStock = addToInventory && !_quickSellIsRecord;
   const errorBox = document.getElementById("quick-sell-error");
   const showError = (message) => {
     if (errorBox) {
@@ -618,7 +762,7 @@ async function submitQuickSell() {
     return showError("Enter a sell price greater than zero.");
   if (buyPrice !== null && (!Number.isFinite(buyPrice) || buyPrice < 0))
     return showError("Buy price must be 0 or more.");
-  if (!_quickSellIsRecord) {
+  if (tracksStock && !isExistingInventoryItem) {
     if (!Number.isInteger(stockQty) || stockQty < 0 || stockQty > 999999)
       return showError("Stock quantity must be a whole number from 0 to 999,999.");
     if (stockQty < saleQty)
@@ -635,8 +779,8 @@ async function submitQuickSell() {
     type: category,
     buyPrice,
     sellPrice,
-    isRecord: _quickSellIsRecord,
-    stockQty: _quickSellIsRecord ? 0 : stockQty,
+    isRecord: addToInventory ? _quickSellIsRecord : true,
+    stockQty: tracksStock ? stockQty : 0,
   };
   const sale = {
     itemName: name,
@@ -661,15 +805,61 @@ async function submitQuickSell() {
     errorBox.textContent = "";
   }
   const submit = document.getElementById("quick-sell-submit");
+  const cancelButtons = document.querySelectorAll(
+    "#quick-sell-page .quick-sell-page-header button, #quick-sell-page .quick-sell-cancel",
+  );
   if (submit) {
     submit.disabled = true;
     submit.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving…';
   }
+  cancelButtons.forEach((button) => {
+    button.disabled = true;
+  });
   try {
+    if (isExistingInventoryItem) {
+      const existingItem = await dbGet("items", Number(itemIdRaw));
+      if (!existingItem) {
+        showError("This inventory item is no longer available. Search again.");
+        return;
+      }
+      currentSellItemId = Number(itemIdRaw);
+      _isShoeSale = false;
+      _sellShoeItem = null;
+      _sellShoeSize = null;
+      const sizeId = document.getElementById("quick-sell-size-id")?.value;
+      if (sizeId) {
+        const sizes = await getShoeSizes(existingItem.code);
+        _sellShoeSize = sizes.find(
+          (entry) => String(entry.id) === String(sizeId),
+        );
+        if (!_sellShoeSize) {
+          showError("This shoe size is no longer available. Search again.");
+          return;
+        }
+        _isShoeSale = true;
+        _sellShoeItem = existingItem;
+      }
+      const quickSaleValues = [
+        ["sm-qty", String(saleQty)],
+        ["sm-actual", String(sellPrice)],
+        ["sm-buy", buyIsUnknown ? "" : buyRaw.trim()],
+      ];
+      quickSaleValues.forEach(([id, value]) => {
+        const field = document.getElementById(id);
+        if (field) field.value = value;
+      });
+      await confirmSale();
+      return;
+    }
     const businessDate = await requireCurrentOpenDay();
     if (!businessDate) return;
     sale.businessDate = businessDate;
-    const result = await persistQuickSellAtomically({ item, sale });
+    const result = await persistQuickSellAtomically({
+      item,
+      sale,
+      addToInventory,
+    });
+    window._sellFormReturnPage = null;
     closeQuickSell();
     const search = document.getElementById("sell-search");
     if (search) {
@@ -690,6 +880,9 @@ async function submitQuickSell() {
       submit.disabled = false;
       submit.innerHTML = '<i class="fa-solid fa-rotate-right"></i> Retry Sell item';
     }
+    cancelButtons.forEach((button) => {
+      button.disabled = false;
+    });
   }
 }
 window.submitQuickSell = submitQuickSell;
@@ -700,21 +893,6 @@ function _toggleSmBuyField(currentBuy) {
   const input = document.getElementById("sm-buy");
   if (input) input.value = "";
   if (field) field.style.display = currentBuy > 0 ? "none" : "";
-}
-
-function _showSellFormPage() {
-  const sellPage = document.getElementById("sell-modal");
-  if (!sellPage?.classList.contains("active")) {
-    const activePage = document.querySelector(".page.active");
-    const pageId = activePage?.id || "page-sell";
-    window._sellFormReturnPage =
-      pageId === "detail-sheet"
-        ? "item-detail"
-        : pageId === "sell-modal"
-          ? "sell"
-          : pageId.replace(/^page-/, "") || "sell";
-  }
-  showPage("sell-form");
 }
 
 async function openSellModal(itemId) {
@@ -734,67 +912,7 @@ async function openSellModal(itemId) {
       );
       return;
     }
-    currentSellItemId = itemId;
-    const t = getTypeObj(item.type);
-    document.getElementById("sm-icon").textContent = t.emoji;
-    document.getElementById("sm-icon").style.background =
-      t.color || "var(--surface2)";
-    document.getElementById("sm-name").textContent = item.name;
-    document.getElementById("sm-meta").textContent =
-      item.code +
-      (item.size ? " - " + item.size : "") +
-      (item.isRecord ? " · Record" : "");
-    document.getElementById("sm-stock").textContent = item.isRecord
-      ? "∞"
-      : availableQty;
-    const _itemSell = _firstSalePrice(item.sellPrice, item.sell) || 0;
-    const _itemBuy = _firstSalePrice(item.buyPrice, item.buy);
-    const _itemSellMin = item.sellPriceMin || 0;
-    document.getElementById("sm-sell").textContent = fmt(_itemSell);
-    const _smPriceRange = document.getElementById("sm-price-range");
-    const _smMinVal = document.getElementById("sm-price-min-val");
-    if (_smPriceRange) {
-      if (_itemSellMin > 0 && _itemSellMin < _itemSell) {
-        if (_smMinVal) _smMinVal.textContent = fmt(_itemSellMin);
-        _smPriceRange.style.display = "block";
-      } else {
-        _smPriceRange.style.display = "none";
-      }
-    }
-    const _maxProfit = _itemBuy == null ? null : _itemSell - _itemBuy;
-    const _minProfit =
-      _itemBuy == null
-        ? null
-        : _itemSellMin > 0
-          ? _itemSellMin - _itemBuy
-          : _maxProfit;
-    const _smProfit = document.getElementById("sm-profit");
-    if (_smProfit) {
-      _smProfit.textContent =
-        _maxProfit == null
-          ? "N/A"
-          : _itemSellMin > 0 && _itemSellMin < _itemSell
-          ? "+" + fmt(_minProfit) + " – +" + fmt(_maxProfit)
-          : (_maxProfit >= 0 ? "+" : "") + fmt(_maxProfit);
-    }
-    const _smProfitRange = document.getElementById("sm-profit-range");
-    if (_smProfitRange) _smProfitRange.style.display = "none";
-    const _tpel = document.getElementById("sm-total-profit");
-    if (_tpel)
-      _tpel.textContent =
-        _maxProfit == null
-          ? "N/A"
-          : (_maxProfit >= 0 ? "+" : "") + fmt(_maxProfit);
-    document.getElementById("sm-cur").textContent = currency;
-    document.getElementById("sm-qty").value = 0;
-    document.getElementById("sm-qty").min = 0;
-    document.getElementById("sm-qty").max = item.isRecord
-      ? 999999
-      : availableQty;
-    document.getElementById("sm-actual").value = "";
-    _toggleSmBuyField(_itemBuy);
-    updateSellModal();
-    _showSellFormPage();
+    openQuickSell(item, "", null, availableQty);
   } catch (e) {
     console.error("[openSellModal]", e);
     toast("Error: " + e.message, "err");
@@ -1164,6 +1282,13 @@ async function confirmSaleUnlocked() {
     });
 
     // Sales are the source of truth for revenue - no duplicate finance row.
+    const quickSellPage = document.getElementById("quick-sell-page");
+    const salesView = document.getElementById("sales-main-view");
+    if (quickSellPage && !quickSellPage.hidden) {
+      quickSellPage.hidden = true;
+      if (salesView) salesView.hidden = false;
+    }
+    window._sellFormReturnPage = null;
     closeSellModal(); // sell modal
     closeSheet(); // detail sheet (if open)
     closeShoeSizeActions(); // size action sheet (if open)
@@ -1716,7 +1841,27 @@ function _histTotalsRow(totals) {
     totals.unknownProfit > 0
       ? _histUnavailableLabel(totals.unknownProfit)
       : _fmtNum(totals.profit);
-  return `<tr class="hist-totals-top"><td></td><td><strong class="hist-total-label">Totals</strong><span class="hist-total-meta">${_histCountLabel(totals.transactions, "transaction")} · ${_histCountLabel(totals.qty, "item")}</span></td><td></td><td>${costTotal}</td><td>${_fmtNum(totals.sale)}</td><td class="${totals.unknownProfit ? "" : totals.profit >= 0 ? "hp-pos" : "hp-neg"}">${profitTotal}</td><td></td></tr>`;
+  const transactionCount = _histCountLabel(
+    totals.transactions,
+    "transaction",
+  );
+  const itemCount = _histCountLabel(totals.qty, "item");
+  return `<tr class="hist-totals-top">
+    <td></td>
+    <td>
+      <strong class="hist-total-label">Totals</strong>
+      <span class="hist-total-meta">
+        <span>${transactionCount}</span>
+        <span aria-hidden="true">·</span>
+        <span>${itemCount}</span>
+      </span>
+    </td>
+    <td></td>
+    <td>${costTotal}</td>
+    <td>${_fmtNum(totals.sale)}</td>
+    <td class="${totals.unknownProfit ? "" : totals.profit >= 0 ? "hp-pos" : "hp-neg"}">${profitTotal}</td>
+    <td></td>
+  </tr>`;
 }
 
 // ── Tabular sale record renderer ────────────────────────────────────
@@ -2396,57 +2541,26 @@ async function saleAddToInventoryFromDetail() {
 window.saleAddToInventoryFromDetail = saleAddToInventoryFromDetail;
 
 async function openSellShoeModal(itemId, size) {
-  const item = await dbGet("items", itemId);
-  if (!item) {
-    toast("Item not found", "err");
-    return;
-  }
-  const sizes = await getShoeSizes(item.code);
-  const sizeRec = sizes.find((s) => s.size === size);
-  const availableQty = sizeRec
-    ? await readableStockQty(sizeRec, sizeRec.id)
-    : 0;
-  if (!sizeRec || availableQty <= 0) {
-    toast("Size " + size + " is out of stock", "err");
-    return;
-  }
-  _isShoeSale = true;
-  _sellShoeItem = item;
-  _sellShoeSize = sizeRec;
-  currentSellItemId = itemId;
-  const t = getTypeObj(item.type);
-  const el = (id) => document.getElementById(id);
-  if (el("sm-icon")) {
-    el("sm-icon").textContent = t.emoji;
-    el("sm-icon").style.background = t.color || "var(--surface2)";
-  }
-  if (el("sm-name"))
-    el("sm-name").textContent = item.name + " (Size " + size + ")";
-  if (el("sm-meta")) el("sm-meta").textContent = item.code + " - Size " + size;
-  if (el("sm-stock")) el("sm-stock").textContent = availableQty;
-  const sellPrice = _firstSalePrice(sizeRec.sellPrice, item.sellPrice, item.sell) ?? 0;
-  const sellPriceMin = Number(sizeRec.sellPriceMin) || 0;
-  if (el("sm-sell")) el("sm-sell").textContent = fmt(sellPrice);
-  const priceRange = el("sm-price-range");
-  const minPriceValue = el("sm-price-min-val");
-  if (priceRange) {
-    if (sellPriceMin > 0 && sellPriceMin < sellPrice) {
-      if (minPriceValue) minPriceValue.textContent = fmt(sellPriceMin);
-      priceRange.style.display = "block";
-    } else {
-      priceRange.style.display = "none";
+  try {
+    const item = await dbGet("items", itemId);
+    if (!item) {
+      toast("Item not found", "err");
+      return;
     }
+    const sizes = await getShoeSizes(item.code);
+    const sizeRec = sizes.find((entry) => String(entry.size) === String(size));
+    const availableQty = sizeRec
+      ? await readableStockQty(sizeRec, sizeRec.id)
+      : 0;
+    if (!sizeRec || availableQty <= 0) {
+      toast("Size " + size + " is out of stock", "err");
+      return;
+    }
+    openQuickSell(item, "", sizeRec, availableQty);
+  } catch (error) {
+    console.error("[openSellShoeModal]", error);
+    toast("Could not open sale form: " + (error.message || "Unknown error"), "err");
   }
-  if (el("sm-cur")) el("sm-cur").textContent = currency;
-  if (el("sm-qty")) {
-    el("sm-qty").value = 0;
-    el("sm-qty").min = 0;
-    el("sm-qty").max = availableQty;
-  }
-  if (el("sm-actual")) el("sm-actual").value = "";
-  _toggleSmBuyField(sizeRec.buyPrice || item.buyPrice || 0);
-  _showSellFormPage();
-  updateSellModal();
 }
 window.openSellShoeModal = openSellShoeModal;
 

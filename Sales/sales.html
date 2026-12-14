@@ -104,14 +104,16 @@
     <section id="quick-sell-page" class="quick-sell-page" aria-labelledby="quick-sell-title" hidden>
       <header class="add-hero quick-sell-page-header">
         <div class="add-hero-text">
-          <h1 class="add-hero-title" id="quick-sell-title">Sell item not in inventory</h1>
+          <h1 class="add-hero-title" id="quick-sell-title">Sell item</h1>
           <p class="add-hero-sub" id="quick-sell-note">
-            This item will be added to inventory as Record Only. Stock quantity will not be tracked.
+            This sale will be recorded without adding the item to inventory.
           </p>
         </div>
-        <button type="button" class="add-cancel-btn" onclick="closeQuickSell()">Back to Sales</button>
+        <button type="button" class="add-cancel-btn" onclick="closeQuickSell()">Back</button>
       </header>
       <input id="quick-sell-item-id" type="hidden" />
+      <input id="quick-sell-item-incomplete" type="hidden" />
+      <input id="quick-sell-size-id" type="hidden" />
       <section class="add-card add-entry-card quick-sell-card" aria-label="Sale details">
         <div class="add-entry-toolbar quick-sell-mode-toolbar">
           <div class="add-entry-mode">
@@ -141,12 +143,30 @@
               <option value="">Choose category...</option>
             </select>
           </label>
+          <label class="add-field" id="quick-sell-size-field" hidden>
+            <span class="add-label">Size</span>
+            <input class="add-input" id="quick-sell-size" type="text" readonly />
+          </label>
+          <label
+            class="quick-sell-inventory-option"
+            id="quick-sell-inventory-option"
+          >
+            <input
+              type="checkbox"
+              id="quick-sell-add-to-inventory"
+              onchange="toggleQuickSellAddToInventory()"
+            />
+            <span>
+              <strong>Add to inventory</strong>
+              <small>Save this item to inventory when recording the sale.</small>
+            </span>
+          </label>
           <label class="add-field">
             <span class="add-label">Quantity to sell <span class="add-required">*</span></span>
             <input class="add-input" id="quick-sell-qty" type="number" min="0" max="999999" step="1" inputmode="numeric" value="0" required />
           </label>
           <label class="add-field quick-sell-stock-field" id="quick-sell-stock-field" hidden>
-            <span class="add-label">Stock quantity <span class="add-hint">(starts at 0)</span></span>
+            <span class="add-label">Stock quantity <span class="add-hint" id="quick-sell-stock-hint">(starts at 0)</span></span>
             <input class="add-input" id="quick-sell-stock-qty" type="number" min="0" max="999999" step="1" inputmode="numeric" value="0" />
           </label>
           <label class="add-field">
@@ -156,7 +176,7 @@
           <div class="add-field">
             <label class="add-label" for="quick-sell-buy">Buy price</label>
             <input class="add-input" id="quick-sell-buy" type="number" min="0" step="0.01" inputmode="decimal" value="0" />
-            <label class="add-hint" for="quick-sell-buy-unknown">
+            <label class="add-hint" id="quick-sell-buy-unknown-label" for="quick-sell-buy-unknown">
               <input id="quick-sell-buy-unknown" type="checkbox" onchange="toggleQuickSellBuyUnknown(this.checked)" />
               Buy price is unknown
             </label>
