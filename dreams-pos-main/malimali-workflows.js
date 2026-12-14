@@ -1,7 +1,7 @@
 (function (global) {
   "use strict";
 
-  const USERS = [
+  const DEFAULT_USERS = [
     {
       username: "onchari",
       pinHash: "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4",
@@ -24,6 +24,11 @@
       tabs: ["inventory", "sell"],
     },
   ];
+  const ROLE_TABS = Object.freeze({
+    super: ["dash", "inventory", "sell", "customers", "operations", "settings"],
+    user: ["dash", "inventory", "sell", "customers", "operations"],
+    clerk: ["inventory", "sell"],
+  });
   const SESSION_KEY = "mg_session";
   const SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
   const NO_IMAGE = "assets/img/product/noimage.png";
@@ -38,6 +43,7 @@
     { name: "General", emoji: "📦", color: "#1e293b", active: true, parentId: null, isFootwear: false, sortOrder: 8 },
   ];
   let currentUser = null;
+  let userAccounts = [];
   let cart = [];
   let itemCache = [];
   let shoeSizeCache = [];
@@ -87,6 +93,59 @@
       .join("");
   }
 
+  function publicUserAccount(user) {
+    const account = Object.assign({}, user);
+    delete account.pinHash;
+    return account;
+  }
+
+  async function initializeUserAccounts() {
+    await global.MaliMaliSQLite.initialize();
+    const existing = await global.MaliMaliSQLite.getAll("users");
+    if (!existing.length) {
+      await global.MaliMaliSQLite.runStoreTransaction(function (stores) {
+        if (stores.getAll("users").length) return;
+        const now = new Date().toISOString();
+        DEFAULT_USERS.forEach(function (user) {
+          stores.add("users", {
+            id: user.username,
+            username: user.username,
+            name: user.name,
+            role: user.role,
+            tabs: ROLE_TABS[user.role].slice(),
+            pinHash: user.pinHash,
+            active: true,
+            isDefault: true,
+            createdAt: now,
+            updatedAt: now,
+          });
+        });
+      });
+    }
+    userAccounts = (await global.MaliMaliSQLite.getAll("users"))
+      .filter(function (user) {
+        return user && user.id && user.username && ROLE_TABS[user.role];
+      }).map(function (user) {
+        return Object.assign({}, user, {
+          tabs: ROLE_TABS[user.role].slice(),
+        });
+      });
+    return userAccounts;
+  }
+
+  async function authenticateUser(username, pin) {
+    await initializeUserAccounts();
+    const normalizedUsername = String(username || "").trim().toLowerCase();
+    const pinHash = await hashPin(pin);
+    const user = userAccounts.find(function (account) {
+      return account.username === normalizedUsername &&
+        account.active !== false && account.pinHash === pinHash;
+    });
+    if (!user) return null;
+    currentUser = user;
+    return publicUserAccount(user);
+  }
+
   function goSignin() {
     global.location.replace("signin.html");
   }
@@ -96,22 +155,31 @@
     return (path.slice(path.lastIndexOf("/") + 1) || "index.html").toLowerCase();
   }
 
+  function sessionStorageKey() {
+    const path = global.location.pathname.replace(/\/+/g, "/");
+    if (/(^|\/)staging(?:\/|$)/.test(path)) return SESSION_KEY + "_staging";
+    if (["localhost", "127.0.0.1", ""].includes(global.location.hostname)) {
+      return SESSION_KEY + "_development";
+    }
+    return SESSION_KEY;
+  }
+
   function restoreSession() {
     let data;
     try {
-      data = JSON.parse(global.localStorage.getItem(SESSION_KEY) || "null");
+      data = JSON.parse(global.localStorage.getItem(sessionStorageKey()) || "null");
     } catch (error) {
       console.warn("Discarding an invalid saved session.", error);
     }
-    const user = data && USERS.find(function (entry) {
-      return entry.username === data.username;
+    const user = data && userAccounts.find(function (entry) {
+      return entry.username === data.username && entry.active !== false;
     });
     if (!user || (data.ts && Date.now() - data.ts > SESSION_TTL)) {
-      global.localStorage.removeItem(SESSION_KEY);
+      global.localStorage.removeItem(sessionStorageKey());
       return null;
     }
     global.localStorage.setItem(
-      SESSION_KEY,
+      sessionStorageKey(),
       JSON.stringify({ username: user.username, ts: Date.now() }),
     );
     return user;
@@ -263,17 +331,15 @@
     const username = document.getElementById("malimali-username").value.trim().toLowerCase();
     const pin = document.getElementById("malimali-pin").value.trim();
     const error = document.getElementById("malimali-login-error");
-    const user = USERS.find(function (entry) { return entry.username === username; });
-    const pinHash = await hashPin(pin);
-    if (!user || user.pinHash !== pinHash) {
+    const user = await authenticateUser(username, pin);
+    if (!user) {
       error.hidden = false;
       document.getElementById("malimali-pin").value = "";
       document.getElementById("malimali-pin").focus();
       return;
     }
-    await global.MaliMaliSQLite.initialize();
     global.localStorage.setItem(
-      SESSION_KEY,
+      sessionStorageKey(),
       JSON.stringify({ username: user.username, ts: Date.now() }),
     );
     global.location.replace(user.tabs.includes("dash") ? "index.html" :
@@ -281,7 +347,7 @@
   }
 
   function logout() {
-    global.localStorage.removeItem(SESSION_KEY);
+    global.localStorage.removeItem(sessionStorageKey());
     global.location.replace("signin.html");
   }
 
@@ -3427,15 +3493,248 @@
       }).join("") + '</tbody></table></div></div></div>';
   }
 
+  function activeSuperUsers(users) {
+    return users.filter(function (user) {
+      return user.role === "super" && user.active !== false;
+    });
+  }
+
+  async function saveUserAccount(input) {
+    if (!currentUser || currentUser.role !== "super") {
+      throw new Error("Only a super user can manage accounts.");
+    }
+    if (!input || typeof input !== "object") {
+      throw new Error("Enter account details before saving.");
+    }
+    await initializeUserAccounts();
+    const username = String(input.username || "").trim().toLowerCase();
+    const editingUsername = String(input.editingUsername || "").trim().toLowerCase();
+    const existing = editingUsername
+      ? userAccounts.find(function (user) { return user.username === editingUsername; })
+      : null;
+    if (editingUsername && !existing) throw new Error("The selected account no longer exists.");
+    if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
+      throw new Error("Username must be 3–32 characters using letters, numbers, dots, dashes, or underscores.");
+    }
+    if (existing && username !== existing.username) {
+      throw new Error("Usernames cannot be changed after an account is created.");
+    }
+    if (!existing && userAccounts.some(function (user) {
+      return user.username === username;
+    })) {
+      throw new Error("That username is already in use.");
+    }
+    const name = String(input.name || "").trim();
+    if (name.length < 2 || name.length > 80) {
+      throw new Error("Enter a name between 2 and 80 characters.");
+    }
+    const role = String(input.role || "");
+    if (!ROLE_TABS[role]) throw new Error("Choose a valid user role.");
+    const active = input.active == null
+      ? !existing || existing.active !== false
+      : input.active === true;
+    const pin = String(input.pin || "").trim();
+    if ((!existing || pin) && !/^\d{4,8}$/.test(pin)) {
+      throw new Error("PIN must contain 4–8 digits.");
+    }
+    if (existing && existing.username === currentUser.username &&
+      (!active || role !== "super")) {
+      throw new Error("You cannot deactivate or demote your own super account.");
+    }
+    const pinHash = pin ? await hashPin(pin) : existing.pinHash;
+    const now = new Date().toISOString();
+    const record = {
+      id: username,
+      username: username,
+      name: name,
+      role: role,
+      tabs: ROLE_TABS[role].slice(),
+      pinHash: pinHash,
+      active: active,
+      isDefault: existing ? existing.isDefault === true : false,
+      createdAt: existing ? existing.createdAt : now,
+      createdBy: existing ? existing.createdBy : currentUser.username,
+      updatedAt: now,
+      updatedBy: currentUser.username,
+    };
+
+    await global.MaliMaliSQLite.runStoreTransaction(function (stores) {
+      const actor = stores.get("users", currentUser.username);
+      if (!actor || actor.active === false || actor.role !== "super") {
+        throw new Error("Only an active super user can manage accounts.");
+      }
+      const current = stores.get("users", username);
+      if (existing && !current) throw new Error("The selected account no longer exists.");
+      if (!existing && current) throw new Error("That username is already in use.");
+      const accounts = stores.getAll("users").filter(function (user) {
+        return user.username !== username;
+      }).concat(record);
+      if (!activeSuperUsers(accounts).length) {
+        throw new Error("At least one active super user must remain.");
+      }
+      if (existing) stores.put("users", record);
+      else stores.add("users", record);
+    });
+    userAccounts = await global.MaliMaliSQLite.getAll("users");
+    const saved = userAccounts.find(function (user) {
+      return user.username === username;
+    });
+    if (currentUser.username === username) currentUser = saved;
+    return publicUserAccount(saved);
+  }
+
+  async function setUserActive(username, active) {
+    if (!currentUser || currentUser.role !== "super") {
+      throw new Error("Only a super user can manage accounts.");
+    }
+    await initializeUserAccounts();
+    const normalizedUsername = String(username || "").trim().toLowerCase();
+    const existing = userAccounts.find(function (user) {
+      return user.username === normalizedUsername;
+    });
+    if (!existing) throw new Error("The selected account no longer exists.");
+    if (existing.username === currentUser.username && active !== true) {
+      throw new Error("You cannot deactivate your own account.");
+    }
+
+    await global.MaliMaliSQLite.runStoreTransaction(function (stores) {
+      const actor = stores.get("users", currentUser.username);
+      if (!actor || actor.active === false || actor.role !== "super") {
+        throw new Error("Only an active super user can manage accounts.");
+      }
+      const account = stores.get("users", normalizedUsername);
+      if (!account) throw new Error("The selected account no longer exists.");
+      account.active = active === true;
+      account.updatedAt = new Date().toISOString();
+      account.updatedBy = currentUser.username;
+      const accounts = stores.getAll("users").filter(function (user) {
+        return user.username !== normalizedUsername;
+      }).concat(account);
+      if (!activeSuperUsers(accounts).length) {
+        throw new Error("At least one active super user must remain.");
+      }
+      stores.put("users", account);
+    });
+    userAccounts = await global.MaliMaliSQLite.getAll("users");
+    return userAccounts.find(function (user) {
+      return user.username === normalizedUsername;
+    }).active !== false;
+  }
+
   async function renderUsers() {
+    if (!currentUser || currentUser.role !== "super") {
+      throw new Error("Only a super user can manage accounts.");
+    }
+    await initializeUserAccounts();
+    const users = userAccounts.slice().sort(function (a, b) {
+      return a.username.localeCompare(b.username);
+    });
     const content = document.querySelector(".page-wrapper .content");
-    content.innerHTML = '<div class="page-header"><div class="page-title"><h4>Users & roles</h4><h6>Access profiles are managed in the app configuration</h6></div></div>' +
-      '<div class="alert alert-warning">User management remains limited to the configured shop accounts. Creating new accounts or changing PINs has not been migrated.</div>' +
-      '<div class="card"><div class="card-body"><div class="table-responsive"><table class="table"><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Access</th></tr></thead><tbody>' +
-      USERS.map(function (user) {
+    content.innerHTML = '<div class="page-header"><div class="page-title"><h4>Users & roles</h4><h6>Manage local shop accounts</h6></div><a class="btn btn-outline-secondary" href="index.html?view=settings">Settings</a></div>' +
+      '<div class="alert alert-info">Accounts are stored only in this browser and environment. They are not synchronized or included in business-data backups.</div>' +
+      '<div class="card"><div class="card-body"><h5 id="malimali-user-form-title">Create user</h5>' +
+      '<form id="malimali-user-form"><div class="row"><div class="col-md-4 form-group"><label for="malimali-user-username">Username</label><input id="malimali-user-username" class="form-control" autocomplete="off" maxlength="32" required></div>' +
+      '<div class="col-md-4 form-group"><label for="malimali-user-name">Name</label><input id="malimali-user-name" class="form-control" maxlength="80" required></div>' +
+      '<div class="col-md-4 form-group"><label for="malimali-user-role">Role</label><select id="malimali-user-role" class="form-control"><option value="clerk">Clerk</option><option value="user">User</option><option value="super">Super</option></select></div>' +
+      '<div class="col-md-4 form-group"><label for="malimali-user-pin">PIN</label><input id="malimali-user-pin" class="form-control" type="password" inputmode="numeric" autocomplete="new-password" minlength="4" maxlength="8" pattern="[0-9]{4,8}" required><small id="malimali-user-pin-help">Use 4–8 digits. The PIN is stored as a hash.</small></div>' +
+      '<div class="col-md-4 form-group d-flex align-items-center"><label class="form-check-label"><input id="malimali-user-active" class="form-check-input me-2" type="checkbox" checked>Active account</label></div></div>' +
+      '<p id="malimali-user-error" class="text-danger" hidden></p><button id="malimali-user-save" class="btn btn-primary" type="submit">Create user</button> <button id="malimali-user-cancel" class="btn btn-outline-secondary" type="button" hidden>Cancel edit</button></form></div></div>' +
+      '<div class="card"><div class="card-body"><div class="table-responsive"><table class="table"><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Access</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+      users.map(function (user) {
         return "<tr><td>" + esc(user.username) + "</td><td>" + esc(user.name) +
-          "</td><td>" + esc(user.role) + "</td><td>" + esc(user.tabs.join(", ")) + "</td></tr>";
+          "</td><td>" + esc(user.role) + "</td><td>" + esc(user.tabs.join(", ")) +
+          "</td><td>" + (user.active === false ? "Inactive" : "Active") +
+          '</td><td><button class="btn btn-sm btn-outline-primary me-1" data-user-edit="' +
+          esc(user.username) + '">Edit</button><button class="btn btn-sm btn-outline-secondary" data-user-toggle="' +
+          esc(user.username) + '" data-active="' + (user.active !== false) + '"' +
+          (user.username === currentUser.username && user.active !== false ? " disabled" : "") + ">" +
+          (user.active === false ? "Activate" : "Deactivate") + "</button></td></tr>";
       }).join("") + '</tbody></table></div></div></div>';
+
+    const form = document.getElementById("malimali-user-form");
+    const usernameInput = document.getElementById("malimali-user-username");
+    const nameInput = document.getElementById("malimali-user-name");
+    const roleInput = document.getElementById("malimali-user-role");
+    const pinInput = document.getElementById("malimali-user-pin");
+    const activeInput = document.getElementById("malimali-user-active");
+    const saveButton = document.getElementById("malimali-user-save");
+    const cancelButton = document.getElementById("malimali-user-cancel");
+    const errorTarget = document.getElementById("malimali-user-error");
+    function resetUserForm() {
+      form.reset();
+      form.dataset.editingUsername = "";
+      usernameInput.disabled = false;
+      pinInput.required = true;
+      saveButton.textContent = "Create user";
+      document.getElementById("malimali-user-form-title").textContent = "Create user";
+      cancelButton.hidden = true;
+      errorTarget.hidden = true;
+    }
+    form.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      errorTarget.hidden = true;
+      saveButton.disabled = true;
+      try {
+        const saved = await saveUserAccount({
+          username: usernameInput.value,
+          editingUsername: form.dataset.editingUsername,
+          name: nameInput.value,
+          role: roleInput.value,
+          pin: pinInput.value,
+          active: activeInput.checked,
+        });
+        notify("Account " + saved.username + " saved on this device.", "success");
+        if (saved.username === currentUser.username) {
+          global.location.reload();
+          return;
+        }
+        await renderUsers();
+      } catch (error) {
+        errorTarget.textContent = error.message || "Account could not be saved.";
+        errorTarget.hidden = false;
+      } finally {
+        saveButton.disabled = false;
+      }
+    });
+    content.querySelectorAll("[data-user-edit]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        const user = userAccounts.find(function (entry) {
+          return entry.username === button.dataset.userEdit;
+        });
+        if (!user) return;
+        form.dataset.editingUsername = user.username;
+        usernameInput.value = user.username;
+        usernameInput.disabled = true;
+        nameInput.value = user.name;
+        roleInput.value = user.role;
+        pinInput.value = "";
+        pinInput.required = false;
+        activeInput.checked = user.active !== false;
+        saveButton.textContent = "Save changes";
+        document.getElementById("malimali-user-form-title").textContent = "Edit " + user.username;
+        cancelButton.hidden = false;
+        errorTarget.hidden = true;
+        nameInput.focus();
+      });
+    });
+    content.querySelectorAll("[data-user-toggle]").forEach(function (button) {
+      button.addEventListener("click", async function () {
+        const nextActive = button.dataset.active !== "true";
+        if (!nextActive && !global.confirm(
+          "Deactivate " + button.dataset.userToggle + "? Their account can be reactivated later.",
+        )) return;
+        button.disabled = true;
+        try {
+          await setUserActive(button.dataset.userToggle, nextActive);
+          notify("Account status updated.", "success");
+          await renderUsers();
+        } catch (error) {
+          notify(error.message || "Account status could not be changed.", "danger");
+          button.disabled = false;
+        }
+      });
+    });
+    cancelButton.addEventListener("click", resetUserForm);
   }
 
   async function renderSettings() {
@@ -3457,7 +3756,7 @@
             ? syncStatus.message : "First Sync is required before automatic sync can start."
           : "Development uses local storage only. Cloud sync is disabled."
       : "Synchronization module is loading.";
-    content.innerHTML = '<div class="page-header"><div class="page-title"><h4>Application settings</h4><h6>Local storage and data backup</h6></div></div>' +
+    content.innerHTML = '<div class="page-header"><div class="page-title"><h4>Application settings</h4><h6>Local storage and data backup</h6></div><a class="btn btn-outline-primary" href="index.html?view=users">Manage users</a></div>' +
       '<div class="alert alert-info">SQLite is the active local system of record. Local changes are saved offline and queued for synchronization.</div>' +
       '<div class="card"><div class="card-body"><h5>Cloud synchronization</h5><p id="malimali-sync-status" role="status">' + esc(syncMessage) +
       '</p><p id="malimali-sync-counts">Pending: ' + (syncStatus ? syncStatus.pendingCount : "—") +
@@ -4224,12 +4523,6 @@
     }
     if (page === "signin.html") {
       document.title = "Sign in - Mandela General Stores";
-      const restored = restoreSession();
-      if (restored) {
-        global.location.replace(restored.tabs.includes("dash") ? "index.html" :
-          restored.tabs.includes("sell") ? "pos.html" : "productlist.html");
-        return;
-      }
       const loginForm = document.querySelector(".login-userset");
       if (loginForm) {
         loginForm.innerHTML = '<div class="login-logo"><img src="assets/img/logo.png" alt="Mandela General Stores"></div>' +
@@ -4248,6 +4541,16 @@
           if (event.key === "Enter") login().catch(function (error) { notify(error.message, "danger"); });
         });
       }
+      initializeUserAccounts().then(function () {
+        const restored = restoreSession();
+        if (restored) {
+          global.location.replace(restored.tabs.includes("dash") ? "index.html" :
+            restored.tabs.includes("sell") ? "pos.html" : "productlist.html");
+        }
+      }).catch(function (error) {
+        console.error("User accounts could not be loaded.", error);
+        notify(error.message || "User accounts could not be loaded.", "danger");
+      });
       return;
     }
     if (redirectTemplateAlias()) return;
@@ -4274,49 +4577,91 @@
       global.location.replace("index.html?view=unavailable&source=" + encodeURIComponent(page));
       return;
     }
+    if (!global.localStorage.getItem(sessionStorageKey())) {
+      goSignin();
+      return;
+    }
     if (global.navigator.serviceWorker) {
       global.navigator.serviceWorker.register("./sw.js").catch(function (error) {
         console.error("Service worker registration failed.", error);
       });
     }
-    if (!guardRoute()) return;
-    const syncReady = loadSyncIntegration().catch(function (error) {
-      console.error("Synchronization module could not be loaded.", error);
-      return null;
-    });
-    global.MaliMaliSQLite.initialize().then(ensureDefaultTypes).then(ensureBrands)
-      .then(function () { return syncReady; }).then(function () {
-      const view = new URLSearchParams(global.location.search).get("view");
-      if (page === "addproduct.html" || page === "editproduct.html") {
-        renderSafely(enhanceProductForm, "Product editor");
-      }
-      if (page === "productlist.html") enhanceProductList();
-      if (page === "index.html" && view === "businessday") renderBusinessDay().catch(function (error) {
-        notify(error.message || "Business-day data could not be loaded.", "danger");
+    global.MaliMaliSQLite.initialize()
+      .then(ensureDefaultTypes)
+      .then(ensureBrands)
+      .then(initializeUserAccounts)
+      .then(function () {
+        if (!guardRoute()) return false;
+        return loadSyncIntegration().catch(function (error) {
+          console.error("Synchronization module could not be loaded.", error);
+          return null;
+        }).then(function () { return true; });
+      })
+      .then(function (shouldRender) {
+        if (!shouldRender) return;
+        const view = new URLSearchParams(global.location.search).get("view");
+        if (page === "addproduct.html" || page === "editproduct.html") {
+          renderSafely(enhanceProductForm, "Product editor");
+        }
+        if (page === "productlist.html") enhanceProductList();
+        if (page === "index.html" && view === "businessday") {
+          renderBusinessDay().catch(function (error) {
+            notify(error.message || "Business-day data could not be loaded.", "danger");
+          });
+        }
+        if (page === "index.html" && view === "finance") {
+          renderSafely(renderFinance, "Finance view");
+        }
+        if (page === "index.html" && view === "wishlist") {
+          renderSafely(renderWishlist, "Wishlist view");
+        }
+        if (page === "index.html" && view === "categories") {
+          renderSafely(renderCategories, "Categories view");
+        }
+        if (page === "index.html" && view === "customers") {
+          renderSafely(renderCustomers, "Customers view");
+        }
+        if (page === "index.html" && view === "reports") {
+          renderSafely(renderReports, "Reports view");
+        }
+        if (page === "index.html" && view === "inventory-report") {
+          renderSafely(renderInventoryReport, "Inventory report");
+        }
+        if (page === "index.html" && view === "stock") {
+          renderSafely(renderStockManagement, "Stock controls");
+        }
+        if (page === "index.html" && view === "stock-monitor") {
+          renderSafely(renderStockMonitor, "Stock alerts");
+        }
+        if (page === "index.html" && view === "inventory-import") {
+          renderInventoryImport();
+        }
+        if (page === "index.html" && view === "scan") {
+          renderBarcodeScanner();
+        }
+        if (page === "index.html" && view === "users") {
+          renderSafely(renderUsers, "Users view");
+        }
+        if (page === "index.html" && view === "settings") {
+          renderSafely(renderSettings, "Settings view");
+        }
+        if (page === "index.html" && view === "unavailable") {
+          renderUnavailablePage();
+        }
+        if (page === "index.html" && !view) {
+          renderSafely(renderDashboard, "Dashboard");
+        }
+        if (page === "saleslist.html") renderSalesHistory();
+        if (page === "pos.html") {
+          loadPos().catch(function (error) {
+            console.error("POS could not be loaded.", error);
+            notify(error.message || "POS could not be loaded.", "danger");
+          });
+        }
+      }).catch(function (error) {
+        console.error("SQLite initialization failed.", error);
+        notify(error.message || "Local database could not be opened.", "danger");
       });
-      if (page === "index.html" && view === "finance") renderSafely(renderFinance, "Finance view");
-      if (page === "index.html" && view === "wishlist") renderSafely(renderWishlist, "Wishlist view");
-      if (page === "index.html" && view === "categories") renderSafely(renderCategories, "Categories view");
-      if (page === "index.html" && view === "customers") renderSafely(renderCustomers, "Customers view");
-      if (page === "index.html" && view === "reports") renderSafely(renderReports, "Reports view");
-      if (page === "index.html" && view === "inventory-report") renderSafely(renderInventoryReport, "Inventory report");
-      if (page === "index.html" && view === "stock") renderSafely(renderStockManagement, "Stock controls");
-      if (page === "index.html" && view === "stock-monitor") renderSafely(renderStockMonitor, "Stock alerts");
-      if (page === "index.html" && view === "inventory-import") renderInventoryImport();
-      if (page === "index.html" && view === "scan") renderBarcodeScanner();
-      if (page === "index.html" && view === "users") renderSafely(renderUsers, "Users view");
-      if (page === "index.html" && view === "settings") renderSafely(renderSettings, "Settings view");
-      if (page === "index.html" && view === "unavailable") renderUnavailablePage();
-      if (page === "index.html" && !view) renderSafely(renderDashboard, "Dashboard");
-      if (page === "saleslist.html") renderSalesHistory();
-      if (page === "pos.html") loadPos().catch(function (error) {
-        console.error("POS could not be loaded.", error);
-        notify(error.message || "POS could not be loaded.", "danger");
-      });
-    }).catch(function (error) {
-      console.error("SQLite initialization failed.", error);
-      notify(error.message || "Local database could not be opened.", "danger");
-    });
   }
 
   global.MaliMaliWorkflows = Object.freeze({
@@ -4330,6 +4675,9 @@
     saveInventoryProduct: saveInventoryProduct,
     mutateInventoryStock: mutateInventoryStock,
     deleteInventoryProduct: deleteInventoryProduct,
+    authenticateUser: authenticateUser,
+    saveUserAccount: saveUserAccount,
+    setUserActive: setUserActive,
     saveCustomerTransaction: saveCustomerTransaction,
     importInventoryRows: importInventoryRows,
     parseInventoryCsv: parseInventoryCsv,

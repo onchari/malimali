@@ -162,7 +162,15 @@ test("SQLite imports legacy records and supports atomic store operations", async
     assert.equal(queue[0].payload._syncDeleted, true);
     const brandId = await api.add("brands", { name: "North Star", active: true });
     assert.equal((await api.get("brands", brandId)).name, "North Star");
+    const userId = await api.add("users", {
+      id: "local-user",
+      username: "local-user",
+      pinHash: "hashed-only",
+      role: "clerk",
+    });
+    assert.equal((await api.get("users", userId)).pinHash, "hashed-only");
     assert.equal((await api.getAll("sync_queue")).length, 1);
+    assert.equal(api.legacyStores.includes("users"), false);
     assert.ok(api.legacyStores.includes("brands"));
   } finally {
     delete global.window;

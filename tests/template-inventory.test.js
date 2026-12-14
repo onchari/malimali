@@ -3,13 +3,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { webcrypto } = require("node:crypto");
 
 const workflowSource = fs.readFileSync(
   path.join(__dirname, "..", "dreams-pos-main", "malimali-workflows.js"),
   "utf8",
 );
 
-function createInventoryHarness(seed) {
+function createInventoryHarness(seed, pageLocation) {
   const clone = (value) => JSON.parse(JSON.stringify(value));
   let records = new Map();
   let sequences = new Map();
@@ -65,6 +66,7 @@ function createInventoryHarness(seed) {
   }
 
   const api = {
+    async initialize() {},
     async getAll(storeName) {
       return makeTransaction(records, sequences).getAll(storeName);
     },
@@ -84,10 +86,26 @@ function createInventoryHarness(seed) {
     },
   };
   const document = { addEventListener() {} };
+  const storage = new Map();
+  const removedStorageKeys = [];
+  const localStorage = {
+    getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+    setItem(key, value) { storage.set(key, String(value)); },
+    removeItem(key) {
+      storage.delete(key);
+      removedStorageKeys.push(key);
+    },
+  };
   const window = {
     MaliMaliSQLite: api,
-    location: { pathname: "/index.html", search: "" },
-    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    location: Object.assign({
+      pathname: "/index.html",
+      search: "",
+      hostname: "localhost",
+      replace() {},
+    }, pageLocation || {}),
+    localStorage,
+    crypto: webcrypto,
     addEventListener() {},
     setTimeout() {},
     clearTimeout() {},
@@ -110,9 +128,10 @@ function createInventoryHarness(seed) {
     RegExp,
     Error,
     Intl,
+    TextEncoder,
   };
   vm.runInNewContext(workflowSource, context, { filename: "malimali-workflows.js" });
-  return { api, workflows: window.MaliMaliWorkflows };
+  return { api, workflows: window.MaliMaliWorkflows, removedStorageKeys };
 }
 
 function startWorkflowAt(pathname, search) {
@@ -164,6 +183,79 @@ test("empty unavailable route returns to the app entry", () => {
     ),
     "index.html",
   );
+});
+
+test("local user accounts migrate defaults and enforce PIN and role rules", async () => {
+  const { api, workflows } = createInventoryHarness({});
+  const admin = await workflows.authenticateUser("Onchari", "1234");
+  assert.equal(admin.role, "super");
+  assert.equal(Object.prototype.hasOwnProperty.call(admin, "pinHash"), false);
+  assert.equal((await api.getAll("users")).length, 3);
+
+  const created = await workflows.saveUserAccount({
+    username: "cashier-1",
+    name: "Cashier One",
+    role: "clerk",
+    pin: "5791",
+    active: true,
+  });
+  assert.equal(created.tabs.includes("settings"), false);
+  assert.equal(created.pinHash, undefined);
+  assert.equal(await workflows.authenticateUser("cashier-1", "wrong"), null);
+  assert.equal((await api.get("users", "cashier-1")).pinHash.length, 64);
+
+  await assert.rejects(
+    workflows.saveUserAccount({
+      username: "cashier-1",
+      editingUsername: "cashier-1",
+      name: "Cashier One",
+      role: "user",
+      pin: "12",
+      active: true,
+    }),
+    /PIN must contain 4–8 digits/,
+  );
+  await workflows.saveUserAccount({
+    username: "cashier-1",
+    editingUsername: "cashier-1",
+    name: "Cashier One",
+    role: "user",
+    pin: "2468",
+    active: true,
+  });
+  assert.equal((await workflows.authenticateUser("cashier-1", "5791")), null);
+  assert.equal((await workflows.authenticateUser("cashier-1", "2468")).role, "user");
+  await assert.rejects(
+    workflows.saveUserAccount({
+      username: "extra-user",
+      name: "Extra User",
+      role: "clerk",
+      pin: "1357",
+      active: true,
+    }),
+    /Only a super user/,
+  );
+
+  await workflows.authenticateUser("onchari", "1234");
+  await workflows.setUserActive("cashier-1", false);
+  assert.equal(await workflows.authenticateUser("cashier-1", "2468"), null);
+  await assert.rejects(
+    workflows.setUserActive("onchari", false),
+    /cannot deactivate your own account/,
+  );
+});
+
+test("development and staging user sessions use environment-specific storage keys", () => {
+  const development = createInventoryHarness({});
+  development.workflows.logout();
+  assert.equal(development.removedStorageKeys[0], "mg_session_development");
+
+  const staging = createInventoryHarness({}, {
+    hostname: "onchari.github.io",
+    pathname: "/malimali/staging/signin.html",
+  });
+  staging.workflows.logout();
+  assert.equal(staging.removedStorageKeys[0], "mg_session_staging");
 });
 
 test("footwear product creation and stock receipt preserve per-size quantities and ledger", async () => {
