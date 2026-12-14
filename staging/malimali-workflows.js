@@ -48,7 +48,7 @@
   let itemCache = [];
   let shoeSizeCache = [];
   let customerCache = [];
-  let salesHistoryTable = null;
+  let appReady = false;
   let saveInProgress = false;
 
   function esc(value) {
@@ -147,12 +147,116 @@
   }
 
   function goSignin() {
-    global.location.replace("signin.html");
+    global.location.replace("index.html?view=signin");
   }
 
   function currentPageName() {
     const path = global.location.pathname;
     return (path.slice(path.lastIndexOf("/") + 1) || "index.html").toLowerCase();
+  }
+
+  function currentView() {
+    return new URLSearchParams(global.location.search).get("view") || "dashboard";
+  }
+
+  function viewForPage(page, search) {
+    const aliases = {
+      "add-sales.html": "sell",
+      "addproduct.html": "product-form",
+      "editproduct.html": "product-form",
+      "productlist.html": "inventory",
+      "product-details.html": "inventory",
+      "pos.html": "sell",
+      "sales-details.html": "sales-history",
+      "edit-sales.html": "sales-history",
+      "saleslist.html": "sales-history",
+      "salesreturnlist.html": "sales-history",
+      "salesreturnlists.html": "sales-history",
+      "createsalesreturn.html": "sales-history",
+      "createsalesreturns.html": "sales-history",
+      "signin.html": "signin",
+      "signup.html": "signin",
+      "forgetpassword.html": "signin",
+      "addcategory.html": "categories",
+      "categorylist.html": "categories",
+      "subcategorylist.html": "categories",
+      "subaddcategory.html": "categories",
+      "brandlist.html": "categories",
+      "addbrand.html": "categories",
+      "editbrand.html": "categories",
+      "expenselist.html": "finance",
+      "createexpense.html": "finance",
+      "editexpense.html": "finance",
+      "expensecategory.html": "finance",
+      "purchaselist.html": "wishlist",
+      "addpurchase.html": "wishlist",
+      "editpurchase.html": "wishlist",
+      "purchaseorderreport.html": "wishlist",
+      "purchasereport.html": "wishlist",
+      "customerlist.html": "customers",
+      "addcustomer.html": "customers",
+      "editcustomer.html": "customers",
+      "customerreport.html": "customers",
+      "inventoryreport.html": "inventory-report",
+      "importproduct.html": "inventory-import",
+      "barcode.html": "scan",
+      "salesreport.html": "reports",
+      "invoicereport.html": "reports",
+      "supplierreport.html": "reports",
+      "userlist.html": "users",
+      "userlists.html": "users",
+      "adduser.html": "users",
+      "edituser.html": "users",
+      "newuser.html": "users",
+      "newuseredit.html": "users",
+      "generalsettings.html": "settings",
+      "paymentsettings.html": "settings",
+      "currencysettings.html": "settings",
+      "grouppermissions.html": "settings",
+      "purchasereturnlist.html": "wishlist",
+      "createpurchasereturn.html": "wishlist",
+    };
+    const query = new URLSearchParams(search || "");
+    return page === "index.html"
+      ? query.get("view") || "dashboard"
+      : aliases[page] || "unavailable";
+  }
+
+  function routeUrl(view, search) {
+    const params = new URLSearchParams(search || "");
+    params.set("view", view);
+    return "index.html?" + params.toString();
+  }
+
+  function navigateToView(view, search, replace) {
+    const url = routeUrl(view, search);
+    if (replace) global.history.replaceState({}, "", url);
+    else global.history.pushState({}, "", url);
+    renderCurrentView();
+  }
+
+  function installSpaNavigation() {
+    if (global.__malimaliSpaNavigationInstalled) return;
+    global.__malimaliSpaNavigationInstalled = true;
+    document.addEventListener("click", function (event) {
+      const link = event.target.closest && event.target.closest("a[href]");
+      if (!link || link.target || link.hasAttribute("download")) return;
+      if (/^(#|javascript:|mailto:|tel:)/i.test(link.getAttribute("href") || "")) return;
+      const url = new URL(link.href, global.location.href);
+      if (url.origin !== global.location.origin) return;
+      if (!appReady) {
+        event.preventDefault();
+        return;
+      }
+      const page = url.pathname.slice(url.pathname.lastIndexOf("/") + 1).toLowerCase();
+      const view = viewForPage(page, url.search);
+      if (view === "unavailable" && page === "index.html") return;
+      event.preventDefault();
+      navigateToView(view, url.search);
+    });
+    global.addEventListener("popstate", function () {
+      if (appReady) renderCurrentView();
+    });
   }
 
   function sessionStorageKey() {
@@ -186,95 +290,26 @@
   }
 
   function routePermission() {
-    const page = currentPageName();
-    const view = new URLSearchParams(global.location.search).get("view");
-    if (/^(signin|signup|forgetpassword)\.html$/.test(page)) return "public";
-    if (page === "index.html" && view === "businessday") return "operations";
-    if (page === "index.html" && view === "finance") return "operations";
-    if (page === "index.html" && view === "reports") return "operations";
-    if (page === "index.html" && view === "users") return "settings";
-    if (page === "index.html" && view === "settings") return "settings";
-    if (page === "index.html" && (view === "wishlist" || view === "categories" ||
-      view === "inventory-report" || view === "stock" || view === "stock-monitor" ||
-      view === "inventory-import" || view === "scan")) return "inventory";
-    if (page === "index.html" && view === "customers") return "customers";
-    if (page === "pos.html" || page === "add-sales.html" ||
-      page === "saleslist.html" || page === "sales-details.html") return "sell";
-    if (page === "addproduct.html" || page === "editproduct.html" ||
-      page === "productlist.html" || page === "product-details.html" ||
-      page === "addcategory.html" || page === "categorylist.html" ||
-      page === "subcategorylist.html" || page === "subaddcategory.html" ||
-      page === "importproduct.html" || page === "barcode.html") return "inventory";
-    if (/^(expenselist|createexpense|editexpense|expensecategory|purchaselist|addpurchase|editpurchase|purchaseorderreport|purchasereport|supplierreport|invoicereport)\.html$/.test(page)) return "operations";
-    if (page === "generalsettings.html" || page === "paymentsettings.html" ||
-      page === "currencysettings.html" || page === "grouppermissions.html" ||
-      /^(userlist|userlists|adduser|edituser|newuser|newuseredit|createpermission|editpermission)\.html$/.test(page)) return "settings";
+    const view = currentView();
+    if (view === "signin") return "public";
+    if (view === "businessday" || view === "finance" || view === "reports") return "operations";
+    if (view === "users" || view === "settings") return "settings";
+    if (view === "wishlist" || view === "categories" || view === "inventory-report" ||
+      view === "stock" || view === "stock-monitor" || view === "inventory-import" ||
+      view === "scan" || view === "inventory" || view === "product-form") return "inventory";
+    if (view === "customers") return "customers";
+    if (view === "sell" || view === "sales-history") return "sell";
     return "dash";
   }
 
   function redirectTemplateAlias() {
     const page = currentPageName();
-    const aliases = {
-      "add-sales.html": "pos.html",
-      "addcategory.html": "index.html?view=categories",
-      "categorylist.html": "index.html?view=categories",
-      "subcategorylist.html": "index.html?view=categories",
-      "subaddcategory.html": "index.html?view=categories",
-      "brandlist.html": "index.html?view=categories",
-      "addbrand.html": "index.html?view=categories",
-      "editbrand.html": "index.html?view=categories",
-      "expenselist.html": "index.html?view=finance",
-      "createexpense.html": "index.html?view=finance",
-      "editexpense.html": "index.html?view=finance",
-      "expensecategory.html": "index.html?view=finance",
-      "purchaselist.html": "index.html?view=wishlist",
-      "addpurchase.html": "index.html?view=wishlist",
-      "editpurchase.html": "index.html?view=wishlist",
-      "purchaseorderreport.html": "index.html?view=wishlist",
-      "purchasereport.html": "index.html?view=wishlist",
-      "customerlist.html": "index.html?view=customers",
-      "addcustomer.html": "index.html?view=customers",
-      "editcustomer.html": "index.html?view=customers",
-      "customerreport.html": "index.html?view=customers",
-      "inventoryreport.html": "index.html?view=inventory-report",
-      "importproduct.html": "index.html?view=inventory-import",
-      "barcode.html": "index.html?view=scan",
-      "salesreport.html": "index.html?view=reports",
-      "invoicereport.html": "index.html?view=reports",
-      "supplierreport.html": "index.html?view=reports",
-      "userlist.html": "index.html?view=users",
-      "userlists.html": "index.html?view=users",
-      "adduser.html": "index.html?view=users",
-      "edituser.html": "index.html?view=users",
-      "newuser.html": "index.html?view=users",
-      "newuseredit.html": "index.html?view=users",
-      "generalsettings.html": "index.html?view=settings",
-      "paymentsettings.html": "index.html?view=settings",
-      "currencysettings.html": "index.html?view=settings",
-      "grouppermissions.html": "index.html?view=settings",
-      "salesreturnlist.html": "saleslist.html",
-      "salesreturnlists.html": "saleslist.html",
-      "createsalesreturn.html": "saleslist.html",
-      "createsalesreturns.html": "saleslist.html",
-      "purchasereturnlist.html": "index.html?view=wishlist",
-      "createpurchasereturn.html": "index.html?view=wishlist",
-      "editproduct.html": "editproduct.html",
-      "productlist.html": "productlist.html",
-      "pos.html": "pos.html",
-      "saleslist.html": "saleslist.html",
-      "sales-details.html": "saleslist.html",
-      "edit-sales.html": "saleslist.html",
-      "product-details.html": "productlist.html",
-    };
-    const destination = aliases[page];
-    if (destination) {
-      const current = page + global.location.search;
-      if (destination !== current) {
-        global.location.replace(destination);
-        return true;
-      }
-    }
-    return false;
+    if (page === "index.html") return false;
+    global.location.replace(routeUrl(
+      viewForPage(page, global.location.search),
+      global.location.search,
+    ));
+    return true;
   }
 
   function guardRoute() {
@@ -287,7 +322,7 @@
     }
     if (!currentUser.tabs.includes(permission)) {
       notify("Your account does not have access to this page.", "danger");
-      global.location.replace(currentUser.tabs.includes("sell") ? "pos.html" : "productlist.html");
+      navigateToView(currentUser.tabs.includes("sell") ? "sell" : "inventory", "", true);
       return false;
     }
     document.querySelectorAll('a[href="signin.html"]').forEach(function (link) {
@@ -342,13 +377,17 @@
       sessionStorageKey(),
       JSON.stringify({ username: user.username, ts: Date.now() }),
     );
-    global.location.replace(user.tabs.includes("dash") ? "index.html" :
-      user.tabs.includes("sell") ? "pos.html" : "productlist.html");
+    await loadSyncIntegration().catch(function (error) {
+      console.error("Synchronization module could not be loaded.", error);
+    });
+    appReady = true;
+    navigateToView(user.tabs.includes("dash") ? "dashboard" :
+      user.tabs.includes("sell") ? "sell" : "inventory", "", true);
   }
 
   function logout() {
     global.localStorage.removeItem(sessionStorageKey());
-    global.location.replace("signin.html");
+    global.location.replace("index.html?view=signin");
   }
 
   function localDate() {
@@ -1195,7 +1234,7 @@
           sizeRows: readSizeRows(),
           photoData: photoData,
         });
-        global.location.href = "productlist.html?saved=" + encodeURIComponent(savedId);
+        navigateToView("inventory", "?saved=" + encodeURIComponent(savedId));
       } catch (error) {
         status(error.message || "Product could not be saved.", "danger");
       }
@@ -1251,7 +1290,7 @@
       const editLink = event.target.closest('a[href="editproduct.html"]');
       if (editLink) {
         event.preventDefault();
-        global.location.href = "editproduct.html?id=" + encodeURIComponent(itemId);
+        navigateToView("product-form", "?id=" + encodeURIComponent(itemId));
         return;
       }
       const deleteLink = event.target.closest(".confirm-text");
@@ -1307,7 +1346,8 @@
       '<div class="d-flex justify-content-between"><strong>Total</strong><strong id="malimali-total">KES 0</strong></div>' +
       '<button id="malimali-checkout" class="btn btn-submit w-100 mt-3">Complete sale</button></div></div></div></div>';
     document.getElementById("malimali-pos-search").addEventListener("input", renderPosProducts);
-    document.getElementById("malimali-open-day").addEventListener("click", openBusinessDay);
+    const openDayButton = document.getElementById("malimali-open-day");
+    if (openDayButton) openDayButton.addEventListener("click", openBusinessDay);
     document.getElementById("malimali-checkout").addEventListener("click", checkout);
     document.getElementById("malimali-payment").addEventListener("change", function (event) {
       const isCredit = event.target.value === "credit";
@@ -3324,9 +3364,9 @@
       const item = (await global.MaliMaliSQLite.getAll("items")).find(function (entry) {
         return normalizeCode(entry.code) === code;
       });
-      if (item) global.location.href = "editproduct.html?id=" + encodeURIComponent(item.id);
+      if (item) navigateToView("product-form", "?id=" + encodeURIComponent(item.id));
       else if (global.confirm("No product has SKU " + code + ". Create it now?")) {
-        global.location.href = "addproduct.html?code=" + encodeURIComponent(code);
+        navigateToView("product-form", "?code=" + encodeURIComponent(code));
       }
     }
     async function scanFrame() {
@@ -3440,7 +3480,7 @@
       try {
         const count = await importInventoryRows(rows);
         notify(count + " inventory row(s) imported. Existing SKUs had stock received.", "success");
-        global.location.href = "productlist.html";
+        navigateToView("inventory");
       } catch (error) {
         notify(error.message || "Inventory import failed.", "danger");
       }
@@ -4285,10 +4325,9 @@
   }
 
   async function renderSalesHistory() {
-    const table = salesHistoryTable || document.querySelector(".datanew");
+    const table = document.querySelector(".datanew");
     const body = table && table.querySelector("tbody");
     if (!table || !body) return;
-    salesHistoryTable = table;
     table.classList.remove("datanew");
     const sales = (await global.MaliMaliSQLite.getAll("sales"))
       .sort(function (a, b) { return String(b.date || "").localeCompare(String(a.date || "")); });
@@ -4583,72 +4622,150 @@
     }
   }
 
-  function start() {
-    const page = currentPageName();
-    if (/^(signup|forgetpassword)\.html$/.test(page)) {
-      global.location.replace("signin.html");
-      return;
-    }
-    if (page === "signin.html") {
-      document.title = "Sign in - Mandela General Stores";
-      const loginForm = document.querySelector(".login-userset");
-      if (loginForm) {
-        loginForm.innerHTML = '<div class="login-logo"><img src="assets/img/logo.png" alt="Mandela General Stores"></div>' +
-          '<div class="login-userheading"><h3>Sign in</h3><h4>Use your shop username and PIN.</h4></div>' +
-          '<div class="form-login"><label for="malimali-username">Username</label><input id="malimali-username" autocomplete="username" required></div>' +
-          '<div class="form-login"><label for="malimali-pin">PIN</label><input id="malimali-pin" type="password" inputmode="numeric" autocomplete="current-password" required></div>' +
-          '<p id="malimali-login-error" class="text-danger" hidden>Username or PIN is incorrect.</p>' +
-          '<div class="form-login"><button id="malimali-login" class="btn btn-login w-100" type="button">Sign in</button></div>';
-        document.getElementById("malimali-login").addEventListener("click", function () {
-          login().catch(function (error) {
-            console.error("Sign-in failed.", error);
-            notify(error.message || "Sign-in failed.", "danger");
-          });
-        });
-        document.getElementById("malimali-pin").addEventListener("keydown", function (event) {
-          if (event.key === "Enter") login().catch(function (error) { notify(error.message, "danger"); });
-        });
-      }
-      initializeUserAccounts().then(function () {
-        const restored = restoreSession();
-        if (restored) {
-          global.location.replace(restored.tabs.includes("dash") ? "index.html" :
-            restored.tabs.includes("sell") ? "pos.html" : "productlist.html");
-        }
-      }).catch(function (error) {
-        console.error("User accounts could not be loaded.", error);
-        notify(error.message || "User accounts could not be loaded.", "danger");
+  function defaultViewForUser(user) {
+    return user.tabs.includes("dash") ? "dashboard" :
+      user.tabs.includes("sell") ? "sell" : "inventory";
+  }
+
+  function renderSignIn() {
+    document.body.classList.add("mali-auth-view");
+    document.title = "Sign in - Mandela General Stores";
+    const content = document.querySelector(".page-wrapper .content");
+    if (!content) return;
+    content.innerHTML = '<div class="row justify-content-center"><div class="col-12 col-md-6 col-lg-4">' +
+      '<div class="card"><div class="card-body"><h3>Sign in</h3><p>Use your shop username and PIN.</p>' +
+      '<div class="form-group"><label for="malimali-username">Username</label><input id="malimali-username" class="form-control" autocomplete="username" required></div>' +
+      '<div class="form-group"><label for="malimali-pin">PIN</label><input id="malimali-pin" class="form-control" type="password" inputmode="numeric" autocomplete="current-password" required></div>' +
+      '<p id="malimali-login-error" class="text-danger" hidden>Username or PIN is incorrect.</p>' +
+      '<button id="malimali-login" class="btn btn-primary w-100" type="button">Sign in</button></div></div></div></div>';
+    document.getElementById("malimali-login").addEventListener("click", function () {
+      login().catch(function (error) {
+        console.error("Sign-in failed.", error);
+        notify(error.message || "Sign-in failed.", "danger");
       });
+    });
+    document.getElementById("malimali-pin").addEventListener("keydown", function (event) {
+      if (event.key === "Enter") login().catch(function (error) {
+        notify(error.message || "Sign-in failed.", "danger");
+      });
+    });
+  }
+
+  function renderInventoryShell() {
+    const content = document.querySelector(".page-wrapper .content");
+    if (!content) return;
+    content.innerHTML = '<div class="page-header"><div class="page-title"><h4>Inventory</h4>' +
+      '<h6>Products stored on this device</h6></div><div class="page-btn">' +
+      '<a href="index.html?view=product-form" class="btn btn-added">Add product</a></div></div>' +
+      '<div class="row"><div class="col-lg-3 col-md-6"><div class="form-group"><label for="mali-product-search">Search inventory</label>' +
+      '<input id="mali-product-search" class="form-control" type="search" autocomplete="off"></div></div>' +
+      '<div class="col-lg-3 col-md-6"><div class="form-group"><label for="mali-product-filter">Product</label><select id="mali-product-filter" class="form-control"></select></div></div>' +
+      '<div class="col-lg-3 col-md-6"><div class="form-group"><label for="mali-category-filter">Category</label><select id="mali-category-filter" class="form-control"></select></div></div>' +
+      '<div class="col-lg-3 col-md-6"><div class="form-group"><label for="mali-brand-filter">Brand</label><select id="mali-brand-filter" class="form-control"></select></div></div>' +
+      '<div class="col-lg-3 col-md-6"><div class="form-group"><label for="mali-price-filter">Price</label><select id="mali-price-filter" class="form-control"></select></div></div></div>' +
+      '<div id="malimali-product-status" class="alert alert-info py-2 mb-2" role="status" aria-live="polite">Loading local inventory...</div>' +
+      '<div class="table-responsive"><table class="table datanew"><thead><tr>' +
+      '<th>Selection</th><th>Product</th><th>SKU</th><th>Category</th><th>Brand</th>' +
+      '<th>Price</th><th>Unit</th><th>Qty</th><th>Created by</th><th>Actions</th>' +
+      '</tr></thead><tbody></tbody></table></div>';
+  }
+
+  function renderSalesHistoryShell() {
+    const content = document.querySelector(".page-wrapper .content");
+    if (!content) return;
+    content.innerHTML = '<div class="page-header"><div class="page-title"><h4>Sales history</h4>' +
+      '<h6>Completed and returned sales saved on this device</h6></div><div class="page-btn">' +
+      '<a href="index.html?view=sell" class="btn btn-added">New sale</a></div></div>' +
+      '<div class="table-responsive"><table class="table datanew"><thead><tr>' +
+      '<th>Sale</th><th>Date</th><th>Item</th><th>SKU</th><th>Status</th><th>Payment</th>' +
+      '<th>Total</th><th>Profit</th><th>Paid</th><th>Sold by</th><th>Actions</th>' +
+      '</tr></thead><tbody></tbody></table></div>';
+  }
+
+  function renderCurrentView() {
+    const view = currentView();
+    const supportedViews = [
+      "dashboard", "signin", "sell", "inventory", "product-form", "sales-history",
+      "businessday", "finance", "wishlist", "categories", "customers", "reports",
+      "inventory-report", "stock", "stock-monitor", "inventory-import", "scan",
+      "users", "settings", "unavailable",
+    ];
+    if (supportedViews.indexOf(view) === -1) {
+      navigateToView("unavailable", "?source=" + encodeURIComponent("index.html?view=" + view), true);
       return;
     }
+    if (view === "signin") {
+      const restored = restoreSession();
+      if (restored) {
+        navigateToView(defaultViewForUser(restored), "", true);
+        return;
+      }
+      renderSignIn();
+      return;
+    }
+    document.body.classList.remove("mali-auth-view");
+    if (!guardRoute()) return;
+
+    if (view === "inventory") {
+      renderInventoryShell();
+      enhanceProductList();
+      if (global.MaliMaliProductList) {
+        renderSafely(global.MaliMaliProductList.start, "Inventory list");
+      }
+    } else if (view === "product-form") {
+      renderSafely(enhanceProductForm, "Product editor");
+    } else if (view === "sell") {
+      renderSafely(loadPos, "Point of Sale");
+    } else if (view === "sales-history") {
+      renderSalesHistoryShell();
+      renderSafely(renderSalesHistory, "Sales history");
+    } else if (view === "businessday") {
+      renderSafely(renderBusinessDay, "Business-day view");
+    } else if (view === "finance") {
+      renderSafely(renderFinance, "Finance view");
+    } else if (view === "wishlist") {
+      renderSafely(renderWishlist, "Wishlist view");
+    } else if (view === "categories") {
+      renderSafely(renderCategories, "Categories view");
+    } else if (view === "customers") {
+      renderSafely(renderCustomers, "Customers view");
+    } else if (view === "reports") {
+      renderSafely(renderReports, "Reports view");
+    } else if (view === "inventory-report") {
+      renderSafely(renderInventoryReport, "Inventory report");
+    } else if (view === "stock") {
+      renderSafely(renderStockManagement, "Stock controls");
+    } else if (view === "stock-monitor") {
+      renderSafely(renderStockMonitor, "Stock alerts");
+    } else if (view === "inventory-import") {
+      renderInventoryImport();
+    } else if (view === "scan") {
+      renderBarcodeScanner();
+    } else if (view === "users") {
+      renderSafely(renderUsers, "Users view");
+    } else if (view === "settings") {
+      renderSafely(renderSettings, "Settings view");
+    } else if (view === "unavailable") {
+      renderUnavailablePage();
+    } else {
+      renderSafely(renderDashboard, "Dashboard");
+    }
+    if (global.feather) global.feather.replace();
+  }
+
+  function start() {
+    installSpaNavigation();
     if (redirectTemplateAlias()) return;
-    if (page === "index.html") {
-      const params = new URLSearchParams(global.location.search);
-      const view = params.get("view");
-      if (view === "unavailable" && !params.get("source")) {
-        global.location.replace("index.html");
-        return;
-      }
-      const supportedViews = [
-        "businessday", "finance", "wishlist", "categories", "customers",
-        "reports", "inventory-report", "stock", "stock-monitor",
-        "inventory-import", "scan", "users", "settings", "unavailable",
-      ];
-      if (view && supportedViews.indexOf(view) === -1) {
-        global.location.replace("index.html?view=unavailable&source=" + encodeURIComponent("index.html?view=" + view));
-        return;
-      }
-    }
-    if (page !== "index.html" && page !== "productlist.html" &&
-      page !== "addproduct.html" && page !== "editproduct.html" &&
-      page !== "pos.html" && page !== "saleslist.html") {
-      global.location.replace("index.html?view=unavailable&source=" + encodeURIComponent(page));
+    const params = new URLSearchParams(global.location.search);
+    if (currentView() === "unavailable" && !params.get("source")) {
+      global.location.replace("index.html");
       return;
     }
-    if (!global.localStorage.getItem(sessionStorageKey())) {
+    if (currentView() !== "signin" && !global.localStorage.getItem(sessionStorageKey())) {
       goSignin();
       return;
     }
+    if (currentView() === "signin") renderSignIn();
     if (global.navigator.serviceWorker) {
       global.navigator.serviceWorker.register("./sw.js").catch(function (error) {
         console.error("Service worker registration failed.", error);
@@ -4659,74 +4776,28 @@
       .then(ensureBrands)
       .then(initializeUserAccounts)
       .then(function () {
+        if (currentView() === "signin") {
+          const restored = restoreSession();
+          if (!restored) {
+            appReady = true;
+            renderSignIn();
+            return false;
+          }
+          global.history.replaceState({}, "", routeUrl(defaultViewForUser(restored)));
+        }
         if (!guardRoute()) return false;
         return loadSyncIntegration().catch(function (error) {
           console.error("Synchronization module could not be loaded.", error);
           return null;
-        }).then(function () { return true; });
+        }).then(function () {
+          appReady = true;
+          return true;
+        });
       })
       .then(function (shouldRender) {
-        if (!shouldRender) return;
-        const view = new URLSearchParams(global.location.search).get("view");
-        if (page === "addproduct.html" || page === "editproduct.html") {
-          renderSafely(enhanceProductForm, "Product editor");
-        }
-        if (page === "productlist.html") enhanceProductList();
-        if (page === "index.html" && view === "businessday") {
-          renderBusinessDay().catch(function (error) {
-            notify(error.message || "Business-day data could not be loaded.", "danger");
-          });
-        }
-        if (page === "index.html" && view === "finance") {
-          renderSafely(renderFinance, "Finance view");
-        }
-        if (page === "index.html" && view === "wishlist") {
-          renderSafely(renderWishlist, "Wishlist view");
-        }
-        if (page === "index.html" && view === "categories") {
-          renderSafely(renderCategories, "Categories view");
-        }
-        if (page === "index.html" && view === "customers") {
-          renderSafely(renderCustomers, "Customers view");
-        }
-        if (page === "index.html" && view === "reports") {
-          renderSafely(renderReports, "Reports view");
-        }
-        if (page === "index.html" && view === "inventory-report") {
-          renderSafely(renderInventoryReport, "Inventory report");
-        }
-        if (page === "index.html" && view === "stock") {
-          renderSafely(renderStockManagement, "Stock controls");
-        }
-        if (page === "index.html" && view === "stock-monitor") {
-          renderSafely(renderStockMonitor, "Stock alerts");
-        }
-        if (page === "index.html" && view === "inventory-import") {
-          renderInventoryImport();
-        }
-        if (page === "index.html" && view === "scan") {
-          renderBarcodeScanner();
-        }
-        if (page === "index.html" && view === "users") {
-          renderSafely(renderUsers, "Users view");
-        }
-        if (page === "index.html" && view === "settings") {
-          renderSafely(renderSettings, "Settings view");
-        }
-        if (page === "index.html" && view === "unavailable") {
-          renderUnavailablePage();
-        }
-        if (page === "index.html" && !view) {
-          renderSafely(renderDashboard, "Dashboard");
-        }
-        if (page === "saleslist.html") renderSalesHistory();
-        if (page === "pos.html") {
-          loadPos().catch(function (error) {
-            console.error("POS could not be loaded.", error);
-            notify(error.message || "POS could not be loaded.", "danger");
-          });
-        }
-      }).catch(function (error) {
+        if (shouldRender) renderCurrentView();
+      })
+      .catch(function (error) {
         console.error("SQLite initialization failed.", error);
         notify(error.message || "Local database could not be opened.", "danger");
       });

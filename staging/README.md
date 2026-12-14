@@ -1,14 +1,18 @@
-# MaliMali template app
+# MaliMali POS SPA
 
-The Dreams POS HTML/CSS remains the UI. Template demo records are exported into
-a development-only SQLite seed; existing MaliMali IndexedDB records are copied
+The Dreams POS design system remains the UI, with all application routes
+rendered inside `index.html`. The template demo records are retained in a
+development-only SQLite seed; existing MaliMali IndexedDB records are copied
 once into SQLite without changing or deleting the IndexedDB database.
+The 135 standalone template pages are consolidated into this shell and one
+`404.html` fallback for legacy URLs.
 
 ## Local run
 
 Serve the repository over `http://localhost` or another secure origin, then open
-`dreams-pos-main/productlist.html`. A `file://` URL is not supported because the
-browser needs OPFS, Web Locks, and service workers.
+`dreams-pos-main/index.html`. Workflows use `?view=` routes in this shared shell;
+`404.html` redirects legacy page URLs to their matching view. A `file://` URL is
+not supported because the browser needs OPFS, Web Locks, and service workers.
 
 The first load for each environment:
 
@@ -38,15 +42,15 @@ entries. Production is excluded. A persistent seed-version marker prevents
 deleted sample rows from being recreated; removing or replacing samples is
 therefore safe and does not overwrite real records.
 
-The first template seed export is generated from the existing HTML tables with:
+The preserved template seed is stored in `assets/data/template-seed.json`.
+Validate its referenced images and refresh the asset list with:
 
 ```powershell
 python .\dreams-pos-main\tools\build-template-seed.py
 ```
 
-The generator includes data-table pages, record text, referenced image paths,
-and the template's product pictures. Update the seed version in
-`malimali-sqlite.js` when changing the seed format.
+Update the JSON seed directly when its development-only records need changes.
+Update the seed version in `malimali-sqlite.js` when changing its format.
 
 `MaliMaliSQLite` now exposes `getAll`, `get`, `add`, `put`, `delete`, and
 `runStoreTransaction` over operational records. Numeric IDs are generated for
@@ -54,8 +58,8 @@ the application stores that used IndexedDB auto-increment keys.
 
 ## Migrated workflows
 
-The shared `malimali-workflows.js` script is loaded by the template pages. It
-provides PIN sign-in and role gating, product and footwear-size editing,
+The shared `malimali-workflows.js` script routes PIN sign-in and role gating,
+inventory, product and footwear-size editing,
 inventory lists, stock receiving/count adjustments and a movement ledger,
 low-stock monitoring, CSV inventory import, barcode input/scanning, and stock
 reports. It also provides POS checkout (including split tenders and
@@ -68,10 +72,10 @@ sales update customer balances, and refunds flow into daily revenue and cash
 reconciliation. Business-day close records opening cash/till/M-Pesa, closing
 balances and adjustments, paid sales tender totals, and the total-money
 variance; customer-credit sales are excluded from expected physical funds.
-Reconciliation is stored on the syncable business-day record. Template pages
-with equivalent workflows route to these shared views. Unmatched demo-only
-pages show an explicit not-migrated notice instead of presenting template demo
-data as shop records.
+Reconciliation is stored on the syncable business-day record. Legacy URLs for
+these workflows route to shared views; unmatched demo-only URLs show an
+explicit not-migrated notice instead of presenting template demo data as shop
+records.
 
 User administration is available to active super users. The configured shop
 accounts are copied into a local SQLite `users` store on first use; super users
@@ -86,8 +90,10 @@ retry/dead-letter tracking, incremental pulls, and a resumable First Sync that
 merges cloud records before uploading local-only or newer records. Development
 remains local-only; production/staging sync is started explicitly from Settings.
 The staging workflow serves this template at `/malimali/staging/`; that path
-selects the separate staging database and `stage_` Firestore collections. The
-workflow publishes only the repository's `staging/` subtree.
+selects the separate staging database and `stage_` Firestore collections. It
+publishes the staging subtree and a root 404 handler that redirects only
+staging requests; other missing production URLs remain on a generic not-found
+page.
 
 Automatic sync uses the browser session key for the current environment, so
 staging does not depend on a production login. It retries on local changes,
