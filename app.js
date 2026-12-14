@@ -24,7 +24,7 @@ const KEY_DELETED_SALE = "mgs_deleted_sales";
 const CODE_MAX_QTY = 9999;
 const LOW_STOCK_LEVEL = 1;
 const OUT_STOCK_LEVEL = 0;
-const SHOE_SIZE_RANGE_DEFAULTS = Object.freeze({ min: 19, max: 50 });
+const SHOE_SIZE_RANGE_DEFAULTS = Object.freeze({ min: 18, max: 45 });
 
 function initDB() {
   // Each environment uses a separate local database.
@@ -2433,37 +2433,18 @@ function _isFootwearAddFormActive() {
     ?.classList.contains("footwear-add-mode");
 }
 
-/** Show footwear quantity and pricing only after a generated size is selected. */
+/** Keep footwear quantity and pricing visible whenever footwear is active. */
 function showShoePricingPanel() {
   if (!_isFootwearAddFormActive()) return;
   const rowsWrap = document.getElementById("shoe-rows-wrap");
   const sharedWrap = document.getElementById("shoe-shared-wrap");
-  const picker = document.getElementById("shoe-size-picker");
-  const { min, max } = getShoeSizeRange();
-  const isRestock = document
-    .getElementById("page-add")
-    ?.classList.contains("restock-mode");
-  const rangeIsGenerated =
-    isRestock || picker?.dataset.generatedRange === min + "-" + max;
-  const hasSelection = _shoeState.sizes.size > 0 && rangeIsGenerated;
-  if (rowsWrap) rowsWrap.style.display = hasSelection ? "block" : "none";
+  if (rowsWrap) rowsWrap.style.display = "block";
   if (sharedWrap && !_shoeState.perSizeMode)
-    sharedWrap.style.display = hasSelection ? "block" : "none";
+    sharedWrap.style.display = "block";
 }
 
-/** Render the configured footwear size buttons before the stock-entry form. */
+/** Render the fixed footwear size list. */
 function prepareShoeSizePickerUI() {
-  const grid = document.getElementById("sz-grid");
-  if (grid) grid.innerHTML = "";
-  const szGrid = document.getElementById("shoe-sizes-grid");
-  if (szGrid) {
-    szGrid.hidden = true;
-    szGrid.style.display = "none";
-  }
-  const minInput = document.getElementById("shoe-add-size-range-min");
-  const maxInput = document.getElementById("shoe-add-size-range-max");
-  if (minInput && !minInput.value) minInput.value = "0";
-  if (maxInput && !maxInput.value) maxInput.value = "0";
   renderShoeSizeButtons();
   showShoePricingPanel();
 }
@@ -2579,15 +2560,21 @@ const Validate = {
   },
   // Price rules
   price(buy, sell, buyFieldId, sellFieldId) {
+    if (!Number.isFinite(buy))
+      return this.fail("Enter a valid buying price", buyFieldId);
+    if (!Number.isFinite(sell))
+      return this.fail("Enter a valid selling price", sellFieldId);
     if (!buy || buy <= 0)
       return this.fail("Enter buying price (must be > 0)", buyFieldId);
     if (!sell || sell <= 0)
       return this.fail("Enter selling price (must be > 0)", sellFieldId);
-    if (sell < buy)
+    if (buy > 99999999)
+      return this.fail("Buying price is too large", buyFieldId);
+    if (sell > 99999999)
+      return this.fail("Selling price is too large", sellFieldId);
+    if (sell <= buy)
       return this.fail(
-        "Selling price (" +
-          fmt(sell) +
-          ") cannot be less than buying price (" +
+        "Sell price must be greater than buy price (" +
           fmt(buy) +
           ")",
         sellFieldId,
@@ -4239,9 +4226,18 @@ function setAddFormSubtitle(text) {
 
 function setSaveBtnLabel(label, icon) {
   const sb = UI.el("save-btn");
-  if (!sb) return;
-  const ic = icon || "fa-check";
-  sb.innerHTML = '<i class="fa-solid ' + ic + '"></i> ' + escapeHtml(label);
+  if (sb) {
+    const ic = icon || "fa-check";
+    sb.innerHTML = '<i class="fa-solid ' + ic + '"></i> ' + escapeHtml(label);
+  }
+  const saveOnlyBtn = UI.el("save-only-btn");
+  if (saveOnlyBtn) {
+    const editId = UI.el("edit-id")?.value || "";
+    saveOnlyBtn.hidden =
+      !!editId ||
+      label === "Save" ||
+      label === "Save new sizes";
+  }
 }
 
 function setRestockBanner(show, message) {
@@ -4267,10 +4263,13 @@ function _mountRestockPricingSection() {
 function _unmountRestockPricingSection() {
   const flow = document.querySelector("#page-add .add-flow");
   const stdPricing = document.getElementById("std-pricing-section");
-  if (!flow || !stdPricing || flow.contains(stdPricing)) return;
+  if (!flow || !stdPricing) return;
   const entryCard = flow.querySelector(".add-entry-card");
-  if (entryCard) entryCard.appendChild(stdPricing);
-  else flow.appendChild(stdPricing);
+  const view = document.getElementById("restock-view");
+  if (entryCard && view?.contains(stdPricing)) {
+    const footer = entryCard.querySelector(".add-footer");
+    entryCard.insertBefore(stdPricing, footer || null);
+  }
   stdPricing.style.removeProperty("display");
 }
 
@@ -4281,11 +4280,15 @@ function showRestockView(meta) {
   if (page) page.classList.add("restock-mode");
   if (view) view.hidden = false;
   if (flow) {
-    flow.querySelectorAll(".add-card").forEach((card) => {
-      if (card.id !== "std-pricing-section") card.style.display = "none";
-    });
-    const shoePanel = document.getElementById("shoe-size-panel");
-    if (shoePanel) shoePanel.style.display = "none";
+    const entryCard = flow.querySelector(".add-entry-card");
+    if (entryCard) {
+      entryCard.style.removeProperty("display");
+      entryCard
+        .querySelectorAll(".add-entry-toolbar, .add-entry-fields, #shoe-size-panel")
+        .forEach((el) => {
+          el.style.display = "none";
+        });
+    }
   }
   _mountRestockPricingSection();
 
@@ -4329,13 +4332,6 @@ function showRestockView(meta) {
     sizeLabel ? "RESTOCK (" + sizeLabel + ")" : "RESTOCK",
     "fa-boxes-stacked",
   );
-  const footer = document.getElementById("add-footer");
-  const cancelBtn = document.getElementById("restock-cancel-btn");
-  if (footer) footer.classList.add("has-cancel");
-  if (cancelBtn) cancelBtn.hidden = false;
-  const headerCancel = UI.el("cancel-edit-btn");
-  if (headerCancel) headerCancel.style.display = "none";
-
   const pricingTitle = document.querySelector(
     "#std-pricing-section .add-card-title",
   );
@@ -4367,15 +4363,16 @@ function hideRestockView() {
   _unmountRestockPricingSection();
   const flow = document.querySelector("#page-add .add-flow");
   if (flow) {
-    flow.querySelectorAll(".add-card").forEach((card) => {
-      if (card.id === "shoe-size-panel") return;
-      card.style.display = "";
-    });
+    const entryCard = flow.querySelector(".add-entry-card");
+    if (entryCard) {
+      entryCard.style.removeProperty("display");
+      entryCard
+        .querySelectorAll(".add-entry-toolbar, .add-entry-fields, #shoe-size-panel")
+        .forEach((el) => {
+          el.style.removeProperty("display");
+        });
+    }
   }
-  const footer = document.getElementById("add-footer");
-  const cancelBtn = document.getElementById("restock-cancel-btn");
-  if (footer) footer.classList.remove("has-cancel");
-  if (cancelBtn) cancelBtn.hidden = true;
   const pricingTitle = document.querySelector(
     "#std-pricing-section .add-card-title",
   );
@@ -4389,30 +4386,13 @@ function resetShoeUiPanels() {
   _shoeState.perSizeMode = false;
   if (typeof setShoeMode === "function") setShoeMode("shared");
   const picker = document.getElementById("shoe-size-picker");
-  if (picker) {
-    delete picker.dataset.generatedRange;
-    picker.hidden = true;
-  }
-  const minInput = document.getElementById("shoe-add-size-range-min");
-  const maxInput = document.getElementById("shoe-add-size-range-max");
-  if (minInput) minInput.value = "0";
-  if (maxInput) maxInput.value = "0";
-  const modeShared = document.getElementById("mode-tab-shared");
-  const modePerSize = document.getElementById("mode-tab-persize");
-  if (modeShared) modeShared.classList.add("active");
-  if (modePerSize) modePerSize.classList.remove("active");
+  if (picker) picker.hidden = true;
   const sharedWrap = document.getElementById("shoe-shared-wrap");
   const perSizeWrap = document.getElementById("shoe-per-size-wrap");
   if (sharedWrap) sharedWrap.style.display = "block";
   if (perSizeWrap) perSizeWrap.style.display = "none";
-  const szGrid = UI.el("shoe-sizes-grid");
   const szWrap = UI.el("shoe-rows-wrap");
-  const szInner = UI.el("sz-grid");
-  if (szGrid) szGrid.style.display = "none";
   if (!_isFootwearAddFormActive() && szWrap) szWrap.style.display = "none";
-  if (szInner) szInner.innerHTML = "";
-  const sum = UI.el("shoe-selected-summary");
-  if (sum) sum.innerHTML = "";
   renderShoeSizeButtons();
   showShoePricingPanel();
 }
@@ -4506,7 +4486,6 @@ async function renderCategorySettings() {
     types = await dbAll("types");
     await normalizeTypeRecords();
     renderAllTypeDropdowns();
-    renderShoeSizeRangeSettings();
     // Populate saved Gemini key status
     const saved = getGeminiKey();
     const keyInp = document.getElementById("gemini-api-key-input");
@@ -4591,89 +4570,6 @@ async function renderCategorySettings() {
 
 window.renderCategorySettings = renderCategorySettings;
 window.renderTypes = renderCategorySettings;
-
-function renderShoeSizeRangeSettings() {
-  const range = getShoeSizeRange();
-  const minInput = document.getElementById("shoe-size-range-min");
-  const maxInput = document.getElementById("shoe-size-range-max");
-  if (minInput) minInput.value = String(range.min);
-  if (maxInput) maxInput.value = String(range.max);
-}
-
-function generateShoeSizeRange(minValue, maxValue, generatedFromForm = false) {
-  const min = Number(
-    minValue ?? document.getElementById("shoe-size-range-min")?.value,
-  );
-  const max = Number(
-    maxValue ?? document.getElementById("shoe-size-range-max")?.value,
-  );
-  if (
-    !Number.isInteger(min) ||
-    !Number.isInteger(max) ||
-    min < 1 ||
-    max > 60 ||
-    min > max
-  ) {
-    toast(
-      min > max
-        ? "Maximum size must be greater than or equal to minimum size"
-        : "Enter a valid shoe size range from 1 to 60",
-      "err",
-    );
-    return false;
-  }
-  try {
-    localStorage.setItem(
-      KEY_SHOE_GROUPS,
-      JSON.stringify({ version: 3, min, max }),
-    );
-  } catch (e) {
-    console.error("[generateShoeSizeRange] Could not save shoe size range", e);
-    toast("Could not save shoe size range", "err");
-    return false;
-  }
-  const settingsMinInput = document.getElementById("shoe-size-range-min");
-  const settingsMaxInput = document.getElementById("shoe-size-range-max");
-  if (settingsMinInput) settingsMinInput.value = String(min);
-  if (settingsMaxInput) settingsMaxInput.value = String(max);
-  const picker = document.getElementById("shoe-size-picker");
-  if (generatedFromForm && picker) {
-    picker.dataset.generatedRange = min + "-" + max;
-    picker.hidden = false;
-  }
-  for (const size of _shoeState.sizes) {
-    if (size < min || size > max) _shoeState.sizes.delete(size);
-  }
-  renderShoeSizeButtons();
-  renderShoeRows();
-  renderShoeSummary();
-  updateShoeCollectiveSummary();
-  showShoePricingPanel();
-  toast("Generated shoe sizes " + min + " to " + max, "ok");
-  return true;
-}
-window.generateShoeSizeRange = generateShoeSizeRange;
-
-function invalidateShoeSizeRange() {
-  const picker = document.getElementById("shoe-size-picker");
-  if (picker) {
-    delete picker.dataset.generatedRange;
-    picker.hidden = true;
-  }
-  _shoeState.sizes.clear();
-  renderShoeRows();
-  renderShoeSizeButtons();
-  renderShoeSummary();
-  showShoePricingPanel();
-}
-window.invalidateShoeSizeRange = invalidateShoeSizeRange;
-
-function generateShoeSizesFromForm() {
-  const min = document.getElementById("shoe-add-size-range-min")?.value;
-  const max = document.getElementById("shoe-add-size-range-max")?.value;
-  generateShoeSizeRange(min, max, true);
-}
-window.generateShoeSizesFromForm = generateShoeSizesFromForm;
 
 async function toggleCategoryActive(id) {
   const t = types.find((x) => x.id === id);
@@ -7556,9 +7452,16 @@ function resetInventoryListForNewItem() {
     });
 }
 
-async function saveItem() {
+async function saveItem(addNew = false) {
   _overlay.show("Saving...");
   try {
+    const keepAdding = addNew && !_wishStockingFromId;
+    for (const field of document.querySelectorAll(
+      '#page-add input[type="number"]',
+    )) {
+      if (field.validity.badInput)
+        return Validate.fail("Enter numbers only", field.id);
+    }
     // Use hidden input; fall back to JS variable if input got cleared unexpectedly
     const editIdRaw =
       UI.el("edit-id")?.value || (_editingItemId ? String(_editingItemId) : "");
@@ -7797,6 +7700,18 @@ async function saveItem() {
     if (!name) {
       return Validate.fail("Enter item name", "f-name");
     }
+    if (!isIncompleteEdit && !type.trim()) {
+      return Validate.fail("Select a category", "f-type");
+    }
+    if (
+      !isIncompleteEdit &&
+      !editIdNumber &&
+      !types.some(
+        (category) => category.name === type && isCategoryActive(category),
+      )
+    ) {
+      return Validate.fail("Select an active category", "f-type");
+    }
     if (!code && !isIncompleteEdit) {
       toast("Warning: Enter item code", "err");
       return;
@@ -7844,8 +7759,12 @@ async function saveItem() {
       scheduleSync();
       await renderWishlistPage();
       await renderStockMonitorSummary();
-      showPage("list");
-      toast("" + savedCount + " shoe size(s) saved!", "ok");
+      if (keepAdding) {
+        toast("" + savedCount + " shoe size(s) saved. Add another item.", "ok");
+      } else {
+        showPage("list");
+        toast("" + savedCount + " shoe size(s) saved!", "ok");
+      }
       return;
     }
 
@@ -7883,11 +7802,21 @@ async function saveItem() {
       !confirm("Adding " + qty + " units - confirm?")
     )
       return;
-    // Record Only: buy price is the one mandatory pricing field
-    if (isRecord && (!buy || buy <= 0))
-      return Validate.fail("Buy price is required for Record items", "f-buy");
-    if (
-      !Validate.moneyOptional(buyRaw === "" ? null : buy, "f-buy", "Buy price")
+    if (isIncompleteEdit) {
+      if (
+        !Validate.moneyOptional(
+          buyRaw === "" ? null : buy,
+          "f-buy",
+          "Buy price",
+        )
+      )
+        return;
+    } else if (
+      !Validate.moneyRequired(
+        buyRaw === "" ? null : buy,
+        "f-buy",
+        "Buy price",
+      )
     )
       return;
     if (
@@ -7906,13 +7835,15 @@ async function saveItem() {
       )
     )
       return;
-    if (buy > 0 && sell > 0 && sell < buy) {
+    if (sellMinRaw !== "" && sellRaw === "") {
       return Validate.fail(
-        "Selling price (" +
-          fmt(sell) +
-          ") cannot be less than buying price (" +
-          fmt(buy) +
-          ")",
+        "Enter a sell price before setting a minimum sell price",
+        "f-sell",
+      );
+    }
+    if (sellRaw !== "" && sell <= buy) {
+      return Validate.fail(
+        "Sell price must be greater than buy price (" + fmt(buy) + ")",
         "f-sell",
       );
     }
@@ -8084,8 +8015,12 @@ async function saveItem() {
           await renderHistoryPage();
         } catch (_) {}
       }
-      showPage("list");
-      showSplash(name, sell, profit);
+      if (keepAdding) {
+        toast("Item saved. Add another item.", "ok");
+      } else {
+        showPage("list");
+        showSplash(name, sell, profit);
+      }
     }
   } catch (err) {
     if (err.name === "ConstraintError") {
@@ -8124,16 +8059,13 @@ function clearForm() {
   if (_fSellMin) _fSellMin.value = "";
   const pp = UI.el("profit-preview");
   if (pp) pp.style.display = "none";
-  setSaveBtnLabel("Save");
+  setSaveBtnLabel("Save & Add New");
   const ml = UI.el("form-mode-label");
   if (ml) {
     ml.textContent = "";
     ml.hidden = true;
   }
   setAddFormSubtitle();
-  const ce = UI.el("cancel-edit-btn");
-  if (ce) ce.style.display = "none";
-
   // Re-enable any locked fields
   ["f-code", "f-name", "f-size", "f-qty", "f-buy", "f-sell"].forEach((id) => {
     const el = document.getElementById(id);
@@ -8168,6 +8100,8 @@ function clearForm() {
 
   clearCodeMatchSelect();
   hideCodeDropdown();
+  const saveOnlyBtn = UI.el("save-only-btn");
+  if (saveOnlyBtn) saveOnlyBtn.hidden = false;
 }
 
 // Code autocomplete helpers
@@ -8279,18 +8213,17 @@ async function preloadShoeSizesForAdd(code) {
   if (_preloadShoeCode === code) return;
   _preloadShoeCode = code;
   _shoeState.sizes.clear();
-  const grid = UI.el("sz-grid");
-  if (grid) grid.innerHTML = "";
   const records = await getShoeSizes(code);
   if (!records.length) return;
 
-  records.forEach((sz) => _shoeState.sizes.add(sz.size));
+  const { min, max } = getShoeSizeRange();
+  records.forEach((sz) => {
+    if (sz.size >= min && sz.size <= max) _shoeState.sizes.add(sz.size);
+  });
   renderShoeSizeButtons();
 
-  const szWrap = UI.el("shoe-rows-wrap");
-  if (szWrap)
-    szWrap.style.display = _shoeState.sizes.size > 0 ? "block" : "none";
   renderShoeSizeButtons();
+  showShoePricingPanel();
   renderShoeSummary();
   if (_shoeState.perSizeMode) renderShoeRows();
   updateShoeCollectiveSummary();
@@ -8304,8 +8237,6 @@ async function preloadShoeSizesForRestock(code) {
   records
     .filter((r) => (r.qty || 0) > 0)
     .forEach((r) => _shoeState.lockedSizes.add(Number(r.size)));
-  const grid = UI.el("sz-grid");
-  if (grid) grid.innerHTML = "";
   renderShoeSizeButtons();
   showShoePricingPanel();
   renderShoeSummary();
@@ -8346,8 +8277,6 @@ async function openShoeCollectionRestock(code) {
       ml.textContent =
         "Restock " + item.code + " - missing & out-of-stock sizes only";
     }
-    UI.el("cancel-edit-btn").style.display = "block";
-
     await preloadShoeSizesForRestock(item.code);
   }, 100);
 }
@@ -8469,7 +8398,7 @@ async function recordStockInvestment(item, amount, qty, sourceLabel) {
 function cancelEdit() {
   clearForm();
   clearAddFormPhoto();
-  showPage("list");
+  showInventoryTab("stock");
 }
 
 // ===== RENDER LIST =====
@@ -10371,7 +10300,6 @@ async function editItem() {
         _ml1.hidden = false;
         _ml1.textContent = "Edit - " + item.code + " Size " + size;
       }
-      UI.el("cancel-edit-btn").style.display = "block";
       _editOriginItemId = item.id;
       updateProfitPreview();
       return;
@@ -10399,14 +10327,13 @@ async function editItem() {
       codeInput.style.opacity = item.incomplete ? "" : "0.45";
       codeInput.style.cursor = item.incomplete ? "" : "not-allowed";
     }
-    setAddTypeLocked(!item.incomplete);
+    setAddTypeLocked(!item.incomplete && !!(item.type || item.category));
     setSaveBtnLabel("Save changes");
     const _ml2 = UI.el("form-mode-label");
     if (_ml2) {
       _ml2.hidden = false;
       _ml2.textContent = "Edit - " + (item.name || item.code);
     }
-    UI.el("cancel-edit-btn").style.display = "block";
     _editOriginItemId = item.id;
     onTypeChange();
     updateProfitPreview();
@@ -11008,6 +10935,7 @@ function showSplash(name, sell, profit, persist) {
   const profitVal = document.getElementById("splash-val");
   const motivation = document.getElementById("splash-motivation");
   const closeBtn = document.querySelector(".splash-close");
+  const saleActions = document.getElementById("splash-sale-actions");
 
   msg.textContent = "Item Saved!";
   const profitLabel = document.querySelector(
@@ -11015,6 +10943,7 @@ function showSplash(name, sell, profit, persist) {
   );
   if (profitLabel) profitLabel.textContent = "Selling Price";
   if (closeBtn) closeBtn.style.display = persist ? "block" : "none";
+  if (saleActions) saleActions.hidden = !persist;
   sub.textContent = name;
   profitVal.textContent = fmtN(sell);
   // Show profit insight in splash
@@ -13403,6 +13332,44 @@ function _syncMetaPut(value) {
   return dbPut("sync_meta", value);
 }
 
+function _completeSyncQueueEntry(queueId, resume) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["sync_queue", "sync_meta"], "readwrite");
+    tx.objectStore("sync_queue").delete(queueId);
+    tx.objectStore("sync_meta").put(resume);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error || new Error("Sync transaction failed"));
+    tx.onabort = () => reject(tx.error || new Error("Sync transaction aborted"));
+  });
+}
+
+function _syncResumeKey(env, direction) {
+  return "sync_resume:" + encodeURIComponent(env) + ":" + direction;
+}
+
+function _syncPullCheckpointKey(prefix, store, documentId) {
+  return (
+    prefix +
+    ":record:" +
+    encodeURIComponent(store) +
+    ":" +
+    encodeURIComponent(documentId)
+  );
+}
+
+async function _clearSyncResume(key, clearPullCheckpoints = false) {
+  if (!db.objectStoreNames.contains("sync_meta")) return;
+  if (clearPullCheckpoints) {
+    const prefix = key + ":record:";
+    for (const record of await dbAll("sync_meta")) {
+      if (record.key === key || record.key.startsWith(prefix))
+        await dbDelete("sync_meta", record.key);
+    }
+    return;
+  }
+  await dbDelete("sync_meta", key);
+}
+
 function _setSyncProgress(mode, done, total) {
   _syncState = { ..._syncState, phase: mode, done, total: total || 0 };
   _broadcastSyncStatus();
@@ -15621,17 +15588,35 @@ async function processSyncQueue(silent = false, onProgress = null) {
         }
       }
       queue = queue.filter((entry) => latestQueueIds.has(entry.id));
+      const resumeKey = _syncResumeKey(getFirebaseEnv(), "push");
+      const resume = await _syncMetaGet(resumeKey);
+      const resumedDone = queue.length
+        ? Math.max(0, Number(resume && resume.done) || 0)
+        : 0;
+      const progressTotal = Math.max(
+        Number(resume && resume.total) || 0,
+        resumedDone + queue.length,
+      );
+      if (queue.length) {
+        await _syncMetaPut({
+          key: resumeKey,
+          done: resumedDone,
+          total: progressTotal,
+          updatedAt: Date.now(),
+        });
+      }
       let processed = 0;
       _syncState = {
         ..._syncState,
         phase: "push",
-        done: 0,
-        total: queue.length,
+        done: resumedDone,
+        total: progressTotal,
         failed: 0,
         lastError: null,
       };
       _broadcastSyncStatus();
-      if (queue.length) _setSyncProgress("push", 0, queue.length);
+      if (queue.length)
+        _setSyncProgress("push", resumedDone, progressTotal);
       for (const q of queue) {
         try {
           if (!(await _acquireSyncLease())) break;
@@ -15653,10 +15638,20 @@ async function processSyncQueue(silent = false, onProgress = null) {
           // otherwise consume an extra BatchGet read and can exhaust the
           // Firestore read quota during recovery or repeated retries.
           await setDoc(ref, payload);
-          await dbDelete("sync_queue", q.id);
+          await _completeSyncQueueEntry(q.id, {
+            key: resumeKey,
+            done: resumedDone + processed,
+            total: progressTotal,
+            updatedAt: Date.now(),
+          });
           processed++;
           if (onProgress) onProgress(processed, queue.length);
-          else _setSyncProgress("push", processed, queue.length);
+          else
+            _setSyncProgress(
+              "push",
+              resumedDone + processed,
+              progressTotal,
+            );
         } catch (e) {
           failed++;
           q.status = "pending";
@@ -15728,7 +15723,19 @@ async function processSyncQueue(silent = false, onProgress = null) {
         _syncRetryTimer = null;
         _syncRetryAt = 0;
         setFbStatus("on");
-        if (queue.length) _setSyncProgress("push", queue.length, queue.length);
+        const remainingQueue = await dbAll("sync_queue");
+        const outstanding = remainingQueue.some(
+          (entry) =>
+            entry.status !== "done" && entry.status !== "dead-letter",
+        );
+        if (!outstanding) {
+          if (queue.length && processed === queue.length) {
+            await _clearSyncResume(resumeKey);
+            _setSyncProgress("push", progressTotal, progressTotal);
+          } else if (!queue.length) {
+            await _clearSyncResume(resumeKey);
+          }
+        }
       } else {
         setFbStatus("error");
       }
@@ -15790,6 +15797,8 @@ async function pullFromFirebase(silent = false, options = {}) {
   }
   return _withSyncLock(async () => {
     if (!silent) setFbStatus("syncing");
+    const env = getFirebaseEnv();
+    const resumeKey = _syncResumeKey(env, "pull");
     try {
       const stores = [
         "items",
@@ -15803,7 +15812,17 @@ async function pullFromFirebase(silent = false, options = {}) {
         "customers",
         "customer_txns",
       ];
-      const env = getFirebaseEnv();
+      let resume = await _syncMetaGet(resumeKey);
+      const fullPull = !!options.full || !!(resume && resume.full);
+      if (!resume || resume.full !== fullPull) {
+        await _clearSyncResume(resumeKey, true);
+        resume = {
+          key: resumeKey,
+          full: fullPull,
+          startedAt: Date.now(),
+        };
+        await _syncMetaPut(resume);
+      }
       const { query, where } = window._fbImports;
       let changed = 0;
       let completed = 0;
@@ -15813,7 +15832,7 @@ async function pullFromFirebase(silent = false, options = {}) {
       for (const store of stores) {
         if (!db.objectStoreNames.contains(store)) continue;
         const cursorKey = "cursor:" + env + ":" + store;
-        const cursorRec = options.full ? null : await _syncMetaGet(cursorKey);
+        const cursorRec = fullPull ? null : await _syncMetaGet(cursorKey);
         const cursor = cursorRec && cursorRec.value;
         let incremental = !!cursor;
         try {
@@ -15856,7 +15875,27 @@ async function pullFromFirebase(silent = false, options = {}) {
           }
         }
       }
-      _setSyncProgress("pull", 0, total);
+      const checkpointPrefix = resumeKey + ":record:";
+      const checkpoints = new Map(
+        (await dbAll("sync_meta"))
+          .filter((record) => record.key.startsWith(checkpointPrefix))
+          .map((record) => [record.key, record.signature]),
+      );
+      for (const [store, snap] of snapshots) {
+        for (const document of snap.docs) {
+          const remote = { ...document.data(), fbId: document.id };
+          const key = _syncPullCheckpointKey(
+            checkpointPrefix,
+            store,
+            document.id,
+          );
+          if (checkpoints.get(key) === _syncValue(remote)) completed++;
+        }
+      }
+      resume.total = total;
+      resume.updatedAt = Date.now();
+      await _syncMetaPut(resume);
+      _setSyncProgress("pull", completed, total);
       const newCursors = [];
       for (const [store, snap, cursorKey] of snapshots) {
         let maxCursor = "";
@@ -15864,17 +15903,34 @@ async function pullFromFirebase(silent = false, options = {}) {
           const data = { ...d.data(), fbId: d.id };
           if (data._syncUpdatedAt && data._syncUpdatedAt > maxCursor)
             maxCursor = data._syncUpdatedAt;
-          if (store === "sales" && _isDeletedSaleRemote(d.id, data)) continue;
-          if (store === "finances" && _isDeletedFinanceRemote(d.id, data))
-            continue;
-          if (await _applyRemoteRecord(store, data, d.id)) changed++;
+          const checkpointKey = _syncPullCheckpointKey(
+            checkpointPrefix,
+            store,
+            d.id,
+          );
+          const signature = _syncValue(data);
+          if (checkpoints.get(checkpointKey) === signature) continue;
+          if (
+            !(store === "sales" && _isDeletedSaleRemote(d.id, data)) &&
+            !(store === "finances" && _isDeletedFinanceRemote(d.id, data)) &&
+            (await _applyRemoteRecord(store, data, d.id))
+          ) {
+            changed++;
+          }
+          await _syncMetaPut({
+            key: checkpointKey,
+            signature,
+            updatedAt: Date.now(),
+          });
+          checkpoints.set(checkpointKey, signature);
           completed++;
           _setSyncProgress("pull", completed, total);
         }
         if (maxCursor) newCursors.push({ key: cursorKey, value: maxCursor });
       }
-      for (const c of newCursors) await _syncMetaPut(c);
       await refreshUI({ sync: false });
+      for (const c of newCursors) await _syncMetaPut(c);
+      await _clearSyncResume(resumeKey, true);
       setFbStatus("on");
       updateSyncDot();
       _setSyncProgress("pull", total, total);
@@ -21559,22 +21615,8 @@ function renderShoeSizeButtons() {
   const wrap = document.getElementById("shoe-size-picker");
   if (!wrap) return;
   const { min, max } = getShoeSizeRange();
-  const signature = min + "-" + max;
   const container = document.getElementById("shoe-size-picker-buttons");
-  const rangeLabel = document.getElementById("shoe-size-picker-range");
   if (!container) return;
-  if (rangeLabel) rangeLabel.textContent = min + "–" + max;
-  const isAddForm =
-    _isFootwearAddFormActive() &&
-    !document.getElementById("page-add")?.classList.contains("restock-mode");
-  if (isAddForm && wrap.dataset.generatedRange !== signature) {
-    wrap.hidden = true;
-    container.replaceChildren();
-    container.hidden = true;
-    const card = document.getElementById("shoe-size-picker-card");
-    if (card) card.classList.remove("shoe-size-picker-active");
-    return;
-  }
   wrap.hidden = false;
   const sizes = Array.from(
     { length: max - min + 1 },
@@ -21602,21 +21644,19 @@ function renderShoeSizeButtons() {
     }
     container.appendChild(btn);
   });
-  const card = document.getElementById("shoe-size-picker-card");
-  if (card)
-    card.classList.toggle("shoe-size-picker-active", _shoeState.sizes.size > 0);
 }
 
 function setShoeMode(mode) {
   _shoeState.perSizeMode = mode === "persize";
 
-  // Update tab buttons
-  document
-    .getElementById("mode-tab-shared")
-    .classList.toggle("active", !_shoeState.perSizeMode);
-  document
-    .getElementById("mode-tab-persize")
-    .classList.toggle("active", _shoeState.perSizeMode);
+  const modeToggle = document.getElementById("shoe-mode-toggle");
+  if (modeToggle) modeToggle.checked = _shoeState.perSizeMode;
+  const sharedLabel = document.getElementById("shoe-mode-shared-label");
+  const perSizeLabel = document.getElementById("shoe-mode-persize-label");
+  if (sharedLabel)
+    sharedLabel.classList.toggle("active", !_shoeState.perSizeMode);
+  if (perSizeLabel)
+    perSizeLabel.classList.toggle("active", _shoeState.perSizeMode);
 
   // Show/hide panels
   const sharedWrap = document.getElementById("shoe-shared-wrap");
@@ -21701,17 +21741,6 @@ async function upsertShoeSize(record, opts) {
 }
 
 async function saveShoeItems(baseCode, baseName, type) {
-  const picker = document.getElementById("shoe-size-picker");
-  if (
-    _isFootwearAddFormActive() &&
-    !document.getElementById("page-add")?.classList.contains("restock-mode")
-  ) {
-    const { min, max } = getShoeSizeRange();
-    if (picker?.dataset.generatedRange !== min + "-" + max) {
-      toast("Generate the shoe size range before saving", "err");
-      return false;
-    }
-  }
   if (_shoeState.sizes.size === 0) {
     toast("Warning: Select at least one size", "err");
     return false;
@@ -21721,36 +21750,76 @@ async function saveShoeItems(baseCode, baseName, type) {
     (size) => size < min || size > max,
   );
   if (invalidSize != null) {
-    toast("Size " + invalidSize + " is outside the generated range", "err");
+    toast(
+      "Size " + invalidSize + " is outside the supported range 18 to 45",
+      "err",
+    );
     return false;
   }
 
+  const sorted = _shoeState.sortedSizes;
   let sharedQty = 0,
     sharedBuy = 0,
     sharedSell = 0;
+  const sizeRows = [];
   if (!_shoeState.perSizeMode) {
-    sharedQty = parseInt(UI.el("shoe-shared-qty")?.value || "0") || 0;
-    sharedBuy = parseFloat(UI.el("shoe-shared-buy")?.value || "0") || 0;
-    sharedSell = parseFloat(UI.el("shoe-shared-sell")?.value || "0") || 0;
-    if (sharedQty < 0) {
-      toast("Warning: Quantity cannot be negative", "err");
-      return false;
+    const sharedQtyInput = UI.el("shoe-shared-qty");
+    const sharedQtyRaw = sharedQtyInput?.value || "";
+    sharedQty = sharedQtyRaw === "" ? 0 : Number(sharedQtyRaw);
+    if (
+      sharedQtyInput?.validity.badInput ||
+      !Number.isInteger(sharedQty) ||
+      sharedQty < 0 ||
+      sharedQty > 999999
+    ) {
+      return Validate.fail(
+        "Enter a whole-number quantity from 0 to 999,999",
+        "shoe-shared-qty",
+      );
     }
-    if (sharedBuy < 0) {
-      toast("Warning: Buy price cannot be negative", "err");
+    const sharedBuyRaw = UI.el("shoe-shared-buy")?.value || "";
+    const sharedSellRaw = UI.el("shoe-shared-sell")?.value || "";
+    sharedBuy = sharedBuyRaw === "" ? NaN : Number(sharedBuyRaw);
+    sharedSell = sharedSellRaw === "" ? NaN : Number(sharedSellRaw);
+    if (
+      !Validate.price(
+        sharedBuy,
+        sharedSell,
+        "shoe-shared-buy",
+        "shoe-shared-sell",
+      )
+    )
       return false;
-    }
-    if (sharedSell < 0) {
-      toast("Warning: Sell price cannot be negative", "err");
-      return false;
-    }
-    if (sharedBuy > 0 && sharedSell > 0 && sharedSell < sharedBuy) {
-      toast("Warning: Sell price cannot be less than buy price", "err");
-      return false;
+    sorted.forEach((size) =>
+      sizeRows.push({ size, qty: sharedQty, buy: sharedBuy, sell: sharedSell }),
+    );
+  } else {
+    for (const size of sorted) {
+      const qtyInput = UI.el("shr-qty-" + size);
+      const qtyRaw = qtyInput?.value || "";
+      const qty = qtyRaw === "" ? 0 : Number(qtyRaw);
+      if (
+        qtyInput?.validity.badInput ||
+        !Number.isInteger(qty) ||
+        qty < 0 ||
+        qty > 999999
+      ) {
+        return Validate.fail(
+          "Size " + size + ": enter a whole-number quantity from 0 to 999,999",
+          "shr-qty-" + size,
+        );
+      }
+
+      const buyRaw = UI.el("shr-buy-" + size)?.value || "";
+      const sellRaw = UI.el("shr-sell-" + size)?.value || "";
+      const buy = buyRaw === "" ? NaN : Number(buyRaw);
+      const sell = sellRaw === "" ? NaN : Number(sellRaw);
+      if (!Validate.price(buy, sell, "shr-buy-" + size, "shr-sell-" + size))
+        return false;
+      sizeRows.push({ size, qty, buy, sell });
     }
   }
 
-  const sorted = _shoeState.sortedSizes;
   const allItms = await dbAll("items");
   let product = allItms.find((i) => i.code === baseCode);
 
@@ -21778,37 +21847,7 @@ async function saveShoeItems(baseCode, baseName, type) {
   let saved = 0;
   let stockCost = 0;
   let stockQty = 0;
-  const perSizeErrors = [];
-  for (const size of sorted) {
-    let qty, buy, sell;
-    if (_shoeState.perSizeMode) {
-      qty = parseInt(UI.el("shr-qty-" + size)?.value || "0") || 0;
-      buy = parseFloat(UI.el("shr-buy-" + size)?.value || "0") || 0;
-      sell = parseFloat(UI.el("shr-sell-" + size)?.value || "0") || 0;
-      if (qty < 0) {
-        perSizeErrors.push("Size " + size + ": quantity cannot be negative");
-        continue;
-      }
-      if (buy < 0) {
-        perSizeErrors.push("Size " + size + ": buy price cannot be negative");
-        continue;
-      }
-      if (sell < 0) {
-        perSizeErrors.push("Size " + size + ": sell price cannot be negative");
-        continue;
-      }
-      if (buy > 0 && sell > 0 && sell < buy) {
-        perSizeErrors.push(
-          "Size " + size + ": sell price cannot be less than buy price",
-        );
-        continue;
-      }
-    } else {
-      qty = sharedQty;
-      buy = sharedBuy;
-      sell = sharedSell;
-    }
-
+  for (const { size, qty, buy, sell } of sizeRows) {
     await upsertShoeSize(
       {
         itemCode: baseCode,
@@ -21829,8 +21868,6 @@ async function saveShoeItems(baseCode, baseName, type) {
     stockQty += qty;
   }
 
-  if (perSizeErrors.length)
-    toast("Warning: Skipped: " + perSizeErrors.join(" - "), "err");
   if (saved === 0) {
     toast("Warning: No sizes saved - check quantity and price values", "err");
     return false;
@@ -21946,7 +21983,6 @@ async function openShoeSizeEdit(itemId, size) {
       _ml3.hidden = false;
       _ml3.textContent = "Edit size " + size + " - " + item.code;
     }
-    UI.el("cancel-edit-btn").style.display = "block";
     updateProfitPreview();
   }, 100);
 }
@@ -21961,55 +21997,7 @@ window.closeShoeSizeActions = closeShoeSizeActions;
 // ── Restored missing shoe functions ─────────────────────────────
 
 function getShoeSizeRange() {
-  const defaults = SHOE_SIZE_RANGE_DEFAULTS;
-  try {
-    const saved = localStorage.getItem(KEY_SHOE_GROUPS);
-    if (!saved) return defaults;
-    const parsed = JSON.parse(saved);
-    let range;
-    if (
-      parsed?.version === 3 &&
-      Number.isInteger(parsed.min) &&
-      Number.isInteger(parsed.max)
-    ) {
-      range = { min: parsed.min, max: parsed.max };
-    } else {
-      const groupValues =
-        parsed?.groups && typeof parsed.groups === "object"
-          ? Object.values(parsed.groups)
-          : parsed && typeof parsed === "object"
-            ? Object.values(parsed)
-            : [];
-      const validRanges = groupValues
-        .map((group) => ({
-          min: Number(group?.min),
-          max: Number(group?.max),
-        }))
-        .filter(
-          ({ min, max }) =>
-            Number.isInteger(min) &&
-            Number.isInteger(max) &&
-            min >= 1 &&
-            max <= 60 &&
-            min <= max,
-        );
-      if (validRanges.length) {
-        range = {
-          min: Math.min(...validRanges.map((group) => group.min)),
-          max: Math.max(...validRanges.map((group) => group.max)),
-        };
-      }
-    }
-    return range && range.min >= 1 && range.max <= 60 && range.min <= range.max
-      ? range
-      : defaults;
-  } catch (e) {
-    console.warn(
-      "[getShoeSizeRange] Invalid saved shoe range; using defaults",
-      e,
-    );
-    return defaults;
-  }
+  return SHOE_SIZE_RANGE_DEFAULTS;
 }
 function renderShoeRows() {
   const rows = document.getElementById("shoe-rows");
@@ -22029,10 +22017,10 @@ function renderShoeRows() {
         '<input type="number" class="shoe-cell" id="shr-qty-' +
         s +
         '" min="0" inputmode="numeric" placeholder="Qty">' +
-        '<input type="number" class="shoe-cell" id="shr-buy-' +
+        '<input type="number" step="any" class="shoe-cell" id="shr-buy-' +
         s +
         '" min="0" inputmode="decimal" placeholder="BP">' +
-        '<input type="number" class="shoe-cell" id="shr-sell-' +
+        '<input type="number" step="any" class="shoe-cell" id="shr-sell-' +
         s +
         '" min="0" inputmode="decimal" placeholder="SP">' +
         "</div>",
@@ -22041,18 +22029,7 @@ function renderShoeRows() {
   updateShoeCollectiveSummary();
 }
 function renderShoeSummary() {
-  const el = UI.el("shoe-selected-summary");
-  if (!el) return;
   const sorted = _shoeState.sortedSizes;
-  if (!sorted.length) {
-    el.innerHTML = '<span class="shoe-selected-chips-empty">-</span>';
-  } else {
-    el.innerHTML = sorted
-      .map((s) => {
-        return '<span class="shoe-selected-chip">' + s + "</span>";
-      })
-      .join("");
-  }
   const saveBtn = UI.el("save-btn");
   const panel = UI.el("shoe-size-panel");
   if (saveBtn && panel && panel.style.display !== "none" && sorted.length) {
