@@ -531,3 +531,103 @@ test("CSV import parses quoted fields and rolls back duplicate SKU rows", async 
   );
   assert.equal((await api.getAll("items")).length, 1);
 });
+
+test("business-day reconciliation stores opening, tender, expense, and variance totals", async () => {
+  const { api, workflows } = createInventoryHarness({
+    business_days: [],
+    sales: [],
+    finances: [],
+  });
+  const businessDate = workflows.todayDate();
+  await api.runStoreTransaction((stores) => {
+    stores.put("business_days", {
+      id: 1,
+      businessDate,
+      status: "OPEN",
+      reconciliation: {
+        step: "opening_locked",
+        opening: { cash: 100, till: 20, mpesa: 30, total: 150 },
+      },
+    });
+    stores.put("sales", {
+      id: 1,
+      businessDate,
+      qty: 2,
+      priceUsed: 125,
+      buyPrice: 80,
+      revenue: 250,
+      profit: 90,
+      paymentBreakdown: [
+        { method: "cash", amount: 100 },
+        { method: "mpesa", amount: 150 },
+      ],
+    });
+    stores.put("sales", {
+      id: 2,
+      businessDate,
+      qty: 1,
+      priceUsed: 100,
+      buyPrice: 70,
+      revenue: 100,
+      profit: 30,
+      paymentMethod: "credit",
+      paymentBreakdown: [],
+    });
+    stores.put("finances", { id: 1, type: "investment", amount: 7, date: businessDate });
+    stores.put("finances", { id: 2, type: "expense", amount: 8, date: businessDate });
+    stores.put("finances", { id: 3, type: "withdrawal", amount: 1, date: businessDate });
+  });
+
+  const day = await workflows.reconcileBusinessDay({
+    injected: 10,
+    cash: 350,
+    till: 20,
+    mpesa: 180,
+    expenses: 5,
+    withdrawn: 2,
+  });
+  assert.equal(day.status, "CLOSED");
+  assert.equal(day.reconciliation.system.totalRevenue, 350);
+  assert.equal(day.reconciliation.system.receivedRevenue, 250);
+  assert.equal(day.reconciliation.system.cashRevenue, 100);
+  assert.equal(day.reconciliation.system.mpesaRevenue, 150);
+  assert.equal(day.reconciliation.analysis.expectedTotal, 400);
+  assert.equal(day.reconciliation.analysis.actualTotal, 567);
+  assert.equal(day.reconciliation.analysis.variance, 167);
+  assert.equal(day.reconciliation.analysis.netMovement, 253);
+  assert.equal(day.financesSummary.injected, 7);
+  assert.equal(day.cashVariance, 150);
+});
+
+test("business-day reconciliation refuses sales with unknown revenue without closing the day", async () => {
+  const { api, workflows } = createInventoryHarness({
+    business_days: [],
+    sales: [],
+  });
+  const businessDate = workflows.todayDate();
+  await api.runStoreTransaction((stores) => {
+    stores.put("business_days", {
+      id: 1,
+      businessDate,
+      status: "OPEN",
+      reconciliation: {
+        step: "opening_locked",
+        opening: { cash: 0, till: 0, mpesa: 0, total: 0 },
+      },
+    });
+    stores.put("sales", { id: 1, businessDate, qty: 1 });
+  });
+
+  await assert.rejects(
+    workflows.reconcileBusinessDay({
+      injected: 0,
+      cash: 0,
+      till: 0,
+      mpesa: 0,
+      expenses: 0,
+      withdrawn: 0,
+    }),
+    /no usable revenue or price/,
+  );
+  assert.equal((await api.get("business_days", 1)).status, "OPEN");
+});
