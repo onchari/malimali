@@ -3,47 +3,56 @@
 <!-- ==============================================================
      PAGE: INVENTORY
      ============================================================== -->
-    <div class="page" id="page-inventory" style="padding: 8px 8px 0">
-      <div class="inventory-main-card">
-        <div class="ops-tabs inventory-section-tabs" role="tablist" aria-label="Inventory sections">
-          <button
-            class="ops-tab active"
-            id="inventory-tab-stock"
-            role="tab"
-            aria-selected="true"
-            onclick="showInventoryTab('stock')"
-          >
-            <i class="fa-solid fa-boxes-stacked"></i> Stock List
-          </button>
-          <button
-            class="ops-tab"
-            id="inventory-tab-stock-control"
-            role="tab"
-            aria-selected="false"
-            onclick="showInventoryTab('stock-control')"
-          >
-            <i class="fa-solid fa-display"></i> Stock Control
-          </button>
-          <button
-            class="ops-tab"
-            id="inventory-tab-wishlist"
-            role="tab"
-            aria-selected="false"
-            onclick="showInventoryTab('wishlist')"
-          >
-            <i class="fa-solid fa-clipboard-list"></i> Stock Wishlist
+    <div class="page dreams-template-page" id="page-inventory">
+      <header class="page-header inventory-template-header">
+        <div class="page-title">
+          <h4>Inventory</h4>
+          <h6 id="inventory-sub">Manage stock, monitor availability, and plan purchases.</h6>
+        </div>
+        <div class="page-btn">
+          <button type="button" class="btn btn-added" onclick="showInventoryTab('add')">
+            <i class="fa-solid fa-plus" aria-hidden="true"></i> Add product
           </button>
         </div>
-        <div id="inventory-stock-slot" class="ops-slot active"></div>
-        <div id="inventory-stock-control-slot" class="ops-slot">
-          <div id="inventory-monitor-slot">
-            <div id="inventory-monitor-counts" class="stock-monitor-counts"></div>
-            <div id="inventory-monitor-list"></div>
-          </div>
-        </div>
-        <div id="inventory-wishlist-slot" class="ops-slot"></div>
-        <div id="inventory-add-slot" class="ops-slot"></div>
+      </header>
+      <div class="ops-tabs inventory-section-tabs" role="tablist" aria-label="Inventory sections">
+        <button
+          class="ops-tab active"
+          id="inventory-tab-stock"
+          role="tab"
+          aria-selected="true"
+          onclick="showInventoryTab('stock')"
+        >
+          <i class="fa-solid fa-cube"></i> Stock List
+        </button>
+        <button
+          class="ops-tab"
+          id="inventory-tab-stock-control"
+          role="tab"
+          aria-selected="false"
+          onclick="showInventoryTab('stock-control')"
+        >
+          <i class="fa-solid fa-chart-line"></i> Stock Control
+        </button>
+        <button
+          class="ops-tab"
+          id="inventory-tab-wishlist"
+          role="tab"
+          aria-selected="false"
+          onclick="showInventoryTab('wishlist')"
+        >
+          <i class="fa-regular fa-heart"></i> Stock Wishlist
+        </button>
       </div>
+      <div id="inventory-stock-slot" class="ops-slot active"></div>
+      <div id="inventory-stock-control-slot" class="ops-slot">
+        <div id="inventory-monitor-slot">
+          <div id="inventory-monitor-counts" class="stock-monitor-counts"></div>
+          <div id="inventory-monitor-list"></div>
+        </div>
+      </div>
+      <div id="inventory-wishlist-slot" class="ops-slot"></div>
+      <div id="inventory-add-slot" class="ops-slot"></div>
     </div>
 
     <!-- ==============================================================
@@ -53,31 +62,100 @@
      Rows sorted newest-first (by createdAt).
      Clicking a row calls openSheet(item.id).
      ============================================================== -->
-     <div class="page" id="page-list" style="padding: 12px 12px 0">
-       <div class="stock-toolbar inventory-stock-toolbar">
-         <div class="inventory-stock-actions">
-          <button
-            type="button"
-            class="import-photo-btn inventory-photo-import-btn"
-            onclick="openPhotoImport()"
-            aria-label="Add stock from photo"
-            title="Add stock from photo"
-          >
-            <i class="fa-solid fa-camera"></i> Add Photo
-          </button>
-          <button
-            type="button"
-            class="inventory-add-item-btn"
-            onclick="showInventoryTab('add')"
-          >
-            <i class="fa-solid fa-plus"></i> Add Item
-          </button>
-        </div>
-      </div>
-
-      <div id="stocklist-inventory-mount"></div>
+     <div class="page dreams-template-page" id="page-list">
+       <div class="table-top dreams-inventory-toolbar">
+       <button
+         type="button"
+         class="inventory-filter-toggle"
+         onclick="toggleInventoryFilters()"
+         aria-label="Filter inventory items"
+         aria-controls="inventory-type-filters"
+         aria-expanded="false"
+       >
+         <i class="fa-solid fa-filter" aria-hidden="true"></i>
+         <span>Filter</span>
+         <i class="fa-solid fa-chevron-down inventory-filter-chevron" aria-hidden="true"></i>
+       </button>
+       <div class="inventory-stock-actions" aria-label="Inventory actions">
+         <button
+           type="button"
+           class="inventory-rail-action inventory-photo-import-btn"
+           onclick="openPhotoImport()"
+           aria-label="Add stock from photo"
+           title="Add stock from photo"
+         >
+           <span class="inventory-rail-icon"><i class="fa-solid fa-file-arrow-up"></i></span>
+           <span>Import</span>
+         </button>
+         <button
+           type="button"
+           class="inventory-rail-action inventory-add-item-btn"
+           onclick="showInventoryTab('add')"
+           aria-label="Add item"
+           title="Add item"
+         >
+           <span class="inventory-rail-icon"><i class="fa-solid fa-plus"></i></span>
+           <span>Add</span>
+         </button>
+         <button
+           type="button"
+           class="inventory-rail-action inventory-scan-action"
+           onclick="openInventoryScan()"
+           aria-label="Scan item barcode"
+           title="Scan item barcode"
+         >
+           <span class="inventory-rail-icon"><i class="fa-solid fa-expand"></i></span>
+           <span>Scan</span>
+         </button>
+       </div>
+       </div>
+       <div id="stocklist-inventory-mount"></div>
+       <div class="inventory-stock-hint">
+         <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+         <span class="inventory-stock-hint-desktop">Use the actions above to import, add or scan items.</span>
+         <span class="inventory-stock-hint-mobile">Use the actions to import, add or scan items.</span>
+       </div>
     </div>
     <!-- /page-list -->
+
+    <dialog
+      id="inventory-scan-dialog"
+      class="inventory-scan-dialog"
+      aria-labelledby="inventory-scan-title"
+    >
+      <div class="inventory-scan-header">
+        <div>
+          <h2 id="inventory-scan-title">Scan item barcode</h2>
+          <p>Point your camera at an item's barcode.</p>
+        </div>
+        <button
+          type="button"
+          class="inventory-scan-close"
+          onclick="closeInventoryScan()"
+          aria-label="Close barcode scanner"
+        >
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <video id="inventory-scan-video" autoplay muted playsinline aria-label="Live barcode camera"></video>
+      <p id="inventory-scan-status" class="inventory-scan-status" role="status" aria-live="polite">
+        Starting camera...
+      </p>
+      <form class="inventory-scan-code-form" onsubmit="submitInventoryScanCode(event)">
+        <label for="inventory-scan-code">Or enter/scan a code</label>
+        <div>
+          <input
+            id="inventory-scan-code"
+            type="text"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="Barcode or item code"
+          />
+          <button type="submit">Use code</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- Stock monitor sheet: out of stock items -->
     <div class="sheet-overlay" id="stock-monitor-sheet">
@@ -114,7 +192,18 @@
      PAGE: WISHLIST  (id="page-wishlist")
      Prospective items the business may stock later.
      ============================================================== -->
-    <div class="page" id="page-wishlist" style="padding: 12px 12px 0">
+    <div class="page dreams-template-page" id="page-wishlist">
+      <header class="page-header inventory-template-header">
+        <div class="page-title">
+          <h4>Stock wishlist</h4>
+          <h6>Plan purchases and track items to stock.</h6>
+        </div>
+        <div class="page-btn">
+          <button type="button" class="btn btn-added" onclick="showWishlistSection('add')">
+            <i class="fa-solid fa-plus" aria-hidden="true"></i> Add to wishlist
+          </button>
+        </div>
+      </header>
       <div
         id="wishlist-controls"
         class="wish-list-controls"
@@ -388,10 +477,10 @@
      saveItem() handles validation + IndexedDB write.
      editItem() pre-fills all fields and loads existing photo.
      ============================================================== -->
-    <div class="page page-add" id="page-add">
+    <div class="page page-add dreams-template-page" id="page-add">
       <input type="hidden" id="edit-id" />
 
-      <header class="add-hero">
+      <header class="add-hero page-header">
         <div class="add-hero-text">
           <h1 class="add-hero-title" id="form-mode-label" hidden></h1>
           <p class="add-hero-sub" id="add-form-sub" hidden></p>
@@ -448,7 +537,7 @@
       </div>
 
       <div class="add-flow">
-        <section class="add-card add-entry-card" aria-label="Item details">
+        <section class="add-card add-entry-card card" aria-label="Item details">
           <div class="add-entry-toolbar">
             <div class="add-photo-box add-photo-control" id="add-photo-preview">
               <img
