@@ -861,6 +861,41 @@
 .add-mode-row {
   min-width: 0;
 }
+#page-add .add-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #f59e0b;
+  border-radius: 10px;
+  background: #fffbeb;
+}
+#page-add .add-mode-card .add-mode-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+#page-add .add-mode-card #item-mode-toggle {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+#page-add .add-mode-card #item-mode-toggle.record-mode {
+  background: transparent;
+}
+#page-add .add-mode-card .record-mode-note {
+  flex: 0 0 auto;
+  min-width: 0;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 6px;
+  background: rgba(254, 243, 199, 0.72);
+}
+#page-add .add-mode-card .record-mode-note.track-mode-note {
+  background: rgba(23, 107, 77, 0.08);
+}
 .add-mode-row {
   display: flex;
   align-items: center;
