@@ -545,3 +545,177 @@ test("cart and receipt steps switch views and receipt printing defaults off", ()
     /<input id="sales-print-receipt" type="checkbox" \/>/,
   );
 });
+
+function createQuickSellGuardContext(businessDate) {
+  const fields = {
+    "quick-sell-name": { value: "Sample item" },
+    "quick-sell-qty": { value: "1" },
+    "quick-sell-stock-qty": { value: "1" },
+    "quick-sell-price": { value: "10" },
+    "quick-sell-buy": { value: "" },
+    "quick-sell-buy-unknown": { checked: true },
+    "quick-sell-category": { value: "General" },
+    "quick-sell-code": { value: "TEST-1" },
+    "quick-sell-item-id": { value: "" },
+    "quick-sell-error": { hidden: true, textContent: "" },
+    "quick-sell-submit": { disabled: false, innerHTML: "" },
+    "sell-search": { value: "" },
+  };
+  let savedSale = null;
+  const context = createContext(
+    [extractFunction(salesSource, "submitQuickSell")],
+    {
+      _quickSellSaving: false,
+      _quickSellIsRecord: true,
+      document: { getElementById: (id) => fields[id] || null },
+      requireCurrentOpenDay: async () => businessDate,
+      sanitiseCode: (code) => code,
+      persistQuickSellAtomically: async ({ sale }) => {
+        savedSale = { ...sale };
+        return { sale: { ...sale } };
+      },
+      closeQuickSell() {},
+      onSellSearch() {},
+      showPage() {},
+      toast() {},
+      showSaleSuccess() {},
+      refreshSalesAfterSave() {},
+      console: { error() {} },
+    },
+  );
+  return { context, fields, getSavedSale: () => savedSale };
+}
+
+test("quick sale validates the current business day before persistence", async () => {
+  const successfulSale = createQuickSellGuardContext("2026-12-14");
+  await successfulSale.context.submitQuickSell();
+  assert.equal(successfulSale.getSavedSale().businessDate, "2026-12-14");
+
+  const blockedSale = createQuickSellGuardContext(null);
+  await blockedSale.context.submitQuickSell();
+  assert.equal(blockedSale.getSavedSale(), null);
+});
+
+test("regular sale validates the current day and reports lock errors", async () => {
+  let itemRead = false;
+  let overlayHidden = false;
+  const blockedSale = createContext(
+    [extractFunction(salesSource, "confirmSaleUnlocked")],
+    {
+      currentSellItemId: 5,
+      document: { getElementById: () => ({}) },
+      _overlay: { show() {}, hide() { overlayHidden = true; } },
+      requireCurrentOpenDay: async () => null,
+      dbGet: async () => {
+        itemRead = true;
+      },
+      console: { error() {} },
+      toast() {},
+    },
+  );
+  await blockedSale.confirmSaleUnlocked();
+  assert.equal(itemRead, false);
+  assert.equal(overlayHidden, true);
+
+  const messages = [];
+  const lockFailure = createContext(
+    [extractFunction(salesSource, "confirmSale")],
+    {
+      currentSellItemId: 5,
+      withSaleLock: async () => {
+        throw new Error("Sale is busy");
+      },
+      console: { error() {} },
+      toast: (message) => messages.push(message),
+    },
+  );
+  await lockFailure.confirmSale();
+  assert.match(messages[0], /Sale is busy/);
+});
+
+test("shoe sale shows the selected size's minimum price", async () => {
+  const elements = {};
+  [
+    "sm-icon",
+    "sm-name",
+    "sm-meta",
+    "sm-stock",
+    "sm-sell",
+    "sm-price-range",
+    "sm-price-min-val",
+    "sm-cur",
+    "sm-qty",
+    "sm-actual",
+  ].forEach((id) => {
+    elements[id] = { textContent: "", value: "", style: {} };
+  });
+  const context = createContext(
+    [
+      extractFunction(salesSource, "_firstSalePrice"),
+      extractFunction(salesSource, "openSellShoeModal"),
+    ],
+    {
+      dbGet: async () => ({
+        id: 8,
+        code: "SHOE-1",
+        name: "Sample shoe",
+        type: "Footwear",
+        sellPrice: 1000,
+        sellPriceMin: 900,
+        buyPrice: 500,
+      }),
+      getShoeSizes: async () => [
+        {
+          id: 21,
+          size: 42,
+          sellPrice: 1200,
+          sellPriceMin: 800,
+          buyPrice: 600,
+        },
+      ],
+      readableStockQty: async () => 3,
+      getTypeObj: () => ({ emoji: "S", color: "red" }),
+      document: { getElementById: (id) => elements[id] || null },
+      _toggleSmBuyField() {},
+      _showSellFormPage() {},
+      updateSellModal() {},
+      fmt: (value) => String(value),
+      currency: "KES",
+    },
+  );
+
+  await context.openSellShoeModal(8, 42);
+
+  assert.equal(elements["sm-sell"].textContent, "1200");
+  assert.equal(elements["sm-price-min-val"].textContent, "800");
+  assert.equal(elements["sm-price-range"].style.display, "block");
+});
+
+test("history totals count missing costs and profits as unavailable", () => {
+  const context = createContext(
+    [
+      extractFunction(salesSource, "_histSalesTotals"),
+      extractFunction(salesSource, "_histUnavailableLabel"),
+    ],
+    {
+      _saleQuantity: (sale) => Number(sale.qty) || 0,
+      _saleBuyPrice: (sale) =>
+        sale.buyPrice == null || sale.buyPrice === ""
+          ? null
+          : Number(sale.buyPrice),
+      _saleUnitPrice: (sale) => Number(sale.actualPrice) || 0,
+      fmtN: String,
+    },
+  );
+  const totals = context._histSalesTotals([
+    { qty: 1, actualPrice: 10, buyPrice: null, profit: null },
+    { qty: 2, actualPrice: 20, buyPrice: 5, profit: "" },
+  ]);
+
+  assert.equal(totals.unknownCost, 1);
+  assert.equal(totals.unknownProfit, 2);
+  assert.equal(
+    context._histUnavailableLabel(totals.unknownProfit),
+    "Unavailable for 2 sales",
+  );
+});

@@ -584,7 +584,6 @@ function setQuickSellMode(isRecord) {
 window.setQuickSellMode = setQuickSellMode;
 async function submitQuickSell() {
   if (_quickSellSaving) return;
-  if (!requireOpenDay()) return;
   const name = document.getElementById("quick-sell-name")?.value.trim().replace(/\s+/g, " ") || "";
   const qtyRaw = document.getElementById("quick-sell-qty")?.value ?? "";
   const qty = Number(qtyRaw);
@@ -667,6 +666,9 @@ async function submitQuickSell() {
     submit.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving…';
   }
   try {
+    const businessDate = await requireCurrentOpenDay();
+    if (!businessDate) return;
+    sale.businessDate = businessDate;
     const result = await persistQuickSellAtomically({ item, sale });
     closeQuickSell();
     const search = document.getElementById("sell-search");
@@ -930,20 +932,31 @@ function adjSellQty(d) {
 }
 
 async function confirmSale() {
-  if (!currentSellItemId) return;
-  if (!requireOpenDay()) return;
-  await withSaleLock(currentSellItemId, () => confirmSaleUnlocked());
+  if (!currentSellItemId) {
+    toast("Select an item before confirming the sale", "err");
+    return;
+  }
+  try {
+    await withSaleLock(currentSellItemId, () => confirmSaleUnlocked());
+  } catch (error) {
+    console.error("[confirmSale] could not acquire sale lock", error);
+    toast("Sale failed: " + (error.message || "Unknown error"), "err");
+  }
 }
 
 async function confirmSaleUnlocked() {
-  if (!currentSellItemId) return;
-  if (!requireOpenDay()) return;
+  if (!currentSellItemId) {
+    toast("Select an item before confirming the sale", "err");
+    return;
+  }
 
   // Gray out confirm button + show progress overlay
   const _confirmBtn = document.getElementById("confirm-sale-btn");
   _overlay.show("Processing Sale...", _confirmBtn);
 
   try {
+    const businessDate = await requireCurrentOpenDay();
+    if (!businessDate) return;
     const item = await dbGet("items", currentSellItemId);
     if (!item) {
       toast("Item not found", "err");
@@ -1105,7 +1118,7 @@ async function confirmSaleUnlocked() {
       overridden: !isNaN(actualRaw) && actualRaw > 0 && actualRaw !== sellPrice,
       paymentMethod,
       soldBy: currentUser ? currentUser.username : "system",
-      businessDate: todayDateStr(), // auto-assigned by date
+      businessDate,
       date: new Date().toISOString(),
     };
 
@@ -1138,6 +1151,9 @@ async function confirmSaleUnlocked() {
 
     // ── Record sale ────────────────────────────────────────────────
     // Pre-assign fbId so IndexedDB stores it immediately
+    const committedBusinessDate = await requireCurrentOpenDay();
+    if (!committedBusinessDate) return;
+    sale.businessDate = committedBusinessDate;
     sale.fbId = stableSaleFbId(sale);
     await persistSaleAtomically({
       item,
@@ -1369,6 +1385,10 @@ function _histCountLabel(count, singular) {
   return `${fmtN(count)} ${singular}${count === 1 ? "" : "s"}`;
 }
 
+function _histUnavailableLabel(count) {
+  return `Unavailable for ${fmtN(count)} sale${count === 1 ? "" : "s"}`;
+}
+
 async function _renderHistoryPage(generation) {
   const today = todayDateStr();
   // Ensure allItems is fresh for inventory status badges
@@ -1394,21 +1414,17 @@ async function _renderHistoryPage(generation) {
   allSales.forEach((s) => {
     const d = _historySaleDate(s);
     if (!_saleMatchesHistoryRange(s, historyRange, today)) return;
-    if (!byDate[d])
-      byDate[d] = {
-        sales: [],
-        revenue: 0,
-        profit: 0,
-        cost: 0,
-        qty: 0,
-      };
+    if (!byDate[d]) byDate[d] = { sales: [] };
     byDate[d].sales.push(s);
-    const qty = _saleQuantity(s);
-    byDate[d].revenue += _saleUnitPrice(s) * qty;
-    byDate[d].profit += Number(s.profit) || 0;
-    const buyPrice = _saleBuyPrice(s);
-    if (buyPrice != null) byDate[d].cost += buyPrice * qty;
-    byDate[d].qty += qty;
+  });
+  Object.values(byDate).forEach((day) => {
+    const totals = _histSalesTotals(day.sales);
+    day.revenue = totals.sale;
+    day.profit = totals.profit;
+    day.cost = totals.buy;
+    day.qty = totals.qty;
+    day.unknownCost = totals.unknownCost;
+    day.unknownProfit = totals.unknownProfit;
   });
 
   if (_histFocusedDate && !byDate[_histFocusedDate]) _histFocusedDate = null;
@@ -1493,15 +1509,22 @@ async function _renderHistoryPage(generation) {
     (best, item) => (item.profit > (best?.profit || -Infinity) ? item : best),
     null,
   );
+  const completeBestEarning =
+    periodTotals.unknownProfit === 0 ? bestEarning : null;
   const bestSold = itemStats.reduce(
     (best, item) => (item.qty > (best?.qty || 0) ? item : best),
     null,
   );
-  const insightText =
-    bestEarning && bestSold
-      ? `<div class="pr-insight-line pr-insight-earning"><span class="pr-insight-label">Top earning</span><strong>${escapeHtml(bestEarning.name)}</strong><span>${_fmtNum(bestEarning.profit)}</span></div>
-       <div class="pr-insight-line pr-insight-sold"><span class="pr-insight-label">Best seller</span><strong>${escapeHtml(bestSold.name)}</strong><span>${fmtN(bestSold.qty)} sold</span></div>`
-      : '<div class="pr-insight-line">No item sales in this period.</div>';
+  const earningInsight =
+    periodTotals.unknownProfit > 0
+      ? `<div class="pr-insight-line pr-insight-earning"><span class="pr-insight-label">Top earning</span><strong>Unavailable</strong><span>${_histUnavailableLabel(periodTotals.unknownProfit)}</span></div>`
+      : completeBestEarning
+        ? `<div class="pr-insight-line pr-insight-earning"><span class="pr-insight-label">Top earning</span><strong>${escapeHtml(completeBestEarning.name)}</strong><span>${_fmtNum(completeBestEarning.profit)}</span></div>`
+        : '<div class="pr-insight-line pr-insight-earning">No item earnings in this period.</div>';
+  const bestSoldInsight = bestSold
+    ? `<div class="pr-insight-line pr-insight-sold"><span class="pr-insight-label">Best seller</span><strong>${escapeHtml(bestSold.name)}</strong><span>${fmtN(bestSold.qty)} sold</span></div>`
+    : '<div class="pr-insight-line pr-insight-sold">No item sales in this period.</div>';
+  const insightText = earningInsight + bestSoldInsight;
 
   // Store byDate for click access
   window._histByDate = byDate;
@@ -1519,7 +1542,17 @@ async function _renderHistoryPage(generation) {
         month: "short",
         year: "numeric",
       });
-      const earningColor = day.profit >= 0 ? "#16a34a" : "#dc2626";
+      const earningColor = day.unknownProfit
+        ? "var(--muted)"
+        : day.profit >= 0
+          ? "#16a34a"
+          : "#dc2626";
+      const costTotal = day.unknownCost
+        ? _histUnavailableLabel(day.unknownCost)
+        : _fmtNum(day.cost);
+      const profitTotal = day.unknownProfit
+        ? _histUnavailableLabel(day.unknownProfit)
+        : _fmtNum(day.profit);
       const isBest = date === bestRevDay && datesSorted.length > 1;
       const isToday = date === today;
       const rowCls = isToday
@@ -1531,20 +1564,26 @@ async function _renderHistoryPage(generation) {
       <td class="hdt-date">${label}${isBest ? " ★" : ""}</td>
       <td class="hdt-num">${day.sales.length}</td>
       <td class="hdt-num">${fmtN(day.qty)}</td>
-      <td class="hdt-num">${_fmtNum(day.cost)}</td>
+      <td class="hdt-num">${costTotal}</td>
       <td class="hdt-num">${_fmtNum(day.revenue)}</td>
-      <td class="hdt-num" style="color:${earningColor};font-weight:800;">${_fmtNum(day.profit)}</td>
+      <td class="hdt-num" style="color:${earningColor};font-weight:800;">${profitTotal}</td>
       <td class="hdt-chev"><i class="fa-solid fa-chevron-right"></i></td>
     </tr>`;
     })
     .join("");
+  const periodCost = periodTotals.unknownCost
+    ? _histUnavailableLabel(periodTotals.unknownCost)
+    : _fmtNum(periodTotals.buy);
+  const periodProfit = periodTotals.unknownProfit
+    ? _histUnavailableLabel(periodTotals.unknownProfit)
+    : _fmtNum(periodTotals.profit);
   const periodTotalsRow = `<tr class="hist-totals-top hist-days-total-row">
       <td><strong class="hist-total-label">Totals</strong></td>
       <td>${fmtN(periodTotals.transactions)}</td>
       <td><span class="hist-total-meta">${fmtN(periodTotals.qty)} items sold</span></td>
-      <td>${_fmtNum(periodTotals.buy)}</td>
+      <td>${periodCost}</td>
       <td>${_fmtNum(periodTotals.sale)}</td>
-      <td class="${periodTotals.profit >= 0 ? "hp-pos" : "hp-neg"}">${_fmtNum(periodTotals.profit)}</td>
+      <td class="${periodTotals.unknownProfit ? "" : periodTotals.profit >= 0 ? "hp-pos" : "hp-neg"}">${periodProfit}</td>
       <td></td>
     </tr>`;
   const dayCards = `<div class="hist-days-table-wrap"><table class="hist-days-table">
@@ -1647,7 +1686,11 @@ function _histSalesTotals(sales) {
       if (buyPrice != null) sum.buy += buyPrice * qty;
       else sum.unknownCost += 1;
       sum.sale += _saleUnitPrice(sale) * qty;
-      if (sale.profit == null || !Number.isFinite(Number(sale.profit)))
+      if (
+        sale.profit == null ||
+        (typeof sale.profit === "string" && !sale.profit.trim()) ||
+        !Number.isFinite(Number(sale.profit))
+      )
         sum.unknownProfit += 1;
       else sum.profit += Number(sale.profit);
       return sum;
@@ -1667,11 +1710,11 @@ function _histSalesTotals(sales) {
 function _histTotalsRow(totals) {
   const costTotal =
     totals.unknownCost > 0
-      ? `Unavailable for ${fmtN(totals.unknownCost)} sale${totals.unknownCost === 1 ? "" : "s"}`
+      ? _histUnavailableLabel(totals.unknownCost)
       : _fmtNum(totals.buy);
   const profitTotal =
     totals.unknownProfit > 0
-      ? `Unavailable for ${fmtN(totals.unknownProfit)} sale${totals.unknownProfit === 1 ? "" : "s"}`
+      ? _histUnavailableLabel(totals.unknownProfit)
       : _fmtNum(totals.profit);
   return `<tr class="hist-totals-top"><td></td><td><strong class="hist-total-label">Totals</strong><span class="hist-total-meta">${_histCountLabel(totals.transactions, "transaction")} · ${_histCountLabel(totals.qty, "item")}</span></td><td></td><td>${costTotal}</td><td>${_fmtNum(totals.sale)}</td><td class="${totals.unknownProfit ? "" : totals.profit >= 0 ? "hp-pos" : "hp-neg"}">${profitTotal}</td><td></td></tr>`;
 }
@@ -2381,8 +2424,19 @@ async function openSellShoeModal(itemId, size) {
     el("sm-name").textContent = item.name + " (Size " + size + ")";
   if (el("sm-meta")) el("sm-meta").textContent = item.code + " - Size " + size;
   if (el("sm-stock")) el("sm-stock").textContent = availableQty;
-  if (el("sm-sell"))
-    el("sm-sell").textContent = fmt(sizeRec.sellPrice || item.sellPrice || 0);
+  const sellPrice = _firstSalePrice(sizeRec.sellPrice, item.sellPrice, item.sell) ?? 0;
+  const sellPriceMin = Number(sizeRec.sellPriceMin) || 0;
+  if (el("sm-sell")) el("sm-sell").textContent = fmt(sellPrice);
+  const priceRange = el("sm-price-range");
+  const minPriceValue = el("sm-price-min-val");
+  if (priceRange) {
+    if (sellPriceMin > 0 && sellPriceMin < sellPrice) {
+      if (minPriceValue) minPriceValue.textContent = fmt(sellPriceMin);
+      priceRange.style.display = "block";
+    } else {
+      priceRange.style.display = "none";
+    }
+  }
   if (el("sm-cur")) el("sm-cur").textContent = currency;
   if (el("sm-qty")) {
     el("sm-qty").value = 0;
