@@ -74,6 +74,7 @@ jobs:
           )
           PY
           cp -R source/dreams-pos-main/. site/staging/
+          find site/staging -maxdepth 1 -type f -name '*.html' ! -name 'index.html' -delete
           rm -rf site/staging/dreams-pos-main
 
       - name: Publish staging app and staging-aware fallback
