@@ -4451,43 +4451,53 @@ function renderTypeChips() {
   const topActive = types
     .filter((t) => t.parentId == null && isCategoryActive(t))
     .sort(_sortTypes);
-  const typeCount = (name) =>
-    allItems.filter((item) => itemMatchesTypeFilter(item, name)).length;
+  const options = [
+    { value: "all", label: "All items" },
+    {
+      value: "incomplete",
+      label: "⚠️ Incomplete",
+    },
+    ...topActive.map((type) => ({
+      value: type.name,
+      label: `${type.emoji || "📦"} ${type.name}`,
+    })),
+  ];
+  const selectedOption =
+    options.find((option) => option.value === activeTypeFilter) || options[0];
+  if (activeTypeFilter !== selectedOption.value)
+    activeTypeFilter = selectedOption.value;
   const markup = `
-    <button type="button" class="chip ${activeTypeFilter === "all" ? "active" : ""}"
-      onclick="setTypeFilter('all', this)" aria-pressed="${activeTypeFilter === "all"}">
-      <i class="fa-solid fa-grip" aria-hidden="true"></i> All
-      <span class="chip-count">${allItems.length}</span>
-    </button>
-    <button type="button" class="chip ${activeTypeFilter === "incomplete" ? "active" : ""}"
-      onclick="setTypeFilter('incomplete', this)" aria-pressed="${activeTypeFilter === "incomplete"}">
-      <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> Incomplete
-      <span class="chip-count">${allItems.filter((item) => item.incomplete).length}</span>
-    </button>
-    ${topActive
-      .map((type) => {
-        const selected = activeTypeFilter === type.name;
-        const safeName = escapeHtml(type.name).replace(/'/g, "\\'");
-        return `<button type="button" class="chip ${selected ? "active" : ""}"
-          onclick="setTypeFilter('${safeName}', this)" aria-pressed="${selected}">
-          <span aria-hidden="true">${escapeHtml(type.emoji || "📦")}</span>
-          ${escapeHtml(type.name)}
-          <span class="chip-count">${typeCount(type.name)}</span>
-        </button>`;
-      })
-      .join("")}`;
+    <div class="inventory-filter-bar">
+      <div class="inventory-category-label" aria-hidden="true">
+        <i class="fa-solid fa-filter" aria-hidden="true"></i>
+        <span>Category</span>
+      </div>
+      <div class="inventory-category-select-wrap">
+        <select
+          class="inventory-category-select"
+          aria-label="Filter stock by category"
+          onchange="setTypeFilter(this.value)"
+        >
+          ${options
+            .map(
+              (option) => `
+                <option value="${escapeHtml(option.value)}" ${
+                  activeTypeFilter === option.value ? "selected" : ""
+                }>${escapeHtml(option.label)}</option>`,
+            )
+            .join("")}
+        </select>
+        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+      </div>
+    </div>`;
   chipContainers.forEach((chips) => {
     chips.innerHTML = markup;
   });
 }
 
-function setTypeFilter(name, el) {
+function setTypeFilter(name) {
   activeTypeFilter = name;
   if (typeof _inventoryPage !== "undefined") _inventoryPage = 1;
-  document
-    .querySelectorAll("[data-stocklist-chips] .chip")
-    .forEach((c) => c.classList.remove("active"));
-  if (el) el.classList.add("active");
   renderList();
 }
 
@@ -10646,7 +10656,16 @@ async function _renderDashSummary(ctx) {
   const cards = [];
   cards.push(
     _dashSumCard(
-      "",
+      '<i class="fa-solid fa-chart-line" aria-hidden="true"></i>',
+      fmt(totalRevenue),
+      periodLbl + " revenue",
+      trendNote ||
+        fmt(totalProfitEarned) + " profit - " + margin.toFixed(1) + "% margin",
+    ),
+  );
+  cards.push(
+    _dashSumCard(
+      '<i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i>',
       fmtN(totalPiecesSold),
       "Items sold for this period",
       null,
@@ -10656,17 +10675,7 @@ async function _renderDashSummary(ctx) {
   );
   cards.push(
     _dashSumCard(
-      "",
-      fmt(totalRevenue),
-      periodLbl + " revenue",
-      trendNote ||
-        fmt(totalProfitEarned) + " profit - " + margin.toFixed(1) + "% margin",
-      totalProfitEarned >= 0 ? "var(--green)" : "var(--red)",
-    ),
-  );
-  cards.push(
-    _dashSumCard(
-      "",
+      '<i class="fa-solid fa-receipt" aria-hidden="true"></i>',
       fmtN(totalSalesCount),
       "Sales",
       totalSalesCount
@@ -10676,7 +10685,7 @@ async function _renderDashSummary(ctx) {
   );
   cards.push(
     _dashSumCard(
-      dayOpen ? "Open" : activeDay ? "Locked" : "Paused",
+      '<i class="fa-solid fa-calendar-check" aria-hidden="true"></i>',
       dayOpen ? "Open" : activeDay ? activeDay.status : "-",
       "Business day",
       _dashPeriod === "today" && todayDashSales.length
@@ -10692,7 +10701,7 @@ async function _renderDashSummary(ctx) {
   if (wishCount > 0) {
     cards.push(
       _dashSumCard(
-        "",
+        '<i class="fa-solid fa-heart" aria-hidden="true"></i>',
         fmtN(wishCount),
         "Wishlist",
         wishCount +
@@ -10707,7 +10716,7 @@ async function _renderDashSummary(ctx) {
   if (alertCount > 0) {
     cards.push(
       _dashSumCard(
-        "",
+        '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>',
         fmtN(alertCount) + " alerts",
         "Needs attention",
         (outStk.length ? outStk.length + " out - " : "") +
@@ -10720,7 +10729,7 @@ async function _renderDashSummary(ctx) {
   if (money && (money.businessPool || money.salesProfit)) {
     cards.push(
       _dashSumCard(
-        "",
+        '<i class="fa-solid fa-wallet" aria-hidden="true"></i>',
         fmt(money.businessPool),
         "Business pool",
         "Profit " +
@@ -11291,27 +11300,38 @@ function _renderGlobalSyncStatus() {
   const progressOperation = document.getElementById("sync-status-operation");
   const progressPercent = document.getElementById("sync-status-percent");
   progress.hidden =
-    !activeOperation ||
-    !hasProgress ||
+    !["downloading", "uploading", "processing", "preparing"].includes(
+      operation,
+    ) ||
     state.network === "offline" ||
     ["disabled", "error"].includes(state.connection);
   if (progress.hidden === false) {
-    const percent =
-      Number.isFinite(Number(state.progress.percent))
-        ? Math.max(0, Math.min(100, Number(state.progress.percent)))
-        : Math.round((processed / total) * 100);
+    const reportedPercent = Number(state.progress.percent);
+    const percent = hasProgress
+      ? Number.isFinite(reportedPercent)
+        ? Math.max(0, Math.min(100, reportedPercent))
+        : Math.max(0, Math.min(100, Math.round((processed / total) * 100)))
+      : 0;
     progressOperation.textContent =
-      operationTitles[operation] || "Synchronizing";
+      hasProgress
+        ? operationTitles[operation] || "Synchronizing"
+        : "Preparing";
     progressPercent.textContent = percent + "%";
-    progressPercent.setAttribute("aria-label", percent + " percent complete");
+    progressPercent.setAttribute(
+      "aria-label",
+      hasProgress
+        ? percent + " percent complete"
+        : "0 percent complete; preparing synchronization",
+    );
     progress.dataset.percent = String(percent);
-    progress.title =
-      processed +
-      " of " +
-      total +
-      " items · " +
-      Math.max(total - processed, 0) +
-      " remaining";
+    progress.title = hasProgress
+      ? processed +
+        " of " +
+        total +
+        " items · " +
+        Math.max(total - processed, 0) +
+        " remaining"
+      : "Preparing synchronization; progress updates when the item count is known.";
   }
 
   const pendingElement = document.getElementById("sync-status-pending");

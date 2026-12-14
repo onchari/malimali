@@ -8,29 +8,32 @@
         <button
           class="ops-tab active"
           id="inventory-tab-stock"
+          type="button"
           role="tab"
           aria-selected="true"
           onclick="showInventoryTab('stock')"
         >
-          <i class="fa-solid fa-boxes-stacked"></i> Stock List
+          <i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Stock List
         </button>
         <button
           class="ops-tab"
           id="inventory-tab-stock-control"
+          type="button"
           role="tab"
           aria-selected="false"
           onclick="showInventoryTab('stock-control')"
         >
-          <i class="fa-solid fa-display"></i> Stock Control
+          <i class="fa-solid fa-display" aria-hidden="true"></i> Stock Control
         </button>
         <button
           class="ops-tab"
           id="inventory-tab-wishlist"
+          type="button"
           role="tab"
           aria-selected="false"
           onclick="showInventoryTab('wishlist')"
         >
-          <i class="fa-solid fa-clipboard-list"></i> Stock Wishlist
+          <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Stock Wishlist
         </button>
       </div>
       <div id="inventory-stock-slot" class="ops-slot active"></div>
@@ -44,33 +47,32 @@
       <div id="inventory-add-slot" class="ops-slot"></div>
     </div>
 
-    <!-- ==============================================================
-     PAGE: STOCK LIST  (id="page-list")
-     Shows all items as compact clickable cards.
-     renderList() fills the shared Stocklist component mounted below.
-     Cards sorted newest-first (by createdAt).
-     Clicking a card calls openSheet(item.id).
-     ============================================================== -->
-     <div class="page" id="page-list" style="padding: 12px 12px 0">
-       <div class="stock-toolbar inventory-stock-toolbar">
-         <div class="inventory-stock-actions">
-          <button
-            type="button"
-            class="import-photo-btn inventory-photo-import-btn"
-            onclick="openPhotoImport()"
-          >
-            <i class="fa-solid fa-camera"></i> Scan to Add
-          </button>
-          <button
-            type="button"
-            class="inventory-add-item-btn"
-            onclick="showInventoryTab('add')"
-          >
-            <i class="fa-solid fa-plus"></i> Add Item
-          </button>
-        </div>
+    <!-- Stock list module mounted inside the Inventory tab. -->
+    <div class="page" id="page-list" style="padding: 12px 12px 0">
+      <div
+        class="inventory-floating-actions"
+        role="group"
+        aria-label="Stock list actions"
+      >
+        <button
+          type="button"
+          class="inventory-floating-action inventory-floating-action-add"
+          title="Add Item"
+          aria-label="Add Item"
+          onclick="showInventoryTab('add')"
+        >
+          <i class="fa-solid fa-plus" aria-hidden="true"></i>
+        </button>
+        <button
+          type="button"
+          class="inventory-floating-action inventory-floating-action-scan"
+          title="Scan to Add"
+          aria-label="Scan to Add"
+          onclick="openPhotoImport()"
+        >
+          <i class="fa-solid fa-camera" aria-hidden="true"></i>
+        </button>
       </div>
-
       <div id="stocklist-inventory-mount"></div>
     </div>
     <!-- /page-list -->
