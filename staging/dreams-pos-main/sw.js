@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "malimali-template-v7-firestore-outbox";
+const CACHE_NAME = "malimali-template-v8-staging-root-route";
 const PRECACHE = [
   "./productlist.html",
   "./inventoryreport.html",

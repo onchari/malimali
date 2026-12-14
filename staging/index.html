@@ -87,10 +87,10 @@
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0"
     />
     <!-- App styles -->
-    <link rel="stylesheet" href="app.css?v=4a749a296247" />
+    <link rel="stylesheet" href="app.css?v=30587ef6ddf5" />
     <link
       rel="stylesheet"
-      href="Inventory/inventory.css?v=4a749a296247"
+      href="Inventory/inventory.css?v=30587ef6ddf5"
     />
     <link rel="stylesheet" href="Sales/sales.css?v=20261123.09" />
 
@@ -4207,7 +4207,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=4a749a296247",
+          "Inventory/stocklist.html?v=30587ef6ddf5",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4300,7 +4300,7 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js" || path === "stock-reconciliation.js"
-                ? path + "?v=4a749a296247"
+                ? path + "?v=30587ef6ddf5"
                 : path + "?v=20261213.03";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
