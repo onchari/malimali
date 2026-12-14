@@ -91,6 +91,11 @@
     global.location.replace("signin.html");
   }
 
+  function currentPageName() {
+    const path = global.location.pathname;
+    return (path.slice(path.lastIndexOf("/") + 1) || "index.html").toLowerCase();
+  }
+
   function restoreSession() {
     let data;
     try {
@@ -113,7 +118,7 @@
   }
 
   function routePermission() {
-    const page = global.location.pathname.split("/").pop().toLowerCase();
+    const page = currentPageName();
     const view = new URLSearchParams(global.location.search).get("view");
     if (/^(signin|signup|forgetpassword)\.html$/.test(page)) return "public";
     if (page === "index.html" && view === "businessday") return "operations";
@@ -140,7 +145,7 @@
   }
 
   function redirectTemplateAlias() {
-    const page = global.location.pathname.split("/").pop().toLowerCase();
+    const page = currentPageName();
     const aliases = {
       "add-sales.html": "pos.html",
       "addcategory.html": "index.html?view=categories",
@@ -3907,7 +3912,7 @@
   }
 
   function start() {
-    const page = global.location.pathname.split("/").pop().toLowerCase();
+    const page = currentPageName();
     if (/^(signup|forgetpassword)\.html$/.test(page)) {
       global.location.replace("signin.html");
       return;

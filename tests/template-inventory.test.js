@@ -115,6 +115,40 @@ function createInventoryHarness(seed) {
   return { api, workflows: window.MaliMaliWorkflows };
 }
 
+test("staging directory URL resolves to the app index instead of the unavailable fallback", () => {
+  let start;
+  let redirectedTo = "";
+  const window = {
+    location: {
+      pathname: "/malimali/staging/dreams-pos-main/",
+      search: "",
+      replace(destination) { redirectedTo = destination; },
+    },
+    localStorage: {
+      getItem() { return null; },
+      setItem() {},
+      removeItem() {},
+    },
+    navigator: {},
+    addEventListener() {},
+  };
+  const document = {
+    addEventListener(eventName, callback) {
+      if (eventName === "DOMContentLoaded") start = callback;
+    },
+  };
+  vm.runInNewContext(workflowSource, {
+    window,
+    document,
+    console,
+    URLSearchParams,
+  }, { filename: "malimali-workflows.js" });
+
+  start();
+
+  assert.equal(redirectedTo, "signin.html");
+});
+
 test("footwear product creation and stock receipt preserve per-size quantities and ledger", async () => {
   const { api, workflows } = createInventoryHarness({});
   const itemId = await workflows.saveInventoryProduct({
