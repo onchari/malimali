@@ -302,7 +302,8 @@ function createHarness(options) {
       return result;
     },
   };
-
+  const sessionKeysRead = [];
+  const listeners = {};
   const window = {
     MaliMaliSQLite: sqlite,
     StockReconciliation,
@@ -311,16 +312,26 @@ function createHarness(options) {
       onLine: true,
       locks: { request(name, options, callback) { return callback(); } },
     },
-    location: { hostname: "malimali.example", pathname: "/dreams-pos-main/" },
-    localStorage: { getItem() { return "session"; } },
+    location: Object.assign({
+      hostname: "malimali.example",
+      pathname: "/dreams-pos-main/",
+    }, settings.pageLocation || {}),
+    localStorage: {
+      getItem(key) {
+        sessionKeysRead.push(key);
+        return key === settings.sessionKey ? "session" : null;
+      },
+    },
     console,
-    addEventListener() {},
+    addEventListener(name, callback) { listeners[name] = callback; },
+    setTimeout(callback) { callback(); return 1; },
+    clearTimeout() {},
     dispatchEvent() {},
     CustomEvent: function CustomEvent() {},
     crypto: { randomUUID() { return "test-uuid"; } },
   };
   vm.runInNewContext(syncSource, { window, console });
-  return { window, stores, cloud };
+  return { window, stores, cloud, sessionKeysRead, listeners };
 }
 
 test("First Sync replaces a stale queued mutation with newer local data", async () => {
@@ -379,4 +390,18 @@ test("sync reports stock-ledger drift without changing inventory quantities", as
   assert.equal(report.stockLedger.findings[0].delta, -4);
   assert.equal(stores.get("items").get("1").qty, 9);
   assert.ok(stores.get("sync_meta").has("cursor:staging:stock_moves"));
+});
+
+test("staging automatic sync checks the staging-specific login session", () => {
+  const { sessionKeysRead, listeners } = createHarness({
+    pageLocation: {
+      hostname: "onchari.github.io",
+      pathname: "/malimali/staging/index.html",
+    },
+    sessionKey: "mg_session_staging",
+  });
+
+  listeners["malimali-local-change"]();
+
+  assert.deepEqual(sessionKeysRead, ["mg_session_staging"]);
 });
