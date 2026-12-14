@@ -7204,6 +7204,7 @@ body[data-firebase-env="development"] #dev-regression-link {
   display: none;
   text-align: center;
 }
+/* ── Sync status bar (below header) ──────────────────────────────── */
 .header-brand-name {
   min-width: 0;
   overflow: hidden;

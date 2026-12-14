@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.14.09";
+const APP_VERSION = "2026.12.14.10";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -13514,7 +13514,23 @@ window._readDeadLetters = _readDeadLetters;
  * Uses only local state — no Firestore reads needed.
  */
 async function updateSyncDot() {
+  const barDot = document.getElementById("sync-bar-dot");
+  const barText = document.getElementById("sync-bar-text");
+
   function _applySyncState(state, label, barMsg) {
+    if (barDot) barDot.dataset.state = state;
+    if (barText) barText.textContent = barMsg;
+    const btnPush = document.getElementById("ssb-btn-push");
+    const btnPull = document.getElementById("ssb-btn-pull");
+    const btnSync = document.getElementById("ssb-btn-sync");
+    const btnOffline = document.getElementById("ssb-btn-offline");
+    if (btnPush) btnPush.style.display = state === "ahead" ? "flex" : "none";
+    if (btnPull) btnPull.style.display = state === "behind" ? "flex" : "none";
+    if (btnSync) btnSync.style.display = state !== "offline" ? "flex" : "none";
+    if (btnOffline)
+      btnOffline.style.display = state === "offline" ? "flex" : "none";
+    if (btnSync)
+      btnSync.style.borderColor = state === "error" ? "rgba(220,38,38,.6)" : "";
     const localOnly = getFirebaseEnv() === "development";
     const connection =
       localOnly

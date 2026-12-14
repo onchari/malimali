@@ -58,8 +58,9 @@
     />
     <!-- App styles -->
     <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="Sync_UI_plugin/src/sync-plugin.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261214.09" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261214.10" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -454,6 +455,7 @@
           "
         />
         <span
+          class="header-brand-name"
           style="
             font-size: 15px;
             font-weight: 800;
@@ -574,104 +576,39 @@
     </div>
     <!-- /header -->
 
-    <!-- ==============================================================
-     SYNC STATUS BAR
-     Thin green bar below header. Shows Firebase connection state and
-     provides only the action needed for the current sync state.
-     setFbStatus() in app.js controls this.
-     ============================================================== -->
-    <!-- ── SYNC STATUS BAR ──────────────────────────────────────────── -->
-    <div id="sync-bar" class="sync-status-bar">
-      <!-- Left: dot + status label -->
-      <div class="ssb-left">
-        <span id="sync-bar-dot" class="ssb-dot"></span>
-        <span id="sync-bar-text" class="ssb-text"></span>
-      </div>
-      <!-- Right: context-sensitive action buttons -->
-      <div id="ssb-actions" class="ssb-actions">
-        <button
-          id="ssb-btn-push"
-          class="ssb-btn ssb-btn-push"
-          onclick="syncPushOnly()"
-          style="display: none"
-          aria-label="Upload changes"
-          title="Upload changes"
-        >
-          <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>
-        </button>
-        <button
-          id="ssb-btn-pull"
-          class="ssb-btn ssb-btn-pull"
-          onclick="syncPullOnly()"
-          style="display: none"
-          aria-label="Download changes"
-          title="Download changes"
-        >
-          <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
-        </button>
-        <button
-          id="ssb-btn-sync"
-          class="ssb-btn ssb-btn-sync"
-          onclick="runForceSync()"
-          aria-label="Sync changes"
-          title="Sync changes"
-        >
-          <i class="fa-solid fa-rotate" aria-hidden="true"></i>
-        </button>
-        <button
-          id="ssb-btn-offline"
-          class="ssb-btn ssb-btn-offline"
-          onclick="retryConnection()"
-          style="display: none"
-          aria-label="Reconnect to Firebase"
-          title="Reconnect to Firebase"
-        >
-          <i class="fa-solid fa-wifi" aria-hidden="true"></i>
-        </button>
-      </div>
-      <div
-        id="sync-progress"
-        class="sync-progress"
-        role="status"
-        aria-live="polite"
-      >
-        <div class="sync-progress-heading">
-          <span id="sync-progress-label" class="sync-progress-label"
-            >Syncing</span
-          >
-          <span id="sync-progress-count" class="sync-progress-count"
-            >No changes waiting</span
-          >
-        </div>
-        <div class="sync-progress-row">
-          <div
-            class="sync-progress-track"
-            role="progressbar"
-            aria-label="Synchronization progress"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow="100"
-          >
-            <div
-              id="sync-progress-fill"
-              class="sync-progress-fill"
-              style="width: 100%"
-            ></div>
-          </div>
-          <span id="sync-progress-percent" class="sync-progress-percent"
-            >100%</span
-          >
-        </div>
-      </div>
-    </div>
+    <button
+      type="button"
+      id="sync-status-bar"
+      class="global-sync-status-bar"
+      data-network="online"
+      data-connection="connecting"
+      data-operation="idle"
+      onclick="openSyncPage()"
+      aria-label="Checking sync status. Open the Sync page."
+    >
+      <span class="global-sync-network">
+        <span class="global-sync-network-dot" aria-hidden="true"></span>
+        <span id="sync-status-network">Online</span>
+      </span>
+      <i
+        id="sync-status-icon"
+        class="fa-solid fa-circle-check global-sync-icon"
+        aria-hidden="true"
+      ></i>
+      <span class="global-sync-summary">
+        <strong id="sync-status-title">Checking connection…</strong>
+        <span id="sync-status-detail"></span>
+      </span>
+      <span id="sync-status-progress" class="global-sync-progress" hidden>
+        <span id="sync-status-operation"></span>
+        <strong id="sync-status-percent"></strong>
+      </span>
+      <span id="sync-status-pending" class="global-sync-pending" hidden></span>
+      <span id="sync-status-last" class="global-sync-last" hidden></span>
+      <i class="fa-solid fa-chevron-right global-sync-chevron" aria-hidden="true"></i>
+    </button>
 
-    <!-- ==============================================================
-     NOTIFICATION OVERLAY & PANEL
-     Slides down from top when bell icon is tapped (future use).
-     Currently used for Sync History log.
-     ============================================================== -->
-
-    <!-- Semi-transparent backdrop - closes panel on tap -->
+    <!-- Sync plugin panel -->
     <div
       id="notif-backdrop"
       onclick="toggleNotifPanel()"
@@ -684,7 +621,6 @@
       "
     ></div>
 
-    <!-- Notification panel -->
     <div
       id="notif-panel"
       style="
@@ -693,80 +629,24 @@
         top: 0;
         left: 0;
         right: 0;
-        max-width: 520px;
+        width: min(920px, calc(100vw - 24px));
+        max-height: 92vh;
         margin: 0 auto;
         z-index: 999;
-        background: var(--surface);
-        border-radius: 0 0 16px 16px;
-        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
-        overflow: hidden;
+        overflow-y: auto;
       "
     >
-      <!-- Panel header -->
-      <div
-        style="
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 52px 18px 12px;
-          background: linear-gradient(135deg, #1e7a3e, #2d9e54);
-        "
-      >
-        <div style="font-size: 16px; font-weight: 800; color: white">
-          Sync History
-        </div>
-        <div style="display: flex; gap: 10px; align-items: center">
-          <button
-            onclick="clearNotifs()"
-            style="
-              font-size: 12px;
-              font-weight: 700;
-              color: white;
-              background: rgba(255, 255, 255, 0.2);
-              border: none;
-              border-radius: 6px;
-              padding: 5px 12px;
-              cursor: pointer;
-              font-family: var(--sans);
-            "
-          >
-            Clear all
-          </button>
-          <button
-            onclick="toggleNotifPanel()"
-            style="
-              font-size: 22px;
-              background: none;
-              border: none;
-              cursor: pointer;
-              color: white;
-              line-height: 1;
-              padding: 0 4px;
-            "
-          >
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-      </div>
-
-      <!-- Log entries injected here by addSyncLog() -->
-      <div
-        id="notif-list"
-        style="padding: 0 18px 16px; max-height: 55vh; overflow-y: auto"
-      >
-        <div
-          style="
-            text-align: center;
-            padding: 24px 0;
-            color: var(--muted);
-            font-size: 13px;
-          "
-        >
-          No sync events yet
-        </div>
+      <div id="sync-plugin-root" hidden></div>
+      <section id="sync-plugin-disabled" class="sync-plugin-disabled" hidden>
+        <h2>Sync panel unavailable</h2>
+        <p id="sync-plugin-disabled-message">
+          The Sync UI plugin is not installed.
+        </p>
+        <button type="button" onclick="openPluginManager()">
+          Open plugin manager
+        </button>
       </div>
     </div>
-    <!-- /notif-panel -->
 
     <!-- ==============================================================
      BOTTOM NAVIGATION BAR
@@ -1337,9 +1217,43 @@
     <!-- ==============================================================
      PAGE: SETTINGS  (id="page-settings")
      Super-user only tab.
-     Sections: System - Cloud Sync - Diagnostics - Shop Setup - Danger Zone - About
+     Sections: General - Sync & Plugins
      ============================================================== -->
     <div class="page" id="page-settings">
+      <div
+        class="settings-tab-nav"
+        role="tablist"
+        aria-label="Settings sections"
+        onkeydown="handleSettingsTabKey(event)"
+      >
+        <button
+          type="button"
+          id="settings-tab-general"
+          role="tab"
+          aria-selected="true"
+          aria-controls="settings-panel-general"
+          onclick="showSettingsTab('general')"
+        >
+          General
+        </button>
+        <button
+          type="button"
+          id="settings-tab-plugins"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-plugins"
+          tabindex="-1"
+          onclick="showSettingsTab('plugins')"
+        >
+          Sync &amp; Plugins
+        </button>
+      </div>
+      <div
+        id="settings-panel-general"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-general"
+      >
       <!-- ── AI Assistant ───────────────────────────────────────── -->
       <div class="sec-label">AI Assistant</div>
       <div class="card settings-card ai-settings-card">
@@ -1810,16 +1724,13 @@
       <p class="settings-hint">
         Production syncs to the live cloud database. Staging uses a separate
         local database and stage_-prefixed Firestore collections in the same
-        Firebase project. Development runs on its own local database only -
-        cloud sync is disabled.
+        Firebase project. Staging 2 uses stage2_-prefixed collections in that
+        same Firestore database, separately from Production and Staging.
+        Development runs on its own local database only - cloud sync is
+        disabled.
       </p>
 
       <div class="card settings-card" id="firebase-setup-card">
-        <div id="fb-status-bar" class="fb-status-bar">
-          <span id="fb-status-dot" class="fb-status-dot"></span>
-          <span id="fb-status-text" class="fb-status-text">Not configured</span>
-        </div>
-
         <div class="fb-env-switch">
           <span class="fb-env-label">Environment</span>
           <div class="fb-env-toggle">
@@ -1838,6 +1749,14 @@
               onclick="setFirebaseEnvironment('staging')"
             >
               Staging
+            </button>
+            <button
+              type="button"
+              id="fb-env-stage2"
+              class="fb-env-btn"
+              onclick="setFirebaseEnvironment('staging2')"
+            >
+              Staging 2
             </button>
             <button
               type="button"
@@ -2208,6 +2127,42 @@
         <div style="font-size: 11px; color: var(--muted); margin-top: 8px">
           Works offline - Syncs with Firebase - Free
         </div>
+      </div>
+      </div>
+      <div
+        id="settings-panel-plugins"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-plugins"
+        hidden
+      >
+        <div class="sec-label">Sync &amp; Plugins</div>
+        <p class="settings-hint">
+          Monitor synchronization and manage trusted plugins bundled with this
+          app. Plugins are installed on this device only; remote code and
+          uploaded plugin files are not allowed.
+        </p>
+        <div id="plugin-manager-card" class="card settings-card">
+          <div class="sec-label">Installed plugins</div>
+          <div
+            id="plugin-manager-list"
+            class="plugin-manager-list"
+            aria-live="polite"
+          ></div>
+        </div>
+        <div class="sec-label">Sync activity</div>
+        <div id="sync-page-plugin-root" hidden></div>
+        <section
+          id="sync-page-plugin-disabled"
+          class="sync-plugin-disabled"
+          hidden
+        >
+          <h2>Sync panel unavailable</h2>
+          <p id="sync-page-plugin-disabled-message">
+            Install the Sync &amp; Connection plugin above to manage sync
+            activity here.
+          </p>
+        </section>
       </div>
     </div>
     <!-- /page-settings -->
@@ -4077,7 +4032,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261214.09",
+          "Inventory/stocklist.html?v=20261214.10",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4093,7 +4048,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261214.09");
+        const salesResponse = await fetch("Sales/sales.html?v=20261214.10");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -4169,13 +4124,14 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261214.09"
-                : path + "?v=20261214.09";
+                ? "app.js?v=20261214.10"
+                : path + "?v=20261214.10";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);
           });
         }
+        await window.initializeBundledPlugins();
       })().catch((error) => {
         console.error("[APP BOOT]", error);
         const errorMessage = document.getElementById("app-boot-error");
