@@ -15,6 +15,7 @@ on:
       - Sales/**
       - staging/index.html
       - staging/manifest.json
+      - dreams-pos-main/**
       - .github/workflows/publish-staging.yml
 
 permissions:
@@ -56,6 +57,8 @@ jobs:
           mkdir -p site/staging/Inventory site/staging/Sales
           cp -R source/Inventory/. site/staging/Inventory/
           cp -R source/Sales/. site/staging/Sales/
+          mkdir -p site/staging/dreams-pos-main
+          cp -R source/dreams-pos-main/. site/staging/dreams-pos-main/
           python - <<'PY'
           import os
           from pathlib import Path
