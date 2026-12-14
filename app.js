@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.14.07";
+const APP_VERSION = "2026.12.14.08";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -8504,7 +8504,7 @@ async function renderList() {
           <p>Search for a product or choose a category,<br class="desktop-break"> or add a new item to get started.</p>
           <div class="inventory-empty-actions">
             <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()">
-              <i class="fa-solid fa-camera"></i> Add Stock from Photo
+              <i class="fa-solid fa-camera"></i> Scan to Add
             </button>
             <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
               <i class="fa-solid fa-plus"></i> Add Item
@@ -13426,19 +13426,6 @@ function _setSyncProgress(mode, done, total) {
             successful: done,
           },
   });
-  if (getFirebaseEnv() !== "development") {
-    const badge = document.getElementById("sync-dot");
-    const badgeLabel = document.getElementById("sync-badge-label");
-    if (badge) {
-      badge.dataset.state = "syncing";
-      badge.setAttribute(
-        "aria-label",
-        "Syncing — open sync and connection panel",
-      );
-      badge.title = "Syncing — open sync and connection panel";
-    }
-    if (badgeLabel) badgeLabel.textContent = "Syncing";
-  }
   const el = document.getElementById("sync-progress");
   const fill = document.getElementById("sync-progress-fill");
   const label = document.getElementById("sync-progress-label");
@@ -13523,27 +13510,12 @@ window._readDeadLetters = _readDeadLetters;
 // When cloud version > local version (from another device) → auto-pull.
 // ══════════════════════════════════════════════════════════════════
 /**
- * Update the sync dot next to the username.
+ * Refresh local sync state and publish it to the sync status UI.
  * Uses only local state — no Firestore reads needed.
- * red=offline  orange=local ahead  yellow=cloud ahead  purple=in sync
  */
 async function updateSyncDot() {
-  const badge = document.getElementById("sync-dot");
-  const badgeLbl = document.getElementById("sync-badge-label");
-
   function _applySyncState(state, label, barMsg) {
     const localOnly = getFirebaseEnv() === "development";
-    const displayState = localOnly ? "disabled" : state;
-    const displayLabel = localOnly ? "Local only" : label;
-    if (badge) {
-      badge.dataset.state = displayState;
-      badge.setAttribute(
-        "aria-label",
-        displayLabel + " — open sync and connection panel",
-      );
-      badge.title = displayLabel + " — open sync and connection panel";
-    }
-    if (badgeLbl) badgeLbl.textContent = displayLabel;
     const connection =
       localOnly
         ? "disabled"
@@ -13751,7 +13723,7 @@ async function retryConnection() {
 }
 window.retryConnection = retryConnection;
 
-/** Open the sync panel from the header sync badge. */
+/** Open the sync panel for programmatic callers. */
 function openSyncPanel() {
   const panel = document.getElementById("notif-panel");
   const backdrop = document.getElementById("notif-backdrop");
@@ -13960,38 +13932,7 @@ function setFbStatus(status) {
     error: "Sync error — pending changes will retry automatically",
     syncing: "Syncing...",
   };
-  const badge = document.getElementById("sync-dot");
-  const badgeLbl = document.getElementById("sync-badge-label");
   const localOnly = getFirebaseEnv() === "development";
-  const badgeState =
-    status === "on"
-      ? "synced"
-      : status === "off"
-        ? navigator.onLine
-          ? "error"
-          : "offline"
-        : status;
-  const badgeLabel = localOnly
-    ? "Local only"
-    : status === "on"
-      ? "Up to date"
-      : status === "off"
-        ? "Offline"
-        : status === "connecting"
-          ? "Connecting"
-          : status === "error"
-            ? "Sync error"
-            : "Syncing";
-  if (badge) {
-    badge.dataset.state = localOnly ? "disabled" : badgeState;
-    badge.setAttribute(
-      "aria-label",
-      badgeLabel + " — open sync and connection panel",
-    );
-    badge.title = badgeLabel + " — open sync and connection panel";
-  }
-  if (badgeLbl) badgeLbl.textContent = badgeLabel;
-
   const previousStatus = _lastPluginFirebaseStatus;
   const pluginConnection =
     getFirebaseEnv() === "development"
