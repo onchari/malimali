@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const StockReconciliation = require("../stock-reconciliation.js");
 
 const syncSource = fs.readFileSync(
   path.join(__dirname, "..", "dreams-pos-main", "malimali-sync.js"),
@@ -213,6 +214,41 @@ function createHarness(options) {
     _syncUpdatedAt: "2026-01-01T00:00:00.000Z",
     _hlc: { wall: 100, counter: 0, clientId: "remote" },
   }]]));
+  if (settings.remoteShoeSize) {
+    cloud.set("stage_shoe_sizes", new Map([["sz_orphan_41", {
+      codeSize: "MISSING_41",
+      itemCode: "MISSING",
+      size: "41",
+      qty: 1,
+      _syncSchemaVersion: 1,
+      _syncVersion: 1,
+      _syncClient: "remote",
+      _syncUpdatedAt: "2026-01-01T00:00:00.000Z",
+      _hlc: { wall: 100, counter: 0, clientId: "remote" },
+    }]]));
+  }
+  if (settings.remoteCustomerTransaction) {
+    cloud.set("stage_customer_txns", new Map([["txn_orphan_1", {
+      customerId: "missing-customer",
+      amount: 25,
+      _syncSchemaVersion: 1,
+      _syncVersion: 1,
+      _syncClient: "remote",
+      _syncUpdatedAt: "2026-01-01T00:00:00.000Z",
+      _hlc: { wall: 100, counter: 0, clientId: "remote" },
+    }]]));
+  }
+  if (settings.remoteStockMove) {
+    cloud.set("stage_stock_moves", new Map([["move_alpha_1", {
+      itemCode: "ALPHA",
+      delta: 5,
+      _syncSchemaVersion: 1,
+      _syncVersion: 1,
+      _syncClient: "remote",
+      _syncUpdatedAt: "2026-01-01T00:00:00.000Z",
+      _hlc: { wall: 100, counter: 0, clientId: "remote" },
+    }]]));
+  }
   const imports = {
     getApps() { return []; },
     initializeApp(config, name) { return { name }; },
@@ -269,6 +305,7 @@ function createHarness(options) {
 
   const window = {
     MaliMaliSQLite: sqlite,
+    StockReconciliation,
     _fbImports: imports,
     navigator: {
       onLine: true,
@@ -309,4 +346,37 @@ test("normal sync republishes newer local data after a remote tombstone", async 
   assert.equal(cloud.get("stage_items").get("itm_alpha_std").qty, 9);
   assert.equal(stores.get("items").get("1").qty, 9);
   assert.equal(stores.get("sync_queue").size, 0);
+});
+
+test("sync validation blocks cursor advancement when pulled relationships are orphaned", async () => {
+  const { window, stores } = createHarness({
+    firstSyncCompleted: true,
+    remoteShoeSize: true,
+    remoteCustomerTransaction: true,
+  });
+
+  await assert.rejects(
+    window.MaliMaliSync.syncNow(),
+    /Sync validation failed: shoe_sizes has 1 missing item link\(s\); customer_txns has 1 missing customer link\(s\)/,
+  );
+  assert.equal(stores.get("sync_meta").has("cursor:staging:items"), false);
+  assert.equal(stores.get("sync_meta").has("cursor:staging:shoe_sizes"), false);
+  const report = stores.get("sync_meta").get("validation_report:staging");
+  assert.equal(report.orphanShoeSizes, 1);
+  assert.equal(report.orphanCustomerTransactions, 1);
+});
+
+test("sync reports stock-ledger drift without changing inventory quantities", async () => {
+  const { window, stores } = createHarness({
+    firstSyncCompleted: true,
+    remoteStockMove: true,
+  });
+
+  await window.MaliMaliSync.syncNow();
+
+  const report = stores.get("sync_meta").get("validation_report:staging");
+  assert.equal(report.stockLedger.driftCount, 1);
+  assert.equal(report.stockLedger.findings[0].delta, -4);
+  assert.equal(stores.get("items").get("1").qty, 9);
+  assert.ok(stores.get("sync_meta").has("cursor:staging:stock_moves"));
 });

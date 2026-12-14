@@ -89,6 +89,12 @@ The staging workflow serves this template at `/malimali/staging/`; that path
 selects the separate staging database and `stage_` Firestore collections. The
 workflow publishes only the repository's `staging/` subtree.
 
+Before pull cursors are committed, sync now checks that shoe sizes reference
+items and customer transactions reference customers. Failed relationship checks
+retain the previous cursors and stop the run; local stock-ledger drift is
+reported for review without changing inventory. This is a consistency check,
+not a multi-collection snapshot or a complete business-invariant validator.
+
 This is not yet a complete cutover. Verify the Firestore rules, production data
 mapping, multi-device conflict cases, and authenticated browser workflows before
 enabling production sync broadly. Other source-app workflows still need

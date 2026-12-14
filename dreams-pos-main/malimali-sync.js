@@ -47,6 +47,7 @@
   let firebaseApp = null;
   let readyPromise = null;
   let importsPromise = null;
+  let stockReconciliationPromise = null;
   let syncPromise = null;
   let scheduledSync = null;
   let latestStatus = {
@@ -344,6 +345,130 @@
 
   async function getMeta(key) {
     return global.MaliMaliSQLite.get("sync_meta", key);
+  }
+
+  function loadStockReconciliation() {
+    if (global.StockReconciliation &&
+      typeof global.StockReconciliation.createLedgerReport === "function") {
+      return Promise.resolve(global.StockReconciliation);
+    }
+    if (!stockReconciliationPromise) {
+      const path = String(global.location.pathname || "").replace(/\/+/g, "/");
+      const source = /(^|\/)staging(?:\/|$)/.test(path)
+        ? "stock-reconciliation.js" : "../stock-reconciliation.js";
+      const script = global.document.createElement("script");
+      script.src = new global.URL(source, global.document.baseURI).toString();
+      script.async = true;
+      stockReconciliationPromise = new Promise(function (resolve, reject) {
+        script.onload = function () {
+          if (global.StockReconciliation &&
+            typeof global.StockReconciliation.createLedgerReport === "function") {
+            resolve(global.StockReconciliation);
+          } else {
+            reject(new Error("Stock reconciliation module did not initialize."));
+          }
+        };
+        script.onerror = function () {
+          reject(new Error("Stock reconciliation module could not be loaded."));
+        };
+        global.document.head.appendChild(script);
+      }).catch(function (error) {
+        stockReconciliationPromise = null;
+        throw error;
+      });
+    }
+    return stockReconciliationPromise;
+  }
+
+  function createValidationReport(stores, reconciliation) {
+    const items = stores.getAll("items");
+    const shoeSizes = stores.getAll("shoe_sizes");
+    const customers = stores.getAll("customers");
+    const customerTransactions = stores.getAll("customer_txns");
+    const itemIds = new Set();
+    const itemCodes = new Set();
+    items.forEach(function (item) {
+      [item.id, item.fbId].forEach(function (id) {
+        if (id != null && id !== "") itemIds.add(String(id));
+      });
+      if (item.code != null && item.code !== "") itemCodes.add(String(item.code));
+    });
+    const orphanShoeSizes = shoeSizes.filter(function (size) {
+      const linkedById = size.itemId != null && itemIds.has(String(size.itemId));
+      const linkedByCode = size.itemCode != null && itemCodes.has(String(size.itemCode));
+      return !linkedById && !linkedByCode;
+    });
+    const customerIds = new Set();
+    customers.forEach(function (customer) {
+      [customer.id, customer.customerId, customer.fbId].forEach(function (id) {
+        if (id != null && id !== "") customerIds.add(String(id));
+      });
+    });
+    const orphanCustomerTransactions = customerTransactions.filter(function (transaction) {
+      return transaction.customerId == null ||
+        !customerIds.has(String(transaction.customerId));
+    });
+    const ledger = reconciliation.createLedgerReport({
+      items: items,
+      shoe_sizes: shoeSizes,
+      stock_moves: stores.getAll("stock_moves"),
+    });
+    const findings = ledger.rows.filter(function (row) {
+      return row.comparable && row.delta !== 0;
+    });
+    const errors = [];
+    if (orphanShoeSizes.length) {
+      errors.push("shoe_sizes has " + orphanShoeSizes.length + " missing item link(s)");
+    }
+    if (orphanCustomerTransactions.length) {
+      errors.push("customer_txns has " + orphanCustomerTransactions.length +
+        " missing customer link(s)");
+    }
+    return {
+      checkedAt: new Date().toISOString(),
+      checkedCounts: {
+        items: items.length,
+        shoeSizes: shoeSizes.length,
+        customers: customers.length,
+        customerTransactions: customerTransactions.length,
+        stockMoves: stores.getAll("stock_moves").length,
+      },
+      orphanShoeSizes: orphanShoeSizes.length,
+      orphanCustomerTransactions: orphanCustomerTransactions.length,
+      errors: errors,
+      stockLedger: {
+        comparable: ledger.comparable,
+        notComparable: ledger.notComparable,
+        driftCount: findings.length,
+        findings: findings.slice(0, 100),
+      },
+    };
+  }
+
+  async function commitPullCursors(cursorUpdates) {
+    const reconciliation = await loadStockReconciliation();
+    const validationKey = "validation_report:" + environment;
+    let report;
+    try {
+      await global.MaliMaliSQLite.runStoreTransaction(function (stores) {
+        report = createValidationReport(stores, reconciliation);
+        if (report.errors.length) {
+          const error = new Error("Sync validation failed: " + report.errors.join("; "));
+          error.validationReport = report;
+          throw error;
+        }
+        stores.put("sync_meta", Object.assign({}, report, { key: validationKey }));
+        cursorUpdates.forEach(function (update) {
+          stores.put("sync_meta", update);
+        });
+      }, { suppressSync: true });
+    } catch (error) {
+      if (error.validationReport) {
+        await saveMeta(validationKey, error.validationReport);
+      }
+      throw error;
+    }
+    return report;
   }
 
   async function allRemotePages(store, options, onPage) {
@@ -653,7 +778,7 @@
     return { uploaded: uploaded, failed: failed };
   }
 
-  async function pullStore(store, full) {
+  async function pullStore(store, full, deferCursorCommit) {
     const cursorKey = "cursor:" + environment + ":" + store;
     const savedCursor = full ? null : await getMeta(cursorKey);
     const cursor = savedCursor && savedCursor.value || "";
@@ -663,21 +788,26 @@
     }, function (docs) {
       return applyRemotePage(store, docs);
     });
-    await saveMeta(cursorKey, {
+    const cursorUpdate = {
+      key: cursorKey,
       value: result.cursor,
       updatedAt: new Date().toISOString(),
       recordCount: result.processed,
-    });
-    return result;
+    };
+    if (!deferCursorCommit) await commitPullCursors([cursorUpdate]);
+    return Object.assign({}, result, { cursorUpdate: cursorUpdate });
   }
 
   async function pullAll(full) {
     let processed = 0;
+    const cursorUpdates = [];
     for (const store of SYNCABLE_STORES) {
-      const result = await pullStore(store, full);
+      const result = await pullStore(store, full, true);
       processed += result.processed;
+      cursorUpdates.push(result.cursorUpdate);
       setStatus("syncing", "Pulled " + store + " (" + result.processed + " records).");
     }
+    await commitPullCursors(cursorUpdates);
     return processed;
   }
 
@@ -741,17 +871,21 @@
       await recordEvent("session", "started", "", "", "First Sync started.");
       setStatus("first-sync", "Reading existing cloud records before uploading local data.");
       try {
+        const cursorUpdates = [];
         for (const store of SYNCABLE_STORES) {
           state.currentStore = store;
           await saveMeta(state.key, state);
-          const result = await pullStore(store, true);
+          const result = await pullStore(store, true, true);
           state.completedStores.push(store);
           state.currentStore = "";
           state["count_" + store] = result.processed;
+          cursorUpdates.push(result.cursorUpdate);
           await saveMeta(state.key, state);
           setStatus("first-sync", "Merged cloud " + store + " records (" +
             result.processed + ").");
         }
+        state.validationReport = await commitPullCursors(cursorUpdates);
+        await saveMeta(state.key, state);
         await seedOutboxFromLocal();
         let pushFailures = 0;
         for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -870,6 +1004,7 @@
     const deadLetters = await global.MaliMaliSQLite.getAll("sync_dead_letters");
     const first = await firstSyncState();
     const lastSuccess = await getMeta("last_success:" + environment);
+    const validationReport = await getMeta("validation_report:" + environment);
     return {
       environment: environment,
       enabled: environment !== "development",
@@ -883,6 +1018,7 @@
       }).length,
       deadLetterCount: deadLetters.length,
       lastSuccessAt: lastSuccess && lastSuccess.at || "",
+      validationReport: validationReport || null,
     };
   }
 

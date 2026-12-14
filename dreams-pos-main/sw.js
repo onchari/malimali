@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "malimali-template-v12-local-user-management";
+const CACHE_NAME = "malimali-template-v13-sync-validation";
 const PRECACHE = [
   "./productlist.html",
   "./inventoryreport.html",
