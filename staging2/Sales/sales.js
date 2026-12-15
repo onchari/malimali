@@ -2058,6 +2058,7 @@ async function openSaleDetail(saleId) {
   if (pmSel) pmSel.value = sale.paymentMethod || "cash";
 
   const canMutate = canMutateSale(sale);
+  const canEdit = _canEditSale(currentUser, canMutate);
   const editButton = document.getElementById("sds-edit-btn");
   const deleteButton = document.getElementById("sds-delete-btn");
   const addButton = document.getElementById("sds-add-btn");
@@ -2066,9 +2067,9 @@ async function openSaleDetail(saleId) {
     editButton.disabled = false;
     editButton.style.opacity = "1";
     editButton.style.cursor = "pointer";
-    editButton.title = canMutate
+    editButton.title = canEdit
       ? "Edit this sale"
-      : "Only Onchari can edit sales from the most recent prior closed day";
+      : "Only Onchari can edit sales outside the open business day";
   }
   if (deleteButton) {
     deleteButton.style.display = "flex";
@@ -2101,34 +2102,31 @@ function closeSaleDetailSheet() {
 }
 window.closeSaleDetailSheet = closeSaleDetailSheet;
 
-function _onchariEditablePreviousDay(sale, user, today, businessDays) {
-  if (user?.username !== "onchari" || !Array.isArray(businessDays))
-    return null;
-  const previousDay = businessDays.reduce((latest, day) => {
-    const date = day?.businessDate || day?.business_date;
-    if (
-      typeof date !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-      date >= today
-    )
-      return latest;
-    const latestDate =
-      latest?.businessDate || latest?.business_date || "";
-    return !latest || date > latestDate ? day : latest;
-  }, null);
-  if (!previousDay || !["CLOSED", "LOCKED"].includes(previousDay.status))
-    return null;
-  const previousDate =
-    previousDay.businessDate || previousDay.business_date;
-  return _historySaleDate(sale) === previousDate ? previousDay : null;
+function _isOnchari(user) {
+  return user?.username === "onchari";
 }
 
-async function _getOnchariEditablePreviousDay(sale) {
-  if (currentUser?.username !== "onchari") return null;
-  return _onchariEditablePreviousDay(
+function _canEditSale(user, canMutateOpenSale) {
+  return Boolean(canMutateOpenSale || _isOnchari(user));
+}
+
+function _onchariSaleBusinessDay(sale, user, businessDays) {
+  if (!_isOnchari(user) || !Array.isArray(businessDays)) return null;
+  const saleDate = _historySaleDate(sale);
+  if (!saleDate) return null;
+  return (
+    businessDays.find(
+      (day) => (day?.businessDate || day?.business_date) === saleDate,
+    ) || null
+  );
+}
+
+async function _getOnchariSaleBusinessDay(sale) {
+  if (!_isOnchari(currentUser)) return null;
+  if (!_historySaleDate(sale)) return null;
+  return _onchariSaleBusinessDay(
     sale,
     currentUser,
-    todayDateStr(),
     await dbAll("business_days"),
   );
 }
@@ -2171,14 +2169,9 @@ async function toggleSaleEditForm() {
         toast("Sale not found", "err");
         return;
       }
-      if (
-        !canMutateSale(sale) &&
-        !(await _getOnchariEditablePreviousDay(sale))
-      ) {
+      if (!_canEditSale(currentUser, canMutateSale(sale))) {
         toast(
-          currentUser?.username === "onchari"
-            ? "Only the most recent prior closed day can be edited"
-            : "Only Onchari can edit sales from the most recent prior closed day",
+          "Only Onchari can edit sales outside the open business day",
           "err",
         );
         return;
@@ -2236,7 +2229,11 @@ async function saveSaleEdit() {
 
 async function _saveSaleEditUnlocked(id) {
   try {
-    if (!currentUser || !["super", "user"].includes(currentUser.role)) {
+    if (
+      !currentUser ||
+      (!_isOnchari(currentUser) &&
+        !["super", "user"].includes(currentUser.role))
+    ) {
       toast("You do not have permission to edit sales", "err");
       return;
     }
@@ -2268,18 +2265,16 @@ async function _saveSaleEditUnlocked(id) {
       return;
     }
     const canEditOpenSale = canMutateSale(sale);
-    const previousBusinessDay = canEditOpenSale
-      ? null
-      : await _getOnchariEditablePreviousDay(sale);
-    if (!canEditOpenSale && !previousBusinessDay) {
+    if (!_canEditSale(currentUser, canEditOpenSale)) {
       toast(
-        currentUser.username === "onchari"
-          ? "Only the most recent prior closed day can be edited"
-          : "Only Onchari can edit sales from the most recent prior closed day",
+        "Only Onchari can edit sales outside the open business day",
         "err",
       );
       return;
     }
+    const businessDay = _isOnchari(currentUser)
+      ? await _getOnchariSaleBusinessDay(sale)
+      : null;
 
     const item = sale.itemId == null ? null : await dbGet("items", sale.itemId);
     const saleSize = sale.itemSize || sale.size;
@@ -2383,8 +2378,8 @@ async function _saveSaleEditUnlocked(id) {
     sale.profit = profit;
     sale.updatedAt = new Date().toISOString();
     sale.updatedBy = currentUser.username;
-    const updatedBusinessDay = previousBusinessDay
-      ? await _updatedBusinessDaySalesSummary(previousBusinessDay, sale)
+    const updatedBusinessDay = businessDay
+      ? await _updatedBusinessDaySalesSummary(businessDay, sale)
       : null;
     await persistSaleEditAtomically({
       item,

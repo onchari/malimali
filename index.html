@@ -60,7 +60,7 @@
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="Sync_UI_plugin/src/sync-plugin.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261215.02" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261215.03" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -4030,7 +4030,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261215.02",
+          "Inventory/stocklist.html?v=20261215.03",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4046,7 +4046,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261215.02");
+        const salesResponse = await fetch("Sales/sales.html?v=20261215.03");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -4122,8 +4122,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261215.02"
-                : path + "?v=20261215.02";
+                ? "app.js?v=20261215.03"
+                : path + "?v=20261215.03";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

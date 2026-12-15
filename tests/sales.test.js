@@ -142,61 +142,58 @@ test("history date offset handles year rollover", () => {
   assert.equal(context._historyDateOffset("2028-03-01", -1), "2028-02-29");
 });
 
-test("only Onchari can edit sales from the most recent prior closed day", () => {
+test("Onchari can edit any sale and resolve its business day", () => {
   const businessDays = [
-    { businessDate: "2026-12-13", status: "LOCKED" },
+    { businessDate: "2020-01-02", status: "LOCKED" },
     { businessDate: "2026-12-14", status: "CLOSED" },
     { businessDate: "2026-12-15", status: "OPEN" },
   ];
   for (const source of [salesSource, stage2SalesSource]) {
     const context = createContext([
       extractFunction(source, "_historySaleDate"),
-      extractFunction(source, "_onchariEditablePreviousDay"),
+      extractFunction(source, "_isOnchari"),
+      extractFunction(source, "_canEditSale"),
+      extractFunction(source, "_onchariSaleBusinessDay"),
     ]);
-    const allowed = context._onchariEditablePreviousDay(
-      { businessDate: "2026-12-14" },
-      { username: "onchari", role: "super" },
-      "2026-12-15",
-      businessDays,
-    );
-    assert.equal(allowed.businessDate, "2026-12-14");
+    const user = { username: "onchari", role: "super" };
+    assert.equal(context._isOnchari(user), true);
     assert.equal(
-      context._onchariEditablePreviousDay(
+      context._isOnchari({ username: "vanice", role: "super" }),
+      false,
+    );
+    assert.equal(context._canEditSale(user, false), true);
+    assert.equal(
+      context._canEditSale({ username: "vanice", role: "super" }, true),
+      true,
+    );
+    assert.equal(
+      context._canEditSale({ username: "vanice", role: "super" }, false),
+      false,
+    );
+    for (const day of businessDays) {
+      const matched = context._onchariSaleBusinessDay(
+        { businessDate: day.businessDate },
+        user,
+        businessDays,
+      );
+      assert.equal(matched.businessDate, day.businessDate);
+    }
+    assert.equal(
+      context._onchariSaleBusinessDay(
         { businessDate: "2026-12-14" },
         { username: "vanice", role: "super" },
-        "2026-12-15",
         businessDays,
       ),
       null,
     );
     assert.equal(
-      context._onchariEditablePreviousDay(
-        { businessDate: "2026-12-13" },
-        { username: "onchari" },
-        "2026-12-15",
+      context._onchariSaleBusinessDay(
+        { businessDate: "2019-01-01" },
+        user,
         businessDays,
       ),
       null,
     );
-    assert.equal(
-      context._onchariEditablePreviousDay(
-        { businessDate: "2026-12-14" },
-        { username: "onchari" },
-        "2026-12-15",
-        [
-          { businessDate: "2026-12-13", status: "LOCKED" },
-          { businessDate: "2026-12-14", status: "OPEN" },
-        ],
-      ),
-      null,
-    );
-    const lockedDay = context._onchariEditablePreviousDay(
-      { businessDate: "2026-12-14" },
-      { username: "onchari" },
-      "2026-12-15",
-      [{ businessDate: "2026-12-14", status: "LOCKED" }],
-    );
-    assert.equal(lockedDay.status, "LOCKED");
   }
 });
 
