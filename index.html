@@ -60,7 +60,7 @@
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="Sync_UI_plugin/src/sync-plugin.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261214.10" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261215.01" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -85,6 +85,7 @@
         query,
         where,
         runTransaction,
+        Timestamp,
       } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
       window._fbImports = {
@@ -103,6 +104,7 @@
         query,
         where,
         runTransaction,
+        Timestamp,
       };
     </script>
     <script>
@@ -1883,6 +1885,39 @@
                 Retry all local changes
               </button>
             </div>
+          </div>
+
+          <div class="sync-actions-group">
+            <div class="sync-actions-label">Production JSON backup</div>
+            <p class="settings-hint">
+              Export the current Production Firebase collections. Restoring a
+              file replaces those collections exactly, including deleting cloud
+              records that are not in the file. Device-only data such as photos
+              and categories is not included.
+            </p>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                class="sync-action-btn sync-action-pull"
+                onclick="downloadProductionJsonBackup()"
+              >
+                Download production JSON
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-danger"
+                onclick="document.getElementById('production-json-restore-file').click()"
+              >
+                Restore from JSON
+              </button>
+            </div>
+            <input
+              id="production-json-restore-file"
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onchange="restoreProductionJsonBackup(this)"
+            />
           </div>
 
           <div class="settings-btn-row">
@@ -3995,7 +4030,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261214.10",
+          "Inventory/stocklist.html?v=20261215.01",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4011,7 +4046,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261214.10");
+        const salesResponse = await fetch("Sales/sales.html?v=20261215.01");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -4087,8 +4122,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261214.10"
-                : path + "?v=20261214.10";
+                ? "app.js?v=20261215.01"
+                : path + "?v=20261215.01";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

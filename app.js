@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.14.10";
+const APP_VERSION = "2026.12.15.01";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -13076,6 +13076,8 @@ const _FB_COLLECTIONS = [
   "customers",
   "customer_txns",
 ];
+const _PRODUCTION_JSON_BACKUP_FORMAT =
+  "malimali-production-firestore-backup";
 
 function _clearAllDayReconKeys() {
   const remove = [];
@@ -15971,6 +15973,270 @@ async function pullFromFirebase(silent = false, options = {}) {
   });
 }
 
+function _encodeProductionBackupValue(value) {
+  if (value instanceof Date)
+    return {
+      __malimaliBackupType: "date",
+      value: value.toISOString(),
+    };
+  const Timestamp = window._fbImports && window._fbImports.Timestamp;
+  if (Timestamp && value instanceof Timestamp)
+    return {
+      __malimaliBackupType: "timestamp",
+      seconds: value.seconds,
+      nanoseconds: value.nanoseconds,
+    };
+  if (typeof value === "number" && !Number.isFinite(value))
+    return {
+      __malimaliBackupType: "number",
+      value: String(value),
+    };
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    typeof value === "number"
+  )
+    return value;
+  if (Array.isArray(value))
+    return value.map(_encodeProductionBackupValue);
+  if (value && typeof value === "object") {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null)
+      throw new Error("Backup contains an unsupported Firestore value.");
+    const encoded = {};
+    for (const [key, nested] of Object.entries(value)) {
+      Object.defineProperty(encoded, key, {
+        value: _encodeProductionBackupValue(nested),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+    return encoded;
+  }
+  throw new Error("Backup contains an unsupported Firestore value.");
+}
+
+function _decodeProductionBackupValue(value) {
+  if (Array.isArray(value)) return value.map(_decodeProductionBackupValue);
+  if (!value || typeof value !== "object") return value;
+  const keys = Object.keys(value);
+  if (
+    value.__malimaliBackupType === "date" &&
+    keys.length === 2 &&
+    keys.includes("value") &&
+    typeof value.value === "string"
+  ) {
+    const date = new Date(value.value);
+    if (!Number.isFinite(date.getTime()))
+      throw new Error("Backup contains an invalid date value.");
+    return date;
+  }
+  if (
+    value.__malimaliBackupType === "timestamp" &&
+    keys.length === 3 &&
+    Number.isSafeInteger(value.seconds) &&
+    Number.isInteger(value.nanoseconds) &&
+    value.nanoseconds >= 0 &&
+    value.nanoseconds < 1000000000
+  ) {
+    const Timestamp = window._fbImports && window._fbImports.Timestamp;
+    if (!Timestamp)
+      throw new Error("Firebase Timestamp support is not available.");
+    return new Timestamp(value.seconds, value.nanoseconds);
+  }
+  if (
+    value.__malimaliBackupType === "number" &&
+    keys.length === 2 &&
+    ["NaN", "Infinity", "-Infinity"].includes(value.value)
+  )
+    return Number(value.value);
+
+  const decoded = {};
+  for (const [key, nested] of Object.entries(value)) {
+    Object.defineProperty(decoded, key, {
+      value: _decodeProductionBackupValue(nested),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return decoded;
+}
+
+function validateProductionJsonBackup(
+  backup,
+  stores = _SYNCABLE_STORES,
+  projectId = "mandela-generals",
+) {
+  if (!backup || typeof backup !== "object" || Array.isArray(backup))
+    throw new Error("The selected file is not a valid Malimali backup.");
+  if (
+    backup.format !== _PRODUCTION_JSON_BACKUP_FORMAT ||
+    backup.formatVersion !== 1
+  )
+    throw new Error("Unsupported backup file format or version.");
+  if (backup.environment !== "production" || backup.projectId !== projectId)
+    throw new Error("This file is not a backup for this Production project.");
+  if (
+    typeof backup.createdAt !== "string" ||
+    !Number.isFinite(Date.parse(backup.createdAt))
+  )
+    throw new Error("The backup file has an invalid creation date.");
+  if (
+    !backup.collections ||
+    typeof backup.collections !== "object" ||
+    Array.isArray(backup.collections)
+  )
+    throw new Error("The backup is missing its collection data.");
+
+  const expectedStores = stores.slice().sort();
+  const providedStores = Object.keys(backup.collections).sort();
+  if (
+    expectedStores.length !== providedStores.length ||
+    expectedStores.some((store, index) => store !== providedStores[index])
+  )
+    throw new Error("The backup does not contain the expected collections.");
+
+  const collections = {};
+  for (const store of stores) {
+    const records = backup.collections[store];
+    if (!Array.isArray(records))
+      throw new Error("Backup collection '" + store + "' is invalid.");
+    const seenIds = new Set();
+    collections[store] = records.map((record) => {
+      if (
+        !record ||
+        typeof record !== "object" ||
+        Array.isArray(record) ||
+        typeof record.id !== "string" ||
+        !record.id.trim() ||
+        record.id.includes("/") ||
+        !record.data ||
+        typeof record.data !== "object" ||
+        Array.isArray(record.data)
+      )
+        throw new Error("Backup collection '" + store + "' has an invalid record.");
+      if (seenIds.has(record.id))
+        throw new Error("Backup collection '" + store + "' has duplicate IDs.");
+      seenIds.add(record.id);
+      const data = _decodeProductionBackupValue(record.data);
+      if (
+        !data ||
+        typeof data !== "object" ||
+        Array.isArray(data) ||
+        (Object.getPrototypeOf(data) !== Object.prototype &&
+          Object.getPrototypeOf(data) !== null)
+      )
+        throw new Error("Backup collection '" + store + "' has invalid document data.");
+      return {
+        id: record.id,
+        data,
+      };
+    });
+  }
+  return { ...backup, collections };
+}
+
+function _requireProductionFirebase() {
+  if (getFirebaseEnv() !== "production")
+    throw new Error("JSON backup and restore are available only in Production.");
+  if (!navigator.onLine || !fbReady || !fbDb || !window._fbImports)
+    throw new Error("Connect to Production Firebase before continuing.");
+}
+
+async function downloadProductionJsonBackup() {
+  try {
+    _requireProductionFirebase();
+    _overlay.show("Downloading Production JSON backup...");
+    const backup = await _withSyncLock(async () => {
+      if (!(await _acquireSyncLease()))
+        throw new Error("Another tab is currently synchronizing.");
+      try {
+        const { getDocs } = await waitForFbImports();
+        const collections = {};
+        for (const store of _SYNCABLE_STORES) {
+          const snapshot = await getDocs(fbCol(store));
+          collections[store] = snapshot.docs
+            .map((document) => ({
+              id: document.id,
+              data: _encodeProductionBackupValue(document.data()),
+            }))
+            .sort((a, b) => a.id.localeCompare(b.id));
+        }
+        return {
+          format: _PRODUCTION_JSON_BACKUP_FORMAT,
+          formatVersion: 1,
+          environment: "production",
+          projectId: FIREBASE_ENVIRONMENTS.production.projectId,
+          createdAt: new Date().toISOString(),
+          collections,
+        };
+      } finally {
+        await _releaseSyncLease();
+      }
+    });
+    const blob = new Blob([JSON.stringify(backup, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download =
+      "malimali-production-backup-" +
+      backup.createdAt.replace(/[:.]/g, "-") +
+      ".json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const total = _SYNCABLE_STORES.reduce(
+      (count, store) => count + backup.collections[store].length,
+      0,
+    );
+    toast("Production JSON backup downloaded (" + total + " records)", "ok");
+  } catch (error) {
+    console.error("[PRODUCTION JSON BACKUP]", error);
+    toast("Backup failed: " + error.message, "err");
+  } finally {
+    _overlay.hide();
+  }
+}
+window.downloadProductionJsonBackup = downloadProductionJsonBackup;
+
+async function _clearLocalSyncForRestore() {
+  const stores = _SYNCABLE_STORES.filter((store) =>
+    db.objectStoreNames.contains(store),
+  ).concat(
+    ["sync_queue"].filter((store) => db.objectStoreNames.contains(store)),
+  );
+  const transactionStores = stores.concat(
+    ["sync_meta"].filter((store) =>
+      db.objectStoreNames.contains(store),
+    ),
+  );
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(transactionStores, "readwrite");
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("Local restore was aborted."));
+    stores.forEach((store) => tx.objectStore(store).clear());
+    if (db.objectStoreNames.contains("sync_meta")) {
+      const meta = tx.objectStore("sync_meta");
+      const leaseRequest = meta.get("lease");
+      leaseRequest.onsuccess = () => {
+        const lease = leaseRequest.result;
+        meta.clear();
+        if (lease) meta.put(lease);
+      };
+    }
+  });
+  _syncClock = 0;
+  _lastSyncError = null;
+  _pushFailCount = 0;
+}
+
 /**
  * Destructive recovery: discard syncable local data and restore the latest
  * cloud snapshot. This intentionally bypasses the outbox so the restore
@@ -15979,25 +16245,7 @@ async function pullFromFirebase(silent = false, options = {}) {
 async function syncRestoreFromCloud(silent = false) {
   if (!fbReady || !fbDb || !navigator.onLine)
     throw new Error("Firebase is not connected");
-  await _withSyncLock(async () => {
-    const stores = _SYNCABLE_STORES.filter((s) =>
-      db.objectStoreNames.contains(s),
-    );
-    const all = stores.concat(
-      ["sync_queue", "sync_meta"].filter((s) =>
-        db.objectStoreNames.contains(s),
-      ),
-    );
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(all, "readwrite");
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-      all.forEach((s) => tx.objectStore(s).clear());
-    });
-    _syncClock = 0;
-    _lastSyncError = null;
-    _pushFailCount = 0;
-  });
+  await _withSyncLock(_clearLocalSyncForRestore);
   await pullFromFirebase(true, { full: true });
   await refreshUI({ sync: false });
   await updateSyncDot();
@@ -16019,6 +16267,136 @@ async function restoreLocalFromCloud() {
   }
 }
 window.restoreLocalFromCloud = restoreLocalFromCloud;
+
+async function restoreProductionJsonBackup(input) {
+  if (!input || !input.files || !input.files[0]) return;
+  let preflightComplete = false;
+  let cloudRestoreStarted = false;
+  let cloudReplaced = false;
+  try {
+    _requireProductionFirebase();
+    const file = input.files[0];
+    const parsed = JSON.parse(await file.text());
+    const backup = validateProductionJsonBackup(
+      parsed,
+      _SYNCABLE_STORES,
+      FIREBASE_ENVIRONMENTS.production.projectId,
+    );
+    const total = _SYNCABLE_STORES.reduce(
+      (count, store) => count + backup.collections[store].length,
+      0,
+    );
+    if (
+      !confirm(
+        "Replace ALL Production Firebase data with this backup?\n\n" +
+          total +
+          " records will be restored. Cloud records created after the backup " +
+          "that are not in the file will be deleted.",
+      )
+    )
+      return;
+    if (
+      prompt(
+        'Type "RESTORE PRODUCTION" to confirm replacing the live cloud data:',
+      ) !== "RESTORE PRODUCTION"
+    )
+      return;
+
+    _overlay.show("Restoring Production Firebase from JSON...");
+    await _withSyncLock(async () => {
+      if (!(await _acquireSyncLease()))
+        throw new Error("Another tab is currently synchronizing.");
+      try {
+        const { getDocs, writeBatch } = await waitForFbImports();
+        const existingByStore = {};
+        for (const store of _SYNCABLE_STORES) {
+          existingByStore[store] = await getDocs(fbCol(store));
+        }
+        preflightComplete = true;
+        cloudRestoreStarted = true;
+
+        for (const store of _SYNCABLE_STORES) {
+          const records = backup.collections[store];
+          const keepIds = new Set(records.map((record) => record.id));
+          const operations = [];
+          for (const document of existingByStore[store].docs) {
+            if (!keepIds.has(document.id))
+              operations.push({ type: "delete", id: document.id });
+          }
+          for (const record of records)
+            operations.push({ type: "set", id: record.id, data: record.data });
+
+          let batch = writeBatch(fbDb);
+          let pending = 0;
+          for (const operation of operations) {
+            if (operation.type === "delete")
+              batch.delete(fbDoc(store, operation.id));
+            else batch.set(fbDoc(store, operation.id), operation.data);
+            pending++;
+            if (pending === 400) {
+              await batch.commit();
+              batch = writeBatch(fbDb);
+              pending = 0;
+            }
+          }
+          if (pending) await batch.commit();
+        }
+        cloudReplaced = true;
+      } finally {
+        try {
+          if (cloudRestoreStarted) await _clearLocalSyncForRestore();
+        } finally {
+          await _releaseSyncLease();
+        }
+      }
+    });
+
+    try {
+      await pullFromFirebase(true, { full: true });
+      await refreshUI({ sync: false });
+      await updateSyncDot();
+    } catch (refreshError) {
+      console.error("[PRODUCTION JSON LOCAL REFRESH]", refreshError);
+      toast(
+        "Production Firebase was restored, but this device could not reload it: " +
+          refreshError.message,
+        "err",
+      );
+      return;
+    }
+    toast(
+      "Production Firebase restored from JSON (" + total + " records)",
+      "ok",
+    );
+  } catch (error) {
+    console.error("[PRODUCTION JSON RESTORE]", error);
+    if (preflightComplete && cloudRestoreStarted) {
+      let refreshMessage = "";
+      try {
+        await pullFromFirebase(true, { full: true });
+        await refreshUI({ sync: false });
+      } catch (refreshError) {
+        console.error("[PRODUCTION JSON RECOVERY]", refreshError);
+        refreshMessage =
+          " Local refresh also failed: " + refreshError.message + ".";
+      }
+      toast(
+        (cloudReplaced
+          ? "Firebase restore finished, but a subsequent step failed: "
+          : "Restore stopped after cloud changes began; Production may be partially replaced: ") +
+          error.message +
+          refreshMessage,
+        "err",
+      );
+    } else {
+      toast("Restore failed: " + error.message, "err");
+    }
+  } finally {
+    _overlay.hide();
+    input.value = "";
+  }
+}
+window.restoreProductionJsonBackup = restoreProductionJsonBackup;
 
 /** Recreate pending outbox entries from local records without changing data. */
 async function syncRebuildOutbox(silent = false) {
