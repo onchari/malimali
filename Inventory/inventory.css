@@ -681,6 +681,698 @@ body:has(#page-inventory.active #inventory-stock-slot.active) .inventory-floatin
     bottom: 24px;
   }
 }
+
+body:has(#page-inventory.active #inventory-stock-slot.active) {
+  --bg: #f4f7f7;
+  --surface: #ffffff;
+  --surface2: #f0f2f5;
+  --border: #d9e0e3;
+  --accent: #008069;
+  --accent-light: rgba(0, 128, 105, 0.12);
+  --accent2: #008069;
+  --green: #25d366;
+  --green-light: #d9fdd3;
+  --red: #b3261e;
+  --red-light: #fce8e6;
+  --amber: #8a5a00;
+  --amber-light: #fff1d6;
+  --text: #111b21;
+  --text2: #3b4a54;
+  --muted: #667781;
+  background: #f4f7f7;
+  color: #111b21;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active) .header {
+  background: #075e54;
+  box-shadow: 0 2px 8px rgba(7, 94, 84, 0.2);
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .header-brand-name {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .header-brand-name::after {
+  content: "Inventory";
+  margin-top: 3px;
+  color: #d7e8e5;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .global-sync-status-bar {
+  border-color: #d9e0e3;
+  background: #f7f9fa;
+  color: #3b4a54;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .global-sync-status-bar[data-state="downloading"],
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .global-sync-status-bar[data-state="synchronizing"],
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .global-sync-status-bar[data-state="connected"] {
+  background: #e7f5f2;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active) .nav {
+  border-color: #d9e0e3;
+  background: #ffffff;
+  box-shadow: 0 -4px 16px rgba(23, 32, 27, 0.08);
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active) .nav-btn {
+  color: #667781;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .nav-btn.active {
+  color: #008069;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .nav-btn.active
+  .icon {
+  background: rgba(0, 128, 105, 0.12);
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  #page-inventory {
+  padding: 10px 0 0 !important;
+  background: #f4f7f7;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-section-tabs {
+  gap: 6px;
+  margin: 0;
+  padding: 8px 14px;
+  overflow-x: auto;
+  border-bottom: 1px solid #d9e0e3;
+  background: #ffffff;
+  scrollbar-width: none;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-section-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-section-tabs
+  .ops-tab {
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: #667781;
+  font-size: 12px;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-section-tabs
+  .ops-tab.active {
+  border-color: rgba(0, 128, 105, 0.28);
+  background: #d9fdd3;
+  color: #075e54;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  #inventory-stock-slot
+  #page-list {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 14px 14px 96px !important;
+  border: 0;
+  border-radius: 0;
+  background: #f4f7f7;
+  box-shadow: none;
+}
+
+.inventory-list-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 0 14px;
+}
+
+.inventory-list-eyebrow {
+  display: block;
+  margin-bottom: 2px;
+  color: #667781;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.13em;
+}
+
+.inventory-list-heading h1 {
+  margin: 0;
+  color: #111b21;
+  font-size: 25px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.inventory-list-count {
+  padding-bottom: 3px;
+  color: #667781;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: right;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-search-filter-row {
+  position: sticky;
+  top: 108px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 8px 0;
+  background: rgba(244, 247, 247, 0.96);
+  backdrop-filter: blur(12px);
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-search-row
+  .search-input {
+  min-height: 44px !important;
+  height: 44px;
+  padding: 8px 40px 8px 44px !important;
+  border: 1px solid #d9e0e3 !important;
+  border-radius: 999px !important;
+  background: #f0f2f5 !important;
+  color: #111b21 !important;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-search-row
+  .search-input::placeholder {
+  color: #667781 !important;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-search-row
+  .s-icon {
+  color: #667781;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-category-label {
+  display: none;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-filter-bar {
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-filter-bar::-webkit-scrollbar {
+  display: none;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-category-chip {
+  min-height: 34px;
+  flex: 0 0 auto;
+  padding: 0 14px;
+  border: 1px solid #d9e0e3;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #3b4a54;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-category-chip.active {
+  border-color: rgba(0, 128, 105, 0.35);
+  background: #d9fdd3;
+  color: #075e54;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  [data-stocklist-items] {
+  margin-bottom: 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table-wrap {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table {
+  width: 100%;
+  border-spacing: 0;
+  background: transparent;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  th {
+  padding: 8px 10px;
+  border-color: #e9edef;
+  background: #f0f2f5;
+  color: #667781;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  th:nth-child(1),
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  td:nth-child(1) {
+  width: 50%;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  th:nth-child(2),
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  td:nth-child(2) {
+  width: 17%;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  th:nth-child(3),
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  th:nth-child(4),
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  td:nth-child(3),
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  td:nth-child(4) {
+  width: 16.5%;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  td {
+  padding: 8px 10px;
+  border-color: #e9edef;
+  color: #3b4a54;
+  white-space: normal;
+  vertical-align: middle;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  tbody
+  tr {
+  background: #ffffff;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  tbody
+  tr:hover,
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  tbody
+  tr:focus-visible {
+  background: #f0f7f5;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-product-content {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-thumb {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  display: grid;
+  overflow: hidden;
+  place-items: center;
+  border-radius: 50%;
+  background: #e9edef;
+  color: #667781;
+  font-size: 21px;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-thumb
+  img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-product-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  .stock-table-name {
+  overflow: hidden;
+  color: #111b21;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  .stock-table-code {
+  color: #667781;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-stock-indicator {
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-quantity {
+  white-space: nowrap !important;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-qty {
+  color: #111b21;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-state {
+  display: inline-flex;
+  margin-left: 4px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #d9fdd3;
+  color: #075e54;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-row-low
+  .stock-table-state {
+  background: #fff1d6;
+  color: #8a5a00;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-row-out
+  .stock-table-state {
+  background: #fce8e6;
+  color: #b3261e;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  .stock-table-number {
+  color: #667781;
+  font-family: var(--mono);
+  font-size: 10px;
+  text-align: right;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-stock-table
+  .stock-table-selling {
+  color: #008069;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-expand {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  border-radius: 50%;
+  background: #f0f2f5;
+  color: #667781;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-shoe-children
+  > td {
+  padding: 0 0 0 14px;
+  background: #f4f7f7;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .stock-table-shoe-child-table {
+  width: 100%;
+  border-spacing: 0;
+}
+
+@media (max-width: 760px) {
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .inventory-stock-table,
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .inventory-stock-table
+    tbody {
+    display: block;
+    width: 100%;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .inventory-stock-table
+    thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    clip-path: inset(50%);
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .inventory-stock-table
+    tbody
+    > tr:not(.stock-table-shoe-children) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 12px;
+    min-height: 72px;
+    padding: 10px 6px;
+    border-bottom: 1px solid #e9edef;
+    background: #ffffff;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .inventory-stock-table
+    tbody
+    > tr:not(.stock-table-shoe-children):active {
+    background: #f0f7f5;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .inventory-stock-table
+    td {
+    display: block;
+    width: auto !important;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .inventory-stock-table
+    td.stock-table-product {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .stock-table-product-content {
+    width: 100%;
+    gap: 9px;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .stock-table-product-copy {
+    flex: 1;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .stock-table-thumb {
+    width: 48px;
+    height: 48px;
+    flex-basis: 48px;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .inventory-stock-table
+    .stock-table-name {
+    font-size: 13px;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .inventory-stock-table
+    .stock-table-code {
+    font-size: 10px;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .inventory-stock-table
+    .stock-table-selling {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+    font-size: 14px;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .stock-table-quantity {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+    margin-top: 3px;
+    text-align: right;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .stock-table-qty {
+    font-size: 10px;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .stock-table-state {
+    display: block;
+    width: max-content;
+    margin: 3px 0 0 auto;
+    font-size: 9px;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .stock-table-buy {
+    display: none !important;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .stock-table-shoe-children:not([hidden]) {
+    display: block;
+    min-height: 0;
+    padding: 0 !important;
+    border-bottom: 0 !important;
+    background: #f4f7f7 !important;
+  }
+
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    .stock-table-shoe-children
+    > td {
+    display: block;
+    padding: 0 0 0 10px;
+  }
+}
+
+@media (min-width: 761px) {
+  body:has(#page-inventory.active #inventory-stock-slot.active)
+    #page-inventory {
+    padding-top: 110px !important;
+  }
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-floating-action {
+  width: 54px;
+  height: 54px;
+  border-color: #d9e0e3;
+  background: #ffffff;
+  color: #075e54;
+  box-shadow: 0 4px 14px rgba(23, 32, 27, 0.14);
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-floating-action-add {
+  border-color: #008069;
+  background: #008069;
+  color: #fff;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-empty-state {
+  min-height: 220px;
+  padding: 24px 18px;
+  border: 1px solid #e2e8ea;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(17, 27, 33, 0.04);
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-empty-art {
+  width: 68px;
+  height: 68px;
+  background: #d9fdd3;
+  color: #008069;
+  font-size: 34px;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-empty-art
+  > span {
+  border-color: #ffffff;
+  background: #008069;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-empty-state
+  h2 {
+  color: #111b21;
+  font-size: 18px;
+}
+
+body:has(#page-inventory.active #inventory-stock-slot.active)
+  .inventory-empty-state
+  p {
+  color: #667781;
+  font-size: 13px;
+}
+
 @container inventory-stock-list (max-width: 900px) {
   .inventory-stock-toolbar {
     align-items: stretch;

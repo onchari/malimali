@@ -1551,6 +1551,8 @@ async function renderInventoryStockTable() {
     const safeItemCode = escapeHtml(item.code || "");
     const safeName = escapeHtml(item.name || item.code || "");
     const safeVariant = escapeHtml(variant || "—");
+    const itemPhoto = getItemPhoto(item.id);
+    const itemEmoji = escapeHtml(getTypeObj(item.type)?.emoji || "📦");
     const displayName =
       variant && variant !== "—"
         ? safeName + " · " + safeVariant
@@ -1559,10 +1561,24 @@ async function renderInventoryStockTable() {
       <tr class="stock-table-row-${stockState.className}" data-item-id="${Number(item.id)}" ${
         size !== "" ? `data-item-code="${safeItemCode}" data-item-size="${escapeHtml(String(size))}"` : ""
       } tabindex="0" role="button" aria-label="Open ${safeName}${variant ? " " + safeVariant : ""}; status: ${stockState.label}">
-      <td class="stock-table-code" title="Status: ${stockState.label}">${safeItemCode}<span class="stock-table-stock-indicator" aria-hidden="true"></span></td>
-      <td class="stock-table-name">${displayName}</td>
-      <td class="stock-table-number">${isRecord ? "—" : fmtN(quantity)}</td>
-      <td class="stock-table-number">${formatTablePrice(buyPrice)}</td>
+        <td class="stock-table-product">
+          <span class="stock-table-product-content">
+            <span class="stock-table-thumb">${
+              itemPhoto
+                ? `<img src="${escapeHtml(itemPhoto)}" alt="" loading="lazy">`
+                : `<span aria-hidden="true">${itemEmoji}</span>`
+            }</span>
+            <span class="stock-table-product-copy">
+              <span class="stock-table-name">${displayName}</span>
+              <span class="stock-table-code">${safeItemCode}<span class="stock-table-stock-indicator" aria-hidden="true"></span></span>
+            </span>
+          </span>
+        </td>
+        <td class="stock-table-quantity" title="Status: ${stockState.label}">
+          <span class="stock-table-qty">${isRecord ? "—" : fmtN(quantity) + " pcs"}</span>
+          <span class="stock-table-state">${stockState.label}</span>
+        </td>
+        <td class="stock-table-number stock-table-buy">${formatTablePrice(buyPrice)}</td>
         <td class="stock-table-number stock-table-selling">${formatTablePrice(sellPrice)}</td>
       </tr>`);
   };
@@ -1603,21 +1619,35 @@ async function renderInventoryStockTable() {
         targetRows: childRows,
       }),
     );
+    const itemPhoto = getItemPhoto(item.id);
+    const itemEmoji = escapeHtml(getTypeObj(item.type)?.emoji || "📦");
     rows.push(`
       <tr class="stock-table-row-${stockState.className} stock-table-shoe-group">
-        <td class="stock-table-code" title="Status: ${stockState.label}">
-          <button type="button" class="stock-table-expand" data-item-name="${safeName}" aria-expanded="false" aria-controls="${groupId}" aria-label="Expand ${safeName} sizes">
-            <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
-          </button>
-          ${safeItemCode}<span class="stock-table-stock-indicator" aria-hidden="true"></span>
+        <td class="stock-table-product">
+          <span class="stock-table-product-content">
+            <button type="button" class="stock-table-expand" data-item-name="${safeName}" aria-expanded="false" aria-controls="${groupId}" aria-label="Expand ${safeName} sizes">
+              <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+            </button>
+            <span class="stock-table-thumb">${
+              itemPhoto
+                ? `<img src="${escapeHtml(itemPhoto)}" alt="" loading="lazy">`
+                : `<span aria-hidden="true">${itemEmoji}</span>`
+            }</span>
+            <span class="stock-table-product-copy">
+              <span class="stock-table-name">${safeName}</span>
+              <span class="stock-table-code">${safeItemCode}<span class="stock-table-stock-indicator" aria-hidden="true"></span></span>
+            </span>
+          </span>
         </td>
-        <td class="stock-table-name">${safeName}<span class="stock-table-size-count">${sizes.length} sizes</span></td>
-        <td class="stock-table-number">${item.isRecord ? "—" : fmtN(totalQuantity)}</td>
-        <td class="stock-table-number">${groupPrice("buyPrice", "buy")}</td>
+        <td class="stock-table-quantity" title="Status: ${stockState.label}">
+          <span class="stock-table-qty">${item.isRecord ? "—" : fmtN(totalQuantity) + " pcs"}</span>
+          <span class="stock-table-state">${sizes.length} sizes</span>
+        </td>
+        <td class="stock-table-number stock-table-buy">${groupPrice("buyPrice", "buy")}</td>
         <td class="stock-table-number stock-table-selling">${groupPrice("sellPrice", "sell")}</td>
       </tr>
       <tr class="stock-table-shoe-children" id="${groupId}" hidden>
-        <td colspan="5">
+        <td colspan="4">
           <table class="inventory-stock-table stock-table-shoe-child-table" aria-label="${safeName} sizes">
             <tbody>${childRows.join("")}</tbody>
           </table>
@@ -1691,11 +1721,10 @@ async function renderInventoryStockTable() {
         <table class="inventory-stock-table">
           <thead>
             <tr>
-              <th scope="col">Code</th>
-              <th scope="col">Item</th>
-              <th scope="col">Qty</th>
+              <th scope="col">Product</th>
+              <th scope="col">Stock</th>
               <th scope="col" title="Buy price">Buy</th>
-              <th scope="col" title="Selling price">Sell</th>
+              <th scope="col" title="Selling price">Price</th>
             </tr>
           </thead>
           <tbody>${rows.join("")}</tbody>

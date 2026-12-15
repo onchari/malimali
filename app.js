@@ -4453,32 +4453,54 @@ function renderTypeChips() {
     options.find((option) => option.value === activeTypeFilter) || options[0];
   if (activeTypeFilter !== selectedOption.value)
     activeTypeFilter = selectedOption.value;
-  const markup = `
-    <div class="inventory-filter-bar">
-      <div class="inventory-category-label" aria-hidden="true">
-        <i class="fa-solid fa-filter" aria-hidden="true"></i>
-        <span>Category</span>
-      </div>
-      <div class="inventory-category-select-wrap">
-        <select
-          class="inventory-category-select"
-          aria-label="Filter stock by category"
-          onchange="setTypeFilter(this.value)"
-        >
-          ${options
-            .map(
-              (option) => `
-                <option value="${escapeHtml(option.value)}" ${
-                  activeTypeFilter === option.value ? "selected" : ""
-                }>${escapeHtml(option.label)}</option>`,
-            )
-            .join("")}
-        </select>
-        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
-      </div>
-    </div>`;
   chipContainers.forEach((chips) => {
-    chips.innerHTML = markup;
+    if (chips.closest("[data-stocklist-sales]")) {
+      chips.innerHTML = `
+        <div class="inventory-filter-bar">
+          <div class="inventory-category-label" aria-hidden="true">
+            <i class="fa-solid fa-filter" aria-hidden="true"></i>
+            <span>Category</span>
+          </div>
+          <div class="inventory-category-select-wrap">
+            <select
+              class="inventory-category-select"
+              aria-label="Filter stock by category"
+              onchange="setTypeFilter(this.value)"
+            >
+              ${options
+                .map(
+                  (option) => `
+                    <option value="${escapeHtml(option.value)}" ${
+                      activeTypeFilter === option.value ? "selected" : ""
+                    }>${escapeHtml(option.label)}</option>`,
+                )
+                .join("")}
+            </select>
+            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+          </div>
+        </div>`;
+      return;
+    }
+
+    chips.innerHTML = `
+      <div class="inventory-filter-bar" role="group" aria-label="Filter stock by category">
+        ${options
+          .map(
+            (option) => `
+              <button
+                type="button"
+                class="inventory-category-chip${activeTypeFilter === option.value ? " active" : ""}"
+                data-type-filter="${escapeHtml(option.value)}"
+                aria-pressed="${activeTypeFilter === option.value}"
+              >${escapeHtml(option.label)}</button>`,
+          )
+          .join("")}
+      </div>`;
+    chips.querySelectorAll("[data-type-filter]").forEach((button) => {
+      button.addEventListener("click", () =>
+        setTypeFilter(button.dataset.typeFilter),
+      );
+    });
   });
 }
 
