@@ -1262,6 +1262,7 @@ function persistSaleEditAtomically({
   delta,
   actor,
   monitorRows = [],
+  businessDay = null,
 } = {}) {
   return new Promise((resolve, reject) => {
     if (!_dbReady(reject)) return;
@@ -1273,6 +1274,8 @@ function persistSaleEditAtomically({
       Number(delta) !== 0;
     const hasMonitorRows =
       monitorRows.length > 0 && db.objectStoreNames.contains("wishlist");
+    const hasBusinessDay =
+      !!businessDay && db.objectStoreNames.contains("business_days");
     const syncable =
       _appDbReady &&
       db.objectStoreNames.contains("sync_queue") &&
@@ -1282,6 +1285,7 @@ function persistSaleEditAtomically({
     if (hasSize) stores.push("shoe_sizes");
     if (hasLedger) stores.push("stock_moves");
     if (hasMonitorRows) stores.push("wishlist");
+    if (hasBusinessDay) stores.push("business_days");
     if (syncable) stores.push("sync_queue", "sync_meta");
     try {
       const tx = db.transaction(stores, "readwrite");
@@ -1313,6 +1317,8 @@ function persistSaleEditAtomically({
       if (item) tx.objectStore("items").put(item);
       if (hasSize) tx.objectStore("shoe_sizes").put(shoeSize);
       tx.objectStore("sales").put(sale);
+      if (hasBusinessDay)
+        tx.objectStore("business_days").put(businessDay);
       if (hasMonitorRows)
         for (const row of monitorRows) tx.objectStore("wishlist").put(row);
       if (move) tx.objectStore("stock_moves").put(move);
@@ -1342,6 +1348,7 @@ function persistSaleEditAtomically({
           if (item) queue("items", item);
           if (hasSize) queue("shoe_sizes", shoeSize);
           queue("sales", sale);
+          if (hasBusinessDay) queue("business_days", businessDay);
           if (hasMonitorRows)
             for (const row of monitorRows) queue("wishlist", row);
           if (move) queue("stock_moves", move);

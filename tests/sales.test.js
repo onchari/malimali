@@ -10,6 +10,14 @@ const salesSource = fs.readFileSync(
   path.join(root, "Sales", "sales.js"),
   "utf8",
 );
+const stage2AppSource = fs.readFileSync(
+  path.join(root, "staging2", "app.js"),
+  "utf8",
+);
+const stage2SalesSource = fs.readFileSync(
+  path.join(root, "staging2", "Sales", "sales.js"),
+  "utf8",
+);
 const salesHtml = fs.readFileSync(
   path.join(root, "Sales", "sales.html"),
   "utf8",
@@ -132,6 +140,213 @@ test("history date offset handles year rollover", () => {
   ]);
   assert.equal(context._historyDateOffset("2026-12-31", 1), "2027-01-01");
   assert.equal(context._historyDateOffset("2028-03-01", -1), "2028-02-29");
+});
+
+test("only Onchari can edit sales from the most recent prior closed day", () => {
+  const businessDays = [
+    { businessDate: "2026-12-13", status: "LOCKED" },
+    { businessDate: "2026-12-14", status: "CLOSED" },
+    { businessDate: "2026-12-15", status: "OPEN" },
+  ];
+  for (const source of [salesSource, stage2SalesSource]) {
+    const context = createContext([
+      extractFunction(source, "_historySaleDate"),
+      extractFunction(source, "_onchariEditablePreviousDay"),
+    ]);
+    const allowed = context._onchariEditablePreviousDay(
+      { businessDate: "2026-12-14" },
+      { username: "onchari", role: "super" },
+      "2026-12-15",
+      businessDays,
+    );
+    assert.equal(allowed.businessDate, "2026-12-14");
+    assert.equal(
+      context._onchariEditablePreviousDay(
+        { businessDate: "2026-12-14" },
+        { username: "vanice", role: "super" },
+        "2026-12-15",
+        businessDays,
+      ),
+      null,
+    );
+    assert.equal(
+      context._onchariEditablePreviousDay(
+        { businessDate: "2026-12-13" },
+        { username: "onchari" },
+        "2026-12-15",
+        businessDays,
+      ),
+      null,
+    );
+    assert.equal(
+      context._onchariEditablePreviousDay(
+        { businessDate: "2026-12-14" },
+        { username: "onchari" },
+        "2026-12-15",
+        [
+          { businessDate: "2026-12-13", status: "LOCKED" },
+          { businessDate: "2026-12-14", status: "OPEN" },
+        ],
+      ),
+      null,
+    );
+    const lockedDay = context._onchariEditablePreviousDay(
+      { businessDate: "2026-12-14" },
+      { username: "onchari" },
+      "2026-12-15",
+      [{ businessDate: "2026-12-14", status: "LOCKED" }],
+    );
+    assert.equal(lockedDay.status, "LOCKED");
+  }
+});
+
+test("editing a previous-day sale refreshes its stored sales totals", async () => {
+  const records = [
+    {
+      id: 1,
+      businessDate: "2026-12-14",
+      qty: 2,
+      actualPrice: 30,
+      buyPrice: 10,
+      revenue: 60,
+      profit: 40,
+    },
+    {
+      id: 2,
+      businessDate: "2026-12-14",
+      qty: 1,
+      actualPrice: 50,
+      buyPrice: 20,
+      revenue: 50,
+      profit: 30,
+    },
+  ];
+  for (const source of [salesSource, stage2SalesSource]) {
+    const context = createContext(
+      [
+        extractFunction(appSource, "_businessDaySalesTotals"),
+        extractFunction(source, "_historySaleDate"),
+        extractFunction(source, "_updatedBusinessDaySalesSummary"),
+      ],
+      { dbAll: async (store) => (store === "sales" ? records : []) },
+    );
+    const reconciliation = { step: "reconciled", analysis: { variance: 0 } };
+    const updated = await context._updatedBusinessDaySalesSummary(
+      {
+        id: 14,
+        businessDate: "2026-12-14",
+        status: "LOCKED",
+        reconciliation,
+      },
+      {
+        ...records[0],
+        qty: 3,
+        actualPrice: 35,
+        revenue: 105,
+        profit: 75,
+      },
+    );
+    assert.equal(updated.salesCount, 2);
+    assert.equal(updated.revenue, 155);
+    assert.equal(updated.profit, 105);
+    assert.equal(updated.itemsSold, 4);
+    assert.equal(updated.unknownRevenueCount, 0);
+    assert.equal(updated.unknownProfitCount, 0);
+    assert.equal(updated.status, "LOCKED");
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(updated.reconciliation)),
+      reconciliation,
+    );
+  }
+});
+
+test("previous-day sale edits persist day totals with the sale atomically", async () => {
+  for (const source of [appSource, stage2AppSource]) {
+    const transactionStores = [];
+    const writes = [];
+    let syncId = 0;
+    const db = {
+      objectStoreNames: { contains: () => true },
+      transaction(stores) {
+        transactionStores.push(stores);
+        const tx = {
+          objectStore(name) {
+            return {
+              put(value) {
+                writes.push({ store: name, operation: "put", value });
+              },
+              add(value) {
+                writes.push({ store: name, operation: "add", value });
+              },
+              get(key) {
+                const request = {};
+                queueMicrotask(() => {
+                  request.result =
+                    key === "state"
+                      ? { key: "state", clock: 4, clientId: "test-client" }
+                      : undefined;
+                  request.onsuccess?.({ target: request });
+                  queueMicrotask(() => tx.oncomplete?.());
+                });
+                return request;
+              },
+            };
+          },
+        };
+        return tx;
+      },
+    };
+    const context = createContext(
+      [extractFunction(source, "persistSaleEditAtomically")],
+      {
+        db,
+        _dbReady: () => true,
+        _appDbReady: true,
+        _syncClock: 0,
+        _syncClient: () => "test-client",
+        _syncUuid: () => `test-mutation-${++syncId}`,
+        _prepareSyncRecord(collection, record) {
+          record.fbId = record.fbId || `${collection}_${record.id}`;
+        },
+        _queueRecord(collection, record, operation, clock) {
+          return { collection, record: { ...record }, operation, clock };
+        },
+        _notifySyncLocalChange() {},
+      },
+    );
+    const sale = { id: 21, qty: 2, revenue: 70 };
+    const businessDay = {
+      id: 14,
+      businessDate: "2026-12-14",
+      status: "LOCKED",
+      salesCount: 1,
+      revenue: 70,
+    };
+    await context.persistSaleEditAtomically({
+      sale,
+      businessDay,
+      delta: 0,
+      actor: "onchari",
+    });
+    assert.deepEqual(
+      Array.from(transactionStores[0]).sort(),
+      ["business_days", "sales", "sync_meta", "sync_queue"].sort(),
+    );
+    assert.ok(
+      writes.some(
+        (write) =>
+          write.store === "business_days" &&
+          write.operation === "put" &&
+          write.value.id === businessDay.id,
+      ),
+    );
+    assert.deepEqual(
+      writes
+        .filter((write) => write.store === "sync_queue")
+        .map((write) => write.value.collection),
+      ["sales", "business_days"],
+    );
+  }
 });
 
 test("bounded history uses date indexes with a 10,000-sale archive", async () => {
