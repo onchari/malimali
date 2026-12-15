@@ -8100,7 +8100,8 @@ body[data-firebase-env="development"] #dev-regression-link {
   position: sticky;
   top: 0;
   z-index: 20;
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   padding: 8px;
   margin-bottom: 14px;
@@ -8109,6 +8110,7 @@ body[data-firebase-env="development"] #dev-regression-link {
   background: var(--surface);
 }
 #page-settings .settings-tab-nav button {
+  min-width: 0;
   min-height: var(--md-touch);
   padding: 8px 14px;
   border: 0;
@@ -8118,6 +8120,15 @@ body[data-firebase-env="development"] #dev-regression-link {
   font: 700 13px var(--sans);
   cursor: pointer;
 }
+@media (max-width: 600px) {
+  #page-settings .settings-tab-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  #page-settings .settings-tab-nav button {
+    padding: 8px 6px;
+  }
+}
 #page-settings .settings-tab-nav button[aria-selected="true"] {
   background: var(--accent);
   color: #fff;
@@ -8125,10 +8136,10 @@ body[data-firebase-env="development"] #dev-regression-link {
 #page-settings .settings-tab-panel[hidden] {
   display: none !important;
 }
-#settings-panel-plugins > .sec-label:first-child {
+#settings-panel-sync > .sec-label:first-child {
   margin-top: 0;
 }
-#settings-panel-plugins #plugin-manager-card {
+#settings-panel-sync #plugin-manager-card {
   margin-bottom: 16px;
 }
 #page-settings .plugin-manager-list {

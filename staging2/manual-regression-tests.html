@@ -1787,6 +1787,15 @@
           objective: "Ensure sales with different timestamps remain distinct and no automatic cleanup deletes a transaction.",
           steps: ["In Development, record two otherwise identical sales a short time apart.", "In the browser console, duplicate one sale record with the same fbId but a different timestamp, then run deduplicateSales().", "Sync and check all three transaction timestamps in sales history and the Firestore sales collection.", "Run deduplicateSales() again and confirm the repaired IDs remain stable."],
           expected: "No sales record is removed. Each distinct timestamp has a distinct Firestore document ID, all transactions remain in history and cloud storage, and repeated cleanup does not create new IDs."
+        },
+        {
+          id: "MGS-132",
+          title: "Navigate grouped Settings sections",
+          module: "Settings / Accessibility",
+          priority: "medium",
+          objective: "Verify Settings content is grouped into four operable, accessible tabs.",
+          steps: ["In Staging 2, sign in as the super user and open Settings.", "Select Business, App & AI, Sync & Plugins, and Data safety; check each group contains its matching sections.", "Use ArrowLeft, ArrowRight, Home, and End from the tab list.", "Repeat at a narrow viewport."],
+          expected: "Only the selected panel is visible, each tab exposes its matching panel, keyboard navigation selects and focuses the expected tab, and all four labels remain readable on mobile."
         }
       ];
 

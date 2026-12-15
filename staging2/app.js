@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.15.02";
+const APP_VERSION = "2026.12.15.03";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -11539,7 +11539,7 @@ async function initializeBundledPlugins() {
         window.maliMaliSyncPageUI = new MaliMaliSyncPlugin({
           ...pluginOptions,
           mountTo: "#sync-page-plugin-root",
-          onClose: () => showSettingsTab("general"),
+          onClose: () => showSettingsTab("sync"),
         }).mount();
       }
     }
@@ -11620,7 +11620,7 @@ function openPluginManager() {
   const panel = document.getElementById("notif-panel");
   if (panel && panel.style.display !== "none") toggleNotifPanel();
   showPage("settings");
-  showSettingsTab("plugins");
+  showSettingsTab("sync");
   setTimeout(() => {
     document.getElementById("plugin-manager-card")?.scrollIntoView({
       behavior: "smooth",
@@ -11629,27 +11629,32 @@ function openPluginManager() {
   }, 0);
 }
 
-let _activeSettingsTab = "general";
+const SETTINGS_TAB_KEYS = Object.freeze([
+  "business",
+  "app",
+  "sync",
+  "safety",
+]);
+let _activeSettingsTab = "business";
 
 function showSettingsTab(tab) {
-  _activeSettingsTab = tab === "plugins" ? "plugins" : "general";
-  const generalTab = document.getElementById("settings-tab-general");
-  const pluginsTab = document.getElementById("settings-tab-plugins");
-  const generalPanel = document.getElementById("settings-panel-general");
-  const pluginsPanel = document.getElementById("settings-panel-plugins");
-  const showPlugins = _activeSettingsTab === "plugins";
+  const requestedTab =
+    tab === "plugins" ? "sync" : tab === "general" ? "business" : tab;
+  _activeSettingsTab = SETTINGS_TAB_KEYS.includes(requestedTab)
+    ? requestedTab
+    : "business";
 
-  if (generalPanel) generalPanel.hidden = showPlugins;
-  if (pluginsPanel) pluginsPanel.hidden = !showPlugins;
-  if (generalTab) {
-    generalTab.setAttribute("aria-selected", String(!showPlugins));
-    generalTab.tabIndex = showPlugins ? -1 : 0;
+  for (const key of SETTINGS_TAB_KEYS) {
+    const selected = key === _activeSettingsTab;
+    const button = document.getElementById("settings-tab-" + key);
+    const panel = document.getElementById("settings-panel-" + key);
+    if (panel) panel.hidden = !selected;
+    if (button) {
+      button.setAttribute("aria-selected", String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    }
   }
-  if (pluginsTab) {
-    pluginsTab.setAttribute("aria-selected", String(showPlugins));
-    pluginsTab.tabIndex = showPlugins ? 0 : -1;
-  }
-  if (showPlugins) {
+  if (_activeSettingsTab === "sync") {
     renderBundledPluginManager();
     updateSyncDot();
   }
@@ -11658,16 +11663,18 @@ function showSettingsTab(tab) {
 function handleSettingsTabKey(event) {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
-  const nextTab =
-    event.key === "Home" || event.key === "ArrowLeft"
-      ? "general"
-      : "plugins";
+  const currentIndex = SETTINGS_TAB_KEYS.indexOf(_activeSettingsTab);
+  const nextIndex =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? SETTINGS_TAB_KEYS.length - 1
+        : (currentIndex +
+            (event.key === "ArrowRight" ? 1 : SETTINGS_TAB_KEYS.length - 1)) %
+          SETTINGS_TAB_KEYS.length;
+  const nextTab = SETTINGS_TAB_KEYS[nextIndex];
   showSettingsTab(nextTab);
-  document
-    .getElementById(
-      nextTab === "plugins" ? "settings-tab-plugins" : "settings-tab-general",
-    )
-    ?.focus();
+  document.getElementById("settings-tab-" + nextTab)?.focus();
 }
 
 window.showSettingsTab = showSettingsTab;
@@ -13752,9 +13759,9 @@ function openSyncPage() {
   const panel = document.getElementById("notif-panel");
   if (panel && panel.style.display !== "none") toggleNotifPanel();
   showPage("settings");
-  showSettingsTab("plugins");
+  showSettingsTab("sync");
   setTimeout(() => {
-    document.getElementById("settings-panel-plugins")?.scrollIntoView({
+    document.getElementById("settings-panel-sync")?.scrollIntoView({
       behavior: "smooth",
       block: "start",
     });

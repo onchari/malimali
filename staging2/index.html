@@ -1217,7 +1217,7 @@
     <!-- ==============================================================
      PAGE: SETTINGS  (id="page-settings")
      Super-user only tab.
-     Sections: General - Sync & Plugins
+     Sections: Business - App & AI - Sync & Plugins - Data safety
      ============================================================== -->
     <div class="page" id="page-settings">
       <div
@@ -1228,33 +1228,340 @@
       >
         <button
           type="button"
-          id="settings-tab-general"
+          id="settings-tab-business"
           role="tab"
           aria-selected="true"
-          aria-controls="settings-panel-general"
-          onclick="showSettingsTab('general')"
+          aria-controls="settings-panel-business"
+          onclick="showSettingsTab('business')"
         >
-          General
+          Business
         </button>
         <button
           type="button"
-          id="settings-tab-plugins"
+          id="settings-tab-app"
           role="tab"
           aria-selected="false"
-          aria-controls="settings-panel-plugins"
+          aria-controls="settings-panel-app"
           tabindex="-1"
-          onclick="showSettingsTab('plugins')"
+          onclick="showSettingsTab('app')"
+        >
+          App &amp; AI
+        </button>
+        <button
+          type="button"
+          id="settings-tab-sync"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-sync"
+          tabindex="-1"
+          onclick="showSettingsTab('sync')"
         >
           Sync &amp; Plugins
         </button>
+        <button
+          type="button"
+          id="settings-tab-safety"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-safety"
+          tabindex="-1"
+          onclick="showSettingsTab('safety')"
+        >
+          Data safety
+        </button>
       </div>
       <div
-        id="settings-panel-general"
+        id="settings-panel-business"
         class="settings-tab-panel"
         role="tabpanel"
-        aria-labelledby="settings-tab-general"
+        aria-labelledby="settings-tab-business"
       >
-      <!-- ── AI Assistant ───────────────────────────────────────── -->
+        <!-- ── Units of Measurement ──────────────────────────────── -->
+      <div class="sec-label">Units of Measurement</div>
+      <div class="card settings-card" style="padding: 16px">
+        <div class="units-header">
+          <div>
+            <div style="font-size: 14px; font-weight: 800">Stock Units</div>
+
+            <div style="font-size: 11px; color: var(--muted); margin-top: 2px">
+              Tap to toggle ·
+              <span
+                id="units-active-count"
+                style="color: var(--accent); font-weight: 700"
+              ></span>
+            </div>
+          </div>
+          <button
+            onclick="resetUnitsToDefault()"
+            class="units-reset-btn"
+            title="Reset to defaults"
+          >
+            <i class="fa-solid fa-rotate-left"></i>
+          </button>
+        </div>
+
+        <!-- Unit chips -->
+        <div id="units-chip-list" class="units-chip-list"></div>
+
+        <!-- Add custom unit -->
+        <div class="units-add-row">
+          <input
+            type="text"
+            id="unit-add-abbr"
+            class="add-input units-add-abbr"
+            placeholder="Abbr"
+            maxlength="6"
+            autocomplete="off"
+            spellcheck="false"
+            onkeydown="
+              if (event.key === 'Enter')
+                document.getElementById('unit-add-name').focus();
+            "
+          />
+          <input
+            type="text"
+            id="unit-add-name"
+            class="add-input units-add-name"
+            placeholder="Full name"
+            maxlength="20"
+            autocomplete="off"
+            spellcheck="false"
+            onkeydown="if (event.key === 'Enter') addCustomUnit();"
+          />
+          <button
+            onclick="addCustomUnit()"
+            class="units-add-btn"
+            title="Add unit"
+          >
+            <i class="fa-solid fa-plus"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="sec-label">Wishlist Suppliers</div>
+      <div class="card settings-card" style="padding: 16px">
+        <div
+          style="font-size: 14px; font-weight: 800; margin-bottom: 4px"
+        >
+          Suppliers
+        </div>
+        <div
+          style="
+            font-size: 11px;
+            color: var(--muted);
+            margin-bottom: 12px;
+          "
+        >
+          Add the shops or suppliers used in your wishlist.
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center">
+          <input
+            class="add-input"
+            id="supplier-setting-input"
+            type="text"
+            maxlength="80"
+            placeholder="Supplier name"
+          />
+          <button
+            type="button"
+            class="settings-btn settings-btn--primary"
+            onclick="addWishlistSupplier()"
+          >
+            <i class="fa-solid fa-plus"></i> Add
+          </button>
+        </div>
+        <div id="wishlist-suppliers-list" style="margin-top: 12px"></div>
+      </div>
+
+       <!-- ── Sale motivation messages ─────────────────────────────── -->
+      <div class="sec-label">Sale motivation</div>
+      <div class="card settings-card motivation-settings-card">
+        <div class="motivation-heading">
+          <div>
+            <div class="motivation-title">Messages</div>
+            <div class="motivation-sub">Shown after each sale</div>
+          </div>
+          <span id="motivation-message-count" class="motivation-count"></span>
+        </div>
+        <div class="motivation-add-row">
+          <select
+            id="motivation-category"
+            class="add-select"
+            aria-label="Message category"
+          >
+            <option value="Keep Going">Keep Going</option>
+            <option value="Customer Relationships">
+              Customer Relationships
+            </option>
+            <option value="Save Money">Save Money</option>
+            <option value="Stock Well">Stock Well</option>
+            <option value="Stay Safe">Stay Safe</option>
+          </select>
+          <textarea
+            id="motivation-message"
+            class="add-input motivation-message-input"
+            rows="3"
+            maxlength="500"
+            placeholder="Add a motivational message..."
+            aria-label="Motivational message"
+          ></textarea>
+          <button
+            type="button"
+            class="settings-btn settings-btn--primary"
+            onclick="addMotivationMessage()"
+          >
+            <i class="fa-solid fa-plus"></i> Add message
+          </button>
+        </div>
+        <div class="motivation-list-heading">Your message library</div>
+        <div id="motivation-message-list" class="motivation-message-list"></div>
+      </div>
+
+       <!-- ── Shop setup ─────────────────────────────────────────── -->
+      <div class="sec-label" style="margin-top: 16px">Shop setup</div>
+      <p class="settings-hint">
+        Categories for inventory. Toggle size-grid mode (shoes). Nest
+        sub-categories to any depth.
+      </p>
+
+      <div class="card" style="margin-bottom: 8px">
+        <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
+          Add category
+        </div>
+        <div class="cat-cascade-field">
+          <div id="new-sub-parent-cascade" class="add-cascade"></div>
+          <select
+            class="cat-pick-hidden-select form-select form-select-bold"
+            id="new-sub-parent"
+            style="margin-bottom: 8px"
+            aria-label="Parent category (optional)"
+          ></select>
+          <div
+            id="new-sub-parent-breadcrumb"
+            class="add-type-breadcrumb"
+            hidden
+          ></div>
+        </div>
+        <div class="emoji-pick" id="emoji-pick" style="margin-bottom: 10px">
+          <div class="ep sel" data-e="📦" onclick="pickEmoji(this)">📦</div>
+          <div class="ep" data-e="👟" onclick="pickEmoji(this)">👟</div>
+          <div class="ep" data-e="👕" onclick="pickEmoji(this)">👕</div>
+          <div class="ep" data-e="🪣" onclick="pickEmoji(this)">🪣</div>
+          <div class="ep" data-e="📱" onclick="pickEmoji(this)">📱</div>
+          <div class="ep" data-e="🍱" onclick="pickEmoji(this)">🍱</div>
+          <div class="ep" data-e="💄" onclick="pickEmoji(this)">💄</div>
+          <div class="ep" data-e="⛽" onclick="pickEmoji(this)">⛽</div>
+          <div class="ep" data-e="🧴" onclick="pickEmoji(this)">🧴</div>
+          <div class="ep" data-e="🧦" onclick="pickEmoji(this)">🧦</div>
+          <div class="ep" data-e="👜" onclick="pickEmoji(this)">👜</div>
+          <div class="ep" data-e="⌚" onclick="pickEmoji(this)">⌚</div>
+          <div class="ep" data-e="🏠" onclick="pickEmoji(this)">🏠</div>
+          <div class="ep" data-e="🔧" onclick="pickEmoji(this)">🔧</div>
+        </div>
+        <div class="type-add-row" style="margin-top: 0">
+          <input
+            class="type-input"
+            id="new-type-name"
+            placeholder="Category name e.g. Footwear"
+          />
+          <button class="type-add-btn" onclick="addCategoryOrSub()">Add</button>
+        </div>
+        <label
+          style="
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 10px;
+            font-size: 12px;
+            color: var(--text2);
+            cursor: pointer;
+          "
+        >
+          <input
+            type="checkbox"
+            id="new-type-footwear"
+            style="width: 16px; height: 16px"
+          />
+          Use size-grid mode (multi-size stock like shoes) - top-level
+          categories only
+        </label>
+      </div>
+
+      <div class="card" style="margin-bottom: 4px">
+        <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
+          All categories
+        </div>
+        <div id="categories-list"></div>
+      </div>
+
+      <div class="sec-label" style="margin-top: 14px">Shoe size range</div>
+      <div class="card" style="margin-bottom: 4px">
+        <div
+          style="
+            font-size: 12px;
+            color: var(--muted);
+            margin-bottom: 10px;
+            line-height: 1.4;
+          "
+        >
+          Enter the minimum and maximum shoe sizes, then generate the selectable
+          size buttons.
+        </div>
+        <div class="shoe-size-range-settings">
+          <label class="shoe-size-range-field" for="shoe-size-range-min">
+            <span>Minimum size</span>
+            <input
+              id="shoe-size-range-min"
+              type="number"
+              min="1"
+              max="60"
+              step="1"
+              class="type-input"
+            />
+          </label>
+          <span aria-hidden="true">to</span>
+          <label class="shoe-size-range-field" for="shoe-size-range-max">
+            <span>Maximum size</span>
+            <input
+              id="shoe-size-range-max"
+              type="number"
+              min="1"
+              max="60"
+              step="1"
+              class="type-input"
+            />
+          </label>
+        </div>
+        <button
+          type="button"
+          onclick="generateShoeSizeRange()"
+          style="
+            width: 100%;
+            margin-top: 10px;
+            padding: 12px;
+            background: var(--accent);
+            color: white;
+            border: none;
+            border-radius: var(--r);
+            font-size: 13px;
+            font-weight: 800;
+            cursor: pointer;
+            font-family: var(--sans);
+          "
+        >
+          Generate sizes
+        </button>
+      </div>
+      </div>
+
+      <div
+        id="settings-panel-app"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-app"
+        hidden
+      >
+        <!-- ── AI Assistant ───────────────────────────────────────── -->
       <div class="sec-label">AI Assistant</div>
       <div class="card settings-card ai-settings-card">
         <!-- Header -->
@@ -1314,147 +1621,7 @@
         </div>
       </div>
 
-      <!-- ── Units of Measurement ──────────────────────────────── -->
-      <div class="sec-label">Units of Measurement</div>
-      <div class="card settings-card" style="padding: 16px">
-        <div class="units-header">
-          <div>
-            <div style="font-size: 14px; font-weight: 800">Stock Units</div>
-
-            <div class="sec-label">Wishlist Suppliers</div>
-            <div class="card settings-card" style="padding: 16px">
-              <div
-                style="font-size: 14px; font-weight: 800; margin-bottom: 4px"
-              >
-                Suppliers
-              </div>
-              <div
-                style="
-                  font-size: 11px;
-                  color: var(--muted);
-                  margin-bottom: 12px;
-                "
-              >
-                Add the shops or suppliers used in your wishlist.
-              </div>
-              <div style="display: flex; gap: 8px; align-items: center">
-                <input
-                  class="add-input"
-                  id="supplier-setting-input"
-                  type="text"
-                  maxlength="80"
-                  placeholder="Supplier name"
-                />
-                <button
-                  type="button"
-                  class="settings-btn settings-btn--primary"
-                  onclick="addWishlistSupplier()"
-                >
-                  <i class="fa-solid fa-plus"></i> Add
-                </button>
-              </div>
-              <div id="wishlist-suppliers-list" style="margin-top: 12px"></div>
-            </div>
-            <div style="font-size: 11px; color: var(--muted); margin-top: 2px">
-              Tap to toggle ·
-              <span
-                id="units-active-count"
-                style="color: var(--accent); font-weight: 700"
-              ></span>
-            </div>
-          </div>
-          <button
-            onclick="resetUnitsToDefault()"
-            class="units-reset-btn"
-            title="Reset to defaults"
-          >
-            <i class="fa-solid fa-rotate-left"></i>
-          </button>
-        </div>
-
-        <!-- Unit chips -->
-        <div id="units-chip-list" class="units-chip-list"></div>
-
-        <!-- Add custom unit -->
-        <div class="units-add-row">
-          <input
-            type="text"
-            id="unit-add-abbr"
-            class="add-input units-add-abbr"
-            placeholder="Abbr"
-            maxlength="6"
-            autocomplete="off"
-            spellcheck="false"
-            onkeydown="
-              if (event.key === 'Enter')
-                document.getElementById('unit-add-name').focus();
-            "
-          />
-          <input
-            type="text"
-            id="unit-add-name"
-            class="add-input units-add-name"
-            placeholder="Full name"
-            maxlength="20"
-            autocomplete="off"
-            spellcheck="false"
-            onkeydown="if (event.key === 'Enter') addCustomUnit();"
-          />
-          <button
-            onclick="addCustomUnit()"
-            class="units-add-btn"
-            title="Add unit"
-          >
-            <i class="fa-solid fa-plus"></i>
-          </button>
-        </div>
-      </div>
-
-      <!-- ── Sale motivation messages ─────────────────────────────── -->
-      <div class="sec-label">Sale motivation</div>
-      <div class="card settings-card motivation-settings-card">
-        <div class="motivation-heading">
-          <div>
-            <div class="motivation-title">Messages</div>
-            <div class="motivation-sub">Shown after each sale</div>
-          </div>
-          <span id="motivation-message-count" class="motivation-count"></span>
-        </div>
-        <div class="motivation-add-row">
-          <select
-            id="motivation-category"
-            class="add-select"
-            aria-label="Message category"
-          >
-            <option value="Keep Going">Keep Going</option>
-            <option value="Customer Relationships">
-              Customer Relationships
-            </option>
-            <option value="Save Money">Save Money</option>
-            <option value="Stock Well">Stock Well</option>
-            <option value="Stay Safe">Stay Safe</option>
-          </select>
-          <textarea
-            id="motivation-message"
-            class="add-input motivation-message-input"
-            rows="3"
-            maxlength="500"
-            placeholder="Add a motivational message..."
-            aria-label="Motivational message"
-          ></textarea>
-          <button
-            type="button"
-            class="settings-btn settings-btn--primary"
-            onclick="addMotivationMessage()"
-          >
-            <i class="fa-solid fa-plus"></i> Add message
-          </button>
-        </div>
-        <div class="motivation-list-heading">Your message library</div>
-        <div id="motivation-message-list" class="motivation-message-list"></div>
-      </div>
-
-      <!-- ── System & updates ───────────────────────────────────── -->
+       <!-- ── System & updates ───────────────────────────────────── -->
       <div class="sec-label">System &amp; updates</div>
       <p class="settings-hint">
         Follow the steps in order. Updates change app code only - your items,
@@ -1719,8 +1886,46 @@
         </div>
       </div>
 
-      <!-- ── Cloud sync ─────────────────────────────────────────── -->
-      <div class="sec-label" style="margin-top: 16px">Cloud sync</div>
+        <!-- ── About ──────────────────────────────────────────────── -->
+      <div class="sec-label" style="margin-top: 4px">About</div>
+      <div class="card" style="text-align: center; padding: 20px">
+        <div style="font-size: 32px; margin-bottom: 8px">
+          <i class="fa-solid fa-box"></i>
+        </div>
+        <div style="font-size: 17px; font-weight: 800; color: var(--text)">
+          Mandela General Stores
+        </div>
+        <div
+          style="
+            font-size: 12px;
+            color: var(--muted);
+            margin-top: 4px;
+            font-family: var(--mono);
+          "
+        >
+          Inventory Management System
+        </div>
+        <div style="font-size: 11px; color: var(--muted); margin-top: 8px">
+          Works offline - Syncs with Firebase - Free
+        </div>
+      </div>
+      </div>
+
+      <div
+        id="settings-panel-sync"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-sync"
+        hidden
+      >
+        <div class="sec-label">Sync &amp; Plugins</div>
+        <p class="settings-hint">
+          Monitor synchronization and manage trusted plugins bundled with this
+          app. Plugins are installed on this device only; remote code and
+          uploaded plugin files are not allowed.
+        </p>
+        <!-- ── Cloud sync ─────────────────────────────────────────── -->
+        <div class="sec-label" style="margin-top: 16px">Cloud sync</div>
       <p class="settings-hint">
         Production syncs to the live cloud database. Staging uses a separate
         local database and stage_-prefixed Firestore collections in the same
@@ -1766,7 +1971,7 @@
             >
               Development
             </button>
-          </div>
+      </div>
         </div>
 
         <div id="fb-env-info" class="fb-env-info">
@@ -1783,7 +1988,7 @@
           <div>
             <strong>Auto-sync:</strong>
             <span id="fb-env-autosync">On every change (when online)</span>
-          </div>
+                </div>
         </div>
 
         <div id="staging-clone-wrap" style="display: none; margin-top: 12px">
@@ -1883,7 +2088,7 @@
         </div>
       </div>
 
-      <!-- ── Developer tools - only shown while in the Development environment ── -->
+       <!-- ── Developer tools - only shown while in the Development environment ── -->
       <div id="dev-tools-card" class="card settings-card" style="display: none">
         <div class="upgrade-recovery-heading">Developer Tools</div>
         <p class="settings-hint">
@@ -1901,7 +2106,7 @@
         </button>
       </div>
 
-      <!-- ── Sync diagnostics - only meaningful in Production ─────── -->
+       <!-- ── Sync diagnostics - only meaningful in Production ─────── -->
       <div id="fb-diagnostics-wrap">
         <div class="sec-label" style="margin-top: 16px">Sync diagnostics</div>
         <div
@@ -1934,143 +2139,37 @@
         </div>
       </div>
 
-      <!-- ── Shop setup ─────────────────────────────────────────── -->
-      <div class="sec-label" style="margin-top: 16px">Shop setup</div>
-      <p class="settings-hint">
-        Categories for inventory. Toggle size-grid mode (shoes). Nest
-        sub-categories to any depth.
-      </p>
-
-      <div class="card" style="margin-bottom: 8px">
-        <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
-          Add category
-        </div>
-        <div class="cat-cascade-field">
-          <div id="new-sub-parent-cascade" class="add-cascade"></div>
-          <select
-            class="cat-pick-hidden-select form-select form-select-bold"
-            id="new-sub-parent"
-            style="margin-bottom: 8px"
-            aria-label="Parent category (optional)"
-          ></select>
+        <div id="plugin-manager-card" class="card settings-card">
+          <div class="sec-label">Installed plugins</div>
           <div
-            id="new-sub-parent-breadcrumb"
-            class="add-type-breadcrumb"
-            hidden
+            id="plugin-manager-list"
+            class="plugin-manager-list"
+            aria-live="polite"
           ></div>
         </div>
-        <div class="emoji-pick" id="emoji-pick" style="margin-bottom: 10px">
-          <div class="ep sel" data-e="📦" onclick="pickEmoji(this)">📦</div>
-          <div class="ep" data-e="👟" onclick="pickEmoji(this)">👟</div>
-          <div class="ep" data-e="👕" onclick="pickEmoji(this)">👕</div>
-          <div class="ep" data-e="🪣" onclick="pickEmoji(this)">🪣</div>
-          <div class="ep" data-e="📱" onclick="pickEmoji(this)">📱</div>
-          <div class="ep" data-e="🍱" onclick="pickEmoji(this)">🍱</div>
-          <div class="ep" data-e="💄" onclick="pickEmoji(this)">💄</div>
-          <div class="ep" data-e="⛽" onclick="pickEmoji(this)">⛽</div>
-          <div class="ep" data-e="🧴" onclick="pickEmoji(this)">🧴</div>
-          <div class="ep" data-e="🧦" onclick="pickEmoji(this)">🧦</div>
-          <div class="ep" data-e="👜" onclick="pickEmoji(this)">👜</div>
-          <div class="ep" data-e="⌚" onclick="pickEmoji(this)">⌚</div>
-          <div class="ep" data-e="🏠" onclick="pickEmoji(this)">🏠</div>
-          <div class="ep" data-e="🔧" onclick="pickEmoji(this)">🔧</div>
-        </div>
-        <div class="type-add-row" style="margin-top: 0">
-          <input
-            class="type-input"
-            id="new-type-name"
-            placeholder="Category name e.g. Footwear"
-          />
-          <button class="type-add-btn" onclick="addCategoryOrSub()">Add</button>
-        </div>
-        <label
-          style="
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-top: 10px;
-            font-size: 12px;
-            color: var(--text2);
-            cursor: pointer;
-          "
+        <div class="sec-label">Sync activity</div>
+        <div id="sync-page-plugin-root" hidden></div>
+        <section
+          id="sync-page-plugin-disabled"
+          class="sync-plugin-disabled"
+          hidden
         >
-          <input
-            type="checkbox"
-            id="new-type-footwear"
-            style="width: 16px; height: 16px"
-          />
-          Use size-grid mode (multi-size stock like shoes) - top-level
-          categories only
-        </label>
+          <h2>Sync panel unavailable</h2>
+          <p id="sync-page-plugin-disabled-message">
+            Install the Sync &amp; Connection plugin above to manage sync
+            activity here.
+          </p>
+        </section>
       </div>
 
-      <div class="card" style="margin-bottom: 4px">
-        <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
-          All categories
-        </div>
-        <div id="categories-list"></div>
-      </div>
-
-      <div class="sec-label" style="margin-top: 14px">Shoe size range</div>
-      <div class="card" style="margin-bottom: 4px">
-        <div
-          style="
-            font-size: 12px;
-            color: var(--muted);
-            margin-bottom: 10px;
-            line-height: 1.4;
-          "
-        >
-          Enter the minimum and maximum shoe sizes, then generate the selectable
-          size buttons.
-        </div>
-        <div class="shoe-size-range-settings">
-          <label class="shoe-size-range-field" for="shoe-size-range-min">
-            <span>Minimum size</span>
-            <input
-              id="shoe-size-range-min"
-              type="number"
-              min="1"
-              max="60"
-              step="1"
-              class="type-input"
-            />
-          </label>
-          <span aria-hidden="true">to</span>
-          <label class="shoe-size-range-field" for="shoe-size-range-max">
-            <span>Maximum size</span>
-            <input
-              id="shoe-size-range-max"
-              type="number"
-              min="1"
-              max="60"
-              step="1"
-              class="type-input"
-            />
-          </label>
-        </div>
-        <button
-          type="button"
-          onclick="generateShoeSizeRange()"
-          style="
-            width: 100%;
-            margin-top: 10px;
-            padding: 12px;
-            background: var(--accent);
-            color: white;
-            border: none;
-            border-radius: var(--r);
-            font-size: 13px;
-            font-weight: 800;
-            cursor: pointer;
-            font-family: var(--sans);
-          "
-        >
-          Generate sizes
-        </button>
-      </div>
-
-      <!-- ── Danger zone ────────────────────────────────────────── -->
+      <div
+        id="settings-panel-safety"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-safety"
+        hidden
+      >
+        <!-- ── Danger zone ────────────────────────────────────────── -->
       <div class="sec-label settings-sec-danger" style="margin-top: 16px">
         Danger zone
       </div>
@@ -2104,65 +2203,6 @@
           </button>
         </div>
       </div>
-
-      <!-- ── About ──────────────────────────────────────────────── -->
-      <div class="sec-label" style="margin-top: 4px">About</div>
-      <div class="card" style="text-align: center; padding: 20px">
-        <div style="font-size: 32px; margin-bottom: 8px">
-          <i class="fa-solid fa-box"></i>
-        </div>
-        <div style="font-size: 17px; font-weight: 800; color: var(--text)">
-          Mandela General Stores
-        </div>
-        <div
-          style="
-            font-size: 12px;
-            color: var(--muted);
-            margin-top: 4px;
-            font-family: var(--mono);
-          "
-        >
-          Inventory Management System
-        </div>
-        <div style="font-size: 11px; color: var(--muted); margin-top: 8px">
-          Works offline - Syncs with Firebase - Free
-        </div>
-      </div>
-      </div>
-      <div
-        id="settings-panel-plugins"
-        class="settings-tab-panel"
-        role="tabpanel"
-        aria-labelledby="settings-tab-plugins"
-        hidden
-      >
-        <div class="sec-label">Sync &amp; Plugins</div>
-        <p class="settings-hint">
-          Monitor synchronization and manage trusted plugins bundled with this
-          app. Plugins are installed on this device only; remote code and
-          uploaded plugin files are not allowed.
-        </p>
-        <div id="plugin-manager-card" class="card settings-card">
-          <div class="sec-label">Installed plugins</div>
-          <div
-            id="plugin-manager-list"
-            class="plugin-manager-list"
-            aria-live="polite"
-          ></div>
-        </div>
-        <div class="sec-label">Sync activity</div>
-        <div id="sync-page-plugin-root" hidden></div>
-        <section
-          id="sync-page-plugin-disabled"
-          class="sync-plugin-disabled"
-          hidden
-        >
-          <h2>Sync panel unavailable</h2>
-          <p id="sync-page-plugin-disabled-message">
-            Install the Sync &amp; Connection plugin above to manage sync
-            activity here.
-          </p>
-        </section>
       </div>
     </div>
     <!-- /page-settings -->

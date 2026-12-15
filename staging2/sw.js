@@ -4,7 +4,7 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const APP_VERSION = "2026.12.15.02";
+const APP_VERSION = "2026.12.15.03";
 const IS_STAGING2_DEPLOYMENT = self.location.pathname
   .split("/")
   .includes("staging2");
