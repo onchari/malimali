@@ -126,6 +126,8 @@ Records carry sync version/client/time/mutation metadata. Local changes enter th
 
 Settings also exposes explicit recovery operations. **Restoring local data from cloud replaces local syncable data and discards unsynced local changes; it is not a merge or a Firestore backup restore.**
 
+Staging 2 Settings can export and exactly restore the `stage2_`-prefixed syncable Firestore collections as JSON. The backup identifies itself as Staging 2 and is rejected by other environments; Production and Staging collections are not included or modified. Local-only data such as photos and categories is not part of this backup.
+
 ## Offline and update behavior
 
 - The service worker caches application files using a network-first strategy with cached fallback for offline use.

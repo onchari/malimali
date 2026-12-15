@@ -85,6 +85,7 @@
         query,
         where,
         runTransaction,
+        Timestamp,
       } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
       window._fbImports = {
@@ -103,6 +104,7 @@
         query,
         where,
         runTransaction,
+        Timestamp,
       };
     </script>
     <script>
@@ -2073,6 +2075,40 @@
                 Retry all local changes
               </button>
             </div>
+          </div>
+
+          <div class="sync-actions-group">
+            <div class="sync-actions-label">Staging 2 JSON backup</div>
+            <p class="settings-hint">
+              Export the Staging 2 Firestore collections. Restoring replaces
+              those stage2_-prefixed collections exactly and deletes records
+              not present in the file. Production and Staging collections are
+              not changed. Device-only data such as photos and categories is
+              not included.
+            </p>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                class="sync-action-btn sync-action-pull"
+                onclick="downloadStaging2JsonBackup()"
+              >
+                Download Staging 2 JSON
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-danger"
+                onclick="document.getElementById('staging2-json-restore-file').click()"
+              >
+                Restore from JSON
+              </button>
+            </div>
+            <input
+              id="staging2-json-restore-file"
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onchange="restoreStaging2JsonBackup(this)"
+            />
           </div>
 
           <div class="settings-btn-row">

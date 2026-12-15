@@ -1796,6 +1796,15 @@
           objective: "Verify Settings content is grouped into four operable, accessible tabs.",
           steps: ["In Staging 2, sign in as the super user and open Settings.", "Select Business, App & AI, Sync & Plugins, and Data safety; check each group contains its matching sections.", "Use ArrowLeft, ArrowRight, Home, and End from the tab list.", "Repeat at a narrow viewport."],
           expected: "Only the selected panel is visible, each tab exposes its matching panel, keyboard navigation selects and focuses the expected tab, and all four labels remain readable on mobile."
+        },
+        {
+          id: "MGS-133",
+          title: "Export and restore a Staging 2 JSON backup",
+          module: "Sync / Data safety",
+          priority: "critical",
+          objective: "Verify a JSON backup can restore Staging 2 cloud collections without affecting Production or Staging.",
+          steps: ["Confirm the app identifies itself as Staging 2 and has no pending sync changes.", "Download a Staging 2 JSON backup and confirm its metadata identifies environment staging2.", "Restore that same file and type RESTORE STAGING 2 at the confirmation prompt.", "Verify Staging 2 records are restored and Production and Staging remain unchanged."],
+          expected: "The backup includes all syncable Staging 2 collections; restore reports success, reloads local Staging 2 data, and cannot target unprefixed Production or stage_-prefixed Staging collections."
         }
       ];
 
