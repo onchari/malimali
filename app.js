@@ -4454,34 +4454,6 @@ function renderTypeChips() {
   if (activeTypeFilter !== selectedOption.value)
     activeTypeFilter = selectedOption.value;
   chipContainers.forEach((chips) => {
-    if (chips.closest("[data-stocklist-sales]")) {
-      chips.innerHTML = `
-        <div class="inventory-filter-bar">
-          <div class="inventory-category-label" aria-hidden="true">
-            <i class="fa-solid fa-filter" aria-hidden="true"></i>
-            <span>Category</span>
-          </div>
-          <div class="inventory-category-select-wrap">
-            <select
-              class="inventory-category-select"
-              aria-label="Filter stock by category"
-              onchange="setTypeFilter(this.value)"
-            >
-              ${options
-                .map(
-                  (option) => `
-                    <option value="${escapeHtml(option.value)}" ${
-                      activeTypeFilter === option.value ? "selected" : ""
-                    }>${escapeHtml(option.label)}</option>`,
-                )
-                .join("")}
-            </select>
-            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
-          </div>
-        </div>`;
-      return;
-    }
-
     chips.innerHTML = `
       <div class="inventory-filter-bar" role="group" aria-label="Filter stock by category">
         ${options
@@ -7481,6 +7453,20 @@ function resetInventoryListForNewItem() {
     });
 }
 
+function readProductNotes() {
+  const notes = String(UI.el("f-notes")?.value || "").trim();
+  if (notes.length > 150) {
+    Validate.fail("Product notes must be 150 characters or fewer", "f-notes");
+    return null;
+  }
+  const wordCount = notes ? notes.split(/\s+/).length : 0;
+  if (wordCount > 20) {
+    Validate.fail("Product notes must be 20 words or fewer", "f-notes");
+    return null;
+  }
+  return notes;
+}
+
 async function saveItem(addNew = false) {
   _overlay.show("Saving...");
   try {
@@ -7573,6 +7559,8 @@ async function saveItem(addNew = false) {
     }
 
     if (editIdRaw && editIdRaw.startsWith("shoe_edit_")) {
+      const notes = readProductNotes();
+      if (notes === null) return;
       const parts = editIdRaw.replace("shoe_edit_", "").split("_");
       const itemId = parseInt(parts[0]);
       const size = parseInt(parts[1]);
@@ -7613,6 +7601,7 @@ async function saveItem(addNew = false) {
         item.qty = updSz.reduce((t, s) => t + s.qty, 0);
         item.buyPrice = buy;
         item.sellPrice = sell;
+        item.notes = notes;
         item.updatedAt = new Date().toISOString();
         item.updatedBy = currentUser ? currentUser.username : "system";
         await dbPut("items", item);
@@ -7766,6 +7755,8 @@ async function saveItem(addNew = false) {
 
     // Determine Record Only mode early — affects both shoe and standard paths
     const isRecord = !!_addFormIsRecord;
+    const notes = readProductNotes();
+    if (notes === null) return;
 
     // Footwear stock is stored on the selected shoe sizes.
     if (isFootwearType(type) && !editIdRaw && !isRecord) {
@@ -7899,6 +7890,7 @@ async function saveItem(addNew = false) {
       type,
       code,
       name,
+      notes,
       variant: size,
       buyPrice: buy,
       sellPrice: sell,
@@ -7924,6 +7916,7 @@ async function saveItem(addNew = false) {
         type,
         code,
         name,
+        notes,
         variant: size,
         buyPrice: buy,
         sellPrice: sell,
@@ -8080,6 +8073,7 @@ function clearForm() {
   setAddFormType(_defaultType, { skipTypeChange: true });
   UI.el("f-code").value = "";
   UI.el("f-name").value = "";
+  UI.el("f-notes").value = "";
   UI.el("f-size").value = "";
   UI.el("f-qty").value = "";
   UI.el("f-buy").value = "";
@@ -8287,6 +8281,7 @@ async function openShoeCollectionRestock(code) {
     setAddFormType(item.type || "", { skipTypeChange: true });
     UI.el("f-code").value = item.code || "";
     UI.el("f-name").value = item.name || "";
+    UI.el("f-notes").value = item.notes || "";
     UI.el("edit-id").value = "";
     onTypeChange();
 
@@ -10303,6 +10298,7 @@ async function editItem() {
       setItemMode(!!item.isRecord);
       UI.el("f-code").value = item.code || "";
       UI.el("f-name").value = item.name || "";
+      UI.el("f-notes").value = item.notes || "";
       UI.el("f-size").value = size;
       UI.el("f-qty").value = sizeRec.qty ?? "";
       UI.el("f-buy").value = sizeRec.buyPrice || item.defaultBuy || "";
@@ -10343,6 +10339,7 @@ async function editItem() {
     setItemMode(!!item.isRecord);
     UI.el("f-code").value = item.code || "";
     UI.el("f-name").value = item.name || "";
+    UI.el("f-notes").value = item.notes || "";
     UI.el("f-size").value = item.variant || item.size || ""; // normalized field name
     UI.el("f-qty").value = item.qty ?? "";
     UI.el("f-buy").value = item.buyPrice ?? item.buy ?? "";
@@ -11776,6 +11773,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Clothes",
     code: "CL-001",
     name: "Men's Polo Shirt - Blue",
+    notes: "Blue cotton-blend polo shirt with short sleeves",
     buy: 450,
     sell: 800,
     qty: 22,
@@ -11784,6 +11782,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Clothes",
     code: "CL-002",
     name: "Ladies Maxi Dress - Floral",
+    notes: "Floral maxi dress with a flowing comfortable fit",
     buy: 700,
     sell: 1300,
     qty: 8,
@@ -11792,6 +11791,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Clothes",
     code: "CL-003",
     name: "Kids Hoodie - Grey",
+    notes: "Soft grey hoodie designed for everyday kids wear",
     buy: 500,
     sell: 950,
     qty: 0,
@@ -11800,6 +11800,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Clothes",
     code: "CL-004",
     name: "Denim Jeans - Slim Fit",
+    notes: "Slim-fit denim jeans with a classic waist",
     buy: 900,
     sell: 1600,
     qty: 15,
@@ -11809,6 +11810,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Plastics",
     code: "PL-001",
     name: "20L Water Bucket",
+    notes: "Heavy-duty plastic bucket with 20 litre capacity",
     buy: 250,
     sell: 400,
     qty: 40,
@@ -11817,6 +11819,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Plastics",
     code: "PL-002",
     name: "Plastic Chair - White",
+    notes: "Durable white plastic chair for indoor or outdoor use",
     buy: 550,
     sell: 900,
     qty: 12,
@@ -11825,6 +11828,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Plastics",
     code: "PL-003",
     name: "Storage Basin - Large",
+    notes: "Large multipurpose basin for washing and storage",
     buy: 300,
     sell: 550,
     qty: 1,
@@ -11833,6 +11837,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Plastics",
     code: "PL-004",
     name: "Laundry Basket",
+    notes: "Lightweight laundry basket with easy-grip handles",
     buy: 200,
     sell: 380,
     qty: 18,
@@ -11842,6 +11847,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Gas",
     code: "GA-001",
     name: "13kg Gas Cylinder Refill",
+    notes: "13kg LPG cylinder refill for household cooking",
     buy: 2200,
     sell: 2850,
     qty: 6,
@@ -11850,6 +11856,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Gas",
     code: "GA-002",
     name: "6kg Gas Cylinder Refill",
+    notes: "6kg LPG cylinder refill for compact cooking needs",
     buy: 1100,
     sell: 1500,
     qty: 9,
@@ -11858,6 +11865,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Gas",
     code: "GA-003",
     name: "Gas Regulator - Standard",
+    notes: "Standard gas regulator compatible with common cylinders",
     buy: 600,
     sell: 1000,
     qty: 0,
@@ -11866,6 +11874,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Gas",
     code: "GA-004",
     name: "Gas Hose Pipe 2m",
+    notes: "Two-metre gas hose pipe for secure cylinder connection",
     buy: 250,
     sell: 450,
     qty: 14,
@@ -11875,6 +11884,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Electronics",
     code: "EL-001",
     name: "LED Bulb 9W",
+    notes: "Energy-saving 9W LED bulb for bright home lighting",
     buy: 90,
     sell: 180,
     qty: 60,
@@ -11883,6 +11893,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Electronics",
     code: "EL-002",
     name: "Extension Cable 4-Way",
+    notes: "Four-way extension cable for multiple electrical devices",
     buy: 350,
     sell: 650,
     qty: 10,
@@ -11891,6 +11902,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Electronics",
     code: "EL-003",
     name: "Phone Charger - Type C",
+    notes: "USB-C fast charger; cable sold separately",
     buy: 300,
     sell: 600,
     qty: 1,
@@ -11899,6 +11911,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Electronics",
     code: "EL-004",
     name: "Bluetooth Speaker - Mini",
+    notes: "Compact Bluetooth speaker with portable wireless audio",
     buy: 900,
     sell: 1600,
     qty: 5,
@@ -11908,6 +11921,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Food",
     code: "FD-001",
     name: "Maize Flour 2kg",
+    notes: "Two-kilogram packet of finely milled maize flour",
     buy: 140,
     sell: 175,
     qty: 50,
@@ -11916,6 +11930,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Food",
     code: "FD-002",
     name: "Cooking Oil 1L",
+    notes: "One-litre cooking oil for everyday meal preparation",
     buy: 260,
     sell: 320,
     qty: 30,
@@ -11924,6 +11939,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Food",
     code: "FD-003",
     name: "Sugar 1kg",
+    notes: "One-kilogram packet of refined white sugar",
     buy: 130,
     sell: 160,
     qty: 0,
@@ -11932,6 +11948,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Food",
     code: "FD-004",
     name: "Rice 2kg - Pishori",
+    notes: "Premium aromatic long-grain rice",
     buy: 280,
     sell: 350,
     qty: 25,
@@ -11941,6 +11958,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Cosmetics",
     code: "CO-001",
     name: "Vaseline Petroleum Jelly 100ml",
+    notes: "100ml petroleum jelly for dry skin moisturising",
     buy: 120,
     sell: 220,
     qty: 20,
@@ -11949,6 +11967,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Cosmetics",
     code: "CO-002",
     name: "Body Lotion 400ml",
+    notes: "400ml nourishing body lotion for daily skin care",
     buy: 180,
     sell: 320,
     qty: 16,
@@ -11957,6 +11976,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Cosmetics",
     code: "CO-003",
     name: "Bar Soap - 800g",
+    notes: "800g cleansing bar soap for household use",
     buy: 80,
     sell: 150,
     qty: 1,
@@ -11965,6 +11985,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "Cosmetics",
     code: "CO-004",
     name: "Hair Relaxer Kit",
+    notes: "Complete hair relaxer kit with application essentials",
     buy: 250,
     sell: 450,
     qty: 9,
@@ -11974,6 +11995,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "General",
     code: "GE-001",
     name: "Padlock - Medium",
+    notes: "Medium-duty padlock with a durable metal body",
     buy: 150,
     sell: 280,
     qty: 24,
@@ -11982,6 +12004,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "General",
     code: "GE-002",
     name: "Umbrella - Black",
+    notes: "Black compact umbrella for daily rain protection",
     buy: 300,
     sell: 550,
     qty: 11,
@@ -11990,6 +12013,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "General",
     code: "GE-003",
     name: "Torch - Rechargeable",
+    notes: "Rechargeable handheld torch with bright LED light",
     buy: 400,
     sell: 750,
     qty: 0,
@@ -11998,6 +12022,7 @@ const DEV_SEED_STANDARD_ITEMS = [
     type: "General",
     code: "GE-004",
     name: "Broom - Nylon",
+    notes: "Durable nylon broom for indoor and outdoor sweeping",
     buy: 100,
     sell: 200,
     qty: 33,
@@ -12008,6 +12033,7 @@ const DEV_SEED_SHOE_ITEMS = [
   {
     code: "SH-001",
     name: "School Shoes - Black",
+    notes: "Black leather-look upper with reinforced sole",
     buy: 800,
     sell: 1400,
     sizes: [
@@ -12019,6 +12045,7 @@ const DEV_SEED_SHOE_ITEMS = [
   {
     code: "SH-002",
     name: "Nike Air Max Sneaker",
+    notes: "Athletic sneaker with cushioned sole and breathable upper",
     buy: 2500,
     sell: 4200,
     sizes: [
@@ -12030,6 +12057,7 @@ const DEV_SEED_SHOE_ITEMS = [
   {
     code: "SH-003",
     name: "Ladies Sandals - Tan",
+    notes: "Tan sandals with adjustable straps",
     buy: 600,
     sell: 1100,
     sizes: [
@@ -12041,6 +12069,7 @@ const DEV_SEED_SHOE_ITEMS = [
   {
     code: "SH-004",
     name: "Men's Official Shoes",
+    notes: "Black official shoes with a polished formal finish",
     buy: 1800,
     sell: 3200,
     sizes: [
@@ -12140,6 +12169,7 @@ async function seedDevDatabase(options = {}) {
       type: s.type,
       code: s.code,
       name: s.name,
+      notes: s.notes || "",
       variant: "",
       buyPrice: s.buy,
       sellPrice: s.sell,
@@ -12167,6 +12197,7 @@ async function seedDevDatabase(options = {}) {
       type: "Footwear",
       category: "Footwear",
       isShoe: true,
+      notes: s.notes || "",
       buyPrice: s.buy,
       sellPrice: s.sell,
       profit: s.sell - s.buy,
@@ -20730,6 +20761,7 @@ function aiAddToInventory(code, name) {
     const el = (id) => document.getElementById(id);
     if (el("f-code")) el("f-code").value = code;
     if (el("f-name")) el("f-name").value = name;
+    if (el("f-notes")) el("f-notes").value = "";
     setItemMode(true);
     toast("Pre-filled — add buy price and save", "");
   }, 100);
@@ -22228,6 +22260,8 @@ async function upsertShoeSize(record, opts) {
 }
 
 async function saveShoeItems(baseCode, baseName, type) {
+  const productNotes = readProductNotes();
+  if (productNotes === null) return false;
   if (_shoeState.sizes.size === 0) {
     toast("Warning: Select at least one size", "err");
     return false;
@@ -22317,6 +22351,7 @@ async function saveShoeItems(baseCode, baseName, type) {
       type,
       category: type,
       isShoe: true,
+      notes: productNotes,
       buyPrice: _shoeState.perSizeMode ? 0 : sharedBuy,
       sellPrice: _shoeState.perSizeMode ? 0 : sharedSell,
       profit: _shoeState.perSizeMode ? 0 : sharedSell - sharedBuy,
@@ -22324,10 +22359,13 @@ async function saveShoeItems(baseCode, baseName, type) {
       createdAt: new Date().toISOString(),
     });
     product = await dbGet("items", pid);
-  } else if (!_shoeState.perSizeMode) {
-    product.buyPrice = sharedBuy;
-    product.sellPrice = sharedSell;
-    product.profit = sharedSell - sharedBuy;
+  } else {
+    product.notes = productNotes;
+    if (!_shoeState.perSizeMode) {
+      product.buyPrice = sharedBuy;
+      product.sellPrice = sharedSell;
+      product.profit = sharedSell - sharedBuy;
+    }
     await dbPut("items", product);
   }
 
@@ -22449,6 +22487,7 @@ async function openShoeSizeEdit(itemId, size) {
     setAddFormType(item.type || "", { skipTypeChange: true });
     UI.el("f-code").value = item.code || "";
     UI.el("f-name").value = item.name || "";
+    UI.el("f-notes").value = item.notes || "";
     UI.el("f-size").value = size;
     UI.el("f-qty").value = sizeRec.qty ?? "";
     UI.el("f-buy").value = sizeRec.buyPrice || "";
@@ -22906,6 +22945,7 @@ async function importPhotoItems() {
         var newItem = {
           code: row.code.toUpperCase(),
           name: row.name,
+          notes: "",
           type: row.category || "",
           category: row.category || "",
           buyPrice: buy,

@@ -65,7 +65,7 @@
   flex-direction: column;
   gap: 9px;
 }
-body:has(#page-inventory.active #inventory-stock-slot.active) .inventory-floating-actions {
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales])) .inventory-floating-actions {
   display: flex;
 }
 .inventory-floating-action {
@@ -92,6 +92,11 @@ body:has(#page-inventory.active #inventory-stock-slot.active) .inventory-floatin
 .inventory-floating-action-add {
   border-color: rgba(23, 107, 77, 0.72);
   background: rgba(23, 107, 77, 0.78);
+  color: #fff;
+}
+.inventory-floating-action-sell {
+  border-color: rgba(37, 211, 102, 0.72);
+  background: rgba(37, 211, 102, 0.78);
   color: #fff;
 }
 .stock-list-heading {
@@ -420,24 +425,6 @@ body:has(#page-inventory.active #inventory-stock-slot.active) .inventory-floatin
   font-weight: 500;
   text-overflow: ellipsis;
 }
-.stock-table-stock-indicator {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-left: 4px;
-  border-radius: 50%;
-  background: #26835e;
-  vertical-align: middle;
-}
-.stock-table-row-out .stock-table-stock-indicator {
-  background: #c9362b;
-}
-.stock-table-row-low .stock-table-stock-indicator {
-  background: #c18400;
-}
-.stock-table-row-record .stock-table-stock-indicator {
-  background: #827443;
-}
 .stock-table-shoe-group .stock-table-code {
   white-space: nowrap;
 }
@@ -682,7 +669,7 @@ body:has(#page-inventory.active #inventory-stock-slot.active) .inventory-floatin
   }
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active) {
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales])) {
   --bg: #f4f7f7;
   --surface: #ffffff;
   --surface2: #f0f2f5;
@@ -703,19 +690,19 @@ body:has(#page-inventory.active #inventory-stock-slot.active) {
   color: #111b21;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active) .header {
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales])) .header {
   background: #075e54;
   box-shadow: 0 2px 8px rgba(7, 94, 84, 0.2);
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .header-brand-name {
   display: flex;
   flex-direction: column;
   line-height: 1.15;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .header-brand-name::after {
   content: "Inventory";
   margin-top: 3px;
@@ -725,50 +712,50 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   letter-spacing: 0;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .global-sync-status-bar {
   border-color: #d9e0e3;
   background: #f7f9fa;
   color: #3b4a54;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .global-sync-status-bar[data-state="downloading"],
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .global-sync-status-bar[data-state="synchronizing"],
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .global-sync-status-bar[data-state="connected"] {
   background: #e7f5f2;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active) .nav {
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales])) .nav {
   border-color: #d9e0e3;
   background: #ffffff;
   box-shadow: 0 -4px 16px rgba(23, 32, 27, 0.08);
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active) .nav-btn {
-  color: #667781;
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales])) .nav-btn {
+  color: #0b57d0;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .nav-btn.active {
   color: #008069;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .nav-btn.active
   .icon {
   background: rgba(0, 128, 105, 0.12);
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   #page-inventory {
   padding: 10px 0 0 !important;
   background: #f4f7f7;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-section-tabs {
   gap: 6px;
   margin: 0;
@@ -779,12 +766,12 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   scrollbar-width: none;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-section-tabs::-webkit-scrollbar {
   display: none;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-section-tabs
   .ops-tab {
   min-height: 34px;
@@ -792,11 +779,11 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: #667781;
+  color: #0b57d0;
   font-size: 12px;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-section-tabs
   .ops-tab.active {
   border-color: rgba(0, 128, 105, 0.28);
@@ -804,7 +791,7 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   color: #075e54;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   #inventory-stock-slot
   #page-list {
   max-width: 920px;
@@ -816,40 +803,20 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   box-shadow: none;
 }
 
-.inventory-list-heading {
+.inventory-list-meta {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 4px 0 14px;
-}
-
-.inventory-list-eyebrow {
-  display: block;
-  margin-bottom: 2px;
-  color: #667781;
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.13em;
-}
-
-.inventory-list-heading h1 {
-  margin: 0;
-  color: #111b21;
-  font-size: 25px;
-  font-weight: 800;
-  letter-spacing: -0.03em;
+  justify-content: flex-end;
+  margin: 0 0 6px;
 }
 
 .inventory-list-count {
-  padding-bottom: 3px;
   color: #667781;
   font-size: 11px;
   font-weight: 600;
   text-align: right;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-search-filter-row {
   position: sticky;
   top: 108px;
@@ -861,7 +828,7 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   backdrop-filter: blur(12px);
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-search-row
   .search-input {
   min-height: 44px !important;
@@ -873,42 +840,47 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   color: #111b21 !important;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-search-row
   .search-input::placeholder {
   color: #667781 !important;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-search-row
   .s-icon {
   color: #667781;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-category-label {
   display: none;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-filter-bar {
   min-height: 0;
   display: flex;
+  flex-wrap: nowrap;
   gap: 8px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  touch-action: pan-x;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-filter-bar::-webkit-scrollbar {
   display: none;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-category-chip {
   min-height: 34px;
   flex: 0 0 auto;
+  scroll-snap-align: start;
   padding: 0 14px;
   border: 1px solid #d9e0e3;
   border-radius: 999px;
@@ -921,14 +893,14 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   cursor: pointer;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-category-chip.active {
   border-color: rgba(0, 128, 105, 0.35);
   background: #d9fdd3;
   color: #075e54;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   [data-stocklist-items] {
   margin-bottom: 16px;
   border: 0;
@@ -936,7 +908,7 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   background: transparent;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table-wrap {
   overflow: visible;
   border: 0;
@@ -944,14 +916,14 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   background: transparent;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table {
   width: 100%;
   border-spacing: 0;
   background: transparent;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   th {
   padding: 8px 10px;
@@ -960,68 +932,77 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   color: #667781;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   th:nth-child(1),
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   td:nth-child(1) {
   width: 50%;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   th:nth-child(2),
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   td:nth-child(2) {
   width: 17%;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   th:nth-child(3),
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
-  th:nth-child(4),
-body:has(#page-inventory.active #inventory-stock-slot.active)
-  .inventory-stock-table
-  td:nth-child(3),
-body:has(#page-inventory.active #inventory-stock-slot.active)
-  .inventory-stock-table
-  td:nth-child(4) {
-  width: 16.5%;
+  td:nth-child(3) {
+  width: 33%;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   td {
   padding: 8px 10px;
-  border-color: #e9edef;
+  border: 0;
   color: #3b4a54;
   white-space: normal;
   vertical-align: middle;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   tbody
   tr {
   background: #ffffff;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .inventory-stock-table
+  tbody
+  > tr:not(.stock-table-shoe-children):not(:last-child) {
+  background-color: #ffffff;
+  background-image: repeating-linear-gradient(
+    to right,
+    #d9e0e3 0 1mm,
+    transparent 1mm 2mm
+  );
+  background-position: bottom;
+  background-repeat: no-repeat;
+  background-size: 100% 1px;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   tbody
   tr:hover,
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   tbody
   tr:focus-visible {
   background: #f0f7f5;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-product-content {
   display: flex;
   min-width: 0;
@@ -1029,21 +1010,48 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   gap: 10px;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-thumb {
   width: 48px;
   height: 48px;
   flex: 0 0 48px;
   display: grid;
+  position: relative;
   overflow: hidden;
   place-items: center;
   border-radius: 50%;
+  border: 0;
+  outline: 1px solid #25d366;
+  outline-offset: 1px;
   background: #e9edef;
   color: #667781;
   font-size: 21px;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-thumb
+  .stock-table-expand {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
+  color: #111b21;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-thumb
+  .stock-table-expand
+  i {
+  font-size: 13px;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-thumb
   img {
   width: 100%;
@@ -1051,7 +1059,36 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   object-fit: cover;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-row-out
+  .stock-table-thumb {
+  position: relative;
+  outline-color: #c9362b;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-row-low
+  .stock-table-thumb {
+  outline-color: #f4b400;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-row-out
+  .stock-table-thumb::after {
+  content: "OUT";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.72);
+  color: #c9362b;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  transform: rotate(-18deg);
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-product-copy {
   display: flex;
   min-width: 0;
@@ -1059,7 +1096,37 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   gap: 3px;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-name-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-buy-sup {
+  flex: 0 0 auto;
+  position: static;
+  width: 22px;
+  height: 22px;
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  justify-self: center;
+  text-align: center;
+  color: #0b57d0;
+  font-family: var(--sans);
+  font-size: 7px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0;
+  border: 1px solid #0b57d0;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   .stock-table-name {
   overflow: hidden;
@@ -1070,34 +1137,41 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   text-overflow: ellipsis;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   .stock-table-code {
-  color: #667781;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: #c71585;
   font-size: 10px;
   font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
-  .stock-table-stock-indicator {
-  width: 6px;
-  height: 6px;
-  margin-left: 5px;
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-notes {
+  color: #8696a0;
+  font-family: var(--sans);
+  font-size: 9px;
+  font-weight: 400;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-quantity {
   white-space: nowrap !important;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-qty {
   color: #111b21;
   font-size: 12px;
   font-weight: 700;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-state {
   display: inline-flex;
   margin-left: 4px;
@@ -1110,21 +1184,21 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   white-space: nowrap;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-row-low
   .stock-table-state {
   background: #fff1d6;
   color: #8a5a00;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-row-out
   .stock-table-state {
   background: #fce8e6;
   color: #b3261e;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   .stock-table-number {
   color: #667781;
@@ -1133,7 +1207,7 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   text-align: right;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-stock-table
   .stock-table-selling {
   color: #008069;
@@ -1141,7 +1215,47 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   font-weight: 800;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+.stock-table-sell-control {
+  display: contents;
+}
+.stock-table-sell-button {
+  display: none;
+}
+
+body:has(#page-sell.active [data-stocklist-sales])
+  .stock-table-sell-control {
+  display: flex;
+  height: 24px;
+  align-items: center;
+  align-self: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+body:has(#page-sell.active [data-stocklist-sales])
+  .stock-table-sell-button {
+  width: 46px;
+  height: 24px;
+  display: grid;
+  flex: 0 0 46px;
+  place-items: center;
+  padding: 0;
+  border: 2px solid #0b57d0;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0b57d0;
+  font-size: 9px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+body:has(#page-sell.active [data-stocklist-sales])
+  .stock-table-sell-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-expand {
   width: 20px;
   height: 20px;
@@ -1154,30 +1268,65 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   color: #667781;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-shoe-children
   > td {
-  padding: 0 0 0 14px;
+  position: relative;
+  padding: 0 0 0 44px;
   background: #f4f7f7;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-shoe-children
+  > td::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 24px;
+  width: 1px;
+  background: #b9c5c1;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-shoe-child-table
+  tbody
+  tr
+  td:first-child {
+  position: relative;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+  .stock-table-shoe-child-table
+  tbody
+  tr
+  td:first-child::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -20px;
+  width: 20px;
+  height: 1px;
+  background: #b9c5c1;
+}
+
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .stock-table-shoe-child-table {
   width: 100%;
   border-spacing: 0;
 }
 
 @media (max-width: 760px) {
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .inventory-stock-table,
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .inventory-stock-table
     tbody {
     display: block;
     width: 100%;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .inventory-stock-table
     thead {
     position: absolute;
@@ -1189,28 +1338,44 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
     clip-path: inset(50%);
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .inventory-stock-table
     tbody
     > tr:not(.stock-table-shoe-children) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 24px 24px;
     align-items: center;
     gap: 0 12px;
-    min-height: 72px;
-    padding: 10px 6px;
-    border-bottom: 1px solid #e9edef;
-    background: #ffffff;
+    height: 64px;
+    min-height: 64px;
+    padding: 8px 6px;
+    background-color: #ffffff;
+    background-image: repeating-linear-gradient(
+      to right,
+      #d9e0e3 0 1mm,
+      transparent 1mm 2mm
+    );
+    background-position: bottom;
+    background-repeat: no-repeat;
+    background-size: 100% 1px;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+    .inventory-stock-table
+    tbody
+    > tr:not(.stock-table-shoe-children):last-child {
+    background-image: none;
+  }
+
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .inventory-stock-table
     tbody
     > tr:not(.stock-table-shoe-children):active {
     background: #f0f7f5;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .inventory-stock-table
     td {
     display: block;
@@ -1220,53 +1385,53 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
     border: 0;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .inventory-stock-table
     td.stock-table-product {
     grid-column: 1;
     grid-row: 1 / span 2;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .stock-table-product-content {
     width: 100%;
     gap: 9px;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .stock-table-product-copy {
     flex: 1;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .stock-table-thumb {
     width: 48px;
     height: 48px;
     flex-basis: 48px;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .inventory-stock-table
     .stock-table-name {
     font-size: 13px;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .inventory-stock-table
     .stock-table-code {
     font-size: 10px;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .inventory-stock-table
     .stock-table-selling {
     grid-column: 2;
     grid-row: 1;
-    align-self: end;
+    align-self: center;
     font-size: 14px;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .stock-table-quantity {
     grid-column: 2;
     grid-row: 2;
@@ -1275,12 +1440,12 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
     text-align: right;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .stock-table-qty {
     font-size: 10px;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .stock-table-state {
     display: block;
     width: max-content;
@@ -1288,12 +1453,12 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
     font-size: 9px;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .stock-table-buy {
     display: none !important;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .stock-table-shoe-children:not([hidden]) {
     display: block;
     min-height: 0;
@@ -1302,22 +1467,37 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
     background: #f4f7f7 !important;
   }
 
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     .stock-table-shoe-children
     > td {
     display: block;
-    padding: 0 0 0 10px;
+    padding: 0 0 0 36px;
+  }
+
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+    .stock-table-shoe-children
+    > td::before {
+    left: 24px;
+  }
+
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
+    .stock-table-shoe-child-table
+    tbody
+    tr
+    td:first-child::before {
+    left: -12px;
+    width: 12px;
   }
 }
 
 @media (min-width: 761px) {
-  body:has(#page-inventory.active #inventory-stock-slot.active)
+  body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
     #page-inventory {
     padding-top: 110px !important;
   }
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-floating-action {
   width: 54px;
   height: 54px;
@@ -1327,14 +1507,14 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   box-shadow: 0 4px 14px rgba(23, 32, 27, 0.14);
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-floating-action-add {
   border-color: #008069;
   background: #008069;
   color: #fff;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-empty-state {
   min-height: 220px;
   padding: 24px 18px;
@@ -1343,7 +1523,7 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   box-shadow: 0 2px 10px rgba(17, 27, 33, 0.04);
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-empty-art {
   width: 68px;
   height: 68px;
@@ -1352,21 +1532,21 @@ body:has(#page-inventory.active #inventory-stock-slot.active)
   font-size: 34px;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-empty-art
   > span {
   border-color: #ffffff;
   background: #008069;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-empty-state
   h2 {
   color: #111b21;
   font-size: 18px;
 }
 
-body:has(#page-inventory.active #inventory-stock-slot.active)
+body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-empty-state
   p {
   color: #667781;

@@ -49,11 +49,7 @@
 
     <!-- Stock list module mounted inside the Inventory tab. -->
     <div class="page" id="page-list" style="padding: 12px 12px 0">
-      <div class="inventory-list-heading">
-        <div>
-          <span class="inventory-list-eyebrow">PRODUCTS</span>
-          <h1>Inventory</h1>
-        </div>
+      <div class="inventory-list-meta">
         <span class="inventory-list-count" id="stock-list-count" aria-live="polite"></span>
       </div>
       <div
@@ -61,6 +57,15 @@
         role="group"
         aria-label="Stock list actions"
       >
+        <button
+          type="button"
+          class="inventory-floating-action inventory-floating-action-sell"
+          title="Sell"
+          aria-label="Sell"
+          onclick="openSalesPage()"
+        >
+          <i class="fa-solid fa-cash-register" aria-hidden="true"></i>
+        </button>
         <button
           type="button"
           class="inventory-floating-action inventory-floating-action-add"
@@ -562,6 +567,20 @@
             <input type="hidden" id="f-size" value="" />
             <input type="hidden" id="f-type" value="" />
             <div id="f-type-cascade" class="add-cascade"></div>
+            <div class="add-field">
+              <label class="add-field-lbl" for="f-notes">Product notes</label>
+              <textarea
+                class="add-input add-notes-input"
+                id="f-notes"
+                rows="3"
+                maxlength="150"
+                aria-describedby="f-notes-hint"
+                placeholder="Describe this product (optional)"
+              ></textarea>
+              <span class="add-notes-hint" id="f-notes-hint"
+                >Maximum 20 words and 150 characters.</span
+              >
+            </div>
           </div>
 
           <!-- Step 2b: Item mode toggle -->

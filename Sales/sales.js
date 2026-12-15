@@ -31,6 +31,12 @@ function showSalesTab(tab) {
   saveLastView();
 }
 
+function openSalesPage() {
+  showSalesTab("sell");
+  showPage("sell");
+}
+window.openSalesPage = openSalesPage;
+
 function getSaleMotivation() {
   const messages = getMotivationMessages();
   if (!messages.length) return "";
@@ -1311,6 +1317,7 @@ async function confirmSaleUnlocked() {
 
 async function renderSellPage() {
   try {
+    await renderList();
     await searchSell();
   } catch (e) {
     console.error("[renderSellPage]", e);

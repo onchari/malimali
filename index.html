@@ -4045,7 +4045,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261215.06",
+          "Inventory/stocklist.html?v=20261215.12",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4061,7 +4061,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261215.06");
+        const salesResponse = await fetch("Sales/sales.html?v=20261215.12");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -4137,8 +4137,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261215.06"
-                : path + "?v=20261215.06";
+                ? "app.js?v=20261215.12"
+                : path + "?v=20261215.12";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

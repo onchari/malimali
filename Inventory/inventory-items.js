@@ -15,6 +15,20 @@ function resetInventoryListForNewItem() {
   if (clearSearch) clearSearch.style.display = "none";
 }
 
+function readProductNotes() {
+  const notes = String(UI.el("f-notes")?.value || "").trim();
+  if (notes.length > 150) {
+    Validate.fail("Product notes must be 150 characters or fewer", "f-notes");
+    return null;
+  }
+  const wordCount = notes ? notes.split(/\s+/).length : 0;
+  if (wordCount > 20) {
+    Validate.fail("Product notes must be 20 words or fewer", "f-notes");
+    return null;
+  }
+  return notes;
+}
+
 async function saveItem(addNew = false) {
   _overlay.show("Saving...");
   try {
@@ -107,6 +121,8 @@ async function saveItem(addNew = false) {
     }
 
     if (editIdRaw && editIdRaw.startsWith("shoe_edit_")) {
+      const notes = readProductNotes();
+      if (notes === null) return;
       const parts = editIdRaw.replace("shoe_edit_", "").split("_");
       const itemId = parseInt(parts[0]);
       const size = parseInt(parts[1]);
@@ -147,6 +163,7 @@ async function saveItem(addNew = false) {
         item.qty = updSz.reduce((t, s) => t + s.qty, 0);
         item.buyPrice = buy;
         item.sellPrice = sell;
+        item.notes = notes;
         item.updatedAt = new Date().toISOString();
         item.updatedBy = currentUser ? currentUser.username : "system";
         await dbPut("items", item);
@@ -289,6 +306,8 @@ async function saveItem(addNew = false) {
 
     // Determine Record Only mode early — affects both shoe and standard paths
     const isRecord = !!_addFormIsRecord;
+    const notes = readProductNotes();
+    if (notes === null) return;
 
     // Footwear stock is stored on the selected shoe sizes.
     if (isFootwearType(type) && !editIdRaw && !isRecord) {
@@ -413,6 +432,7 @@ async function saveItem(addNew = false) {
       type,
       code,
       name,
+      notes,
       variant: size,
       buyPrice: buy,
       sellPrice: sell,
@@ -451,6 +471,7 @@ async function saveItem(addNew = false) {
         category: type,
         code,
         name,
+        notes,
         variant: size,
         buyPrice: buy,
         sellPrice: sell,
@@ -573,6 +594,7 @@ function clearForm() {
   setAddFormType(_defaultType, { skipTypeChange: true });
   UI.el("f-code").value = "";
   UI.el("f-name").value = "";
+  UI.el("f-notes").value = "";
   UI.el("f-size").value = "";
   UI.el("f-qty").value = "";
   UI.el("f-buy").value = "";
@@ -768,6 +790,7 @@ async function openShoeCollectionRestock(code) {
     setAddFormType(item.type || "", { skipTypeChange: true });
     UI.el("f-code").value = item.code || "";
     UI.el("f-name").value = item.name || "";
+    UI.el("f-notes").value = item.notes || "";
     UI.el("edit-id").value = "";
     onTypeChange();
 
@@ -1550,6 +1573,7 @@ async function renderInventoryStockTable() {
     const stockState = getStockState(quantity, isRecord);
     const safeItemCode = escapeHtml(item.code || "");
     const safeName = escapeHtml(item.name || item.code || "");
+    const safeNotes = escapeHtml(String(item.notes || "").trim());
     const safeVariant = escapeHtml(variant || "—");
     const itemPhoto = getItemPhoto(item.id);
     const itemEmoji = escapeHtml(getTypeObj(item.type)?.emoji || "📦");
@@ -1560,7 +1584,7 @@ async function renderInventoryStockTable() {
     targetRows.push(`
       <tr class="stock-table-row-${stockState.className}" data-item-id="${Number(item.id)}" ${
         size !== "" ? `data-item-code="${safeItemCode}" data-item-size="${escapeHtml(String(size))}"` : ""
-      } tabindex="0" role="button" aria-label="Open ${safeName}${variant ? " " + safeVariant : ""}; status: ${stockState.label}">
+      } tabindex="0" role="button" aria-label="Open ${safeName}${variant ? " " + safeVariant : ""}${safeNotes ? "; notes: " + safeNotes : ""}; status: ${stockState.label}">
         <td class="stock-table-product">
           <span class="stock-table-product-content">
             <span class="stock-table-thumb">${
@@ -1569,17 +1593,23 @@ async function renderInventoryStockTable() {
                 : `<span aria-hidden="true">${itemEmoji}</span>`
             }</span>
             <span class="stock-table-product-copy">
-              <span class="stock-table-name">${displayName}</span>
-              <span class="stock-table-code">${safeItemCode}<span class="stock-table-stock-indicator" aria-hidden="true"></span></span>
+              <span class="stock-table-name-line">
+                <span class="stock-table-name">${displayName}</span>
+                <sup class="stock-table-buy-sup">${formatTablePrice(buyPrice)}</sup>
+              </span>
+              <span class="stock-table-code">${safeItemCode}${safeNotes ? `<span class="stock-table-notes"> · ${safeNotes}</span>` : ""}</span>
             </span>
           </span>
         </td>
         <td class="stock-table-quantity" title="Status: ${stockState.label}">
           <span class="stock-table-qty">${isRecord ? "—" : fmtN(quantity) + " pcs"}</span>
-          <span class="stock-table-state">${stockState.label}</span>
         </td>
-        <td class="stock-table-number stock-table-buy">${formatTablePrice(buyPrice)}</td>
-        <td class="stock-table-number stock-table-selling">${formatTablePrice(sellPrice)}</td>
+        <td class="stock-table-number stock-table-selling">
+          <span class="stock-table-sell-control">
+            <button type="button" class="stock-table-sell-button" data-sell-item-id="${Number(item.id)}"${size !== "" ? ` data-sell-size="${escapeHtml(String(size))}"` : ""} aria-label="Sell ${safeName}${variant ? " " + safeVariant : ""}"${stockState.className === "out" && !isRecord ? " disabled" : ""}>SALE</button>
+            <span>${formatTablePrice(sellPrice)}</span>
+          </span>
+        </td>
       </tr>`);
   };
   const addShoeGroupRow = (item, sizes) => {
@@ -1590,6 +1620,7 @@ async function renderInventoryStockTable() {
     const stockState = getStockState(totalQuantity, !!item.isRecord);
     const safeItemCode = escapeHtml(item.code || "");
     const safeName = escapeHtml(item.name || item.code || "");
+    const safeNotes = escapeHtml(String(item.notes || "").trim());
     const groupId = `stock-shoe-group-${Number(item.id)}`;
     const childRows = [];
     const groupPrice = (field, fallback) => {
@@ -1604,9 +1635,7 @@ async function renderInventoryStockTable() {
           ),
         ),
       ];
-      return prices.length === 1
-        ? formatTablePrice(prices[0])
-        : "Varies";
+      return prices.length === 1 ? prices[0] : null;
     };
     sizes.forEach((size) =>
       addRow({
@@ -1621,33 +1650,42 @@ async function renderInventoryStockTable() {
     );
     const itemPhoto = getItemPhoto(item.id);
     const itemEmoji = escapeHtml(getTypeObj(item.type)?.emoji || "📦");
+    const commonBuy = groupPrice("buyPrice", "buy");
+    const commonSell = groupPrice("sellPrice", "sell");
     rows.push(`
       <tr class="stock-table-row-${stockState.className} stock-table-shoe-group">
-        <td class="stock-table-product">
+        <td class="stock-table-product" colspan="${commonSell === null ? 3 : 2}">
           <span class="stock-table-product-content">
-            <button type="button" class="stock-table-expand" data-item-name="${safeName}" aria-expanded="false" aria-controls="${groupId}" aria-label="Expand ${safeName} sizes">
-              <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
-            </button>
             <span class="stock-table-thumb">${
               itemPhoto
                 ? `<img src="${escapeHtml(itemPhoto)}" alt="" loading="lazy">`
                 : `<span aria-hidden="true">${itemEmoji}</span>`
-            }</span>
+            }
+              <button type="button" class="stock-table-expand" data-item-name="${safeName}" aria-expanded="false" aria-controls="${groupId}" aria-label="Expand ${safeName} sizes">
+                <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+              </button>
+            </span>
             <span class="stock-table-product-copy">
-              <span class="stock-table-name">${safeName}</span>
-              <span class="stock-table-code">${safeItemCode}<span class="stock-table-stock-indicator" aria-hidden="true"></span></span>
+              <span class="stock-table-name-line">
+                <span class="stock-table-name">${safeName}</span>
+                ${
+                  commonBuy === null
+                    ? ""
+                    : `<sup class="stock-table-buy-sup">${formatTablePrice(commonBuy)}</sup>`
+                }
+              </span>
+              <span class="stock-table-code">${safeItemCode}${safeNotes ? `<span class="stock-table-notes"> · ${safeNotes}</span>` : ""}</span>
             </span>
           </span>
         </td>
-        <td class="stock-table-quantity" title="Status: ${stockState.label}">
-          <span class="stock-table-qty">${item.isRecord ? "—" : fmtN(totalQuantity) + " pcs"}</span>
-          <span class="stock-table-state">${sizes.length} sizes</span>
-        </td>
-        <td class="stock-table-number stock-table-buy">${groupPrice("buyPrice", "buy")}</td>
-        <td class="stock-table-number stock-table-selling">${groupPrice("sellPrice", "sell")}</td>
+        ${
+          commonSell === null
+            ? ""
+                : `<td class="stock-table-number stock-table-selling">${formatTablePrice(commonSell)}</td>`
+        }
       </tr>
       <tr class="stock-table-shoe-children" id="${groupId}" hidden>
-        <td colspan="4">
+        <td colspan="3">
           <table class="inventory-stock-table stock-table-shoe-child-table" aria-label="${safeName} sizes">
             <tbody>${childRows.join("")}</tbody>
           </table>
@@ -1723,8 +1761,7 @@ async function renderInventoryStockTable() {
             <tr>
               <th scope="col">Product</th>
               <th scope="col">Stock</th>
-              <th scope="col" title="Buy price">Buy</th>
-              <th scope="col" title="Selling price">Price</th>
+              <th scope="col" title="Sell price">Sell</th>
             </tr>
           </thead>
           <tbody>${rows.join("")}</tbody>
@@ -1745,6 +1782,16 @@ async function renderInventoryStockTable() {
           "aria-label",
           `${expanded ? "Expand" : "Collapse"} ${button.dataset.itemName} sizes`,
         );
+      });
+    });
+
+    list.querySelectorAll(".stock-table-sell-button").forEach((button) => {
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const itemId = Number(button.dataset.sellItemId);
+        const size = button.dataset.sellSize;
+        if (size) openSellShoeModal(itemId, Number(size));
+        else openSellModal(itemId);
       });
     });
 
@@ -2552,6 +2599,7 @@ async function editItem() {
       setItemMode(!!item.isRecord);
       UI.el("f-code").value = item.code || "";
       UI.el("f-name").value = item.name || "";
+      UI.el("f-notes").value = item.notes || "";
       UI.el("f-size").value = size;
       UI.el("f-qty").value = sizeRec.qty ?? "";
       UI.el("f-buy").value = sizeRec.buyPrice || item.defaultBuy || "";
@@ -2592,6 +2640,7 @@ async function editItem() {
     setItemMode(!!item.isRecord);
     UI.el("f-code").value = item.code || "";
     UI.el("f-name").value = item.name || "";
+    UI.el("f-notes").value = item.notes || "";
     UI.el("f-size").value = item.variant || item.size || ""; // normalized field name
     UI.el("f-qty").value = item.qty ?? "";
     UI.el("f-buy").value = item.buyPrice || item.buy || "";
@@ -2860,6 +2909,8 @@ async function upsertShoeSize(record, opts) {
 }
 
 async function saveShoeItems(baseCode, baseName, type) {
+  const productNotes = readProductNotes();
+  if (productNotes === null) return false;
   if (_shoeState.sizes.size === 0) {
     toast("Warning: Select at least one size", "err");
     return false;
@@ -2949,6 +3000,7 @@ async function saveShoeItems(baseCode, baseName, type) {
       type,
       category: type,
       isShoe: true,
+      notes: productNotes,
       buyPrice: _shoeState.perSizeMode ? 0 : sharedBuy,
       sellPrice: _shoeState.perSizeMode ? 0 : sharedSell,
       profit: _shoeState.perSizeMode ? 0 : sharedSell - sharedBuy,
@@ -2956,10 +3008,13 @@ async function saveShoeItems(baseCode, baseName, type) {
       createdAt: new Date().toISOString(),
     });
     product = await dbGet("items", pid);
-  } else if (!_shoeState.perSizeMode) {
-    product.buyPrice = sharedBuy;
-    product.sellPrice = sharedSell;
-    product.profit = sharedSell - sharedBuy;
+  } else {
+    product.notes = productNotes;
+    if (!_shoeState.perSizeMode) {
+      product.buyPrice = sharedBuy;
+      product.sellPrice = sharedSell;
+      product.profit = sharedSell - sharedBuy;
+    }
     await dbPut("items", product);
   }
 
@@ -3081,6 +3136,7 @@ async function openShoeSizeEdit(itemId, size) {
     setAddFormType(item.type || "", { skipTypeChange: true });
     UI.el("f-code").value = item.code || "";
     UI.el("f-name").value = item.name || "";
+    UI.el("f-notes").value = item.notes || "";
     UI.el("f-size").value = size;
     UI.el("f-qty").value = sizeRec.qty ?? "";
     UI.el("f-buy").value = sizeRec.buyPrice || "";
