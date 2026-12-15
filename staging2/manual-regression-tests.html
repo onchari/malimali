@@ -1145,9 +1145,9 @@
           title: "Select footwear sizes and enter stock details",
           module: "Inventory",
           priority: "major",
-          objective: "Verify the footwear form generates sizes after category selection and reveals stock entry after size selection.",
-          steps: ["Open the add-item form and select a footwear category; verify minimum and maximum both default to 0 and the size picker is hidden.", "Enter a minimum greater than the maximum and generate; verify no picker appears. Then enter a valid range and click Generate sizes.", "Select multiple size buttons and confirm quantity and pricing fields appear; enter stock and prices, then save."],
-          expected: "Invalid ranges are rejected; maximum size may equal or exceed minimum size. Only sizes in the generated range appear, the picker stays hidden until generation, stock entry follows size selection, and each selected size saves with the intended quantity and prices."
+          objective: "Verify the footwear form automatically displays the configured size range and reveals stock entry after size selection.",
+          steps: ["Open the add-item form and select a footwear category; verify the configured size buttons appear automatically (defaults are 19 through 50).", "Select multiple size buttons and confirm quantity and pricing fields appear; enter stock and prices, then save."],
+          expected: "The size picker displays the configured range without minimum/maximum inputs or a Generate sizes button; stock entry follows size selection, and each selected size saves with the intended quantity and prices."
         },
         {
           id: "MGS-061",

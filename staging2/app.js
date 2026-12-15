@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.14.10";
+const APP_VERSION = "2026.12.15.02";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -2460,10 +2460,9 @@ function prepareShoeSizePickerUI() {
     szGrid.hidden = true;
     szGrid.style.display = "none";
   }
-  const minInput = document.getElementById("shoe-add-size-range-min");
-  const maxInput = document.getElementById("shoe-add-size-range-max");
-  if (minInput && !minInput.value) minInput.value = "0";
-  if (maxInput && !maxInput.value) maxInput.value = "0";
+  const range = getShoeSizeRange();
+  const picker = document.getElementById("shoe-size-picker");
+  if (picker) picker.dataset.generatedRange = range.min + "-" + range.max;
   renderShoeSizeButtons();
   showShoePricingPanel();
 }

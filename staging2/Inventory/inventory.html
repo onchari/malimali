@@ -572,42 +572,6 @@
             <h2 class="add-card-title">
               <span class="add-step-badge">3</span> Sizes
             </h2>
-            <div class="shoe-size-range-settings shoe-size-range-form">
-              <label class="shoe-size-range-field" for="shoe-add-size-range-min">
-                <span>Minimum size</span>
-                <input
-                  id="shoe-add-size-range-min"
-                  type="number"
-                  min="0"
-                  max="60"
-                  step="1"
-                  value="0"
-                  class="add-input add-center"
-                  oninput="invalidateShoeSizeRange()"
-                />
-              </label>
-              <span aria-hidden="true">to</span>
-              <label class="shoe-size-range-field" for="shoe-add-size-range-max">
-                <span>Maximum size</span>
-                <input
-                  id="shoe-add-size-range-max"
-                  type="number"
-                  min="0"
-                  max="60"
-                  step="1"
-                  value="0"
-                  class="add-input add-center"
-                  oninput="invalidateShoeSizeRange()"
-                />
-              </label>
-              <button
-                type="button"
-                class="btn-primary shoe-size-generate-btn"
-                onclick="generateShoeSizesFromForm()"
-              >
-                Generate sizes
-              </button>
-            </div>
             <div
               class="shoe-size-picker-row shoe-size-picker-row-full"
               id="shoe-size-picker"
