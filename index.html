@@ -60,7 +60,7 @@
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="Sync_UI_plugin/src/sync-plugin.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261215.03" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261215.05" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -604,6 +604,21 @@
       <span id="sync-status-progress" class="global-sync-progress" hidden>
         <span id="sync-status-operation"></span>
         <strong id="sync-status-percent"></strong>
+      </span>
+      <span
+        id="sync-status-progress-track"
+        class="global-sync-progress-track"
+        role="progressbar"
+        aria-label="Synchronization progress"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+        hidden
+      >
+        <span
+          id="sync-status-progress-fill"
+          class="global-sync-progress-fill"
+        ></span>
       </span>
       <span id="sync-status-pending" class="global-sync-pending" hidden></span>
       <span id="sync-status-last" class="global-sync-last" hidden></span>
@@ -4030,7 +4045,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261215.03",
+          "Inventory/stocklist.html?v=20261215.05",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4046,7 +4061,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261215.03");
+        const salesResponse = await fetch("Sales/sales.html?v=20261215.05");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -4122,8 +4137,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261215.03"
-                : path + "?v=20261215.03";
+                ? "app.js?v=20261215.05"
+                : path + "?v=20261215.05";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

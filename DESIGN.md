@@ -183,13 +183,14 @@ The app uses IndexedDB as the primary transactional store because browser storag
 - Cache app files
 - Use network-first strategy with cache fallback
 - Cache Firebase CDN separately
-- Provide background sync tag: `firebase-sync`
+- Drain the durable Firebase upload queue with environment-specific Background Sync tags (`firebase-sync-production`, `firebase-sync-staging`, and `firebase-sync-staging2`).
+- Treat background execution as best-effort; browser support and scheduling vary, and cloud downloads/realtime updates require the app to be open.
 
 ### Cache strategy
 - App files: network-first, fallback to cache
 - Firebase CDN: separate cache with network-first behavior
 - `CACHE_NAME` must be bumped on every deploy
-- Current documented version: `mandela-v20260903a-robust-sync`
+- Current documented version: `mandela-2026.12.15.05`
 
 ---
 

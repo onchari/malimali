@@ -130,7 +130,7 @@ Settings also exposes explicit recovery operations. **Restoring local data from 
 
 - The service worker caches application files using a network-first strategy with cached fallback for offline use.
 - Firebase SDK scripts use a separate cache-first cache. Firestore and other live Google APIs pass through without being cached.
-- Background sync asks open clients to process the Firebase queue; it does not independently write Firestore from the service worker.
+- Where the browser supports one-off Background Sync, the service worker drains the durable upload queue directly to Firestore, including when no app page is open. Browsers may defer or skip background work; foreground sync remains the fallback, and downloads/realtime updates happen when the app is open.
 - `APP_VERSION`, the published `version.json`, script query versions, and service-worker cache names are separate update signals. Keep them consistent when publishing changes; bump the service-worker cache name so clients install the new asset set.
 
 ## Maintenance notes

@@ -4,7 +4,7 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const APP_VERSION = "2026.12.15.04";
+const APP_VERSION = "2026.12.15.05";
 const IS_STAGING2_DEPLOYMENT = self.location.pathname
   .split("/")
   .includes("staging2");
@@ -19,22 +19,22 @@ const APP_FILES = [
   "./index.html",
   "./app.css",
   "./app.js",
-  "./app.js?v=20261215.04",
+  "./app.js?v=20261215.05",
   "./Inventory/inventory.html",
-  "./Inventory/stocklist.html?v=20261215.04",
+  "./Inventory/stocklist.html?v=20261215.05",
   "./Inventory/inventory.css",
   "./Inventory/navigation.js",
-  "./Inventory/navigation.js?v=20261215.04",
+  "./Inventory/navigation.js?v=20261215.05",
   "./Inventory/inventory-items.js",
-  "./Inventory/inventory-items.js?v=20261215.04",
+  "./Inventory/inventory-items.js?v=20261215.05",
   "./Inventory/inventory-planning.js",
-  "./Inventory/inventory-planning.js?v=20261215.04",
+  "./Inventory/inventory-planning.js?v=20261215.05",
   "./Sales/sales.html",
   "./Sales/sales.css",
-  "./Sales/sales.css?v=20261215.04",
-  "./Sales/sales.html?v=20261215.04",
+  "./Sales/sales.css?v=20261215.05",
+  "./Sales/sales.html?v=20261215.05",
   "./Sales/sales.js",
-  "./Sales/sales.js?v=20261215.04",
+  "./Sales/sales.js?v=20261215.05",
   "./Sync_UI_plugin/src/sync-plugin.js",
   "./Sync_UI_plugin/src/sync-plugin.css",
   "./Sync_UI_plugin/assets/icons/authenticating.svg",
@@ -184,16 +184,273 @@ self.addEventListener("fetch", (e) => {
 });
 
 // ── BACKGROUND SYNC ───────────────────────────────────────────────────
-self.addEventListener("sync", (e) => {
-  if (e.tag === "firebase-sync") {
-    e.waitUntil(
-      self.clients
-        .matchAll()
-        .then((clients) =>
-          clients.forEach((c) => c.postMessage({ type: "BACKGROUND_SYNC" })),
+const BACKGROUND_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCCHwRweqKLQeXFOOiqNLbZ2vJAzdZAD2U",
+  projectId: "mandela-generals",
+};
+const BACKGROUND_SYNC_ENVIRONMENTS = {
+  production: { database: "InventoryApp", collectionPrefix: "" },
+  staging: { database: "InventoryApp_staging", collectionPrefix: "stage_" },
+  staging2: {
+    database: "InventoryApp_staging2",
+    collectionPrefix: "stage2_",
+  },
+};
+
+function openBackgroundSyncDatabase(name) {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(name);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () =>
+      reject(request.error || new Error("Unable to open local sync database"));
+  });
+}
+
+function readBackgroundSyncStore(database, storeName) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(storeName, "readonly");
+    const request = transaction.objectStore(storeName).getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () =>
+      reject(request.error || new Error("Unable to read sync queue"));
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Unable to read sync queue"));
+  });
+}
+
+function writeBackgroundSyncEntry(database, entry) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("sync_queue", "readwrite");
+    transaction.objectStore("sync_queue").put(entry);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () =>
+      reject(transaction.error || new Error("Unable to update sync queue"));
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Unable to update sync queue"));
+  });
+}
+
+function deleteBackgroundSyncEntry(database, id) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("sync_queue", "readwrite");
+    transaction.objectStore("sync_queue").delete(id);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () =>
+      reject(transaction.error || new Error("Unable to clear synced change"));
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Unable to clear synced change"));
+  });
+}
+
+function acquireBackgroundSyncLease(database, owner) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("sync_meta", "readwrite");
+    const store = transaction.objectStore("sync_meta");
+    const request = store.get("lease");
+    let acquired = false;
+    request.onsuccess = () => {
+      const lease = request.result;
+      const now = Date.now();
+      if (!lease || lease.until <= now || lease.owner === owner) {
+        store.put({ key: "lease", owner, until: now + 120000 });
+        acquired = true;
+      }
+    };
+    request.onerror = () =>
+      reject(request.error || new Error("Unable to acquire sync lease"));
+    transaction.oncomplete = () => resolve(acquired);
+    transaction.onerror = () =>
+      reject(transaction.error || new Error("Unable to acquire sync lease"));
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Unable to acquire sync lease"));
+  });
+}
+
+function releaseBackgroundSyncLease(database, owner) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("sync_meta", "readwrite");
+    const store = transaction.objectStore("sync_meta");
+    const request = store.get("lease");
+    request.onsuccess = () => {
+      if (request.result && request.result.owner === owner)
+        store.delete("lease");
+    };
+    request.onerror = () =>
+      reject(request.error || new Error("Unable to release sync lease"));
+    transaction.oncomplete = resolve;
+    transaction.onerror = () =>
+      reject(transaction.error || new Error("Unable to release sync lease"));
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Unable to release sync lease"));
+  });
+}
+
+function firestoreRestValue(value) {
+  if (value === null || value === undefined)
+    return { nullValue: "NULL_VALUE" };
+  if (value instanceof Date)
+    return { timestampValue: value.toISOString() };
+  if (typeof value === "string") return { stringValue: value };
+  if (typeof value === "boolean") return { booleanValue: value };
+  if (typeof value === "number") {
+    if (!Number.isFinite(value))
+      return { doubleValue: String(value) };
+    return Number.isSafeInteger(value)
+      ? { integerValue: String(value) }
+      : { doubleValue: value };
+  }
+  if (Array.isArray(value))
+    return { arrayValue: { values: value.map(firestoreRestValue) } };
+  if (typeof value === "object") {
+    const fields = {};
+    Object.entries(value).forEach(([key, fieldValue]) => {
+      fields[key] = firestoreRestValue(fieldValue);
+    });
+    return { mapValue: { fields } };
+  }
+  throw new Error("Unsupported value in background sync payload");
+}
+
+async function writeBackgroundSyncDocument(collectionName, documentId, data) {
+  const documentPath =
+    "https://firestore.googleapis.com/v1/projects/" +
+    encodeURIComponent(BACKGROUND_FIREBASE_CONFIG.projectId) +
+    "/databases/(default)/documents/" +
+    encodeURIComponent(collectionName) +
+    "/" +
+    encodeURIComponent(documentId);
+  const response = await fetch(
+    documentPath +
+      "?key=" +
+      encodeURIComponent(BACKGROUND_FIREBASE_CONFIG.apiKey),
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fields: Object.fromEntries(
+          Object.entries(data).map(([key, value]) => [
+            key,
+            firestoreRestValue(value),
+          ]),
         ),
+      }),
+    },
+  );
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(
+      "Firestore background upload failed (" +
+        response.status +
+        "): " +
+        (detail || response.statusText),
     );
   }
+}
+
+async function syncBackgroundOutbox(environment) {
+  const config = BACKGROUND_SYNC_ENVIRONMENTS[environment];
+  if (!config) throw new Error("Unknown background sync environment");
+  const database = await openBackgroundSyncDatabase(config.database);
+  let leaseOwner = null;
+  try {
+    if (
+      !database.objectStoreNames.contains("sync_queue") ||
+      !database.objectStoreNames.contains("sync_meta")
+    )
+      return;
+
+    leaseOwner =
+      "service-worker-" +
+      (self.crypto.randomUUID
+        ? self.crypto.randomUUID()
+        : Date.now() + "-" + Math.random().toString(36).slice(2));
+    if (!(await acquireBackgroundSyncLease(database, leaseOwner)))
+      throw new Error("Another sync process is already running");
+
+    const entries = (await readBackgroundSyncStore(database, "sync_queue"))
+      .filter(
+        (entry) =>
+          entry.status !== "done" && entry.status !== "dead-letter",
+      )
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+    for (const entry of entries) {
+      if (!(await acquireBackgroundSyncLease(database, leaseOwner)))
+        throw new Error("Background sync lease was lost");
+      entry.status = "processing";
+      entry.processingAt = Date.now();
+      entry.attempts = (entry.attempts || 0) + 1;
+      await writeBackgroundSyncEntry(database, entry);
+      try {
+        const collectionName =
+          config.collectionPrefix + entry.collection;
+        const payload =
+          entry.payload ||
+          { fbId: entry.recordKey, _syncDeleted: entry.operation === "delete" };
+        await writeBackgroundSyncDocument(
+          collectionName,
+          entry.recordKey,
+          payload,
+        );
+        await deleteBackgroundSyncEntry(database, entry.id);
+      } catch (error) {
+        entry.status = "pending";
+        entry.lastError = error.message || String(error);
+        entry.nextAttemptAt = 0;
+        delete entry.processingAt;
+        await writeBackgroundSyncEntry(database, entry);
+        throw error;
+      }
+    }
+    const remaining = await readBackgroundSyncStore(database, "sync_queue");
+    const backgroundSync = self.registration && self.registration.sync;
+    if (
+      remaining.some(
+        (entry) =>
+          entry.status !== "done" && entry.status !== "dead-letter",
+      ) &&
+      backgroundSync &&
+      typeof backgroundSync.register === "function"
+    )
+      await backgroundSync.register("firebase-sync-" + environment);
+  } finally {
+    if (leaseOwner) await releaseBackgroundSyncLease(database, leaseOwner);
+    database.close();
+  }
+}
+
+async function notifyBackgroundSyncClients(message) {
+  const clients = await self.clients.matchAll({
+    type: "window",
+    includeUncontrolled: true,
+  });
+  clients.forEach((client) => client.postMessage(message));
+}
+
+self.addEventListener("sync", (event) => {
+  if (event.tag === "firebase-sync") {
+    event.waitUntil(notifyBackgroundSyncClients({ type: "BACKGROUND_SYNC" }));
+    return;
+  }
+  const environment = event.tag.replace("firebase-sync-", "");
+  if (!Object.prototype.hasOwnProperty.call(
+    BACKGROUND_SYNC_ENVIRONMENTS,
+    environment,
+  ))
+    return;
+  event.waitUntil(
+    syncBackgroundOutbox(environment)
+      .then(() =>
+        notifyBackgroundSyncClients({ type: "BACKGROUND_SYNC" }),
+      )
+      .catch(async (error) => {
+        await notifyBackgroundSyncClients({
+          type: "BACKGROUND_SYNC_FAILED",
+          error: error.message || String(error),
+        });
+        throw error;
+      }),
+  );
 });
 
 // ── MESSAGES ──────────────────────────────────────────────────────────

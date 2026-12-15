@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.15.01";
+const APP_VERSION = "2026.12.15.05";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -11061,6 +11061,7 @@ let _pluginSettingsError = null;
 let _syncPluginLoadError = null;
 let _lastPluginFirebaseStatus = null;
 let _lastSuccessfulSyncAt = 0;
+let _syncProgressClearTimer = null;
 try {
   const savedLastSuccess = Number(
     localStorage.getItem(KEY_SYNC_LAST_SUCCESS) || 0,
@@ -11129,6 +11130,7 @@ function _renderGlobalSyncStatus() {
     uploading: "Uploading changes ↑",
     processing: "Synchronizing",
     preparing: "Synchronizing",
+    completed: "Complete",
     checking: "Checking connection…",
     authenticating: "Checking sync access",
     verifying: "Verifying synchronization",
@@ -11235,12 +11237,20 @@ function _renderGlobalSyncStatus() {
   const progress = document.getElementById("sync-status-progress");
   const progressOperation = document.getElementById("sync-status-operation");
   const progressPercent = document.getElementById("sync-status-percent");
+  const progressTrack = document.getElementById("sync-status-progress-track");
+  const progressFill = document.getElementById("sync-status-progress-fill");
+  const activeProgress = [
+    "downloading",
+    "uploading",
+    "processing",
+    "preparing",
+  ].includes(operation);
+  const completedProgress = operation === "completed" && hasProgress;
   progress.hidden =
-    !["downloading", "uploading", "processing", "preparing"].includes(
-      operation,
-    ) ||
+    !(activeProgress || completedProgress) ||
     state.network === "offline" ||
     ["disabled", "error"].includes(state.connection);
+  if (progressTrack) progressTrack.hidden = progress.hidden;
   if (progress.hidden === false) {
     const reportedPercent = Number(state.progress.percent);
     const percent = hasProgress
@@ -11260,6 +11270,16 @@ function _renderGlobalSyncStatus() {
         : "0 percent complete; preparing synchronization",
     );
     progress.dataset.percent = String(percent);
+    if (progressTrack) {
+      progressTrack.dataset.indeterminate = String(!hasProgress);
+      progressTrack.setAttribute("aria-valuenow", String(percent));
+      progressTrack.setAttribute(
+        "aria-valuetext",
+        hasProgress ? percent + "% complete" : "Preparing synchronization",
+      );
+    }
+    if (progressFill)
+      progressFill.style.width = hasProgress ? percent + "%" : "28%";
     progress.title = hasProgress
       ? processed +
         " of " +
@@ -13315,6 +13335,20 @@ function _notifySyncLocalChange(store) {
       JSON.stringify({ at: Date.now(), store }),
     );
   } catch (_) {}
+  requestFirebaseBackgroundSync().catch((error) => {
+    console.warn("[SYNC] background sync registration failed:", error);
+  });
+}
+
+async function requestFirebaseBackgroundSync() {
+  if (!("serviceWorker" in navigator)) return Promise.resolve(false);
+  const env = getFirebaseEnv();
+  if (env === "development") return Promise.resolve(false);
+  const registration = await navigator.serviceWorker.ready;
+  if (!registration.sync || typeof registration.sync.register !== "function")
+    return false;
+  await registration.sync.register("firebase-sync-" + env);
+  return true;
 }
 
 window.addEventListener("storage", (e) => {
@@ -13380,6 +13414,8 @@ async function _clearSyncResume(key, clearPullCheckpoints = false) {
 }
 
 function _setSyncProgress(mode, done, total) {
+  clearTimeout(_syncProgressClearTimer);
+  _syncProgressClearTimer = null;
   _syncState = { ..._syncState, phase: mode, done, total: total || 0 };
   _broadcastSyncStatus();
   const hasProgress = Number(total) > 0;
@@ -13440,7 +13476,17 @@ function _setSyncProgress(mode, done, total) {
   track.setAttribute("aria-valuenow", String(percent));
 }
 
+function _scheduleClearSyncProgress(delay = 700) {
+  clearTimeout(_syncProgressClearTimer);
+  _syncProgressClearTimer = setTimeout(() => {
+    _syncProgressClearTimer = null;
+    _clearSyncProgress();
+  }, delay);
+}
+
 function _clearSyncProgress(preserveStatus = false) {
+  clearTimeout(_syncProgressClearTimer);
+  _syncProgressClearTimer = null;
   _publishSyncPluginState({
     operation: preserveStatus ? undefined : "idle",
     message: preserveStatus ? undefined : "No changes waiting to upload.",
@@ -13635,7 +13681,7 @@ async function updateSyncDot() {
         "ahead",
         "Not uploaded",
         unsynced.length +
-          " local item(s) waiting — uploads resume when app is open",
+          " local item(s) need recovery while the app is open",
       );
       return;
     }
@@ -13653,7 +13699,10 @@ async function updateSyncDot() {
         _applySyncState(
           "ahead",
           "Waiting",
-          pending + " " + noun + " waiting — uploads resume when app is open",
+          pending +
+            " " +
+            noun +
+            " waiting — background upload is best-effort where supported",
         );
       }
       return;
@@ -13670,7 +13719,8 @@ async function updateSyncDot() {
       "Up to date",
       "No changes waiting to upload · " + now,
     );
-    _clearSyncProgress();
+    if (!["sync", "push", "pull"].includes(_syncState.phase))
+      _scheduleClearSyncProgress();
   } catch (e) {
     _lastSyncError = e.message || "Could not read local sync state";
     _applySyncState(
@@ -14815,6 +14865,9 @@ async function _queueSyncUnlocked(collection, record, operation = "upsert") {
 
 async function _queueSync(collection, record, operation = "upsert") {
   await _withSyncLock(() => _queueSyncUnlocked(collection, record, operation));
+  requestFirebaseBackgroundSync().catch((error) => {
+    console.warn("[SYNC] background sync registration failed:", error);
+  });
   scheduleSync(50);
 }
 
@@ -15284,7 +15337,12 @@ async function deduplicateSales() {
         _syncMutationId: _syncUuid(),
       });
     }
-    if (repairs.size) scheduleSync(50);
+    if (repairs.size) {
+      requestFirebaseBackgroundSync().catch((error) => {
+        console.warn("[SYNC] background sync registration failed:", error);
+      });
+      scheduleSync(50);
+    }
     return repairs.size;
   });
 }
@@ -15789,7 +15847,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
       _syncProcessing = false;
       await _releaseSyncLease();
       updateSyncDot();
-      if (!failed && queue.length) setTimeout(_clearSyncProgress, 700);
+      if (!failed && queue.length) _scheduleClearSyncProgress();
     }
   });
 }
@@ -15822,6 +15880,7 @@ async function pullFromFirebase(silent = false, options = {}) {
   }
   return _withSyncLock(async () => {
     if (!silent) setFbStatus("syncing");
+    _setSyncProgress("pull", 0, 0);
     const env = getFirebaseEnv();
     const resumeKey = _syncResumeKey(env, "pull");
     try {
@@ -15959,7 +16018,7 @@ async function pullFromFirebase(silent = false, options = {}) {
       setFbStatus("on");
       updateSyncDot();
       _setSyncProgress("pull", total, total);
-      setTimeout(_clearSyncProgress, 700);
+      _scheduleClearSyncProgress();
       if (!silent) toast(`Pulled ${changed} cloud change(s) ✓`, "ok");
       return { changed, sizes };
     } catch (e) {
@@ -17899,6 +17958,11 @@ if (
                 console.error("[SYNC] background sync failed:", error);
                 updateSyncDot();
               });
+        } else if (e.data && e.data.type === "BACKGROUND_SYNC_FAILED") {
+          _lastSyncError = e.data.error || "Background sync failed";
+          setFbStatus("error");
+          console.error("[SYNC] background sync failed:", _lastSyncError);
+          updateSyncDot();
         }
       });
       function onNewWorker(worker) {
@@ -17974,9 +18038,9 @@ if (
 
 // Register background sync when going offline
 window.addEventListener("offline", () => {
-  if (swRegistration && swRegistration.sync) {
-    swRegistration.sync.register("firebase-sync").catch(() => {});
-  }
+  requestFirebaseBackgroundSync().catch((error) => {
+    console.warn("[SYNC] background sync registration failed:", error);
+  });
 });
 
 // ── INSTALL PROMPT (Add to Home Screen) ─────────────────────────────────

@@ -56,10 +56,11 @@ Development uses a separate DB: `InventoryApp_dev`. Switch via Settings → Fire
 - `_localWriting` flag prevents echo-back from `onSnapshot` listeners.
 
 ### PWA / Service Worker
-- **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-v20260903a-robust-sync`).
+- **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-2026.12.15.05`).
 - App files: network-first with cache fallback.
 - Firebase CDN: separate `FIREBASE_CACHE` cache, network-first.
-- Background sync tag: `firebase-sync`.
+- Background sync tags: `firebase-sync-production`, `firebase-sync-staging`, and `firebase-sync-staging2`.
+- Background uploads are best-effort because browsers control when service workers run; cloud pulls and realtime updates happen while the app is open.
 
 ## Key Concepts
 
