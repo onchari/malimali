@@ -1377,7 +1377,7 @@ async function renderList() {
 }
 
 let _inventoryPage = 1;
-const _INVENTORY_PAGE_SIZE = 25;
+const _INVENTORY_PAGE_SIZE = 50;
 let _inventoryTotalPages = 1;
 
 function _inventoryPagerMarkup(totalItems) {
