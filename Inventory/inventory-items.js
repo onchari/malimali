@@ -9,6 +9,7 @@ function parsePriceInput(value) {
 // ===== SAVE ITEM =====
 function resetInventoryListForNewItem() {
   activeTypeFilter = "all";
+  activeTrackingFilter = "all";
   const search = UI.el("search");
   if (search) search.value = "";
   const clearSearch = UI.el("search-clear");
@@ -946,7 +947,11 @@ async function renderList() {
     .filter((item) => {
       const matchSearch = !search || _gscScore(item, search) > 0;
       const matchType = itemMatchesTypeFilter(item, activeTypeFilter);
-      return matchSearch && matchType;
+      const matchTracking = itemMatchesTrackingFilter(
+        item,
+        activeTrackingFilter,
+      );
+      return matchSearch && matchType && matchTracking;
     })
     .sort((a, b) => {
       if (search) return _gscScore(b, search) - _gscScore(a, search);
@@ -964,7 +969,11 @@ async function renderList() {
 
   if (!filtered.length) {
     list.style.border = "none";
-    const hasNoItems = allItems.length === 0 && !search && activeTypeFilter === "all";
+    const hasNoItems =
+      allItems.length === 0 &&
+      !search &&
+      activeTypeFilter === "all" &&
+      activeTrackingFilter === "all";
     list.innerHTML = hasNoItems
       ? `<div class="inventory-empty-state inventory-empty-first">
           <div class="inventory-empty-art" aria-hidden="true">
@@ -1468,7 +1477,8 @@ async function renderInventoryStockTable() {
     .filter(
       (item) =>
         (!search || scoreItem(item) > 0) &&
-        itemMatchesTypeFilter(item, activeTypeFilter),
+        itemMatchesTypeFilter(item, activeTypeFilter) &&
+        itemMatchesTrackingFilter(item, activeTrackingFilter),
     )
     .sort((a, b) => {
       if (search) return scoreItem(b) - scoreItem(a);
@@ -1497,7 +1507,10 @@ async function renderInventoryStockTable() {
 
   if (!filtered.length) {
     const hasNoItems =
-      allItems.length === 0 && !search && activeTypeFilter === "all";
+      allItems.length === 0 &&
+      !search &&
+      activeTypeFilter === "all" &&
+      activeTrackingFilter === "all";
     const emptyMarkup = hasNoItems
       ? `<div class="inventory-empty-state inventory-empty-first">
           <div class="inventory-empty-art" aria-hidden="true">
