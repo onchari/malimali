@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "1.2";
+const APP_VERSION = "1.3";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -11797,26 +11797,21 @@ function openPluginManager() {
 }
 
 let _activeSettingsTab = "general";
+const SETTINGS_TABS = ["general", "stock", "plugins"];
 
 function showSettingsTab(tab) {
-  _activeSettingsTab = tab === "plugins" ? "plugins" : "general";
-  const generalTab = document.getElementById("settings-tab-general");
-  const pluginsTab = document.getElementById("settings-tab-plugins");
-  const generalPanel = document.getElementById("settings-panel-general");
-  const pluginsPanel = document.getElementById("settings-panel-plugins");
-  const showPlugins = _activeSettingsTab === "plugins";
-
-  if (generalPanel) generalPanel.hidden = showPlugins;
-  if (pluginsPanel) pluginsPanel.hidden = !showPlugins;
-  if (generalTab) {
-    generalTab.setAttribute("aria-selected", String(!showPlugins));
-    generalTab.tabIndex = showPlugins ? -1 : 0;
-  }
-  if (pluginsTab) {
-    pluginsTab.setAttribute("aria-selected", String(showPlugins));
-    pluginsTab.tabIndex = showPlugins ? 0 : -1;
-  }
-  if (showPlugins) {
+  _activeSettingsTab = SETTINGS_TABS.includes(tab) ? tab : "general";
+  SETTINGS_TABS.forEach((name) => {
+    const selected = _activeSettingsTab === name;
+    const tabButton = document.getElementById(`settings-tab-${name}`);
+    const panel = document.getElementById(`settings-panel-${name}`);
+    if (panel) panel.hidden = !selected;
+    if (tabButton) {
+      tabButton.setAttribute("aria-selected", String(selected));
+      tabButton.tabIndex = selected ? 0 : -1;
+    }
+  });
+  if (_activeSettingsTab === "plugins") {
     renderBundledPluginManager();
     updateSyncDot();
   }
@@ -11825,16 +11820,19 @@ function showSettingsTab(tab) {
 function handleSettingsTabKey(event) {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
-  const nextTab =
-    event.key === "Home" || event.key === "ArrowLeft"
-      ? "general"
-      : "plugins";
+  const currentIndex = SETTINGS_TABS.indexOf(_activeSettingsTab);
+  const nextIndex =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? SETTINGS_TABS.length - 1
+        : (currentIndex +
+            (event.key === "ArrowRight" ? 1 : -1) +
+            SETTINGS_TABS.length) %
+          SETTINGS_TABS.length;
+  const nextTab = SETTINGS_TABS[nextIndex];
   showSettingsTab(nextTab);
-  document
-    .getElementById(
-      nextTab === "plugins" ? "settings-tab-plugins" : "settings-tab-general",
-    )
-    ?.focus();
+  document.getElementById(`settings-tab-${nextTab}`)?.focus();
 }
 
 window.showSettingsTab = showSettingsTab;

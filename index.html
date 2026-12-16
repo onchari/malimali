@@ -1214,7 +1214,7 @@
     <!-- ==============================================================
      PAGE: SETTINGS  (id="page-settings")
      Super-user only tab.
-     Sections: General - Sync & Plugins
+     Sections: General - Stock - Sync & Plugins
      ============================================================== -->
     <div class="page" id="page-settings">
       <div
@@ -1232,6 +1232,17 @@
           onclick="showSettingsTab('general')"
         >
           General
+        </button>
+        <button
+          type="button"
+          id="settings-tab-stock"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-stock"
+          tabindex="-1"
+          onclick="showSettingsTab('stock')"
+        >
+          Stock
         </button>
         <button
           type="button"
@@ -1308,102 +1319,6 @@
           <a href="https://aistudio.google.com/app/apikey" target="_blank"
             >Get free key →</a
           >
-        </div>
-      </div>
-
-      <!-- ── Units of Measurement ──────────────────────────────── -->
-      <div class="sec-label">Units of Measurement</div>
-      <div class="card settings-card" style="padding: 16px">
-        <div class="units-header">
-          <div>
-            <div style="font-size: 14px; font-weight: 800">Stock Units</div>
-
-            <div class="sec-label">Wishlist Suppliers</div>
-            <div class="card settings-card" style="padding: 16px">
-              <div
-                style="font-size: 14px; font-weight: 800; margin-bottom: 4px"
-              >
-                Suppliers
-              </div>
-              <div
-                style="
-                  font-size: 11px;
-                  color: var(--muted);
-                  margin-bottom: 12px;
-                "
-              >
-                Add the shops or suppliers used in your wishlist.
-              </div>
-              <div style="display: flex; gap: 8px; align-items: center">
-                <input
-                  class="add-input"
-                  id="supplier-setting-input"
-                  type="text"
-                  maxlength="80"
-                  placeholder="Supplier name"
-                />
-                <button
-                  type="button"
-                  class="settings-btn settings-btn--primary"
-                  onclick="addWishlistSupplier()"
-                >
-                  <i class="fa-solid fa-plus"></i> Add
-                </button>
-              </div>
-              <div id="wishlist-suppliers-list" style="margin-top: 12px"></div>
-            </div>
-            <div style="font-size: 11px; color: var(--muted); margin-top: 2px">
-              Tap to toggle ·
-              <span
-                id="units-active-count"
-                style="color: var(--accent); font-weight: 700"
-              ></span>
-            </div>
-          </div>
-          <button
-            onclick="resetUnitsToDefault()"
-            class="units-reset-btn"
-            title="Reset to defaults"
-          >
-            <i class="fa-solid fa-rotate-left"></i>
-          </button>
-        </div>
-
-        <!-- Unit chips -->
-        <div id="units-chip-list" class="units-chip-list"></div>
-
-        <!-- Add custom unit -->
-        <div class="units-add-row">
-          <input
-            type="text"
-            id="unit-add-abbr"
-            class="add-input units-add-abbr"
-            placeholder="Abbr"
-            maxlength="6"
-            autocomplete="off"
-            spellcheck="false"
-            onkeydown="
-              if (event.key === 'Enter')
-                document.getElementById('unit-add-name').focus();
-            "
-          />
-          <input
-            type="text"
-            id="unit-add-name"
-            class="add-input units-add-name"
-            placeholder="Full name"
-            maxlength="20"
-            autocomplete="off"
-            spellcheck="false"
-            onkeydown="if (event.key === 'Enter') addCustomUnit();"
-          />
-          <button
-            onclick="addCustomUnit()"
-            class="units-add-btn"
-            title="Add unit"
-          >
-            <i class="fa-solid fa-plus"></i>
-          </button>
         </div>
       </div>
 
@@ -1867,36 +1782,6 @@
             </div>
           </div>
 
-          <div
-            id="production-items-untracked-wrap"
-            class="sync-actions-group"
-            style="display: none"
-          >
-            <div class="sync-actions-label sync-actions-label--warn">
-              Production inventory tracking
-            </div>
-            <p class="settings-hint">
-              New items already start as Record Only. This one-time action
-              switches every existing Production item to Record Only while
-              preserving stored quantities and footwear sizes. Record Only
-              items remain available for sales but are excluded from tracked
-              stock valuation and stock-based business position; sales do not
-              deduct their quantities. Historical sale tracking modes are
-              saved so past Ledger costs remain unchanged. Back up Production
-              data first. To include an item in tracked stock and its
-              financials later, edit it and select Track Stock.
-            </p>
-            <div class="sync-actions-grid">
-              <button
-                type="button"
-                class="sync-action-btn sync-action-danger"
-                onclick="setAllProductionItemsUntracked()"
-              >
-                Set all Production items to Record Only
-              </button>
-            </div>
-          </div>
-
           <div class="sync-actions-group">
             <div class="sync-actions-label">Production JSON backup</div>
             <p class="settings-hint">
@@ -1994,97 +1879,6 @@
         </div>
       </div>
 
-      <!-- ── Shop setup ─────────────────────────────────────────── -->
-      <div class="sec-label" style="margin-top: 16px">Shop setup</div>
-      <p class="settings-hint">
-        Categories for inventory. Toggle size-grid mode (shoes). Nest
-        sub-categories to any depth.
-      </p>
-
-      <div class="card" style="margin-bottom: 8px">
-        <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
-          Add category
-        </div>
-        <div class="cat-cascade-field">
-          <div id="new-sub-parent-cascade" class="add-cascade"></div>
-          <select
-            class="cat-pick-hidden-select form-select form-select-bold"
-            id="new-sub-parent"
-            style="margin-bottom: 8px"
-            aria-label="Parent category (optional)"
-          ></select>
-          <div
-            id="new-sub-parent-breadcrumb"
-            class="add-type-breadcrumb"
-            hidden
-          ></div>
-        </div>
-        <div class="emoji-pick" id="emoji-pick" style="margin-bottom: 10px">
-          <div class="ep sel" data-e="📦" onclick="pickEmoji(this)">📦</div>
-          <div class="ep" data-e="👟" onclick="pickEmoji(this)">👟</div>
-          <div class="ep" data-e="👕" onclick="pickEmoji(this)">👕</div>
-          <div class="ep" data-e="🪣" onclick="pickEmoji(this)">🪣</div>
-          <div class="ep" data-e="📱" onclick="pickEmoji(this)">📱</div>
-          <div class="ep" data-e="🍱" onclick="pickEmoji(this)">🍱</div>
-          <div class="ep" data-e="💄" onclick="pickEmoji(this)">💄</div>
-          <div class="ep" data-e="⛽" onclick="pickEmoji(this)">⛽</div>
-          <div class="ep" data-e="🧴" onclick="pickEmoji(this)">🧴</div>
-          <div class="ep" data-e="🧦" onclick="pickEmoji(this)">🧦</div>
-          <div class="ep" data-e="👜" onclick="pickEmoji(this)">👜</div>
-          <div class="ep" data-e="⌚" onclick="pickEmoji(this)">⌚</div>
-          <div class="ep" data-e="🏠" onclick="pickEmoji(this)">🏠</div>
-          <div class="ep" data-e="🔧" onclick="pickEmoji(this)">🔧</div>
-        </div>
-        <div class="type-add-row" style="margin-top: 0">
-          <input
-            class="type-input"
-            id="new-type-name"
-            placeholder="Category name e.g. Footwear"
-          />
-          <button class="type-add-btn" onclick="addCategoryOrSub()">Add</button>
-        </div>
-        <label
-          style="
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-top: 10px;
-            font-size: 12px;
-            color: var(--text2);
-            cursor: pointer;
-          "
-        >
-          <input
-            type="checkbox"
-            id="new-type-footwear"
-            style="width: 16px; height: 16px"
-          />
-          Use size-grid mode (multi-size stock like shoes) - top-level
-          categories only
-        </label>
-      </div>
-
-      <div class="card" style="margin-bottom: 4px">
-        <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
-          All categories
-        </div>
-        <div id="categories-list"></div>
-      </div>
-
-      <div class="sec-label" style="margin-top: 14px">Footwear sizes</div>
-      <div class="card" style="margin-bottom: 4px">
-        <div
-          style="
-            font-size: 12px;
-            color: var(--muted);
-            margin-bottom: 10px;
-            line-height: 1.4;
-          "
-        >
-          Footwear sizes are fixed from 18 to 45.
-        </div>
-      </div>
-
       <!-- ── Danger zone ────────────────────────────────────────── -->
       <div class="sec-label settings-sec-danger" style="margin-top: 16px">
         Danger zone
@@ -2143,6 +1937,218 @@
           Works offline - Syncs with Firebase - Free
         </div>
       </div>
+      </div>
+      <div
+        id="settings-panel-stock"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-stock"
+        hidden
+      >
+        <div class="sec-label">Units of Measurement</div>
+        <div class="card settings-card" style="padding: 16px">
+          <div class="units-header">
+            <div>
+              <div style="font-size: 14px; font-weight: 800">Stock Units</div>
+              <div style="font-size: 11px; color: var(--muted); margin-top: 2px">
+                Tap to toggle ·
+                <span
+                  id="units-active-count"
+                  style="color: var(--accent); font-weight: 700"
+                ></span>
+              </div>
+            </div>
+            <button
+              onclick="resetUnitsToDefault()"
+              class="units-reset-btn"
+              title="Reset to defaults"
+            >
+              <i class="fa-solid fa-rotate-left"></i>
+            </button>
+          </div>
+          <div id="units-chip-list" class="units-chip-list"></div>
+          <div class="units-add-row">
+            <input
+              type="text"
+              id="unit-add-abbr"
+              class="add-input units-add-abbr"
+              placeholder="Abbr"
+              maxlength="6"
+              autocomplete="off"
+              spellcheck="false"
+              onkeydown="
+                if (event.key === 'Enter')
+                  document.getElementById('unit-add-name').focus();
+              "
+            />
+            <input
+              type="text"
+              id="unit-add-name"
+              class="add-input units-add-name"
+              placeholder="Full name"
+              maxlength="20"
+              autocomplete="off"
+              spellcheck="false"
+              onkeydown="if (event.key === 'Enter') addCustomUnit();"
+            />
+            <button
+              onclick="addCustomUnit()"
+              class="units-add-btn"
+              title="Add unit"
+            >
+              <i class="fa-solid fa-plus"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="sec-label">Wishlist Suppliers</div>
+        <div class="card settings-card" style="padding: 16px">
+          <div style="font-size: 14px; font-weight: 800; margin-bottom: 4px">
+            Suppliers
+          </div>
+          <div
+            style="font-size: 11px; color: var(--muted); margin-bottom: 12px"
+          >
+            Add the shops or suppliers used in your wishlist.
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <input
+              class="add-input"
+              id="supplier-setting-input"
+              type="text"
+              maxlength="80"
+              placeholder="Supplier name"
+            />
+            <button
+              type="button"
+              class="settings-btn settings-btn--primary"
+              onclick="addWishlistSupplier()"
+            >
+              <i class="fa-solid fa-plus"></i> Add
+            </button>
+          </div>
+          <div id="wishlist-suppliers-list" style="margin-top: 12px"></div>
+        </div>
+
+        <div class="sec-label" style="margin-top: 16px">Shop setup</div>
+        <p class="settings-hint">
+          Categories for inventory. Toggle size-grid mode (shoes). Nest
+          sub-categories to any depth.
+        </p>
+        <div class="card" style="margin-bottom: 8px">
+          <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
+            Add category
+          </div>
+          <div class="cat-cascade-field">
+            <div id="new-sub-parent-cascade" class="add-cascade"></div>
+            <select
+              class="cat-pick-hidden-select form-select form-select-bold"
+              id="new-sub-parent"
+              style="margin-bottom: 8px"
+              aria-label="Parent category (optional)"
+            ></select>
+            <div
+              id="new-sub-parent-breadcrumb"
+              class="add-type-breadcrumb"
+              hidden
+            ></div>
+          </div>
+          <div class="emoji-pick" id="emoji-pick" style="margin-bottom: 10px">
+            <div class="ep sel" data-e="📦" onclick="pickEmoji(this)">📦</div>
+            <div class="ep" data-e="👟" onclick="pickEmoji(this)">👟</div>
+            <div class="ep" data-e="👕" onclick="pickEmoji(this)">👕</div>
+            <div class="ep" data-e="🪣" onclick="pickEmoji(this)">🪣</div>
+            <div class="ep" data-e="📱" onclick="pickEmoji(this)">📱</div>
+            <div class="ep" data-e="🍱" onclick="pickEmoji(this)">🍱</div>
+            <div class="ep" data-e="💄" onclick="pickEmoji(this)">💄</div>
+            <div class="ep" data-e="⛽" onclick="pickEmoji(this)">⛽</div>
+            <div class="ep" data-e="🧴" onclick="pickEmoji(this)">🧴</div>
+            <div class="ep" data-e="🧦" onclick="pickEmoji(this)">🧦</div>
+            <div class="ep" data-e="👜" onclick="pickEmoji(this)">👜</div>
+            <div class="ep" data-e="⌚" onclick="pickEmoji(this)">⌚</div>
+            <div class="ep" data-e="🏠" onclick="pickEmoji(this)">🏠</div>
+            <div class="ep" data-e="🔧" onclick="pickEmoji(this)">🔧</div>
+          </div>
+          <div class="type-add-row" style="margin-top: 0">
+            <input
+              class="type-input"
+              id="new-type-name"
+              placeholder="Category name e.g. Footwear"
+            />
+            <button class="type-add-btn" onclick="addCategoryOrSub()">
+              Add
+            </button>
+          </div>
+          <label
+            style="
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              margin-top: 10px;
+              font-size: 12px;
+              color: var(--text2);
+              cursor: pointer;
+            "
+          >
+            <input
+              type="checkbox"
+              id="new-type-footwear"
+              style="width: 16px; height: 16px"
+            />
+            Use size-grid mode (multi-size stock like shoes) - top-level
+            categories only
+          </label>
+        </div>
+        <div class="card" style="margin-bottom: 4px">
+          <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
+            All categories
+          </div>
+          <div id="categories-list"></div>
+        </div>
+
+        <div class="sec-label" style="margin-top: 14px">Footwear sizes</div>
+        <div class="card" style="margin-bottom: 4px">
+          <div
+            style="
+              font-size: 12px;
+              color: var(--muted);
+              margin-bottom: 10px;
+              line-height: 1.4;
+            "
+          >
+            Footwear sizes are fixed from 18 to 45.
+          </div>
+        </div>
+
+        <div
+          id="production-items-untracked-wrap"
+          class="sync-actions-group"
+          style="display: none"
+        >
+          <div class="sync-actions-label sync-actions-label--warn">
+            Production inventory tracking
+          </div>
+          <p class="settings-hint">
+            New items already start as Record Only. This one-time action
+            switches every existing Production item to Record Only while
+            preserving stored quantities and footwear sizes. Record Only
+            items remain available for sales but are excluded from tracked
+            stock valuation and stock-based business position; sales do not
+            deduct their quantities. Historical sale tracking modes are
+            saved so past Ledger costs remain unchanged. Back up Production
+            data first. To include an item in tracked stock and its financials
+            later, edit it and select Track Stock.
+          </p>
+          <div class="sync-actions-grid">
+            <button
+              type="button"
+              class="sync-action-btn sync-action-danger"
+              onclick="setAllProductionItemsUntracked()"
+            >
+              Set all Production items to Record Only
+            </button>
+          </div>
+        </div>
       </div>
       <div
         id="settings-panel-plugins"

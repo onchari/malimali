@@ -8217,8 +8217,9 @@ body[data-firebase-env="development"] #dev-regression-link {
   position: sticky;
   top: 0;
   z-index: 20;
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
   padding: 8px;
   margin-bottom: 14px;
   border: 1px solid var(--border);
@@ -8226,22 +8227,31 @@ body[data-firebase-env="development"] #dev-regression-link {
   background: var(--surface);
 }
 #page-settings .settings-tab-nav button {
+  min-width: 0;
   min-height: var(--md-touch);
-  padding: 8px 14px;
+  padding: 8px 6px;
   border: 0;
   border-radius: var(--r);
   background: transparent;
   color: var(--muted);
-  font: 700 13px var(--sans);
+  font: 700 12px var(--sans);
+  white-space: nowrap;
   cursor: pointer;
 }
 #page-settings .settings-tab-nav button[aria-selected="true"] {
   background: var(--accent);
   color: #fff;
 }
+@media (max-width: 360px) {
+  #page-settings .settings-tab-nav button {
+    padding: 8px 4px;
+    font-size: 11px;
+  }
+}
 #page-settings .settings-tab-panel[hidden] {
   display: none !important;
 }
+#settings-panel-stock > .sec-label:first-child,
 #settings-panel-plugins > .sec-label:first-child {
   margin-top: 0;
 }
