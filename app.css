@@ -6056,7 +6056,7 @@ body::after {
 }
 .ops-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 10px;
 }
@@ -6064,13 +6064,13 @@ body::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 11px 10px;
+  gap: 5px;
+  padding: 11px 5px;
   border: 1.5px solid var(--border);
   border-radius: var(--r);
   background: var(--surface);
   color: var(--text2);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
   cursor: pointer;
   font-family: var(--sans);

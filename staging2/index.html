@@ -979,9 +979,17 @@
         >
           <i class="fa-solid fa-wallet"></i> Finance
         </button>
+        <button
+          class="ops-tab"
+          id="ops-tab-business-ledger"
+          onclick="showOperationsTab('business-ledger')"
+        >
+          <i class="fa-solid fa-book"></i> Business Ledger
+        </button>
       </div>
       <div id="ops-day-slot" class="ops-slot active"></div>
       <div id="ops-finance-slot" class="ops-slot"></div>
+      <div id="ops-business-ledger-slot" class="ops-slot"></div>
     </div>
 
     <div id="inventory-add-mount"></div>
@@ -1169,43 +1177,6 @@
         </div>
       </div>
 
-      <!-- ── Transactions (collapsed by default) ─────────────────── -->
-      <details id="fin-transactions-panel" class="fin-transactions-panel">
-        <summary class="fin-transactions-summary">
-          <span>Transactions</span>
-          <span class="fin-transactions-chevron">▼</span>
-        </summary>
-        <div class="fin-transactions-body">
-          <div class="fin-transactions-filters">
-            <button
-              type="button"
-              onclick="filterFinance('all')"
-              id="fin-filter-all"
-              class="fin-filter-btn active"
-            >
-              All
-            </button>
-            <button
-              type="button"
-              onclick="filterFinance('investment')"
-              id="fin-filter-investment"
-              class="fin-filter-btn"
-            >
-              Business
-            </button>
-            <button
-              type="button"
-              onclick="filterFinance('expense')"
-              id="fin-filter-expense"
-              class="fin-filter-btn"
-            >
-              Out
-            </button>
-          </div>
-          <div id="fin-summary-line" class="fin-summary-line"></div>
-          <div id="fin-list"></div>
-        </div>
-      </details>
       <div style="height: 80px"></div>
 
       <!-- hidden compat IDs -->
@@ -1215,6 +1186,56 @@
       <span id="fin-chart-labels" style="display: none"></span>
     </div>
     <!-- /page-finance -->
+
+    <div class="page" id="page-business-ledger">
+      <div class="sec-label" style="padding: 10px 14px 0">BUSINESS LEDGER</div>
+      <p style="margin: 0 14px 10px; color: var(--muted); font-size: 11px">
+        Totals use recorded transactions only and do not include an opening balance.
+      </p>
+      <div class="fin-kpi-row fin-kpi-grid" style="padding: 0 12px 8px">
+        <div class="fin-kpi green">
+          <div class="fin-kpi-val" id="ledger-money-in">0</div>
+          <div class="fin-kpi-lbl">Recorded In</div>
+        </div>
+        <div class="fin-kpi red">
+          <div class="fin-kpi-val" id="ledger-money-out">0</div>
+          <div class="fin-kpi-lbl">Recorded Out</div>
+        </div>
+        <div class="fin-kpi" id="ledger-net-kpi">
+          <div class="fin-kpi-val" id="ledger-net">0</div>
+          <div class="fin-kpi-lbl">Net Movement</div>
+        </div>
+      </div>
+      <div class="fin-transactions-body" style="padding: 0 12px 12px">
+        <div class="fin-transactions-filters">
+          <button
+            type="button"
+            class="fin-filter-btn active"
+            id="ledger-filter-all"
+            onclick="filterBusinessLedger('all')"
+          >
+            All
+          </button>
+          <button
+            type="button"
+            class="fin-filter-btn"
+            id="ledger-filter-in"
+            onclick="filterBusinessLedger('in')"
+          >
+            Money In
+          </button>
+          <button
+            type="button"
+            class="fin-filter-btn"
+            id="ledger-filter-out"
+            onclick="filterBusinessLedger('out')"
+          >
+            Money Out
+          </button>
+        </div>
+        <div id="business-ledger-list"></div>
+      </div>
+    </div>
 
     <!-- ==============================================================
      PAGE: SETTINGS  (id="page-settings")
