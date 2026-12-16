@@ -519,6 +519,7 @@ function openQuickSell(item, typedName, sizeRec = null, availableQty = null) {
   setValue("quick-sell-item-incomplete", item?.incomplete ? "true" : "false");
   setValue("quick-sell-size-id", sizeRec ? sizeRec.id : "");
   setValue("quick-sell-name", item ? item.name : typedName || "");
+  setValue("quick-sell-payment", "cash");
   setValue("quick-sell-qty", "0");
   const startingStockQty = item
     ? availableQty ?? sizeRec?.qty ?? item.qty ?? 0
@@ -725,6 +726,48 @@ function toggleQuickSellAddToInventory() {
 }
 window.toggleQuickSellAddToInventory = toggleQuickSellAddToInventory;
 
+async function _validateLedgerTender(paymentMethod, amount, currentSale = null) {
+  if (!["customer_deposit", "voucher"].includes(paymentMethod)) return true;
+  if (typeof window.getBusinessLedgerSnapshot !== "function") {
+    toast("Ledger balance is unavailable; try again", "err");
+    return false;
+  }
+  const balances = await window.getBusinessLedgerSnapshot();
+  const balanceKey =
+    paymentMethod === "customer_deposit" ? "customerDeposits" : "vouchers";
+  let available = Math.max(0, Number(balances[balanceKey] || 0));
+  if (currentSale) {
+    const previousAmount = Array.isArray(currentSale.paymentBreakdown)
+      ? currentSale.paymentBreakdown.reduce(
+          (total, tender) =>
+            total +
+            (tender?.method === paymentMethod
+              ? Math.max(0, Number(tender.amount) || 0)
+              : 0),
+          0,
+        )
+      : currentSale.paymentMethod === paymentMethod
+        ? Number(
+            currentSale.revenue ||
+              _saleUnitPrice(currentSale) * _saleQuantity(currentSale) ||
+              0,
+          )
+        : 0;
+    if (Number.isFinite(previousAmount))
+      available += Math.max(0, previousAmount);
+  }
+  if (Number(amount) > available) {
+    toast(
+      paymentMethod === "customer_deposit"
+        ? "Customer deposits do not cover this sale"
+        : "Gift card / voucher balance does not cover this sale",
+      "err",
+    );
+    return false;
+  }
+  return true;
+}
+
 async function submitQuickSell() {
   if (_quickSellSaving) return;
   const name = document.getElementById("quick-sell-name")?.value.trim().replace(/\s+/g, " ") || "";
@@ -744,6 +787,8 @@ async function submitQuickSell() {
   const category = document.getElementById("quick-sell-category")?.value.trim() || "";
   const code = sanitiseCode(document.getElementById("quick-sell-code")?.value || "");
   const itemIdRaw = document.getElementById("quick-sell-item-id")?.value || "";
+  const paymentMethod =
+    document.getElementById("quick-sell-payment")?.value || "cash";
   const addToInventory =
     !!itemIdRaw ||
     !!document.getElementById("quick-sell-add-to-inventory")?.checked;
@@ -767,6 +812,17 @@ async function submitQuickSell() {
     return showError("Quantity must be a whole number from 1 to 999,999.");
   if (!Number.isFinite(sellPrice) || sellPrice <= 0)
     return showError("Enter a sell price greater than zero.");
+  if (
+    ![
+      "cash",
+      "mpesa",
+      "till",
+      "credit",
+      "customer_deposit",
+      "voucher",
+    ].includes(paymentMethod)
+  )
+    return showError("Choose a valid payment method.");
   if (buyPrice !== null && (!Number.isFinite(buyPrice) || buyPrice < 0))
     return showError("Buy price must be 0 or more.");
   if (tracksStock && !isExistingInventoryItem) {
@@ -796,7 +852,7 @@ async function submitQuickSell() {
     actualPrice: sellPrice,
     revenue: saleQty * sellPrice,
     profit: buyPrice == null ? null : saleQty * (sellPrice - buyPrice),
-    paymentMethod: "cash",
+    paymentMethod,
   };
   const totalCost = buyPrice == null ? null : saleQty * buyPrice;
   if (
@@ -858,6 +914,7 @@ async function submitQuickSell() {
       await confirmSale();
       return;
     }
+    if (!(await _validateLedgerTender(paymentMethod, sale.revenue))) return;
     const businessDate = await requireCurrentOpenDay();
     if (!businessDate) return;
     sale.businessDate = businessDate;
@@ -1223,7 +1280,26 @@ async function confirmSaleUnlocked() {
       return;
     }
 
-    const paymentMethod = "cash";
+    const paymentMethod =
+      document.getElementById("quick-sell-payment")?.value || "cash";
+    if (
+      ![
+        "cash",
+        "mpesa",
+        "till",
+        "credit",
+        "customer_deposit",
+        "voucher",
+      ].includes(paymentMethod)
+    ) {
+      toast("Invalid payment method", "err");
+      _overlay.hide();
+      return;
+    }
+    if (!(await _validateLedgerTender(paymentMethod, revenue))) {
+      _overlay.hide();
+      return;
+    }
 
     const sale = {
       itemId: item.id,
@@ -2406,7 +2482,16 @@ async function _saveSaleEditUnlocked(id) {
       toast("Price must be greater than zero", "err");
       return;
     }
-    if (!["cash", "mpesa", "till", "credit"].includes(pm)) {
+    if (
+      ![
+        "cash",
+        "mpesa",
+        "till",
+        "credit",
+        "customer_deposit",
+        "voucher",
+      ].includes(pm)
+    ) {
       toast("Invalid payment method", "err");
       return;
     }
@@ -2460,6 +2545,7 @@ async function _saveSaleEditUnlocked(id) {
       toast("Sale totals are too large to record", "err");
       return;
     }
+    if (!(await _validateLedgerTender(pm, revenue, sale))) return;
 
     const oldQty = _saleQuantity(sale);
     if (!Number.isInteger(oldQty) || oldQty < 1 || oldQty > 999999) {
@@ -2525,6 +2611,7 @@ async function _saveSaleEditUnlocked(id) {
       ) ?? price;
     sale.overridden = price !== sale.sellPrice;
     sale.paymentMethod = pm;
+    delete sale.paymentBreakdown;
     sale.priceUsed = price;
     sale.revenue = revenue;
     sale.profit = profit;

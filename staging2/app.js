@@ -1891,11 +1891,32 @@ function _queueRecord(store, record, operation, clock, now) {
   };
 }
 
-function _writeLocal(store, operation, data, id) {
+function _writeLocal(
+  store,
+  operation,
+  data,
+  id,
+  skipQueue = false,
+  skipNoopCheck = false,
+) {
+  if (
+    !skipNoopCheck &&
+    operation === "put" &&
+    data &&
+    data.id != null &&
+    _SYNCABLE_STORES.includes(store)
+  ) {
+    return dbGet(store, data.id).then((existing) => {
+      const unchanged =
+        existing && _localDataValue(existing) === _localDataValue(data);
+      return _writeLocal(store, operation, data, id, unchanged, true);
+    });
+  }
   return new Promise((resolve, reject) => {
     if (!_dbReady(reject)) return;
     try {
       const syncable =
+        !skipQueue &&
         _SYNCABLE_STORES.includes(store) &&
         db.objectStoreNames.contains("sync_queue") &&
         _appDbReady;
@@ -3361,7 +3382,7 @@ function restoreLastView() {
     )
       _activeInventoryTab = "wishlist";
     if (saved.wishlistSection === "list") _activeWishlistSection = "list";
-    if (["day", "finance"].includes(saved.operationsTab))
+    if (["day", "finance", "business-ledger"].includes(saved.operationsTab))
       _activeOperationsTab = saved.operationsTab;
     if (["sell", "history"].includes(saved.salesTab))
       _activeSalesTab = saved.salesTab;
@@ -3451,23 +3472,31 @@ function mountOperationsPage() {
   if (_operationsMounted) return;
   const daySlot = document.getElementById("ops-day-slot");
   const finSlot = document.getElementById("ops-finance-slot");
+  const ledgerSlot = document.getElementById("ops-business-ledger-slot");
   const dayPage = document.getElementById("page-day");
   const finPage = document.getElementById("page-finance");
-  if (!daySlot || !finSlot || !dayPage || !finPage) return;
+  const ledgerPage = document.getElementById("page-business-ledger");
+  if (!daySlot || !finSlot || !ledgerSlot || !dayPage || !finPage || !ledgerPage)
+    return;
 
   dayPage.classList.remove("active");
   finPage.classList.remove("active");
+  ledgerPage.classList.remove("active");
   dayPage.classList.add("op-module");
   finPage.classList.add("op-module");
+  ledgerPage.classList.add("op-module");
   daySlot.appendChild(dayPage);
   finSlot.appendChild(finPage);
+  ledgerSlot.appendChild(ledgerPage);
   _operationsMounted = true;
 }
 
 function showOperationsTab(tab) {
-  _activeOperationsTab = tab === "finance" ? "finance" : "day";
+  _activeOperationsTab = ["finance", "business-ledger"].includes(tab)
+    ? tab
+    : "day";
   mountOperationsPage();
-  ["day", "finance"].forEach((name) => {
+  ["day", "finance", "business-ledger"].forEach((name) => {
     const btn = document.getElementById("ops-tab-" + name);
     const slot = document.getElementById("ops-" + name + "-slot");
     if (btn) btn.classList.toggle("active", name === _activeOperationsTab);
@@ -3477,8 +3506,10 @@ function showOperationsTab(tab) {
     updateDayLiveStats();
     renderDaySessionsList();
     renderDayState();
-  } else {
+  } else if (_activeOperationsTab === "finance") {
     renderFinancePage();
+  } else {
+    renderBusinessLedger();
   }
   saveLastView();
 }
@@ -3489,7 +3520,7 @@ function resolvePageRoute(id) {
       id === "list" ? "stock" : id === "monitor" ? "stock-control" : id;
     return "inventory";
   }
-  if (id === "day" || id === "finance") {
+  if (id === "day" || id === "finance" || id === "business-ledger") {
     _activeOperationsTab = id;
     return "operations";
   }
@@ -15420,6 +15451,26 @@ function _syncValue(record) {
   );
 }
 
+function _localDataValue(record) {
+  const syncMetadata = new Set([
+    "_syncVersion",
+    "_syncMutationId",
+    "_syncUpdatedAt",
+    "_syncClient",
+    "_syncDeleted",
+    "_hlc",
+  ]);
+  return JSON.stringify(
+    Object.keys(record || {})
+      .filter((key) => key !== "id" && !syncMetadata.has(key))
+      .sort()
+      .reduce((out, key) => {
+        out[key] = record[key];
+        return out;
+      }, {}),
+  );
+}
+
 async function _findLocalForRemote(store, data, fbId) {
   const rows = await dbAll(store);
   if (data.fbId || fbId) {
@@ -15811,7 +15862,6 @@ async function forcePushToFirebase(silent = false) {
     if (!silent) toast("Warning: Connect Firebase first", "err");
     return;
   }
-  await deduplicateSales();
   if (!silent) setFbStatus("syncing");
   // Local writes are queued at the point of change. Do not scan and requeue
   // every local record here, otherwise each manual push creates a full upload.
@@ -18557,7 +18607,8 @@ function navAccessKey(id) {
   if (id === "sell-form") return "sell";
   if (id === "list" || id === "wishlist" || id === "add" || id === "monitor")
     return "inventory";
-  if (id === "day" || id === "finance") return "operations";
+  if (id === "day" || id === "finance" || id === "business-ledger")
+    return "operations";
   if (id === "history") return "sell";
   return id;
 }
@@ -18574,7 +18625,7 @@ function resolveLandingPage(user, rawLastPage) {
     return "inventory";
   }
   let last = rawLastPage || "dash";
-  if (last === "day" || last === "finance") {
+  if (last === "day" || last === "finance" || last === "business-ledger") {
     _activeOperationsTab = last;
     last = "operations";
   }
@@ -21885,6 +21936,1314 @@ window.dismissAppUpdate = dismissAppUpdate;
 window.dismissInstall = dismissInstall;
 window.editItem = editItem;
 window.filterFinance = filterFinance;
+
+let _businessLedgerFilter = "all";
+
+const BUSINESS_LEDGER_ACCOUNTS = {
+  cash: "Cash",
+  mpesa: "M-Pesa",
+  till: "Till",
+  bank: "Bank",
+  unassigned: "Unassigned",
+};
+
+const BUSINESS_LEDGER_LABELS = {
+  opening_balance: "Opening cash balance",
+  injection: "Owner cash injection",
+  investment: "Additional investment",
+  loan_received: "Loan received",
+  other_income: "Other income",
+  stock_purchase: "Stock purchase",
+  expense: "Operating expense",
+  wages: "Wages / commissions",
+  withdrawal: "Owner cash withdrawal",
+  loan_repayment: "Loan principal repaid",
+  customer_deposit: "Customer deposit received",
+  customer_deposit_applied: "Customer deposit applied to sale",
+  customer_deposit_refund: "Customer deposit refunded",
+  supplier_advance: "Supplier advance paid",
+  supplier_advance_settled: "Supplier advance applied to stock",
+  supplier_credit_purchase: "Stock received on supplier credit",
+  supplier_payment: "Supplier payable paid",
+  supplier_return_refund: "Supplier return refund",
+  supplier_return_credit: "Supplier return credit",
+  supplier_rebate: "Supplier rebate received",
+  supplier_freight: "Stock delivery / landed cost",
+  owner_stock_contribution: "Owner added stock",
+  stock_business_use: "Stock used by shop",
+  stock_donation: "Stock donated / given away",
+  owner_stock_withdrawal: "Owner took stock",
+  stock_writeoff: "Damaged / lost stock",
+  stock_count_adjustment: "Physical stock-count adjustment",
+  stock_transfer: "Stock location transfer",
+  bad_debt: "Customer debt written off",
+  voucher_sale: "Gift card / voucher sold",
+  voucher_redemption: "Gift card / voucher redeemed",
+  customer_deposit_forfeit: "Customer deposit forfeited",
+  tax_collected: "Tax collected",
+  tax_remittance: "Tax remitted",
+  equipment_purchase: "Equipment purchased",
+  equipment_contribution: "Owner contributed equipment",
+  depreciation: "Equipment depreciation",
+  cash_adjustment: "Cash-count adjustment",
+  account_transfer: "Transfer between cash accounts",
+  sale: "Sale",
+  credit_sale: "Credit sale (not collected)",
+  deposit_sale: "Sale paid from customer deposit",
+  voucher_redemption_sale: "Sale paid by gift card / voucher",
+  customer_payment: "Customer credit payment",
+};
+
+const BUSINESS_LEDGER_STOCK_TYPES = new Set([
+  "owner_stock_contribution",
+  "supplier_credit_purchase",
+  "supplier_advance_settled",
+  "supplier_return_refund",
+  "supplier_return_credit",
+  "stock_business_use",
+  "stock_donation",
+  "owner_stock_withdrawal",
+  "stock_writeoff",
+  "stock_count_adjustment",
+  "stock_transfer",
+]);
+
+const BUSINESS_LEDGER_STOCK_OUT_TYPES = new Set([
+  "supplier_return_refund",
+  "supplier_return_credit",
+  "stock_business_use",
+  "stock_donation",
+  "owner_stock_withdrawal",
+  "stock_writeoff",
+]);
+
+function businessLedgerEffects(type, amount, adjustmentDirection = "in") {
+  const value = Number(amount);
+  if (!Number.isFinite(value) || value < 0) return null;
+  const effects = {
+    cash: 0,
+    customerDeposits: 0,
+    supplierAdvances: 0,
+    supplierPayables: 0,
+    customerReceivables: 0,
+    vouchers: 0,
+    loans: 0,
+    taxesPayable: 0,
+    equipment: 0,
+    ownerEquity: 0,
+    income: 0,
+    expenses: 0,
+    stockCostAdjustments: 0,
+  };
+  const apply = (field, multiplier) => {
+    effects[field] = value * multiplier;
+  };
+  const cashIn = () => apply("cash", 1);
+  const cashOut = () => apply("cash", -1);
+  switch (type) {
+    case "opening_balance":
+    case "injection":
+    case "investment":
+      cashIn();
+      if (type !== "opening_balance") apply("ownerEquity", 1);
+      break;
+    case "loan_received":
+      cashIn();
+      apply("loans", 1);
+      break;
+    case "other_income":
+      cashIn();
+      apply("income", 1);
+      break;
+    case "expense":
+    case "wages":
+      cashOut();
+      apply("expenses", 1);
+      break;
+    case "withdrawal":
+      cashOut();
+      apply("ownerEquity", -1);
+      break;
+    case "loan_repayment":
+      cashOut();
+      apply("loans", -1);
+      break;
+    case "customer_deposit":
+      cashIn();
+      apply("customerDeposits", 1);
+      break;
+    case "customer_deposit_applied":
+      apply("customerDeposits", -1);
+      apply("customerReceivables", -1);
+      break;
+    case "customer_deposit_refund":
+      cashOut();
+      apply("customerDeposits", -1);
+      break;
+    case "supplier_advance":
+      cashOut();
+      apply("supplierAdvances", 1);
+      break;
+    case "supplier_advance_settled":
+      apply("supplierAdvances", -1);
+      break;
+    case "supplier_credit_purchase":
+      apply("supplierPayables", 1);
+      break;
+    case "supplier_payment":
+      cashOut();
+      apply("supplierPayables", -1);
+      break;
+    case "supplier_return_refund":
+      cashIn();
+      break;
+    case "supplier_return_credit":
+      apply("supplierPayables", -1);
+      break;
+    case "supplier_rebate":
+      cashIn();
+      apply("stockCostAdjustments", -1);
+      break;
+    case "supplier_freight":
+      cashOut();
+      apply("stockCostAdjustments", 1);
+      break;
+    case "owner_stock_contribution":
+      apply("ownerEquity", 1);
+      break;
+    case "stock_business_use":
+    case "stock_donation":
+    case "stock_writeoff":
+      apply("expenses", 1);
+      break;
+    case "owner_stock_withdrawal":
+      apply("ownerEquity", -1);
+      break;
+    case "stock_count_adjustment":
+      if (adjustmentDirection === "out") apply("expenses", 1);
+      else apply("income", 1);
+      break;
+    case "stock_transfer":
+      break;
+    case "bad_debt":
+      apply("customerReceivables", -1);
+      apply("expenses", 1);
+      break;
+    case "voucher_sale":
+      cashIn();
+      apply("vouchers", 1);
+      break;
+    case "voucher_redemption":
+      apply("vouchers", -1);
+      apply("customerReceivables", -1);
+      break;
+    case "customer_deposit_forfeit":
+      apply("customerDeposits", -1);
+      apply("income", 1);
+      break;
+    case "tax_collected":
+      cashIn();
+      apply("taxesPayable", 1);
+      break;
+    case "tax_remittance":
+      cashOut();
+      apply("taxesPayable", -1);
+      break;
+    case "equipment_purchase":
+      cashOut();
+      apply("equipment", 1);
+      break;
+    case "equipment_contribution":
+      apply("equipment", 1);
+      apply("ownerEquity", 1);
+      break;
+    case "depreciation":
+      apply("equipment", -1);
+      apply("expenses", 1);
+      break;
+    case "cash_adjustment":
+      apply("cash", adjustmentDirection === "out" ? -1 : 1);
+      apply(adjustmentDirection === "out" ? "expenses" : "income", 1);
+      break;
+    case "account_transfer":
+      break;
+    default:
+      return null;
+  }
+  return effects;
+}
+
+function normalizeBusinessLedgerAccount(account) {
+  const value = String(account || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+  if (value === "mpesa" || value === "mobilemoney") return "mpesa";
+  if (value === "bank") return "bank";
+  if (value === "till" || value === "card") return "till";
+  if (value === "cash") return "cash";
+  return "unassigned";
+}
+
+function businessLedgerStockValue(items, shoeSizes) {
+  const sizesByItem = new Map();
+  for (const size of shoeSizes) {
+    const key = String(size.itemId || "");
+    if (!sizesByItem.has(key)) sizesByItem.set(key, []);
+    sizesByItem.get(key).push(size);
+  }
+  let value = 0;
+  let unknownCostCount = 0;
+  for (const item of items) {
+    if (item.isRecord) continue;
+    const unitCost = Number(item.buyPrice ?? item.buy ?? item.defaultBuy);
+    if (item.isShoe) {
+      for (const size of sizesByItem.get(String(item.id)) || []) {
+        const qty = Number(size.qtyCache ?? size.qty ?? 0);
+        const cost = Number(size.buyPrice ?? size.buy ?? unitCost);
+        if (qty <= 0) continue;
+        if (Number.isFinite(cost) && cost >= 0) value += qty * cost;
+        else unknownCostCount += 1;
+      }
+      continue;
+    }
+    const qty = Number(item.qtyCache ?? item.qty ?? 0);
+    if (qty <= 0) continue;
+    if (Number.isFinite(unitCost) && unitCost >= 0) value += qty * unitCost;
+    else unknownCostCount += 1;
+  }
+  return { value, unknownCostCount };
+}
+
+function buildBusinessLedgerData(
+  finances,
+  sales,
+  customerTransactions = [],
+  items = [],
+  shoeSizes = [],
+) {
+  const entries = [];
+  const totals = {
+    customerDeposits: 0,
+    supplierAdvances: 0,
+    supplierPayables: 0,
+    customerReceivables: 0,
+    vouchers: 0,
+    loans: 0,
+    taxesPayable: 0,
+    equipment: 0,
+    ownerEquity: 0,
+    income: 0,
+    expenses: 0,
+    stockCostAdjustments: 0,
+  };
+  const itemById = new Map(items.map((item) => [String(item.id), item]));
+  const addEntry = (entry, effects) => {
+    entry.accountingEffects = effects;
+    entry.cashEffect = Number(effects.cash || 0);
+    entry.direction =
+      entry.ledgerType === "account_transfer"
+        ? "transfer"
+        : entry.cashEffect > 0
+          ? "in"
+          : entry.cashEffect < 0
+            ? "out"
+            : "memo";
+    entries.push(entry);
+  };
+
+  for (const sale of sales) {
+    const qty = Number(sale.qty || 0);
+    const revenue =
+      sale.revenue !== undefined && sale.revenue !== null && sale.revenue !== ""
+        ? Number(sale.revenue)
+        : Number(sale.priceUsed || 0) * qty;
+    if (!Number.isFinite(revenue) || revenue < 0) continue;
+    const item = itemById.get(String(sale.itemId));
+    const isRecord = Boolean(sale.isRecord || item?.isRecord);
+    const buyPrice = Number(sale.buyPrice ?? item?.buyPrice ?? item?.buy);
+    const cogs =
+      isRecord || !Number.isFinite(buyPrice) || buyPrice < 0
+        ? 0
+        : buyPrice * qty;
+    const defaultMethod = String(sale.paymentMethod || "cash").toLowerCase();
+    const savedTenders = Array.isArray(sale.paymentBreakdown)
+      ? sale.paymentBreakdown
+          .filter(
+            (tender) =>
+              tender &&
+              Number.isFinite(Number(tender.amount)) &&
+              Number(tender.amount) > 0,
+          )
+          .map((tender) => ({
+            method: String(tender.method || defaultMethod).toLowerCase(),
+            amount: Number(tender.amount),
+          }))
+      : [];
+    const tenders = savedTenders.length
+      ? savedTenders
+      : [{ method: defaultMethod, amount: revenue }];
+    tenders.forEach((tender, index) => {
+      const isCredit = tender.method === "credit";
+      const isDeposit = tender.method === "customer_deposit";
+      const isVoucher = tender.method === "voucher";
+      const effects = businessLedgerEffects("other_income", tender.amount);
+      if (!effects) return;
+      effects.cash =
+        isCredit || isDeposit || isVoucher ? 0 : tender.amount;
+      effects.income = index === 0 ? revenue : 0;
+      effects.customerReceivables = isCredit ? tender.amount : 0;
+      effects.customerDeposits = isDeposit ? -tender.amount : 0;
+      effects.vouchers = isVoucher ? -tender.amount : 0;
+      effects.expenses = index === 0 ? cogs : 0;
+      const ledgerType = isCredit
+        ? "credit_sale"
+        : isDeposit
+          ? "deposit_sale"
+          : isVoucher
+            ? "voucher_redemption_sale"
+            : "sale";
+      addEntry(
+        {
+          id:
+            "sale_" +
+            sale.id +
+            (tenders.length > 1 ? "_tender_" + index : ""),
+          source: "sale",
+          sourceId: sale.id,
+          ledgerType,
+          label: BUSINESS_LEDGER_LABELS[ledgerType],
+          description:
+            (sale.itemName || sale.itemCode || "Item") +
+            " x " +
+            (sale.qty || 1),
+          amount: tender.amount,
+          costOfGoodsSold: index === 0 ? cogs : 0,
+          date: sale.businessDate || (sale.date || "").split("T")[0],
+          createdAt: sale.date || sale.createdAt || "",
+          createdBy: sale.soldBy || "",
+          account: normalizeBusinessLedgerAccount(tender.method),
+          paymentMethod: tender.method,
+        },
+        effects,
+      );
+    });
+  }
+
+  for (const transaction of customerTransactions) {
+    const amount = Number(transaction.amount);
+    if (transaction.type !== "payment" || !Number.isFinite(amount) || amount <= 0)
+      continue;
+    const effects = {
+      cash: amount,
+      customerDeposits: 0,
+      supplierAdvances: 0,
+      supplierPayables: 0,
+      customerReceivables: -amount,
+      vouchers: 0,
+      loans: 0,
+      taxesPayable: 0,
+      equipment: 0,
+      ownerEquity: 0,
+      income: 0,
+      expenses: 0,
+      stockCostAdjustments: 0,
+    };
+    addEntry(
+      {
+        id: "customer_payment_" + transaction.id,
+        source: "customer_payment",
+        sourceId: transaction.id,
+        ledgerType: "customer_payment",
+        label: BUSINESS_LEDGER_LABELS.customer_payment,
+        description:
+          (transaction.customerName || "Customer") +
+          " payment" +
+          (transaction.note ? ": " + transaction.note : ""),
+        amount,
+        date: transaction.date || (transaction.createdAt || "").split("T")[0],
+        account: normalizeBusinessLedgerAccount(
+          transaction.paymentMethod || "cash",
+        ),
+        paymentMethod: transaction.paymentMethod || "cash",
+      },
+      effects,
+    );
+  }
+
+  const legacyTypes = {
+    injection: "injection",
+    investment: "investment",
+    stock_purchase: "stock_purchase",
+    expense: "expense",
+    other: "expense",
+    withdrawal: "withdrawal",
+  };
+  for (const entry of finances) {
+    const ledgerType =
+      entry.type === "ledger_entry"
+        ? entry.ledgerType
+        : legacyTypes[entry.type];
+    if (!ledgerType) continue;
+    const amount = Number(entry.amount);
+    if (!Number.isFinite(amount) || amount < 0) continue;
+    let effects =
+      entry.accountingEffects ||
+      (ledgerType === "stock_purchase"
+        ? {
+            cash: -amount,
+            customerDeposits: 0,
+            supplierAdvances: 0,
+            supplierPayables: 0,
+            customerReceivables: 0,
+            vouchers: 0,
+            loans: 0,
+            taxesPayable: 0,
+            equipment: 0,
+            ownerEquity: 0,
+            income: 0,
+            expenses: 0,
+            stockCostAdjustments: 0,
+          }
+        : businessLedgerEffects(ledgerType, amount, entry.adjustmentDirection));
+    if (!effects) continue;
+    const label = BUSINESS_LEDGER_LABELS[ledgerType] || "Business transaction";
+    addEntry(
+      {
+        id: "finance_" + entry.id,
+        source: entry.type === "ledger_entry" ? "ledger" : "finance",
+        sourceId: entry.id,
+        ledgerType,
+        label,
+        cashFlowType: entry.cashFlowType || "",
+        description: entry.description || label,
+        amount,
+        date: entry.date || (entry.createdAt || "").split("T")[0],
+        createdAt: entry.createdAt || "",
+        createdBy: entry.createdBy || "",
+        account: normalizeBusinessLedgerAccount(
+          entry.account || entry.paymentMethod || "cash",
+        ),
+        paymentMethod: entry.paymentMethod || entry.account || "",
+        reference: entry.reference || "",
+        party: entry.party || "",
+        reversalOf: entry.reversalOf || null,
+        fromAccount: entry.fromAccount || "",
+        toAccount: entry.toAccount || "",
+        locationFrom: entry.locationFrom || "",
+        locationTo: entry.locationTo || "",
+        stockQty: Number(entry.stockQty || 0),
+      },
+      effects,
+    );
+  }
+
+  entries.sort(
+    (a, b) =>
+      new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime() ||
+      String(a.createdAt || "").localeCompare(String(b.createdAt || "")),
+  );
+  const accountBalances = Object.fromEntries(
+    Object.keys(BUSINESS_LEDGER_ACCOUNTS).map((account) => [account, 0]),
+  );
+  for (const entry of entries) {
+    const effect = entry.accountingEffects;
+    if (entry.ledgerType === "account_transfer") {
+      const fromAccount = normalizeBusinessLedgerAccount(entry.fromAccount);
+      const toAccount = normalizeBusinessLedgerAccount(entry.toAccount);
+      accountBalances[fromAccount] -= entry.amount;
+      accountBalances[toAccount] += entry.amount;
+    } else {
+      accountBalances[entry.account] += entry.cashEffect;
+    }
+    for (const key of Object.keys(totals))
+      totals[key] += Number(effect[key] || 0);
+    entry.balance = Object.values(accountBalances).reduce(
+      (total, value) => total + value,
+      0,
+    );
+  }
+  const moneyIn = entries.reduce(
+    (total, entry) => total + Math.max(0, entry.cashEffect),
+    0,
+  );
+  const moneyOut = entries.reduce(
+    (total, entry) => total + Math.max(0, -entry.cashEffect),
+    0,
+  );
+  entries.sort(
+    (a, b) =>
+      new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime() ||
+      String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
+  );
+  const stock = businessLedgerStockValue(items, shoeSizes);
+  return {
+    entries,
+    moneyIn,
+    moneyOut,
+    currentBalance: moneyIn - moneyOut,
+    accountBalances,
+    stockValue: stock.value,
+    unknownStockCostCount: stock.unknownCostCount,
+    ...totals,
+  };
+}
+
+async function renderBusinessLedger() {
+  const [finances, sales, customerTransactions, items, shoeSizes] =
+    await Promise.all([
+      dbAll("finances"),
+      dbAll("sales"),
+      dbAll("customer_txns"),
+      dbAll("items"),
+      dbAll("shoe_sizes"),
+    ]);
+  const data = buildBusinessLedgerData(
+    finances,
+    sales,
+    customerTransactions,
+    items,
+    shoeSizes,
+  );
+  const dateInput = document.getElementById("ledger-date");
+  if (dateInput && !dateInput.value) dateInput.value = todayDateStr();
+  const setText = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = fmtN(value);
+  };
+  setText("ledger-money-in", data.moneyIn);
+  setText("ledger-money-out", data.moneyOut);
+  setText("ledger-net", data.currentBalance);
+  setText("ledger-stock-value", data.stockValue);
+  const netKpi = document.getElementById("ledger-net-kpi");
+  if (netKpi)
+    netKpi.className =
+      "fin-kpi " + (data.currentBalance >= 0 ? "green" : "red");
+
+  ["all", "in", "out", "memo"].forEach((filter) => {
+    const button = document.getElementById("ledger-filter-" + filter);
+    if (button)
+      button.classList.toggle("active", filter === _businessLedgerFilter);
+  });
+  const list = document.getElementById("business-ledger-list");
+  if (!list) return;
+  const entries =
+    _businessLedgerFilter === "all"
+      ? data.entries
+      : data.entries.filter(
+          (entry) =>
+            entry.direction === _businessLedgerFilter ||
+            (_businessLedgerFilter === "memo" &&
+              entry.direction === "transfer"),
+        );
+  const reversedEntryIds = new Set(
+    data.entries
+      .filter((entry) => entry.reversalOf != null)
+      .map((entry) => String(entry.reversalOf)),
+  );
+  if (!entries.length) {
+    list.innerHTML =
+      '<div style="text-align:center;padding:28px 16px;color:var(--muted);font-size:13px;">No ledger transactions yet.</div>';
+    return;
+  }
+  list.innerHTML =
+    '<div class="business-ledger-table-wrap"><table class="business-ledger-table" aria-label="Business ledger transactions"><thead><tr><th>Date</th><th>Transaction</th><th class="business-ledger-amount">Amount</th><th class="business-ledger-action">Action</th></tr></thead><tbody>' +
+    entries
+      .map((entry) => {
+        const dateValue = entry.date || "";
+        const parsedDate = new Date(
+          /^\d{4}-\d{2}-\d{2}$/.test(dateValue)
+            ? dateValue + "T12:00:00"
+            : dateValue,
+        );
+        const dateLabel = Number.isNaN(parsedDate.getTime())
+          ? "-"
+          : parsedDate.toLocaleDateString("en-GB", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+            });
+        const isIn = entry.direction === "in";
+        const isOut = entry.direction === "out";
+        const color = isIn
+          ? "var(--green)"
+          : isOut
+            ? "var(--red)"
+            : "var(--muted)";
+        const sign = isIn ? "+" : isOut ? "−" : "•";
+        const method = entry.paymentMethod
+          ? " · " + String(entry.paymentMethod)
+          : "";
+        const transfer = entry.direction === "transfer"
+          ? " · " + entry.fromAccount + " → " + entry.toAccount
+          : "";
+        const nonCash =
+          !entry.cashEffect && entry.direction !== "transfer"
+          ? " · Non-cash"
+          : "";
+        const reference = entry.reference
+          ? " · Ref " + entry.reference
+          : "";
+        const stockNote = entry.stockQty
+          ? " · " +
+            entry.stockQty +
+            " pcs" +
+            (entry.locationFrom && entry.locationTo
+              ? " · " + entry.locationFrom + " → " + entry.locationTo
+              : "")
+          : "";
+        const actor = entry.createdBy ? " · By " + entry.createdBy : "";
+        const details =
+          entry.label +
+          (entry.cashFlowType && entry.description
+            ? " · " + entry.description
+            : "") +
+          method +
+          transfer +
+          (entry.party ? " · " + entry.party : "") +
+          reference +
+          stockNote +
+          actor +
+          nonCash;
+        const reversalButton =
+          entry.source === "ledger" &&
+          !entry.reversalOf &&
+          !reversedEntryIds.has(String(entry.sourceId))
+            ? '<button type="button" onclick="reverseBusinessLedgerEntry(' +
+              Number(entry.sourceId) +
+              ')" class="business-ledger-reverse">Reverse</button>'
+            : "";
+        return (
+          "<tr>" +
+          '<td class="business-ledger-date">' +
+          dateLabel +
+          "</td>" +
+          '<td class="business-ledger-description">' +
+          '<div class="business-ledger-title">' +
+          escapeHtml(entry.cashFlowType || entry.description || "") +
+          "</div>" +
+          '<div class="business-ledger-details" title="' +
+          escapeHtml(details) +
+          '">' +
+          escapeHtml(details) +
+          "</div>" +
+          "</td>" +
+          '<td class="business-ledger-amount" style="color:' +
+          color +
+          ';">' +
+          (entry.cashEffect ? sign : "") +
+          fmtN(entry.amount) +
+          "</td>" +
+          '<td class="business-ledger-action">' +
+          reversalButton +
+          "</td></tr>"
+        );
+      })
+      .join("") +
+    "</tbody></table></div>";
+  updateBusinessLedgerForm();
+}
+
+async function getBusinessLedgerSnapshot() {
+  const [finances, sales, customerTransactions] = await Promise.all([
+    dbAll("finances"),
+    dbAll("sales"),
+    dbAll("customer_txns"),
+  ]);
+  return buildBusinessLedgerData(finances, sales, customerTransactions);
+}
+
+function updateBusinessLedgerOptionSigns() {
+  const typeSelect = document.getElementById("ledger-type");
+  if (!typeSelect) return;
+  const direction =
+    document.getElementById("ledger-adjustment-direction")?.value || "in";
+  const sign = direction === "out" ? "−" : "+";
+  const labels = {
+    cash_adjustment: "Cash-count over / short",
+    stock_count_adjustment: "Physical stock-count adjustment",
+  };
+  Array.from(typeSelect.options).forEach((option) => {
+    if (labels[option.value])
+      option.textContent = sign + " " + labels[option.value];
+  });
+}
+
+async function updateBusinessLedgerForm() {
+  updateBusinessLedgerOptionSigns();
+  const typeSelect = document.getElementById("ledger-type");
+  const type = typeSelect?.value || "";
+  const amountInput = document.getElementById("ledger-amount");
+  const previousType = typeSelect?.dataset.ledgerType || "";
+  if (typeSelect && previousType !== type && amountInput)
+    amountInput.value = "";
+  const cashFlowTypeInput = document.getElementById("ledger-flow-type");
+  if (
+    cashFlowTypeInput &&
+    previousType !== type &&
+    (!cashFlowTypeInput.value ||
+      cashFlowTypeInput.value === BUSINESS_LEDGER_LABELS[previousType])
+  )
+    cashFlowTypeInput.value = BUSINESS_LEDGER_LABELS[type] || "";
+  if (typeSelect) typeSelect.dataset.ledgerType = type;
+  const stockFields = document.getElementById("ledger-stock-fields");
+  const adjustmentField = document.getElementById("ledger-adjustment-field");
+  const transferFields = document.getElementById("ledger-transfer-fields");
+  const locationFields = document.getElementById("ledger-location-fields");
+  const stockRequired = BUSINESS_LEDGER_STOCK_TYPES.has(type);
+  const supplierReturn =
+    type === "supplier_return_refund" || type === "supplier_return_credit";
+  if (amountInput) {
+    amountInput.readOnly = stockRequired && !supplierReturn;
+    amountInput.placeholder = supplierReturn
+      ? "Refund / credit amount *"
+      : stockRequired
+        ? "Calculated from item cost × quantity"
+        : "Amount *";
+  }
+  if (stockFields) stockFields.hidden = !stockRequired;
+  if (adjustmentField)
+    adjustmentField.hidden =
+      type !== "cash_adjustment" && type !== "stock_count_adjustment";
+  if (transferFields) transferFields.hidden = type !== "account_transfer";
+  if (locationFields) locationFields.hidden = type !== "stock_transfer";
+
+  const stockSelect = document.getElementById("ledger-stock-item");
+  if (stockSelect && stockRequired) {
+    let items;
+    let sizes;
+    try {
+      [items, sizes] = await Promise.all([
+        dbAll("items"),
+        dbAll("shoe_sizes"),
+      ]);
+    } catch (error) {
+      console.error("[updateBusinessLedgerForm]", error);
+      toast("Could not load tracked stock: " + error.message, "err");
+      return;
+    }
+    const options = ['<option value="">Choose tracked item *</option>'];
+    items
+      .filter((item) => !item.isRecord)
+      .forEach((item) => {
+        if (item.isShoe) {
+          sizes
+            .filter((size) => String(size.itemId) === String(item.id))
+            .forEach((size) => {
+              options.push(
+                '<option value="' +
+                  escapeHtml(String(item.id) + "::" + String(size.id)) +
+                  '">' +
+                  escapeHtml(
+                    (item.name || item.code || "Shoe") +
+                      " · size " +
+                      size.size +
+                      " (" +
+                      String(item.code || "") +
+                      ")",
+                  ) +
+                  "</option>",
+              );
+            });
+        } else {
+          options.push(
+            '<option value="' +
+              escapeHtml(String(item.id) + "::") +
+              '">' +
+              escapeHtml(
+                (item.name || item.code || "Item") +
+                  " (" +
+                  String(item.code || "") +
+                  ")",
+              ) +
+              "</option>",
+          );
+        }
+      });
+    const currentValue = stockSelect.value;
+    stockSelect.innerHTML = options.join("");
+    if (options.some((option) => option.includes('value="' + currentValue + '"')))
+      stockSelect.value = currentValue;
+  }
+  await previewBusinessLedgerStockValue();
+}
+
+async function previewBusinessLedgerStockValue() {
+  const type = document.getElementById("ledger-type")?.value || "";
+  if (
+    !BUSINESS_LEDGER_STOCK_TYPES.has(type) ||
+    type === "supplier_return_refund" ||
+    type === "supplier_return_credit"
+  )
+    return;
+  const target = String(
+    document.getElementById("ledger-stock-item")?.value || "",
+  );
+  const [itemIdText, sizeIdText] = target.split("::");
+  const itemId = Number(itemIdText);
+  const qty = Number(document.getElementById("ledger-stock-qty")?.value || 0);
+  const amountInput = document.getElementById("ledger-amount");
+  if (!amountInput) return;
+  if (!itemId || !Number.isInteger(qty) || qty < 1) {
+    amountInput.value = "";
+    return;
+  }
+  try {
+    const item = await dbGet("items", itemId);
+    if (!item || item.isRecord) {
+      amountInput.value = "";
+      return;
+    }
+    let cost = Number(item.buyPrice ?? item.buy ?? item.defaultBuy);
+    if (sizeIdText) {
+      const size = await dbGet("shoe_sizes", Number(sizeIdText));
+      if (!size || String(size.itemId) !== String(item.id)) {
+        amountInput.value = "";
+        return;
+      }
+      cost = Number(size.buyPrice ?? size.buy ?? cost);
+    }
+    amountInput.value =
+      Number.isFinite(cost) && cost >= 0 ? String(cost * qty) : "";
+  } catch (error) {
+    console.error("[previewBusinessLedgerStockValue]", error);
+    toast("Could not calculate stock value: " + error.message, "err");
+    amountInput.value = "";
+  }
+}
+
+async function persistBusinessLedgerEntry(entry, stockMutation = null) {
+  let stockMove = null;
+  if (stockMutation) {
+    stockMove = await appendStockMove(stockMutation);
+    if (!stockMove) throw new Error("Could not save the stock movement.");
+  }
+  try {
+    entry.id = await dbAdd("finances", entry);
+    entry.fbId = "fin_ledger_" + _syncUuid();
+    await dbPut("finances", entry);
+    await _queueSync("finances", entry);
+  } catch (error) {
+    const cleanupErrors = [];
+    if (entry.id != null) {
+      try {
+        await dbDelete("finances", entry.id);
+        if (entry.fbId) await _queueSync("finances", entry, "delete");
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError.message);
+      }
+    }
+    if (stockMove && stockMutation) {
+      try {
+        await appendStockMove({
+          ...stockMutation,
+          delta: -Number(stockMutation.delta),
+          reason: "ledger_rollback",
+          refId: "rollback:" + stockMutation.refId,
+        });
+      } catch (rollbackError) {
+        cleanupErrors.push("stock rollback: " + rollbackError.message);
+      }
+    }
+    if (cleanupErrors.length)
+      throw new Error(
+        "Ledger save failed; cleanup also failed: " +
+          cleanupErrors.join("; "),
+      );
+    throw error;
+  }
+  return entry;
+}
+
+async function _saveBusinessLedgerEntry() {
+  const type = document.getElementById("ledger-type")?.value || "";
+  const cashFlowType = String(
+    document.getElementById("ledger-flow-type")?.value || "",
+  ).trim();
+  const date = document.getElementById("ledger-date")?.value || todayDateStr();
+  const description = String(
+    document.getElementById("ledger-desc")?.value || "",
+  ).trim();
+  const account = normalizeBusinessLedgerAccount(
+    document.getElementById("ledger-account")?.value,
+  );
+  const adjustmentDirection =
+    document.getElementById("ledger-adjustment-direction")?.value || "in";
+  if (!BUSINESS_LEDGER_LABELS[type])
+    return Validate.fail("Choose a transaction type", "ledger-type");
+  if (!cashFlowType)
+    return Validate.fail("Enter a cash flow type", "ledger-flow-type");
+  if (cashFlowType.length > 100)
+    return Validate.fail("Cash flow type is too long", "ledger-flow-type");
+  if (!description)
+    return Validate.fail("Enter notes for this transaction", "ledger-desc");
+  if (description.length > 200)
+    return Validate.fail("Notes are too long", "ledger-desc");
+  const dateCheck = Validate.financeDate(date, "ledger-date");
+  if (dateCheck === false) return;
+  if (
+    dateCheck === "future" &&
+    !confirm("Date is in the future - are you sure?")
+  )
+    return;
+
+  let amount = Number(document.getElementById("ledger-amount")?.value || 0);
+  let stockMutation = null;
+  let stockDelta = 0;
+  let stockUnitCost = 0;
+  let stockItemId = null;
+  let stockSizeId = null;
+  let stockQty = 0;
+  if (BUSINESS_LEDGER_STOCK_TYPES.has(type)) {
+    const target = String(
+      document.getElementById("ledger-stock-item")?.value || "",
+    );
+    const [itemIdText, sizeIdText] = target.split("::");
+    const itemId = Number(itemIdText);
+    const item = itemId ? await dbGet("items", itemId) : null;
+    if (!item || item.isRecord)
+      return Validate.fail("Choose a tracked item", "ledger-stock-item");
+    stockSizeId = sizeIdText || null;
+    stockItemId = item.id;
+    stockQty = Number(
+      document.getElementById("ledger-stock-qty")?.value || 0,
+    );
+    if (!Number.isInteger(stockQty) || stockQty < 1)
+      return Validate.fail("Enter a whole quantity", "ledger-stock-qty");
+    let cost = Number(item.buyPrice ?? item.buy ?? item.defaultBuy);
+    let targetRecord = item;
+    if (stockSizeId) {
+      const size = await dbGet("shoe_sizes", Number(stockSizeId));
+      if (!size || String(size.itemId) !== String(item.id))
+        return Validate.fail("Choose a valid shoe size", "ledger-stock-item");
+      targetRecord = size;
+      cost = Number(size.buyPrice ?? size.buy ?? cost);
+    }
+    if (!Number.isFinite(cost) || cost < 0)
+      return Validate.fail(
+        "This tracked item has no valid buy cost",
+        "ledger-stock-item",
+      );
+    const stockValue = cost * stockQty;
+    if (!Number.isFinite(stockValue) || stockValue <= 0)
+      return Validate.fail("The stock value must be greater than zero", "ledger-stock-qty");
+    const manualSupplierReturn =
+      type === "supplier_return_refund" || type === "supplier_return_credit";
+    if (manualSupplierReturn) {
+      if (!Number.isFinite(amount) || amount <= 0)
+        return Validate.fail(
+          "Enter the actual refund or supplier credit amount",
+          "ledger-amount",
+        );
+    } else amount = stockValue;
+    const stockOut = BUSINESS_LEDGER_STOCK_OUT_TYPES.has(type);
+    if (type === "stock_transfer")
+      stockDelta = 0;
+    else if (type === "stock_count_adjustment")
+      stockDelta = (adjustmentDirection === "out" ? -1 : 1) * stockQty;
+    else stockDelta = stockOut ? -stockQty : stockQty;
+    if (stockDelta < 0) {
+      const available = await readableStockQty(targetRecord, stockSizeId);
+      if (available < Math.abs(stockDelta))
+        return Validate.fail(
+          "There are only " + available + " in stock",
+          "ledger-stock-qty",
+        );
+    }
+    stockMutation = {
+      itemId: item.id,
+      sizeId: stockSizeId,
+      delta: stockDelta,
+      reason: "ledger_" + type,
+      refId: "ledger:" + _syncUuid(),
+      actor: currentUser ? currentUser.username : "system",
+      source: "business-ledger",
+    };
+    stockUnitCost = cost;
+    if (!stockDelta) stockMutation = null;
+    const amountInput = document.getElementById("ledger-amount");
+    if (amountInput) amountInput.value = String(amount);
+  } else if (!Number.isFinite(amount) || amount <= 0) {
+    return Validate.fail("Enter an amount greater than zero", "ledger-amount");
+  }
+
+  if (type === "account_transfer") {
+    const fromAccount = normalizeBusinessLedgerAccount(
+      document.getElementById("ledger-transfer-from")?.value,
+    );
+    const toAccount = normalizeBusinessLedgerAccount(
+      document.getElementById("ledger-transfer-to")?.value,
+    );
+    if (fromAccount === toAccount)
+      return Validate.fail("Choose two different accounts", "ledger-transfer-to");
+  }
+  if (type === "stock_transfer") {
+    const from = String(
+      document.getElementById("ledger-location-from")?.value || "",
+    ).trim();
+    const to = String(
+      document.getElementById("ledger-location-to")?.value || "",
+    ).trim();
+    if (!from || !to)
+      return Validate.fail("Enter both stock locations", "ledger-location-from");
+    if (from.toLowerCase() === to.toLowerCase())
+      return Validate.fail("Choose two different locations", "ledger-location-to");
+    const targetValue = String(
+      document.getElementById("ledger-stock-item")?.value || "",
+    );
+    const [itemIdText, sizeIdText] = targetValue.split("::");
+    const transferItem = itemIdText
+      ? await dbGet("items", Number(itemIdText))
+      : null;
+    const transferTarget = sizeIdText
+      ? await dbGet("shoe_sizes", Number(sizeIdText))
+      : transferItem;
+    const available = await readableStockQty(transferTarget, sizeIdText || null);
+    if (available < stockQty)
+      return Validate.fail(
+        "There are only " + available + " in stock to transfer",
+        "ledger-stock-qty",
+      );
+  }
+  const effects = businessLedgerEffects(
+    type,
+    amount,
+    adjustmentDirection,
+  );
+  if (!effects) return Validate.fail("This transaction is not supported", "ledger-type");
+  const [existingFinances, existingSales, existingCustomerTransactions] =
+    await Promise.all([
+      dbAll("finances"),
+      dbAll("sales"),
+      dbAll("customer_txns"),
+    ]);
+  const currentBalances = buildBusinessLedgerData(
+    existingFinances,
+    existingSales,
+    existingCustomerTransactions,
+  );
+  const balanceConstraints = {
+    customer_deposit_applied: ["customerDeposits", "customerReceivables"],
+    customer_deposit_refund: ["customerDeposits"],
+    customer_deposit_forfeit: ["customerDeposits"],
+    supplier_advance_settled: ["supplierAdvances"],
+    supplier_payment: ["supplierPayables"],
+    supplier_return_credit: ["supplierPayables"],
+    voucher_redemption: ["vouchers", "customerReceivables"],
+    loan_repayment: ["loans"],
+    tax_remittance: ["taxesPayable"],
+    bad_debt: ["customerReceivables"],
+  };
+  for (const requiredBalance of balanceConstraints[type] || []) {
+    if (
+      amount > Math.max(0, Number(currentBalances[requiredBalance] || 0))
+    )
+      return toast(
+        "This exceeds the recorded balance for " +
+          BUSINESS_LEDGER_LABELS[type].toLowerCase(),
+        "err",
+      );
+  }
+  const entry = {
+    type: "ledger_entry",
+    ledgerType: type,
+    cashFlowType,
+    amount,
+    description,
+    category: type,
+    date,
+    account,
+    paymentMethod: account,
+    adjustmentDirection,
+    accountingEffects: effects,
+    createdAt: new Date().toISOString(),
+    createdBy: currentUser ? currentUser.username : "system",
+  };
+  if (type === "account_transfer") {
+    entry.fromAccount = normalizeBusinessLedgerAccount(
+      document.getElementById("ledger-transfer-from")?.value,
+    );
+    entry.toAccount = normalizeBusinessLedgerAccount(
+      document.getElementById("ledger-transfer-to")?.value,
+    );
+    if (
+      amount >
+      Math.max(0, Number(currentBalances.accountBalances[entry.fromAccount] || 0))
+    )
+      return toast("There is not enough balance in the source account", "err");
+  }
+  if (type === "stock_transfer") {
+    entry.locationFrom = String(
+      document.getElementById("ledger-location-from")?.value || "",
+    ).trim();
+    entry.locationTo = String(
+      document.getElementById("ledger-location-to")?.value || "",
+    ).trim();
+  }
+  if (stockQty) {
+    entry.stockItemId = stockItemId;
+    entry.stockSizeId = stockSizeId;
+    entry.stockQty = stockQty;
+    entry.stockDelta = stockDelta;
+    entry.unitCost = stockUnitCost;
+    entry.stockValue = entry.unitCost * stockQty;
+  }
+  try {
+    await persistBusinessLedgerEntry(entry, stockMutation);
+  } catch (error) {
+    console.error("[saveBusinessLedgerEntry]", error);
+    toast("Could not save ledger entry: " + error.message, "err");
+    return;
+  }
+  [
+    "ledger-type",
+    "ledger-flow-type",
+    "ledger-amount",
+    "ledger-desc",
+    "ledger-stock-item",
+    "ledger-stock-qty",
+    "ledger-location-from",
+    "ledger-location-to",
+  ].forEach((id) => {
+    const element = document.getElementById(id);
+    if (element) element.value = "";
+  });
+  const dateInput = document.getElementById("ledger-date");
+  if (dateInput) dateInput.value = todayDateStr();
+  await updateBusinessLedgerForm();
+  window._finReconcileUnlocked = true;
+  _showFinReconcile(true);
+  await renderBusinessLedger();
+  renderFinancePage();
+  renderDashboard();
+  scheduleSync();
+  toast("Ledger entry saved: " + fmtN(amount), "ok");
+}
+
+async function saveBusinessLedgerEntry() {
+  try {
+    await _saveBusinessLedgerEntry();
+  } catch (error) {
+    console.error("[saveBusinessLedgerEntry]", error);
+    toast("Could not save ledger entry: " + error.message, "err");
+  }
+}
+
+async function _reverseBusinessLedgerEntry(id) {
+  const original = await dbGet("finances", Number(id));
+  if (!original || original.type !== "ledger_entry" || original.reversalOf)
+    return toast("This ledger entry cannot be reversed", "err");
+  const finances = await dbAll("finances");
+  if (finances.some((entry) => String(entry.reversalOf) === String(original.id)))
+    return toast("This entry has already been reversed", "err");
+  if (
+    !confirm(
+      "Create a reversal for this entry? The original record will remain in the audit history.",
+    )
+  )
+    return;
+  const effects =
+    original.accountingEffects ||
+    businessLedgerEffects(
+      original.ledgerType,
+      original.amount,
+      original.adjustmentDirection,
+    );
+  if (!effects) return toast("Could not determine the original entry effects", "err");
+  const reversedEffects = Object.fromEntries(
+    Object.entries(effects).map(([key, value]) => [key, -Number(value || 0)]),
+  );
+  const stockMutation =
+    original.stockItemId && Number(original.stockDelta || 0) !== 0
+    ? {
+        itemId: original.stockItemId,
+        sizeId: original.stockSizeId || null,
+        delta: -Number(original.stockDelta || 0),
+        reason: "ledger_reversal",
+        refId: "ledger-reversal:" + original.id,
+        actor: currentUser ? currentUser.username : "system",
+        source: "business-ledger",
+      }
+    : null;
+  if (stockMutation && stockMutation.delta < 0) {
+    const item = await dbGet("items", stockMutation.itemId);
+    const target = stockMutation.sizeId
+      ? await dbGet("shoe_sizes", Number(stockMutation.sizeId))
+      : item;
+    const available = await readableStockQty(target, stockMutation.sizeId);
+    if (available < Math.abs(stockMutation.delta))
+      return toast("Not enough stock to reverse this entry safely", "err");
+  }
+  try {
+    await persistBusinessLedgerEntry(
+      {
+      type: "ledger_entry",
+      ledgerType: original.ledgerType,
+      cashFlowType: original.cashFlowType || "",
+      amount: Number(original.amount),
+      description: "Reversal: " + original.description,
+      category: original.category || original.ledgerType,
+      date: todayDateStr(),
+      account: original.account || "cash",
+      paymentMethod: original.paymentMethod || original.account || "cash",
+      party: original.party || "",
+      reference: original.reference || "",
+      adjustmentDirection: original.adjustmentDirection || "in",
+      accountingEffects: reversedEffects,
+      reversalOf: original.id,
+      createdAt: new Date().toISOString(),
+      createdBy: currentUser ? currentUser.username : "system",
+      },
+      stockMutation,
+    );
+  } catch (error) {
+    console.error("[reverseBusinessLedgerEntry]", error);
+    toast("Could not reverse ledger entry: " + error.message, "err");
+    return;
+  }
+  await renderBusinessLedger();
+  renderFinancePage();
+  renderDashboard();
+  scheduleSync();
+  toast("Reversal recorded", "ok");
+}
+
+async function reverseBusinessLedgerEntry(id) {
+  try {
+    await _reverseBusinessLedgerEntry(id);
+  } catch (error) {
+    console.error("[reverseBusinessLedgerEntry]", error);
+    toast("Could not reverse ledger entry: " + error.message, "err");
+  }
+}
+
+function filterBusinessLedger(direction) {
+  _businessLedgerFilter = ["in", "out", "memo"].includes(direction)
+    ? direction
+    : "all";
+  renderBusinessLedger();
+}
+
+function openBusinessLedgerForm() {
+  const panel = document.getElementById("ledger-entry-panel");
+  if (!panel) {
+    toast("Ledger entry form is unavailable", "err");
+    return;
+  }
+  panel.open = true;
+  const transactionType = document.getElementById("ledger-type");
+  if (transactionType) {
+    transactionType.focus();
+    transactionType.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+}
+
+window.filterBusinessLedger = filterBusinessLedger;
+window.openBusinessLedgerForm = openBusinessLedgerForm;
+window.updateBusinessLedgerForm = updateBusinessLedgerForm;
+window.saveBusinessLedgerEntry = saveBusinessLedgerEntry;
+window.reverseBusinessLedgerEntry = reverseBusinessLedgerEntry;
+window.getBusinessLedgerSnapshot = getBusinessLedgerSnapshot;
 window.cloneProductionDataToStaging = cloneProductionDataToStaging;
 window.deployStagingDataToProduction = deployStagingDataToProduction;
 window.forcePushToFirebase = forcePushToFirebase;

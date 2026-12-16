@@ -1009,9 +1009,17 @@
         >
           <i class="fa-solid fa-wallet"></i> Finance
         </button>
+        <button
+          class="ops-tab"
+          id="ops-tab-business-ledger"
+          onclick="showOperationsTab('business-ledger')"
+        >
+          <i class="fa-solid fa-book"></i> Business Ledger
+        </button>
       </div>
       <div id="ops-day-slot" class="ops-slot active"></div>
       <div id="ops-finance-slot" class="ops-slot"></div>
+      <div id="ops-business-ledger-slot" class="ops-slot"></div>
     </div>
 
     <div id="inventory-add-mount"></div>
@@ -1199,43 +1207,6 @@
         </div>
       </div>
 
-      <!-- ── Transactions (collapsed by default) ─────────────────── -->
-      <details id="fin-transactions-panel" class="fin-transactions-panel">
-        <summary class="fin-transactions-summary">
-          <span>Transactions</span>
-          <span class="fin-transactions-chevron">▼</span>
-        </summary>
-        <div class="fin-transactions-body">
-          <div class="fin-transactions-filters">
-            <button
-              type="button"
-              onclick="filterFinance('all')"
-              id="fin-filter-all"
-              class="fin-filter-btn active"
-            >
-              All
-            </button>
-            <button
-              type="button"
-              onclick="filterFinance('investment')"
-              id="fin-filter-investment"
-              class="fin-filter-btn"
-            >
-              Business
-            </button>
-            <button
-              type="button"
-              onclick="filterFinance('expense')"
-              id="fin-filter-expense"
-              class="fin-filter-btn"
-            >
-              Out
-            </button>
-          </div>
-          <div id="fin-summary-line" class="fin-summary-line"></div>
-          <div id="fin-list"></div>
-        </div>
-      </details>
       <div style="height: 80px"></div>
 
       <!-- hidden compat IDs -->
@@ -1245,6 +1216,265 @@
       <span id="fin-chart-labels" style="display: none"></span>
     </div>
     <!-- /page-finance -->
+
+    <div class="page" id="page-business-ledger">
+      <div class="sec-label" style="padding: 10px 14px 0">BUSINESS LEDGER</div>
+      <p style="margin: 0 14px 10px; color: var(--muted); font-size: 11px">
+        Cash, tracked stock, customer deposits, supplier balances, and equipment
+        are shown separately. Use the Inventory restock flow for purchases paid
+        immediately.
+      </p>
+      <div class="fin-kpi-row fin-kpi-grid" style="padding: 0 12px 8px">
+        <div class="fin-kpi green">
+          <div class="fin-kpi-val" id="ledger-money-in">0</div>
+          <div class="fin-kpi-lbl">Money In</div>
+        </div>
+        <div class="fin-kpi red">
+          <div class="fin-kpi-val" id="ledger-money-out">0</div>
+          <div class="fin-kpi-lbl">Money Out</div>
+        </div>
+        <div class="fin-kpi" id="ledger-net-kpi">
+          <div class="fin-kpi-val" id="ledger-net">0</div>
+          <div class="fin-kpi-lbl">Cash Balance</div>
+        </div>
+        <div class="fin-kpi">
+          <div class="fin-kpi-val" id="ledger-stock-value">0</div>
+          <div class="fin-kpi-lbl">Tracked Stock at Cost</div>
+        </div>
+      </div>
+      <details
+        id="ledger-entry-panel"
+        class="ledger-entry-panel"
+        style="margin: 0 12px 12px; background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--r-lg); padding: 12px"
+      >
+        <summary style="font-size: 13px; font-weight: 800; cursor: pointer">
+          Record another business transaction
+        </summary>
+        <p style="margin: 8px 0; color: var(--muted); font-size: 11px">
+          Sales, credit payments, and inventory restocks are linked from their
+          modules. Record deposits or vouchers before using them as a sale
+          payment; selecting them at the POS reduces the liability. If a sale
+          was first recorded as Credit, use the matching apply / redeem entry
+          here instead.
+        </p>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+          <label style="font-size: 11px; font-weight: 700; grid-column: 1 / -1">
+            Cash flow type *
+            <input
+              id="ledger-flow-type"
+              class="add-input"
+              type="text"
+              maxlength="100"
+              placeholder="e.g. Stock purchase"
+            />
+          </label>
+          <label style="font-size: 11px; font-weight: 700">
+            Accounting treatment *
+            <select
+              id="ledger-type"
+              class="add-select"
+              onchange="updateBusinessLedgerForm()"
+            >
+              <option value="">Choose transaction *</option>
+              <option value="opening_balance">+ Opening cash balance</option>
+              <option value="injection">+ Owner cash injection</option>
+              <option value="investment">+ Additional investment</option>
+              <option value="loan_received">+ Loan received</option>
+              <option value="other_income">+ Other income received</option>
+              <option value="expense">− Operating expense paid</option>
+              <option value="wages">− Wages / commissions paid</option>
+              <option value="withdrawal">− Owner cash withdrawal</option>
+              <option value="loan_repayment">− Loan principal repaid</option>
+              <option value="customer_deposit">+ Customer deposit received</option>
+              <option value="customer_deposit_applied">− Customer deposit applied to sale</option>
+              <option value="customer_deposit_refund">− Customer deposit refunded</option>
+              <option value="supplier_advance">− Advance paid to supplier</option>
+              <option value="supplier_advance_settled">+ Supplier advance applied to received stock</option>
+              <option value="supplier_credit_purchase">+ Stock received on supplier credit</option>
+              <option value="supplier_payment">− Supplier payable paid</option>
+              <option value="supplier_return_refund">+ Supplier return refunded</option>
+              <option value="supplier_return_credit">− Supplier return credited</option>
+              <option value="supplier_rebate">+ Supplier rebate received</option>
+              <option value="supplier_freight">− Stock delivery / landed cost</option>
+              <option value="owner_stock_contribution">+ Owner added stock (non-cash)</option>
+              <option value="stock_business_use">− Stock used by the shop</option>
+              <option value="stock_donation">− Stock donated / given away</option>
+              <option value="owner_stock_withdrawal">− Stock taken for personal use</option>
+              <option value="stock_writeoff">− Damaged / lost stock write-off</option>
+              <option value="stock_count_adjustment">+ Physical stock-count adjustment</option>
+              <option value="stock_transfer">± Transfer stock between locations</option>
+              <option value="bad_debt">− Write off customer debt</option>
+              <option value="voucher_sale">+ Gift card / voucher sold</option>
+              <option value="voucher_redemption">− Gift card / voucher redeemed</option>
+              <option value="customer_deposit_forfeit">+ Customer deposit forfeited</option>
+              <option value="tax_collected">+ Tax collected</option>
+              <option value="tax_remittance">− Tax paid to authority</option>
+              <option value="equipment_purchase">− Equipment purchased</option>
+              <option value="equipment_contribution">+ Owner contributed equipment</option>
+              <option value="depreciation">− Equipment depreciation</option>
+              <option value="cash_adjustment">+ Cash-count over / short</option>
+              <option value="account_transfer">± Transfer between cash accounts</option>
+            </select>
+          </label>
+          <label style="font-size: 11px; font-weight: 700">
+            Amount *
+            <input
+              id="ledger-amount"
+              class="add-input add-mono"
+              type="number"
+              min="0.01"
+              step="0.01"
+              inputmode="decimal"
+              placeholder="Amount *"
+            />
+          </label>
+          <label style="font-size: 11px; font-weight: 700">
+            Payment account
+            <select id="ledger-account" class="add-select">
+              <option value="cash">Cash</option>
+              <option value="mpesa">M-Pesa</option>
+              <option value="till">Till</option>
+              <option value="bank">Bank</option>
+            </select>
+          </label>
+          <label style="font-size: 11px; font-weight: 700">
+            Date
+            <input id="ledger-date" class="add-input" type="date" />
+          </label>
+          <label style="font-size: 11px; font-weight: 700; grid-column: 1 / -1">
+            Notes / description *
+            <textarea
+              id="ledger-desc"
+              class="add-input"
+              rows="2"
+              maxlength="200"
+              placeholder="Add a note about this transaction"
+              style="resize: vertical; min-height: 52px"
+            ></textarea>
+          </label>
+          <div id="ledger-stock-fields" hidden style="grid-column: 1 / -1">
+            <label style="font-size: 11px; font-weight: 700">
+              Tracked item / shoe size
+              <select
+                id="ledger-stock-item"
+                class="add-select"
+                onchange="previewBusinessLedgerStockValue()"
+              ></select>
+            </label>
+            <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
+              Quantity
+              <input
+                id="ledger-stock-qty"
+                class="add-input"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                placeholder="Quantity *"
+                oninput="previewBusinessLedgerStockValue()"
+              />
+            </label>
+          </div>
+          <label id="ledger-adjustment-field" hidden style="font-size: 11px; font-weight: 700">
+            Adjustment direction
+            <select
+              id="ledger-adjustment-direction"
+              class="add-select"
+              onchange="updateBusinessLedgerForm()"
+            >
+              <option value="in">Cash received / stock increase</option>
+              <option value="out">Cash paid / stock decrease</option>
+            </select>
+          </label>
+          <div id="ledger-transfer-fields" hidden style="grid-column: 1 / -1">
+            <label style="font-size: 11px; font-weight: 700">
+              Transfer from
+              <select id="ledger-transfer-from" class="add-select">
+                <option value="cash">Cash</option>
+                <option value="mpesa">M-Pesa</option>
+                <option value="till">Till</option>
+                <option value="bank">Bank</option>
+              </select>
+            </label>
+            <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
+              Transfer to
+              <select id="ledger-transfer-to" class="add-select">
+                <option value="mpesa">M-Pesa</option>
+                <option value="cash">Cash</option>
+                <option value="till">Till</option>
+                <option value="bank">Bank</option>
+              </select>
+            </label>
+          </div>
+          <div id="ledger-location-fields" hidden style="grid-column: 1 / -1">
+            <div style="font-size: 10px; color: var(--muted); margin: 4px 0">
+              This records a transfer note only; stock quantities are not separated by location.
+            </div>
+            <label style="font-size: 11px; font-weight: 700">
+              From location
+              <input id="ledger-location-from" class="add-input" type="text" maxlength="80" />
+            </label>
+            <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
+              To location
+              <input id="ledger-location-to" class="add-input" type="text" maxlength="80" />
+            </label>
+          </div>
+        </div>
+        <button
+          type="button"
+          onclick="saveBusinessLedgerEntry()"
+          style="width: 100%; margin-top: 10px; padding: 12px; background: var(--accent); color: white; border: 0; border-radius: var(--r); font-size: 13px; font-weight: 800; cursor: pointer"
+        >
+          Save ledger entry
+        </button>
+      </details>
+      <div class="fin-transactions-body" style="padding: 0 12px 12px">
+        <div class="fin-transactions-filters">
+          <button
+            type="button"
+            class="fin-filter-btn active"
+            id="ledger-filter-all"
+            onclick="filterBusinessLedger('all')"
+          >
+            All
+          </button>
+          <button
+            type="button"
+            class="fin-filter-btn"
+            id="ledger-filter-in"
+            onclick="filterBusinessLedger('in')"
+          >
+            Money In
+          </button>
+          <button
+            type="button"
+            class="fin-filter-btn"
+            id="ledger-filter-out"
+            onclick="filterBusinessLedger('out')"
+          >
+            Money Out
+          </button>
+          <button
+            type="button"
+            class="fin-filter-btn"
+            id="ledger-filter-memo"
+            onclick="filterBusinessLedger('memo')"
+          >
+            Non-cash &amp; transfers
+          </button>
+          <button
+            type="button"
+            class="ledger-add-entry-btn"
+            onclick="openBusinessLedgerForm()"
+            aria-label="Record a business transaction"
+          >
+            <i class="fa-solid fa-plus" aria-hidden="true"></i>
+            <span>Record</span>
+          </button>
+        </div>
+        <div id="business-ledger-list"></div>
+      </div>
+    </div>
 
     <!-- ==============================================================
      PAGE: SETTINGS  (id="page-settings")
@@ -4045,7 +4275,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261215.12",
+          "Inventory/stocklist.html?v=20261215.13",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4061,7 +4291,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261215.12");
+        const salesResponse = await fetch("Sales/sales.html?v=20261215.13");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -4137,8 +4367,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261215.12"
-                : path + "?v=20261215.12";
+                ? "app.js?v=20261215.13"
+                : path + "?v=20261215.13";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

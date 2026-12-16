@@ -8,6 +8,14 @@ const serviceWorkerSource = fs.readFileSync(
   path.resolve(__dirname, "..", "sw.js"),
   "utf8",
 );
+const appSource = fs.readFileSync(
+  path.resolve(__dirname, "..", "app.js"),
+  "utf8",
+);
+const staging2AppSource = fs.readFileSync(
+  path.resolve(__dirname, "..", "staging2", "app.js"),
+  "utf8",
+);
 
 function extractFunction(source, name) {
   const match = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`).exec(
@@ -270,4 +278,54 @@ test("background sync drains the environment outbox and retains failed writes", 
   assert.equal(failedDb.queue.get(1).status, "pending");
   assert.match(failedDb.queue.get(1).lastError, /503/);
   assert.equal(failedDb.metadata.has("lease"), false);
+});
+
+test("local sync signature ignores id and sync metadata only", () => {
+  for (const source of [appSource, staging2AppSource]) {
+    const context = vm.createContext({});
+    vm.runInContext(extractFunction(source, "_localDataValue"), context);
+    const before = {
+      id: 7,
+      code: "CL-001",
+      name: "Polo",
+      notes: "Blue",
+      fbId: "itm_cl_001",
+      _syncVersion: 3,
+      _syncMutationId: "mutation-a",
+      _syncUpdatedAt: "2026-12-15T00:00:00.000Z",
+      _syncClient: "client-a",
+      _syncDeleted: false,
+      _hlc: { wall: 3, counter: 0, clientId: "client-a" },
+    };
+    const metadataOnlyChange = {
+      ...before,
+      id: 7,
+      _syncVersion: 4,
+      _syncMutationId: "mutation-b",
+      _syncUpdatedAt: "2026-12-15T01:00:00.000Z",
+      _syncClient: "client-b",
+      _hlc: { wall: 4, counter: 0, clientId: "client-b" },
+    };
+    const businessChange = {
+      ...metadataOnlyChange,
+      notes: "Blue cotton polo",
+    };
+
+    assert.equal(
+      context._localDataValue(before),
+      context._localDataValue(metadataOnlyChange),
+    );
+    assert.notEqual(
+      context._localDataValue(before),
+      context._localDataValue(businessChange),
+    );
+  }
+});
+
+test("manual force push drains only the durable outbox", () => {
+  for (const source of [appSource, staging2AppSource]) {
+    const forcePush = extractFunction(source, "forcePushToFirebase");
+    assert.doesNotMatch(forcePush, /deduplicateSales\(/);
+    assert.match(forcePush, /processSyncQueue\(true\)/);
+  }
 });
