@@ -985,7 +985,7 @@
 
     <!-- ==============================================================
      PAGE: OPERATIONS  (id="page-operations")
-     Contains Day and Finance as inner tabs.
+     Contains Day and Business Ledger as inner tabs.
      ============================================================== -->
     <div class="page" id="page-operations" style="padding: 12px 12px 0">
       <div class="ops-header">
@@ -1004,13 +1004,6 @@
         </button>
         <button
           class="ops-tab"
-          id="ops-tab-finance"
-          onclick="showOperationsTab('finance')"
-        >
-          <i class="fa-solid fa-wallet"></i> Finance
-        </button>
-        <button
-          class="ops-tab"
           id="ops-tab-business-ledger"
           onclick="showOperationsTab('business-ledger')"
         >
@@ -1018,230 +1011,163 @@
         </button>
       </div>
       <div id="ops-day-slot" class="ops-slot active"></div>
-      <div id="ops-finance-slot" class="ops-slot"></div>
       <div id="ops-business-ledger-slot" class="ops-slot"></div>
     </div>
 
     <div id="inventory-add-mount"></div>
 
-    <!-- ==============================================================
-     PAGE: FINANCE  (id="page-finance")
-     Money flow: investments, expenses, withdrawals, net position
-     ============================================================== -->
-    <div class="page" id="page-finance">
-      <!-- ── KPI summary (2 rows × 3 cards) ─────────────────────── -->
-      <div class="fin-kpi-row fin-kpi-grid" style="padding: 10px 12px 4px">
-        <div class="fin-kpi" id="fin-net-kpi">
-          <div class="fin-kpi-val" id="fin-net">0</div>
-          <div class="fin-kpi-lbl">Business Pool</div>
-        </div>
-        <div class="fin-kpi fin-extra">
-          <div class="fin-kpi-val" id="fin-invested">0</div>
-          <div class="fin-kpi-lbl">Sales Out</div>
-        </div>
-        <div
-          class="fin-kpi fin-extra"
-          style="background: #fff0f0; border-color: #fca5a5"
-        >
-          <div
-            class="fin-kpi-val"
-            style="color: var(--accent2)"
-            id="fin-revenue"
-          >
-            0
-          </div>
-          <div class="fin-kpi-lbl">Revenue</div>
-        </div>
-      </div>
-
-      <div class="fin-kpi-row fin-kpi-grid" style="padding: 0 12px 8px">
-        <div class="fin-kpi green">
-          <div class="fin-kpi-val" id="fin-profit">0</div>
-          <div class="fin-kpi-lbl">Profit Realized</div>
-        </div>
-        <div class="fin-kpi red">
-          <div class="fin-kpi-val" id="fin-expenses">0</div>
-          <div class="fin-kpi-lbl">Business Spend</div>
-        </div>
-        <div class="fin-kpi amber">
-          <div class="fin-kpi-val" id="fin-withdrawn">0</div>
-          <div class="fin-kpi-lbl">Personal Withdraw</div>
-        </div>
-      </div>
-
-      <!-- ── Cash flow recording ─────────────────────────────────── -->
-      <div class="sec-label" style="padding: 0 14px; margin-bottom: 4px">
-        CASH FLOW RECORDING
-      </div>
-      <div
-        style="
-          margin: 0 12px 10px;
-          background: var(--surface);
-          border: 1.5px solid var(--border);
-          border-radius: var(--r-lg);
-          padding: 12px;
-        "
-      >
-        <div
-          style="
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-            margin-bottom: 8px;
-          "
-        >
-          <div>
-            <select
-              class="add-select"
-              id="fin-type"
-              onchange="updateFinTypeColor()"
-              aria-label="Transaction type"
-            >
-              <option value="">Transaction type *</option>
-              <option value="injection">Cash to Business</option>
-              <option value="expense">Business Expense</option>
-              <option value="withdrawal">Personal Withdraw</option>
-            </select>
-          </div>
-          <div>
-            <input
-              class="add-input add-mono"
-              id="fin-amount"
-              type="number"
-              min="0"
-              inputmode="decimal"
-              placeholder="Amount (KES) *"
-              aria-label="Amount"
-            />
-          </div>
-        </div>
-
-        <div style="margin-bottom: 8px">
-          <input
-            class="add-input"
-            id="fin-desc"
-            type="text"
-            maxlength="200"
-            placeholder="Description * - what is this for?"
-            aria-label="Description"
-          />
-        </div>
-
-        <div style="margin-bottom: 10px">
-          <input
-            class="add-input"
-            id="fin-date"
-            type="date"
-            aria-label="Transaction date"
-            title="Transaction date"
-          />
-        </div>
-
-        <!-- hidden compat -->
-        <select id="fin-category" style="display: none">
-          <option value="general">General</option>
-          <option value="stock">Stock / Goods</option>
-          <option value="rent">Rent / Utilities</option>
-          <option value="transport">Transport</option>
-          <option value="salaries">Salaries / Wages</option>
-          <option value="marketing">Marketing</option>
-          <option value="tax">Tax / Levy</option>
-          <option value="equipment">Equipment / Tools</option>
-          <option value="cash_drawer">Cash Drawer</option>
-          <option value="owner_capital">Owner Capital</option>
-          <option value="other">Other</option>
-        </select>
-
-        <button
-          type="button"
-          id="fin-save-btn"
-          onclick="saveFinanceEntry()"
-          style="
-            width: 100%;
-            padding: 13px;
-            background: var(--accent);
-            color: white;
-            border: none;
-            border-radius: var(--r);
-            font-size: 14px;
-            font-weight: 800;
-            cursor: pointer;
-            font-family: var(--sans);
-          "
-        >
-          Save Entry
-        </button>
-        <button
-          type="button"
-          id="fin-reconcile-btn"
-          onclick="reconcileFinances()"
-          style="
-            display: none;
-            width: 100%;
-            padding: 11px;
-            margin-top: 8px;
-            background: var(--surface2);
-            color: var(--text);
-            border: 1.5px solid var(--border);
-            border-radius: var(--r);
-            font-size: 13px;
-            font-weight: 700;
-            cursor: pointer;
-            font-family: var(--sans);
-          "
-        >
-          Reconcile finances with sales
-        </button>
-        <div
-          id="fin-reconcile-hint"
-          style="
-            display: none;
-            font-size: 10px;
-            color: var(--muted);
-            margin-top: 6px;
-            line-height: 1.4;
-          "
-        >
-          Removes duplicate sale rows and fixes figures to match inventory
-          sales.
-        </div>
-      </div>
-
-      <div style="height: 80px"></div>
-
-      <!-- hidden compat IDs -->
-      <span id="fin-insights" style="display: none"></span>
-      <span id="fin-chart-wrap" style="display: none"></span>
-      <span id="fin-chart" style="display: none"></span>
-      <span id="fin-chart-labels" style="display: none"></span>
-    </div>
-    <!-- /page-finance -->
-
     <div class="page" id="page-business-ledger">
       <div class="sec-label" style="padding: 10px 14px 0">BUSINESS LEDGER</div>
-      <p style="margin: 0 14px 10px; color: var(--muted); font-size: 11px">
-        Cash, tracked stock, customer deposits, supplier balances, and equipment
-        are shown separately. Use the Inventory restock flow for purchases paid
-        immediately.
-      </p>
-      <div class="fin-kpi-row fin-kpi-grid" style="padding: 0 12px 8px">
-        <div class="fin-kpi green">
-          <div class="fin-kpi-val" id="ledger-money-in">0</div>
-          <div class="fin-kpi-lbl">Money In</div>
+      <div class="ledger-top-filters" role="group" aria-label="Business Ledger filters">
+        <div class="ledger-history-controls">
+          <label for="ledger-period-filter">History period</label>
+          <select
+            id="ledger-period-filter"
+            class="add-select"
+            onchange="changeBusinessLedgerPeriod(this.value)"
+          >
+            <option value="today">Today</option>
+            <option value="yesterday">Yesterday</option>
+            <option value="week">This Week</option>
+            <option value="prev_week">Last Week</option>
+            <option value="month">This Month</option>
+            <option value="prev_month">Last Month</option>
+            <option value="custom">Custom range</option>
+            <option value="all" selected>All</option>
+          </select>
         </div>
-        <div class="fin-kpi red">
-          <div class="fin-kpi-val" id="ledger-money-out">0</div>
-          <div class="fin-kpi-lbl">Money Out</div>
+        <div id="ledger-custom-range" class="ledger-custom-range" hidden>
+          <label>
+            From
+            <input
+              id="ledger-custom-from"
+              class="add-input"
+              type="date"
+              onchange="changeBusinessLedgerCustomRange()"
+            />
+          </label>
+          <label>
+            To
+            <input
+              id="ledger-custom-to"
+              class="add-input"
+              type="date"
+              onchange="changeBusinessLedgerCustomRange()"
+            />
+          </label>
         </div>
-        <div class="fin-kpi" id="ledger-net-kpi">
-          <div class="fin-kpi-val" id="ledger-net">0</div>
-          <div class="fin-kpi-lbl">Cash Balance</div>
-        </div>
-        <div class="fin-kpi">
-          <div class="fin-kpi-val" id="ledger-stock-value">0</div>
-          <div class="fin-kpi-lbl">Tracked Stock at Cost</div>
+        <div class="fin-transactions-filters">
+          <button
+            type="button"
+            class="fin-filter-btn active"
+            id="ledger-filter-all"
+            onclick="filterBusinessLedger('all')"
+          >
+            All
+          </button>
+          <button
+            type="button"
+            class="fin-filter-btn"
+            id="ledger-filter-in"
+            onclick="filterBusinessLedger('in')"
+          >
+            Money In
+          </button>
+          <button
+            type="button"
+            class="fin-filter-btn"
+            id="ledger-filter-out"
+            onclick="filterBusinessLedger('out')"
+          >
+            Money Out
+          </button>
+          <button
+            type="button"
+            class="fin-filter-btn"
+            id="ledger-filter-memo"
+            onclick="filterBusinessLedger('memo')"
+          >
+            Non-cash &amp; transfers
+          </button>
         </div>
       </div>
+      <div class="ledger-filter-note">
+        Money In and Money Out follow the selected period and direction.
+        Balance cards use all transactions through the period end; Stock Cost
+        is current inventory value.
+      </div>
+      <div id="ledger-summary-grid" class="fin-kpi-row fin-kpi-grid ledger-summary-grid" style="padding: 0 12px 8px">
+        <div class="fin-kpi green" data-ledger-card="trackedStock">
+          <div class="fin-kpi-lbl ledger-kpi-label">
+            <span>Stock Cost</span>
+            <button type="button" class="ledger-info-button" aria-label="Information about Stock Cost" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('trackedStock')">i</button>
+          </div>
+          <div class="fin-kpi-val" id="ledger-stock-value">0</div>
+        </div>
+        <div class="fin-kpi green" data-ledger-card="moneyIn">
+          <div class="fin-kpi-lbl ledger-kpi-label">
+            <span>Money In</span>
+            <button type="button" class="ledger-info-button" aria-label="Information about Money In" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('moneyIn')">i</button>
+          </div>
+          <div class="fin-kpi-val" id="ledger-money-in">0</div>
+        </div>
+        <div class="fin-kpi" id="ledger-net-kpi" data-ledger-card="availableFunds">
+          <div class="fin-kpi-lbl ledger-kpi-label">
+            <span>Available Funds</span>
+            <button type="button" class="ledger-info-button" aria-label="Information about Available Funds" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('availableFunds')">i</button>
+          </div>
+          <div class="fin-kpi-val" id="ledger-net">0</div>
+        </div>
+        <div class="fin-kpi red" data-ledger-card="moneyOut">
+          <div class="fin-kpi-lbl ledger-kpi-label">
+            <span>Money Out</span>
+            <button type="button" class="ledger-info-button" aria-label="Information about Money Out" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('moneyOut')">i</button>
+          </div>
+          <div class="fin-kpi-val" id="ledger-money-out">0</div>
+        </div>
+        <div class="fin-kpi" id="ledger-net-position-kpi" data-ledger-card="netPosition">
+          <div class="fin-kpi-lbl ledger-kpi-label">
+            <span>Net Business Position</span>
+            <button type="button" class="ledger-info-button" aria-label="Information about Net Business Position" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('netPosition')">i</button>
+          </div>
+          <div class="fin-kpi-val" id="ledger-net-position">0</div>
+        </div>
+        <div class="fin-kpi" id="ledger-receivables-kpi" data-ledger-card="customerCredit">
+          <div class="fin-kpi-lbl ledger-kpi-label">
+            <span id="ledger-receivables-label">Customer Credit (Deni Letu)</span>
+            <button type="button" class="ledger-info-button" aria-label="Information about Customer Credit" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('customerCredit')">i</button>
+          </div>
+          <div class="fin-kpi-val" id="ledger-receivables">0</div>
+        </div>
+        <div class="fin-kpi red" data-ledger-card="supplierPayables">
+          <div class="fin-kpi-lbl ledger-kpi-label">
+            <span>Supplier Payables</span>
+            <button type="button" class="ledger-info-button" aria-label="Information about Supplier Payables" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('supplierPayables')">i</button>
+          </div>
+          <div class="fin-kpi-val" id="ledger-supplier-payables">0</div>
+        </div>
+        <div class="fin-kpi red" data-ledger-card="customerDeposits">
+          <div class="fin-kpi-lbl ledger-kpi-label">
+            <span>Customer Deposits Owed</span>
+            <button type="button" class="ledger-info-button" aria-label="Information about Customer Deposits Owed" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('customerDeposits')">i</button>
+          </div>
+          <div class="fin-kpi-val" id="ledger-customer-deposits">0</div>
+        </div>
+      </div>
+      <dialog id="business-ledger-info-dialog" class="ledger-info-dialog" aria-labelledby="business-ledger-info-title" aria-describedby="business-ledger-info-calculation business-ledger-info-description">
+        <div class="ledger-info-header">
+          <h2 id="business-ledger-info-title"></h2>
+          <form method="dialog">
+            <button type="submit" class="ledger-info-close" aria-label="Close information">×</button>
+          </form>
+        </div>
+        <p id="business-ledger-info-calculation" class="ledger-info-calculation"></p>
+        <p id="business-ledger-info-description"></p>
+        <div id="business-ledger-info-entries" class="ledger-card-detail-entries" hidden></div>
+        <form method="dialog" class="ledger-info-footer">
+          <button type="submit" class="ledger-info-done">Done</button>
+        </form>
+      </dialog>
       <details
         id="ledger-entry-panel"
         class="ledger-entry-panel"
@@ -1428,52 +1354,12 @@
           Save ledger entry
         </button>
       </details>
-      <div class="fin-transactions-body" style="padding: 0 12px 12px">
-        <div class="fin-transactions-filters">
-          <button
-            type="button"
-            class="fin-filter-btn active"
-            id="ledger-filter-all"
-            onclick="filterBusinessLedger('all')"
-          >
-            All
-          </button>
-          <button
-            type="button"
-            class="fin-filter-btn"
-            id="ledger-filter-in"
-            onclick="filterBusinessLedger('in')"
-          >
-            Money In
-          </button>
-          <button
-            type="button"
-            class="fin-filter-btn"
-            id="ledger-filter-out"
-            onclick="filterBusinessLedger('out')"
-          >
-            Money Out
-          </button>
-          <button
-            type="button"
-            class="fin-filter-btn"
-            id="ledger-filter-memo"
-            onclick="filterBusinessLedger('memo')"
-          >
-            Non-cash &amp; transfers
-          </button>
-          <button
-            type="button"
-            class="ledger-add-entry-btn"
-            onclick="openBusinessLedgerForm()"
-            aria-label="Record a business transaction"
-          >
-            <i class="fa-solid fa-plus" aria-hidden="true"></i>
-            <span>Record</span>
-          </button>
+      <details id="business-ledger-history-panel" class="ledger-history-panel">
+        <summary>Transaction history</summary>
+        <div class="fin-transactions-body" style="padding: 0 12px 12px">
+          <div id="business-ledger-list"></div>
         </div>
-        <div id="business-ledger-list"></div>
-      </div>
+      </details>
     </div>
 
     <!-- ==============================================================

@@ -8952,7 +8952,7 @@ body.photo-lightbox-open {
 /* Page header */
 
 /* ================================================================
-   FINANCE MODULE
+   PURCHASE BUDGET
    ================================================================ */
 .purchase-budget {
   margin: 10px 12px 8px;
@@ -9334,12 +9334,214 @@ body.photo-lightbox-open {
   margin-top: 3px;
 }
 
-.fin-entry {
+#page-business-ledger .ledger-summary-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  width: 100%;
+  max-width: 600px;
+  grid-auto-flow: row;
+  margin-right: auto;
+  margin-left: auto;
+  gap: 5px;
+}
+#page-business-ledger .ledger-summary-grid .fin-kpi {
+  position: relative;
+  display: flex;
+  min-height: 54px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 8px;
+}
+#page-business-ledger .ledger-summary-grid .fin-kpi[data-ledger-card] {
+  cursor: pointer;
+}
+#page-business-ledger .ledger-summary-grid .fin-kpi[data-ledger-card]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+#page-business-ledger .ledger-summary-grid .fin-kpi-val {
+  flex: 0 0 auto;
+  font-size: 12px;
+  text-align: center;
+}
+#page-business-ledger .ledger-summary-grid .fin-kpi-lbl {
+  font-size: 8px;
+}
+.ledger-kpi-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding-right: 18px;
+  gap: 4px;
+  line-height: 1.15;
+  white-space: nowrap;
+  text-align: center;
+}
+.ledger-kpi-label > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ledger-info-button {
+  display: inline-grid;
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: var(--muted);
+  background: transparent;
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  text-transform: none;
+  cursor: pointer;
+}
+.ledger-info-button:hover {
+  color: var(--accent);
+}
+.ledger-info-button:focus-visible,
+.ledger-info-close:focus-visible,
+.ledger-info-done:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ledger-info-dialog {
+  width: min(420px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  color: var(--text);
   background: var(--surface);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.24);
+}
+.ledger-info-dialog::backdrop {
+  background: rgba(25, 28, 25, 0.42);
+  backdrop-filter: blur(3px);
+}
+.ledger-info-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ledger-info-header h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+}
+.ledger-info-header form,
+.ledger-info-footer {
+  margin: 0;
+}
+.ledger-info-dialog p {
+  margin: 12px 0 18px;
+  color: var(--text2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ledger-info-dialog .ledger-info-calculation {
+  margin-bottom: 10px;
+  padding: 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--r) var(--r) 0;
+  color: var(--text);
+  background: var(--surface2);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.ledger-card-detail-entries {
+  margin-bottom: 16px;
+}
+.ledger-card-detail-table-wrap {
+  max-height: min(52vh, 400px);
+  overflow: auto;
   border: 1px solid var(--border);
   border-radius: var(--r);
-  padding: 12px 14px;
-  margin-bottom: 8px;
+}
+.ledger-card-detail-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.ledger-card-detail-table th,
+.ledger-card-detail-table td {
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.ledger-card-detail-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface2);
+}
+.ledger-card-detail-table .ledger-detail-amount {
+  text-align: right;
+  white-space: nowrap;
+}
+.ledger-card-detail-description {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.ledger-card-detail-empty {
+  padding: 18px 8px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 12px;
+}
+.ledger-info-close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--text);
+  background: var(--surface2);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ledger-info-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+.ledger-info-done {
+  padding: 7px 16px;
+  border: 0;
+  border-radius: var(--r);
+  color: #fff;
+  background: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#page-business-ledger .ledger-info-dialog {
+  margin: auto;
+}
+
+@media (max-width: 560px) {
+  #page-business-ledger .ledger-summary-grid .fin-kpi-lbl {
+    font-size: 7px;
+    letter-spacing: 0.1px;
+  }
 }
 
 .fin-filter-btn {
@@ -10054,35 +10256,6 @@ body.photo-lightbox-open {
   color: white;
   margin-left: 6px;
 }
-/* Finance action buttons */
-.fin-action-btn {
-  width: 100%;
-  padding: 14px;
-  border: none;
-  border-radius: var(--r);
-  font-size: 15px;
-  font-weight: 800;
-  cursor: pointer;
-  font-family: var(--sans);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.fin-action-btn.green {
-  background: #1e7a3e;
-  color: white;
-}
-.fin-action-btn.blue {
-  background: #dbeafe;
-  color: #1d4ed8;
-  border: 1px solid #93c5fd;
-}
-.fin-action-btn.grey {
-  background: var(--surface2);
-  color: var(--text);
-  border: 1px solid var(--border);
-}
-
 /* ── Detail sheet stat boxes ─────────────────────────────────── */
 .sh-stat-box {
   padding: 8px 4px;
@@ -11384,44 +11557,115 @@ body.photo-lightbox-open {
   text-decoration: underline;
 }
 
-/* Finance layout */
+/* Business Ledger layout */
+#page-business-ledger.active {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 0.85fr);
+  align-items: start;
+  column-gap: 12px;
+}
+#page-business-ledger > .sec-label {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+#page-business-ledger > .ledger-top-filters {
+  grid-column: 1;
+  grid-row: 2;
+}
+#page-business-ledger > .ledger-filter-note {
+  grid-column: 1;
+  grid-row: 3;
+}
+#page-business-ledger > #ledger-entry-panel {
+  grid-column: 2;
+  grid-row: 2 / 4;
+  min-width: 0;
+  box-sizing: border-box;
+}
+#page-business-ledger > #ledger-summary-grid {
+  grid-column: 1 / -1;
+  grid-row: 4;
+}
+#page-business-ledger > .ledger-history-panel {
+  grid-column: 1 / -1;
+  grid-row: 5;
+}
+.ledger-history-panel {
+  margin: 0 12px 12px;
+  overflow: hidden;
+  border: 1.5px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.ledger-history-panel > summary {
+  padding: 12px;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ledger-history-panel[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
 .fin-kpi-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   gap: 6px;
 }
-.fin-transactions-panel {
-  margin: 0 12px 12px;
-  border: 1.5px solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  overflow: hidden;
-}
-.fin-transactions-summary {
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--text);
-  cursor: pointer;
-  user-select: none;
-}
-.fin-transactions-summary::-webkit-details-marker {
-  display: none;
-}
-.fin-transactions-chevron {
-  font-size: 10px;
-  color: var(--muted);
-  transition: transform 0.2s;
-}
-.fin-transactions-panel[open] .fin-transactions-chevron {
-  transform: rotate(180deg);
-}
 .fin-transactions-body {
   border-top: 1px solid var(--border);
   padding-bottom: 8px;
+}
+.ledger-history-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px 4px;
+}
+.ledger-top-filters {
+  margin: 0 12px 4px;
+}
+.ledger-top-filters .ledger-history-controls,
+.ledger-top-filters .fin-transactions-filters {
+  padding-right: 0;
+  padding-left: 0;
+}
+.ledger-filter-note {
+  margin: 0 12px 8px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.ledger-history-controls label {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+.ledger-history-controls .add-select {
+  width: 150px;
+  max-width: 60%;
+  height: 34px;
+  font-size: 12px;
+}
+.ledger-custom-range {
+  display: flex;
+  gap: 8px;
+  margin: 0 12px 8px;
+}
+.ledger-custom-range[hidden] {
+  display: none;
+}
+.ledger-custom-range label {
+  flex: 1;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+.ledger-custom-range .add-input {
+  width: 100%;
+  height: 34px;
+  margin-top: 3px;
+  box-sizing: border-box;
+  font-size: 12px;
 }
 .fin-transactions-filters {
   display: flex;
@@ -11429,27 +11673,19 @@ body.photo-lightbox-open {
   padding: 8px 12px 4px;
   flex-wrap: wrap;
 }
-.ledger-add-entry-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 36px;
-  margin-left: auto;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
-  font: 700 12px var(--sans);
-  cursor: pointer;
-}
-.ledger-add-entry-btn:hover {
-  filter: brightness(0.94);
-}
-.ledger-add-entry-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+@media (max-width: 760px) {
+  #page-business-ledger.active {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #page-business-ledger > .sec-label,
+  #page-business-ledger > .ledger-top-filters,
+  #page-business-ledger > .ledger-filter-note,
+  #page-business-ledger > #ledger-entry-panel,
+  #page-business-ledger > #ledger-summary-grid,
+  #page-business-ledger > .ledger-history-panel {
+    grid-column: 1;
+    grid-row: auto;
+  }
 }
 .business-ledger-table-wrap {
   overflow: hidden;
@@ -11555,12 +11791,6 @@ body.photo-lightbox-open {
     font-size: 8px;
   }
 }
-.fin-summary-line {
-  padding: 0 12px 6px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
 /* ============================================================
    PHOTO IMPORT FEATURE
    ============================================================ */
@@ -12597,7 +12827,6 @@ body {
 .detail-restock-qty,
 .wish-detail-note-input,
 .ai-ask-input,
-.fin-filter-select,
 select.form-select,
 textarea.form-input {
   min-height: var(--md-touch);
@@ -12750,7 +12979,6 @@ td {
 
 @media (min-width: 761px) {
   #page-operations,
-  #page-finance,
   #page-settings,
   #page-customers,
   #page-customer-detail,

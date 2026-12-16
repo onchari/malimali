@@ -179,6 +179,27 @@ test("business-day totals split tender revenue and preserve unknown legacy profi
   assert.equal(totals.revenue, 120);
   assert.equal(totals.profit, 12);
   assert.equal(totals.unknownProfit, 1);
+
+  const trackedSale = {
+    itemId: 7,
+    itemCode: "RICE-1",
+    isRecord: false,
+    qty: 3,
+    actualPrice: 15,
+    buyPrice: 10,
+    revenue: 45,
+    profit: 15,
+    paymentMethod: "cash",
+    businessDate: "2026-12-16",
+  };
+  const trackedTotals = context._businessDaySalesTotals([trackedSale]);
+  assert.equal(trackedTotals.revenue, 45);
+  assert.equal(trackedTotals.profit, 15);
+  assert.equal(trackedTotals.itemsSold, 3);
+  assert.equal(
+    context._businessDayPaymentTotals([trackedSale], "cash").revenue,
+    45,
+  );
 });
 
 test("history date offset handles year rollover", () => {
@@ -891,6 +912,86 @@ test("regular sale validates the current day and reports lock errors", async () 
   await lockFailure.confirmSale();
   assert.match(messages[0], /Sale is busy/);
 });
+
+for (const [environment, source] of [
+  ["production", salesSource],
+  ["Staging 2", stage2SalesSource],
+]) {
+  test(`tracked-item sale deducts stock and persists cash revenue in ${environment}`, async () => {
+    const item = {
+      id: 7,
+      code: "RICE-1",
+      name: "Rice",
+      type: "Food",
+      isRecord: false,
+      qty: 5,
+      sellPrice: 15,
+      buyPrice: 10,
+    };
+    const fields = {
+      "confirm-sale-btn": {},
+      "sm-qty": { value: "3" },
+      "sm-actual": { value: "" },
+      "sm-buy": { value: "" },
+      "quick-sell-payment": { value: "cash" },
+      "quick-sell-page": { hidden: true },
+      "sales-main-view": { hidden: false },
+      "sell-search": { value: "" },
+      "sell-results": { innerHTML: "" },
+    };
+    let persisted = null;
+    const context = createContext(
+      [extractFunction(source, "confirmSaleUnlocked")],
+      {
+        currentSellItemId: item.id,
+        _isShoeSale: false,
+        _sellShoeSize: null,
+        _overlay: { show() {}, hide() {} },
+        document: { getElementById: (id) => fields[id] || null },
+        requireCurrentOpenDay: async () => "2026-12-16",
+        dbGet: async () => item,
+        _firstSalePrice: (...values) =>
+          values.find(
+            (value) =>
+              value !== null &&
+              value !== undefined &&
+              value !== "" &&
+              Number.isFinite(Number(value)),
+          ),
+        readableStockQty: async (currentItem) => currentItem.qty,
+        Validate: { fail() {}, stock: () => true },
+        _validateLedgerTender: async () => true,
+        stableSaleFbId: () => "sale-7",
+        persistSaleAtomically: async (record) => {
+          persisted = {
+            ...record,
+            item: { ...record.item },
+            sale: { ...record.sale },
+          };
+        },
+        currentUser: null,
+        window: {},
+        closeSellModal() {},
+        closeSheet() {},
+        closeShoeSizeActions() {},
+        showPage() {},
+        fmt: String,
+        toast() {},
+        showSaleSuccess() {},
+        refreshSalesAfterSave() {},
+        console: { error() {} },
+      },
+    );
+
+    await context.confirmSaleUnlocked();
+
+    assert.equal(persisted.delta, -3);
+    assert.equal(persisted.item.qty, 2);
+    assert.equal(persisted.sale.revenue, 45);
+    assert.equal(persisted.sale.paymentMethod, "cash");
+    assert.equal(persisted.sale.businessDate, "2026-12-16");
+  });
+}
 
 test("shoe sale shows the selected size's minimum price", async () => {
   const elements = {};
