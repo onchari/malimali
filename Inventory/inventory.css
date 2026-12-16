@@ -251,20 +251,43 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
   min-width: 0;
   margin: 0;
 }
-.inventory-tracking-filter-group,
 .inventory-category-filter-group {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.inventory-tracking-filter-label {
-  flex: 0 0 62px;
-  color: #607168;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+.inventory-category-navigation {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.inventory-category-scroll-button {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #d9e0e3;
+  border-radius: 50%;
+  background: #fff;
+  color: #075e54;
+  cursor: pointer;
+}
+.inventory-category-scroll-button:hover {
+  background: #d9f3eb;
+}
+.inventory-category-scroll-button:disabled {
+  border-color: #e9edef;
+  background: #f0f2f5;
+  color: #aab4b8;
+  cursor: default;
+}
+.inventory-category-scroll-button:focus-visible {
+  outline: 2px solid #008069;
+  outline-offset: 2px;
 }
 .inventory-filter-bar {
   width: auto;
@@ -679,10 +702,6 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
   .inventory-category-label {
     display: none;
   }
-  .inventory-tracking-filter-label {
-    flex-basis: 54px;
-    font-size: 9px;
-  }
 }
 
 @media (min-width: 761px) {
@@ -823,19 +842,6 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
   border-radius: 0;
   background: #f4f7f7;
   box-shadow: none;
-}
-
-.inventory-list-meta {
-  display: flex;
-  justify-content: flex-end;
-  margin: 0 0 6px;
-}
-
-.inventory-list-count {
-  color: #667781;
-  font-size: 11px;
-  font-weight: 600;
-  text-align: right;
 }
 
 body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))

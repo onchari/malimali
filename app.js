@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "2026.12.15.05";
+const APP_VERSION = "1.0";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -3549,10 +3549,6 @@ function resolvePageRoute(id) {
     _activeSalesTab = "history";
     return "sell";
   }
-  // Customer detail requires a selected customer — fall back to list if none
-  if (id === "customer-detail" && !_currentCustomerId) {
-    return "customers";
-  }
   return id;
 }
 
@@ -3596,12 +3592,6 @@ function showPage(id) {
     renderWishlistSuppliers();
   }
   if (id === "add") setTimeout(() => setItemMode(_addFormIsRecord), 0);
-  if (id === "customers") {
-    renderCustomerList("");
-  }
-  if (id === "customer-detail") {
-    /* content already populated by openCustomerDetail */
-  }
 }
 
 // Guard: wrap showPage to enforce tab access by role
@@ -4494,6 +4484,43 @@ function renderTypeSelect() {
   renderAddTypeCascade(UI.el("f-type")?.value || "", { skipTypeChange: true });
 }
 
+function updateCategoryScrollButtons(navigation) {
+  const scroller = navigation.querySelector("[data-category-filter-scroll]");
+  const backwardButton = navigation.querySelector('[data-category-scroll="-1"]');
+  const forwardButton = navigation.querySelector('[data-category-scroll="1"]');
+  if (!scroller || !backwardButton || !forwardButton) return;
+
+  const maxScrollLeft = Math.max(
+    0,
+    scroller.scrollWidth - scroller.clientWidth,
+  );
+  backwardButton.disabled = maxScrollLeft <= 1 || scroller.scrollLeft <= 1;
+  forwardButton.disabled =
+    maxScrollLeft <= 1 || scroller.scrollLeft >= maxScrollLeft - 1;
+}
+
+window.addEventListener("resize", () => {
+  document
+    .querySelectorAll(".inventory-category-navigation")
+    .forEach(updateCategoryScrollButtons);
+});
+
+function handleCategoryScrollClick(event) {
+  const button = event.target.closest("[data-category-scroll]");
+  if (!button || button.disabled) return;
+  const navigation = button.closest(".inventory-category-navigation");
+  const scroller = navigation?.querySelector("[data-category-filter-scroll]");
+  if (!scroller) return;
+
+  const direction = Number(button.dataset.categoryScroll);
+  scroller.scrollBy({
+    left: direction * Math.max(scroller.clientWidth * 0.8, 120),
+    behavior: "auto",
+  });
+}
+
+document.addEventListener("click", handleCategoryScrollClick);
+
 function renderTypeChips() {
   const chipContainers = document.querySelectorAll("[data-stocklist-chips]");
   if (!chipContainers.length) return;
@@ -4511,36 +4538,23 @@ function renderTypeChips() {
       label: `${type.emoji || "📦"} ${type.name}`,
     })),
   ];
-  const trackingOptions = [
-    { value: "all", label: "All modes" },
-    { value: "record", label: "Record Only" },
-    { value: "track", label: "Track Stock" },
-  ];
   const selectedOption =
     options.find((option) => option.value === activeTypeFilter) || options[0];
   if (activeTypeFilter !== selectedOption.value)
     activeTypeFilter = selectedOption.value;
   chipContainers.forEach((chips) => {
     chips.innerHTML = `
-      <div class="inventory-tracking-filter-group">
-        <span class="inventory-tracking-filter-label">Tracking</span>
-        <div class="inventory-filter-bar" role="group" aria-label="Filter stock by tracking mode">
-          ${trackingOptions
-            .map(
-              (option) => `
-                <button
-                  type="button"
-                  class="inventory-category-chip${activeTrackingFilter === option.value ? " active" : ""}"
-                  data-tracking-filter="${option.value}"
-                  aria-pressed="${activeTrackingFilter === option.value}"
-                >${option.label}</button>`,
-            )
-            .join("")}
-        </div>
-      </div>
       <div class="inventory-category-filter-group">
-        <span class="inventory-tracking-filter-label">Category</span>
-        <div class="inventory-filter-bar" role="group" aria-label="Filter stock by category">
+        <div class="inventory-category-navigation">
+          <button
+            type="button"
+            class="inventory-category-scroll-button"
+            data-category-scroll="-1"
+            aria-label="Scroll categories backward"
+            title="Previous categories"
+            disabled
+          ><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+          <div class="inventory-filter-bar" data-category-filter-scroll role="group" aria-label="Filter stock by category">
           ${options
             .map(
               (option) => `
@@ -4552,18 +4566,35 @@ function renderTypeChips() {
                 >${escapeHtml(option.label)}</button>`,
             )
             .join("")}
+          </div>
+          <button
+            type="button"
+            class="inventory-category-scroll-button"
+            data-category-scroll="1"
+            aria-label="Scroll categories forward"
+            title="Next categories"
+            disabled
+          ><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
         </div>
       </div>`;
-    chips.querySelectorAll("[data-tracking-filter]").forEach((button) => {
-      button.addEventListener("click", () =>
-        setTrackingFilter(button.dataset.trackingFilter),
-      );
-    });
     chips.querySelectorAll("[data-type-filter]").forEach((button) => {
       button.addEventListener("click", () =>
         setTypeFilter(button.dataset.typeFilter),
       );
     });
+    chips
+      .querySelectorAll(".inventory-category-navigation")
+      .forEach((navigation) => {
+        const scroller = navigation.querySelector(
+          "[data-category-filter-scroll]",
+        );
+        scroller.addEventListener(
+          "scroll",
+          () => updateCategoryScrollButtons(navigation),
+          { passive: true },
+        );
+        updateCategoryScrollButtons(navigation);
+      });
   });
 }
 
@@ -13090,7 +13121,6 @@ async function rebuildDevDatabaseWithSeed() {
     allItems = [];
     activeDay = null;
     types = [];
-    _currentCustomerId = null;
     _selectedWishlistIds.clear();
     _activeWishlistView = "main";
     clearAllPhotoCache();
@@ -13128,7 +13158,6 @@ async function rebuildDevDatabaseWithSeed() {
     await updateLowStockBadge();
     await renderWishlistPage();
     await renderPurchaseBudget();
-    await renderCustomerList("");
     renderDayState();
     await renderDaySessionsList();
 
@@ -14112,11 +14141,6 @@ async function _doRefresh() {
         renderWishlistPage();
       } catch (_) {}
     }
-    if (pid === "page-customers") {
-      try {
-        renderCustomerList("");
-      } catch (_) {}
-    }
   } catch (e) {
     console.warn("[SYNC] refresh error:", e.message);
   }
@@ -14856,9 +14880,6 @@ async function initFirebase() {
               }
               try {
                 await _refreshAllViews();
-              } catch (_) {}
-              try {
-                if (store === "customers") renderCustomerList("");
               } catch (_) {}
               setFbStatus("on");
               updateSyncDot();
@@ -19078,7 +19099,7 @@ const USERS = [
     role: "super",
     roleLabel: "Super User",
     // Super: access to everything
-    tabs: ["dash", "inventory", "sell", "customers", "operations", "settings"],
+    tabs: ["dash", "inventory", "sell", "operations", "settings"],
   },
   {
     username: "vanice",
@@ -19088,7 +19109,7 @@ const USERS = [
     role: "user",
     roleLabel: "User",
     // User: everything except Settings
-    tabs: ["dash", "inventory", "sell", "customers", "operations"],
+    tabs: ["dash", "inventory", "sell", "operations"],
   },
   {
     username: "trevor",
@@ -19192,16 +19213,6 @@ async function bootstrapAppData() {
   if (_appDataBootstrapped) return;
   _appDataBootstrapped = true;
   await loadActiveDay();
-  try {
-    await purgeExpiredRecycledCustomers();
-  } catch (error) {
-    console.error("[CUST] Startup recycle-bin cleanup failed:", error);
-    toast(
-      "Could not remove expired recycled customers: " +
-        (error.message || "Unknown error"),
-      "err",
-    );
-  }
   try {
     await _cleanupFinanceCoherence(true);
   } catch (_) {
@@ -25140,829 +25151,7 @@ window.piAddRow = piAddRow;
 window.importPhotoItems = importPhotoItems;
 
 // ===================================================================
-// CUSTOMERS MODULE  — credit tracking, balances, transaction history
-// ===================================================================
-
-let _currentCustomerId = null;
-
-// ── Generate next customer ID: C-0001, C-0002, … ──────────────────
-async function _nextCustomerId() {
-  const all = await dbAll("customers");
-  if (!all.length) return "C-0001";
-  const nums = all.map((c) => {
-    const m = (c.customerId || "").match(/^C-(\d+)$/);
-    return m ? parseInt(m[1], 10) : 0;
-  });
-  const next = Math.max(...nums) + 1;
-  return "C-" + String(next).padStart(4, "0");
-}
-
-// ── Add Customer sheet ─────────────────────────────────────────────
-async function openAddCustomerSheet() {
-  const overlay = document.getElementById("add-customer-sheet");
-  if (!overlay) return;
-  const n = document.getElementById("cust-form-name");
-  const p = document.getElementById("cust-form-phone");
-  if (n) n.value = "";
-  if (p) p.value = "";
-  overlay.classList.add("open");
-  setTimeout(() => {
-    if (n) n.focus();
-  }, 120);
-}
-window.openAddCustomerSheet = openAddCustomerSheet;
-
-function closeAddCustomerSheet() {
-  const sheet = document.getElementById("add-customer-sheet");
-  if (sheet) sheet.classList.remove("open");
-}
-window.closeAddCustomerSheet = closeAddCustomerSheet;
-
-let _custSaving = false; // prevent double-save on all customer forms
-
-function _custUpdateHeaderBal(bal) {
-  const el = document.getElementById("cust-detail-bal");
-  const lbl = document.getElementById("cust-detail-bal-lbl");
-  if (!el) return;
-  if (bal > 0) {
-    el.textContent = _fmtNum(bal);
-    el.style.color = "#ff6b6b";
-    if (lbl) {
-      lbl.textContent = "Owes you";
-      lbl.style.color = "rgba(255,255,255,.7)";
-    }
-  } else if (bal < 0) {
-    el.textContent = _fmtNum(Math.abs(bal));
-    el.style.color = "#6bffb8";
-    if (lbl) {
-      lbl.textContent = "You owe them";
-      lbl.style.color = "rgba(255,255,255,.7)";
-    }
-  } else {
-    el.textContent = "Clear";
-    el.style.color = "rgba(255,255,255,.8)";
-    if (lbl) {
-      lbl.textContent = "No balance";
-      lbl.style.color = "rgba(255,255,255,.5)";
-    }
-  }
-}
-
-function onCustItemTypeChange() {
-  const type = document.getElementById("cust-item-type")?.value || "item";
-  const title = document.querySelector("#cust-item-sheet .sheet-title");
-  if (title)
-    title.textContent = type === "return" ? "Record Return" : "Add Item";
-}
-window.onCustItemTypeChange = onCustItemTypeChange;
-
-async function saveNewCustomer() {
-  if (_custSaving) return;
-  const name = (document.getElementById("cust-form-name")?.value || "").trim();
-  const phone = (
-    document.getElementById("cust-form-phone")?.value || ""
-  ).trim();
-  if (!name) {
-    toast("Customer name is required", "err");
-    return;
-  }
-
-  _custSaving = true;
-  try {
-    const customerId = await _nextCustomerId();
-    const now = new Date().toISOString();
-    const customer = {
-      customerId,
-      name,
-      phone,
-      balance: 0,
-      totalTaken: 0,
-      totalPaid: 0,
-      lastDate: "",
-      createdAt: now,
-      updatedAt: now,
-      fbId: "",
-    };
-    const id = await dbAdd("customers", customer);
-    customer.id = id;
-    fbSyncCustomer(customer);
-    closeAddCustomerSheet();
-    await renderCustomerList("");
-    toast("✓ Customer added", "ok");
-  } catch (e) {
-    toast("Failed to save customer", "err");
-    console.error("[CUST]", e);
-  } finally {
-    _custSaving = false;
-  }
-}
-window.saveNewCustomer = saveNewCustomer;
-
-// ── Customer List ──────────────────────────────────────────────────
-const CUSTOMER_RECYCLE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-let _customerRecycleCleanupPromise = null;
-let _customerListRenderId = 0;
-
-function customerRecycleExpiry(customer) {
-  const deletedAt = Date.parse(customer.deletedAt || customer.updatedAt || "");
-  return Number.isFinite(deletedAt)
-    ? deletedAt + CUSTOMER_RECYCLE_RETENTION_MS
-    : null;
-}
-
-async function permanentlyDeleteRecycledCustomer(customer) {
-  if (!customer || !customer.isDeleted)
-    throw new Error(
-      "Only customers in the recycle bin can be permanently deleted",
-    );
-
-  const transactions = (await dbAll("customer_txns")).filter(
-    (txn) => txn.customerId === customer.customerId,
-  );
-  for (const txn of transactions) {
-    if (!txn.fbId && txn.id != null) {
-      const ts = (txn.createdAt || new Date().toISOString())
-        .replace(/[^0-9]/g, "")
-        .slice(0, 14);
-      txn.fbId = "ctxn_" + (txn.customerId || "x") + "_" + ts + "_" + txn.id;
-      await dbPut("customer_txns", txn);
-    }
-    await cascadeDeleteRecord("customer_txns", txn.id, txn);
-  }
-  await cascadeDeleteRecord("customers", customer.id, customer);
-}
-
-async function purgeExpiredRecycledCustomers() {
-  if (_customerRecycleCleanupPromise) return _customerRecycleCleanupPromise;
-  _customerRecycleCleanupPromise = (async () => {
-    const now = Date.now();
-    const deleted = (await dbAll("customers")).filter(
-      (customer) => customer.isDeleted,
-    );
-    let purged = 0;
-    for (const customer of deleted) {
-      const expiresAt = customerRecycleExpiry(customer);
-      if (expiresAt == null || expiresAt > now) continue;
-      await permanentlyDeleteRecycledCustomer(customer);
-      purged++;
-    }
-    if (purged) {
-      console.info(
-        "[CUST] Permanently deleted " +
-          purged +
-          " customer(s) after 30-day recycle-bin retention",
-      );
-    }
-    return purged;
-  })();
-  try {
-    return await _customerRecycleCleanupPromise;
-  } finally {
-    _customerRecycleCleanupPromise = null;
-  }
-}
-
-async function renderCustomerList(query) {
-  const container = document.getElementById("customer-list");
-  if (!container) return;
-  const renderId = ++_customerListRenderId;
-  try {
-    await purgeExpiredRecycledCustomers();
-  } catch (error) {
-    console.error(
-      "[CUST] Could not purge expired recycle-bin customers:",
-      error,
-    );
-    toast(
-      "Could not remove expired recycled customers: " +
-        (error.message || "Unknown error"),
-      "err",
-    );
-  }
-  const allForBin = await dbAll("customers");
-  if (renderId !== _customerListRenderId) return;
-  let customers = allForBin.filter((c) => !c.isDeleted);
-  const q = (query || "").trim().toLowerCase();
-  if (q) {
-    customers = customers.filter(
-      (c) =>
-        (c.name || "").toLowerCase().includes(q) ||
-        (c.phone || "").toLowerCase().includes(q),
-    );
-  }
-  // Sort by balance descending (highest debtors first), then name
-  customers.sort((a, b) => {
-    const bd = (b.balance || 0) - (a.balance || 0);
-    if (bd !== 0) return bd;
-    return (a.name || "").localeCompare(b.name || "");
-  });
-
-  let customerListHtml;
-  if (!customers.length) {
-    customerListHtml = `<div class="empty-state" style="padding:40px 20px;text-align:center;color:var(--muted);">
-      <i class="fa-solid fa-users" style="font-size:32px;margin-bottom:10px;display:block;opacity:.3;"></i>
-      <div>${q ? "No customers match your search." : "No customers yet. Tap <strong>+ Add Customer</strong> to get started."}</div>
-    </div>`;
-  } else {
-    customerListHtml = customers
-      .map((c) => {
-        const initials = (c.name || "?")
-          .split(" ")
-          .map((w) => w[0])
-          .join("")
-          .slice(0, 2)
-          .toUpperCase();
-        const bal = c.balance || 0;
-        const balNum = fmt(Math.abs(bal));
-        const balColor =
-          bal > 0 ? "#dc2626" : bal < 0 ? "#16a34a" : "var(--muted)";
-        const balLabel = bal > 0 ? "Owes" : bal < 0 ? "Credit" : "Clear";
-        const balVal = bal !== 0 ? balNum : "";
-        const avatarBg =
-          bal > 0 ? "#dc2626" : bal < 0 ? "#16a34a" : "var(--accent)";
-        const lastTxt = c.lastDate ? c.lastDate : "";
-        return `<div class="cust-card" onclick="openCustomerDetail('${escapeHtml(c.customerId)}')">
-      <div class="cust-avatar" style="background:${avatarBg};">${escapeHtml(initials)}</div>
-      <div class="cust-info">
-        <div class="cust-name">${escapeHtml(c.name || "")}</div>
-        <div class="cust-meta">${escapeHtml(c.phone || "No phone")}${lastTxt ? " · " + lastTxt : ""}</div>
-      </div>
-      <div class="cust-balance-col">
-        ${bal !== 0 ? `<div class="cust-balance-val" style="color:${balColor};">${balVal}</div>` : ""}
-        <div class="cust-balance-lbl" style="color:${balColor};font-weight:${bal !== 0 ? "800" : "600"};">${balLabel}</div>
-      </div>
-      <i class="fa-solid fa-chevron-right" style="color:var(--muted);font-size:10px;margin-left:2px;flex-shrink:0;"></i>
-    </div>`;
-      })
-      .join("");
-  }
-
-  // ── Recycle bin section (collapsed by default) ──────────────────
-  const deleted = allForBin.filter((c) => c.isDeleted);
-  let recycleBinHtml = "";
-  if (deleted.length && !q) {
-    const binCards = deleted
-      .map((c) => {
-        const initials = (c.name || "?")
-          .split(" ")
-          .map((w) => w[0])
-          .join("")
-          .slice(0, 2)
-          .toUpperCase();
-        const expiresAt = customerRecycleExpiry(c);
-        const daysRemaining =
-          expiresAt == null
-            ? null
-            : Math.max(0, Math.ceil((expiresAt - Date.now()) / 86400000));
-        const retentionLabel =
-          daysRemaining == null
-            ? "Expiry date unavailable"
-            : daysRemaining === 0
-              ? "Expires today"
-              : daysRemaining +
-                " day" +
-                (daysRemaining === 1 ? "" : "s") +
-                " left";
-        const expiryDate =
-          expiresAt == null
-            ? ""
-            : " · expires " +
-              new Date(expiresAt).toLocaleDateString(undefined, {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-              });
-        return `<div class="cust-card" style="opacity:.75;cursor:default;">
-        <div class="cust-avatar" style="background:var(--muted);font-size:13px;">${escapeHtml(initials)}</div>
-        <div class="cust-info">
-          <div class="cust-name">${escapeHtml(c.name || "")}</div>
-          <div class="cust-meta">${escapeHtml(c.phone || "No phone")} · ${escapeHtml(retentionLabel + expiryDate)}</div>
-        </div>
-        <button type="button" class="cust-recycle-action restore" onclick="restoreCustomer('${escapeHtml(c.customerId)}')">Restore</button>
-        <button type="button" class="cust-recycle-action delete" onclick="permanentlyDeleteCustomer('${escapeHtml(c.customerId)}')">Delete now</button>
-      </div>`;
-      })
-      .join("");
-    recycleBinHtml = `
-      <div style="border-top:2px solid var(--border);margin-top:8px;">
-        <div onclick="toggleCustRecycleBin()"
-             style="display:flex;align-items:center;gap:8px;padding:10px 14px;cursor:pointer;background:var(--bg2);">
-          <i class="fa-solid fa-trash" style="font-size:12px;color:var(--muted);"></i>
-          <span style="font-size:12px;font-weight:700;color:var(--muted);flex:1;">Recycle Bin (${deleted.length})</span>
-          <span id="cust-recycle-chev" style="color:var(--muted);font-size:11px;">▶</span>
-        </div>
-        <div id="cust-recycle-body" style="display:none;">${binCards}</div>
-      </div>`;
-  }
-  if (renderId === _customerListRenderId) {
-    container.innerHTML = customerListHtml + recycleBinHtml;
-  }
-}
-window.renderCustomerList = renderCustomerList;
-
-async function restoreCustomer(customerId) {
-  const all = await dbAll("customers");
-  const c = all.find((x) => x.customerId === customerId);
-  if (!c) return;
-  c.isDeleted = false;
-  delete c.deletedAt;
-  c.updatedAt = new Date().toISOString();
-  await dbPut("customers", c);
-  fbSyncCustomer(c);
-  await renderCustomerList("");
-  toast("Customer restored", "ok");
-}
-window.restoreCustomer = restoreCustomer;
-
-async function permanentlyDeleteCustomer(customerId) {
-  const customer = (await dbAll("customers")).find(
-    (entry) => entry.customerId === customerId && entry.isDeleted,
-  );
-  if (!customer) {
-    toast("Customer is no longer in the recycle bin", "err");
-    return;
-  }
-  if (
-    !confirm(
-      'Permanently delete "' +
-        (customer.name || "this customer") +
-        '" and their transaction history now? This cannot be undone.',
-    )
-  )
-    return;
-  try {
-    await permanentlyDeleteRecycledCustomer(customer);
-    await renderCustomerList("");
-    toast("Customer and transaction history permanently deleted", "ok");
-  } catch (error) {
-    console.error("[CUST] Permanent customer deletion failed:", error);
-    toast(
-      "Could not permanently delete customer: " +
-        (error.message || "Unknown error"),
-      "err",
-    );
-  }
-}
-window.permanentlyDeleteCustomer = permanentlyDeleteCustomer;
-
-// Show/hide recycle bin section
-function toggleCustRecycleBin() {
-  const body = document.getElementById("cust-recycle-body");
-  const chev = document.getElementById("cust-recycle-chev");
-  if (!body) return;
-  const open = body.style.display !== "none";
-  body.style.display = open ? "none" : "block";
-  if (chev) chev.textContent = open ? "▶" : "▼";
-}
-window.toggleCustRecycleBin = toggleCustRecycleBin;
-
-function onCustomerSearch(val) {
-  const btn = document.getElementById("cust-search-clear");
-  if (btn) btn.style.display = val ? "flex" : "none";
-  renderCustomerList(val);
-}
-window.onCustomerSearch = onCustomerSearch;
-
-// ── Customer Detail (full page, not popup) ────────────────────────
-async function openCustomerDetail(customerId) {
-  _currentCustomerId = customerId;
-  const customer = (await dbAll("customers")).find(
-    (c) => c.customerId === customerId,
-  );
-  if (!customer) {
-    toast("Customer not found", "err");
-    return;
-  }
-
-  const nameEl = document.getElementById("cust-detail-name");
-  const idEl = document.getElementById("cust-detail-id");
-  if (nameEl) nameEl.textContent = customer.name || "";
-  if (idEl) idEl.textContent = customer.phone || customer.customerId;
-  _custUpdateHeaderBal(customer.balance || 0);
-
-  // Navigate to the detail page (full screen, no popup)
-  _origShowPage("customer-detail");
-  showCustomerTab("ledger");
-}
-window.openCustomerDetail = openCustomerDetail;
-
-function closeCustomerDetail() {
-  _currentCustomerId = null;
-  _origShowPage("customers"); // go back to customer list
-}
-window.closeCustomerDetail = closeCustomerDetail;
-
-// ── Delete customer (soft delete → recycle bin) ────────────────────
-async function deleteCustomer() {
-  if (!_currentCustomerId) return;
-  const all = await dbAll("customers");
-  const customer = all.find((c) => c.customerId === _currentCustomerId);
-  if (!customer) return;
-  if (
-    !confirm(
-      'Move "' +
-        (customer.name || "this customer") +
-        '" to recycle bin?\n\nThe customer and transaction history will be kept for 30 days. You can restore the customer or delete it permanently sooner.',
-    )
-  )
-    return;
-
-  customer.isDeleted = true;
-  customer.deletedAt = new Date().toISOString();
-  customer.updatedAt = new Date().toISOString();
-  await dbPut("customers", customer);
-  fbSyncCustomer(customer);
-  toast("Moved to recycle bin", "");
-  closeCustomerDetail();
-}
-window.deleteCustomer = deleteCustomer;
-
-function showCustomerTab(tab) {
-  // Update tab button states
-  document.querySelectorAll(".cust-tab").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.tab === tab);
-  });
-  // Show/hide tab panes
-  document.querySelectorAll(".cust-tab-pane").forEach((pane) => {
-    pane.style.display = pane.dataset.tab === tab ? "block" : "none";
-  });
-
-  // All views now combined in the ledger — just refresh it
-  if (!_currentCustomerId) return;
-  _renderCustomerLedger(_currentCustomerId);
-}
-window.showCustomerTab = showCustomerTab;
-
-// ── Summary tab: 4 stat cards ──────────────────────────────────────
-async function _renderCustomerOverview(customer) {
-  const el = document.getElementById("cust-tab-overview");
-  if (!el) return;
-  const txns = (await dbAll("customer_txns")).filter(
-    (t) => t.customerId === customer.customerId,
-  );
-  const taken = txns
-    .filter((t) => t.type === "item")
-    .reduce((s, t) => s + (t.totalValue || 0), 0);
-  const returns = txns
-    .filter((t) => t.type === "return")
-    .reduce((s, t) => s + (t.totalValue || 0), 0);
-  const paid = txns
-    .filter((t) => t.type === "payment")
-    .reduce((s, t) => s + (t.amount || 0), 0);
-  const bal = taken - returns - paid;
-  const balColor = bal > 0 ? "#dc2626" : "#16a34a";
-
-  el.innerHTML = `<div style="padding:12px;">
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
-      <div style="padding:12px;border-radius:var(--r);background:var(--surface);border:1px solid var(--border);">
-        <div style="font-size:9px;color:var(--muted);text-transform:uppercase;font-weight:700;margin-bottom:4px;">Total Taken (Dr)</div>
-        <div style="font-size:17px;font-weight:900;font-family:var(--mono);color:#dc2626;">Ksh ${fmt(taken)}</div>
-      </div>
-      <div style="padding:12px;border-radius:var(--r);background:var(--surface);border:1px solid var(--border);">
-        <div style="font-size:9px;color:var(--muted);text-transform:uppercase;font-weight:700;margin-bottom:4px;">Returns (Cr)</div>
-        <div style="font-size:17px;font-weight:900;font-family:var(--mono);color:#f97316;">Ksh ${fmt(returns)}</div>
-      </div>
-      <div style="padding:12px;border-radius:var(--r);background:var(--surface);border:1px solid var(--border);">
-        <div style="font-size:9px;color:var(--muted);text-transform:uppercase;font-weight:700;margin-bottom:4px;">Payments (Cr)</div>
-        <div style="font-size:17px;font-weight:900;font-family:var(--mono);color:#16a34a;">Ksh ${fmt(paid)}</div>
-      </div>
-      <div style="padding:12px;border-radius:var(--r);background:${bal > 0 ? "rgba(220,38,38,.06)" : "rgba(22,163,74,.06)"};border:1.5px solid ${balColor};">
-        <div style="font-size:9px;color:var(--muted);text-transform:uppercase;font-weight:700;margin-bottom:4px;">Balance Owed</div>
-        <div style="font-size:17px;font-weight:900;font-family:var(--mono);color:${balColor};">${bal > 0 ? "Ksh " + fmt(bal) : bal < 0 ? "Credit " + fmt(Math.abs(bal)) : "Clear"}</div>
-      </div>
-    </div>
-    ${customer.phone ? `<div style="font-size:12px;color:var(--muted);"><i class="fa-solid fa-phone" style="margin-right:4px;"></i>${escapeHtml(customer.phone)}</div>` : ""}
-    <div style="font-size:11px;color:var(--muted);margin-top:6px;">${fmtN(txns.length)} transaction${txns.length !== 1 ? "s" : ""} · Last: ${customer.lastDate || "none"}</div>
-  </div>`;
-}
-
-// ── Ledger: summary cards on top + balance-sheet table ─────────────
-async function _renderCustomerLedger(customerId) {
-  const el = document.getElementById("cust-tab-ledger");
-  if (!el) return;
-  const allCust = await dbAll("customers");
-  const customer = allCust.find((c) => c.customerId === customerId);
-  const txns = (await dbAll("customer_txns")).filter(
-    (t) => t.customerId === customerId,
-  );
-  // Sort oldest first (running balance flows forward in time)
-  txns.sort(
-    (a, b) =>
-      (a.date || "").localeCompare(b.date || "") ||
-      (a.createdAt || "").localeCompare(b.createdAt || ""),
-  );
-
-  // ── Summary cards ──────────────────────────────────────────────
-  const taken = txns
-    .filter((t) => t.type === "item")
-    .reduce((s, t) => s + (t.totalValue || 0), 0);
-  const returns = txns
-    .filter((t) => t.type === "return")
-    .reduce((s, t) => s + (t.totalValue || 0), 0);
-  const paid = txns
-    .filter((t) => t.type === "payment")
-    .reduce((s, t) => s + (t.amount || 0), 0);
-  const bal = taken - returns - paid;
-  const balColor = bal > 0 ? "#dc2626" : "#16a34a";
-
-  const balLabel = bal > 0 ? "Owes You" : bal < 0 ? "You Owe" : "Clear";
-  const summaryHtml = `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--border);border-bottom:2px solid var(--border);">
-    <div style="background:var(--surface);padding:9px 7px;text-align:center;">
-      <div style="font-size:8px;color:var(--muted);text-transform:uppercase;font-weight:700;margin-bottom:3px;">Taken</div>
-      <div style="font-size:13px;font-weight:900;font-family:var(--mono);color:#dc2626;">${_fmtNum(taken)}</div>
-    </div>
-    <div style="background:var(--surface);padding:9px 7px;text-align:center;">
-      <div style="font-size:8px;color:var(--muted);text-transform:uppercase;font-weight:700;margin-bottom:3px;">Returns</div>
-      <div style="font-size:13px;font-weight:900;font-family:var(--mono);color:#f97316;">${_fmtNum(returns)}</div>
-    </div>
-    <div style="background:var(--surface);padding:9px 7px;text-align:center;">
-      <div style="font-size:8px;color:var(--muted);text-transform:uppercase;font-weight:700;margin-bottom:3px;">Paid</div>
-      <div style="font-size:13px;font-weight:900;font-family:var(--mono);color:#16a34a;">${_fmtNum(paid)}</div>
-    </div>
-    <div style="background:${bal > 0 ? "rgba(220,38,38,.08)" : bal < 0 ? "rgba(22,163,74,.08)" : "var(--surface)"};padding:9px 7px;text-align:center;">
-      <div style="font-size:8px;color:${balColor};text-transform:uppercase;font-weight:800;margin-bottom:3px;">${balLabel}</div>
-      <div style="font-size:13px;font-weight:900;font-family:var(--mono);color:${balColor};">${bal !== 0 ? _fmtNum(Math.abs(bal)) : "—"}</div>
-    </div>
-  </div>`;
-
-  if (!txns.length) {
-    el.innerHTML =
-      summaryHtml +
-      '<div style="padding:24px;text-align:center;color:var(--muted);font-size:13px;">No transactions yet.</div>';
-    return;
-  }
-
-  let runningBal = 0;
-  const rows = txns
-    .map((t) => {
-      const isDebit = t.type === "item"; // increases balance
-      const isCredit = t.type !== "item"; // payment or return
-      const debit = isDebit
-        ? t.totalValue || (t.qty || 1) * (t.unitPrice || 0)
-        : 0;
-      const credit = isCredit
-        ? t.type === "payment"
-          ? t.amount || 0
-          : t.totalValue || (t.qty || 1) * (t.unitPrice || 0)
-        : 0;
-      runningBal += debit - credit;
-      const balColor = runningBal > 0 ? "#dc2626" : "#16a34a";
-      const typeLabel =
-        t.type === "item"
-          ? t.itemName || "Item"
-          : t.type === "return"
-            ? "Return: " + (t.itemName || "")
-            : "Payment" + (t.paymentMethod ? " · " + t.paymentMethod : "");
-      // Compact: merge description + date, debit/credit in one Amount column with sign
-      const qty = t.qty || 1;
-      const price = t.unitPrice || 0;
-      const detail =
-        t.type !== "payment" && qty > 0 && price > 0
-          ? ` ×${qty} @ ${_fmtNum(price)}`
-          : "";
-      const amtVal =
-        debit > 0 ? _fmtNum(debit) : credit > 0 ? _fmtNum(credit) : "";
-      const amtColor = debit > 0 ? "#dc2626" : "#16a34a";
-      const amtSign = debit > 0 ? "+" : "−";
-      const actions = t.id
-        ? `
-      <div style="display:flex;gap:2px;">
-        <button onclick="openEditCustTxn(${t.id})" title="Edit" class="cust-row-btn">
-          <i class="fa-solid fa-pen"></i>
-        </button>
-        <button onclick="deleteCustTxn(${t.id})" title="Delete" class="cust-row-btn cust-row-del">
-          <i class="fa-solid fa-trash"></i>
-        </button>
-      </div>`
-        : "";
-      return `<tr class="cust-ledger-row">
-      <td class="cust-ledger-date">${t.date || ""}</td>
-      <td class="cust-ledger-desc">
-        ${escapeHtml(typeLabel)}${escapeHtml(detail)}
-        ${t.note ? '<div class="cust-txn-note">' + escapeHtml(t.note) + "</div>" : ""}
-      </td>
-      <td class="cust-ledger-num" style="color:${amtColor};white-space:nowrap;">${amtSign}${amtVal}</td>
-      <td class="cust-ledger-num" style="color:${balColor};font-weight:900;white-space:nowrap;">${_fmtNum(Math.abs(runningBal))}${runningBal < 0 ? " Cr" : ""}</td>
-      <td style="padding:2px;vertical-align:middle;width:52px;">${actions}</td>
-    </tr>`;
-    })
-    .join("");
-
-  const finalBal = runningBal;
-  const finalColor = finalBal > 0 ? "#dc2626" : "#16a34a";
-  el.innerHTML =
-    summaryHtml +
-    `<table class="cust-ledger-table cust-ledger-lined" style="table-layout:fixed;width:100%;">
-      <colgroup>
-        <col style="width:74px;">
-        <col style="width:auto;">
-        <col style="width:72px;">
-        <col style="width:72px;">
-        <col style="width:52px;">
-      </colgroup>
-      <thead><tr>
-        <th>Date</th>
-        <th>Description</th>
-        <th class="cust-ledger-num">Amount</th>
-        <th class="cust-ledger-num">Balance</th>
-        <th></th>
-      </tr></thead>
-      <tbody>${rows}</tbody>
-      <tfoot><tr style="border-top:2px solid var(--border);">
-        <td colspan="3" style="padding:8px 6px;font-size:10px;font-weight:800;text-transform:uppercase;color:var(--muted);">Balance c/f</td>
-        <td class="cust-ledger-num" style="font-weight:900;color:${finalColor};font-size:12px;">${finalBal > 0 ? _fmtNum(finalBal) + " Dr" : finalBal < 0 ? _fmtNum(Math.abs(finalBal)) + " Cr" : "Nil"}</td>
-        <td></td>
-      </tr></tfoot>
-    </table>`;
-}
-
-// _renderCustomerHistory replaced by _renderCustomerLedger above
-
-// ── Add Item to Customer ───────────────────────────────────────────
-async function openCustItemSheet() {
-  ["cust-item-name", "cust-item-price", "cust-item-note"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.value = "";
-  });
-  const qty = document.getElementById("cust-item-qty");
-  if (qty) qty.value = "1";
-  const date = document.getElementById("cust-item-date");
-  if (date) date.value = todayDateStr();
-  const type = document.getElementById("cust-item-type");
-  if (type) type.value = "item";
-  onCustItemTypeChange();
-  const overlay = document.getElementById("cust-item-sheet");
-  if (overlay) overlay.classList.add("open");
-  setTimeout(() => {
-    const n = document.getElementById("cust-item-name");
-    if (n) n.focus();
-  }, 120);
-}
-window.openCustItemSheet = openCustItemSheet;
-
-function closeCustItemSheet() {
-  const sheet = document.getElementById("cust-item-sheet");
-  if (sheet) sheet.classList.remove("open");
-}
-window.closeCustItemSheet = closeCustItemSheet;
-
-async function saveCustItem() {
-  if (!_currentCustomerId) return;
-  const g = (id) => document.getElementById(id);
-  const type = g("cust-item-type")?.value || "item"; // 'item' or 'return'
-  const itemName = (g("cust-item-name")?.value || "").trim();
-  const qty = parseFloat(g("cust-item-qty")?.value) || 0;
-  const unitPrice = parseFloat(g("cust-item-price")?.value) || 0;
-  const note = (g("cust-item-note")?.value || "").trim();
-  const date = g("cust-item-date")?.value || todayDateStr();
-
-  if (!itemName) {
-    toast("Description is required", "err");
-    return;
-  }
-  if (qty <= 0) {
-    toast("Quantity must be greater than 0", "err");
-    return;
-  }
-  if (unitPrice <= 0) {
-    toast("Price must be greater than 0", "err");
-    return;
-  }
-
-  const totalValue = qty * unitPrice;
-  const now = new Date().toISOString();
-  const customer = (await dbAll("customers")).find(
-    (c) => c.customerId === _currentCustomerId,
-  );
-  if (!customer) {
-    toast("Customer not found", "err");
-    return;
-  }
-  const txn = {
-    customerId: _currentCustomerId,
-    customerName: customer.name || "",
-    type, // 'item' = debit, 'return' = credit
-    itemName,
-    qty,
-    unitPrice,
-    totalValue,
-    amount: type === "return" ? -totalValue : totalValue,
-    paymentMethod: "",
-    note,
-    date,
-    createdAt: now,
-    fbId: "",
-  };
-  if (_custSaving) return;
-  _custSaving = true;
-  try {
-    const txnId = await dbAdd("customer_txns", txn);
-    txn.id = txnId;
-    await _recalcBalance(_currentCustomerId);
-    fbSyncCustTxn(txn);
-    closeCustItemSheet();
-    // Update header balance
-    const updated = (await dbAll("customers")).find(
-      (c) => c.customerId === _currentCustomerId,
-    );
-    if (updated) _custUpdateHeaderBal(updated.balance || 0);
-    showCustomerTab("ledger");
-    toast(type === "return" ? "✓ Return recorded" : "✓ Item saved", "ok");
-  } catch (e) {
-    toast("Failed to save", "err");
-    console.error("[CUST]", e);
-  } finally {
-    _custSaving = false;
-  }
-}
-window.saveCustItem = saveCustItem;
-
-// ── Record Payment ─────────────────────────────────────────────────
-async function openCustPaymentSheet() {
-  const a = document.getElementById("cust-pay-amount");
-  if (a) a.value = "";
-  const m = document.getElementById("cust-pay-method");
-  if (m) m.value = "Cash";
-  const n = document.getElementById("cust-pay-note");
-  if (n) n.value = "";
-  const d = document.getElementById("cust-pay-date");
-  if (d) d.value = todayDateStr();
-  const overlay = document.getElementById("cust-payment-sheet");
-  if (overlay) overlay.classList.add("open");
-  setTimeout(() => {
-    if (a) a.focus();
-  }, 120);
-}
-window.openCustPaymentSheet = openCustPaymentSheet;
-
-function closeCustPaymentSheet() {
-  const sheet = document.getElementById("cust-payment-sheet");
-  if (sheet) sheet.classList.remove("open");
-}
-window.closeCustPaymentSheet = closeCustPaymentSheet;
-
-async function saveCustPayment() {
-  if (!_currentCustomerId) return;
-  const g = (id) => document.getElementById(id);
-  const amount = parseFloat(g("cust-pay-amount")?.value) || 0;
-  const paymentMethod = (g("cust-pay-method")?.value || "Cash").trim();
-  const note = (g("cust-pay-note")?.value || "").trim();
-  const date = g("cust-pay-date")?.value || todayDateStr();
-
-  if (amount <= 0) {
-    toast("Amount must be greater than 0", "err");
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const customer = (await dbAll("customers")).find(
-    (c) => c.customerId === _currentCustomerId,
-  );
-  if (!customer) {
-    toast("Customer not found", "err");
-    return;
-  }
-  const txn = {
-    customerId: _currentCustomerId,
-    customerName: customer.name || "",
-    type: "payment",
-    itemName: "",
-    variant: "",
-    size: "",
-    qty: 0,
-    unitPrice: 0,
-    totalValue: 0,
-    amount,
-    paymentMethod,
-    note,
-    date,
-    createdAt: now,
-    fbId: "",
-  };
-  if (_custSaving) return;
-  _custSaving = true;
-  try {
-    const txnId = await dbAdd("customer_txns", txn);
-    txn.id = txnId;
-    await _recalcBalance(_currentCustomerId);
-    fbSyncCustTxn(txn);
-    closeCustPaymentSheet();
-    const updated = (await dbAll("customers")).find(
-      (c) => c.customerId === _currentCustomerId,
-    );
-    if (updated) _custUpdateHeaderBal(updated.balance || 0);
-    showCustomerTab("ledger");
-    toast("✓ Payment recorded", "ok");
-  } catch (e) {
-    toast("Failed to save payment", "err");
-    console.error("[CUST]", e);
-  } finally {
-    _custSaving = false;
-  }
-}
-window.saveCustPayment = saveCustPayment;
-
-// ── Balance recalculation ──────────────────────────────────────────
+// Keep customer balances coherent for legacy transaction sync.
 async function _recalcBalance(customerId) {
   const txns = await dbAll("customer_txns");
   const custTxns = txns.filter((t) => t.customerId === customerId);
@@ -25993,126 +25182,3 @@ async function _recalcBalance(customerId) {
     fbSyncCustomer(customer);
   }
 }
-
-// ── Delete a transaction ───────────────────────────────────────────
-// ── Edit transaction ───────────────────────────────────────────────
-async function openEditCustTxn(txnId) {
-  const txn = (await dbAll("customer_txns")).find((t) => t.id === txnId);
-  if (!txn) {
-    toast("Transaction not found", "err");
-    return;
-  }
-  const g = (id) => document.getElementById(id);
-  if (g("edit-cust-txn-id")) g("edit-cust-txn-id").value = txnId;
-  if (g("edit-cust-txn-date"))
-    g("edit-cust-txn-date").value = txn.date || todayDateStr();
-  if (g("edit-cust-txn-desc"))
-    g("edit-cust-txn-desc").value = txn.itemName || "";
-  if (g("edit-cust-txn-qty")) g("edit-cust-txn-qty").value = txn.qty || 1;
-  if (g("edit-cust-txn-price"))
-    g("edit-cust-txn-price").value =
-      txn.type === "payment" ? txn.amount || 0 : txn.unitPrice || 0;
-  if (g("edit-cust-txn-note")) g("edit-cust-txn-note").value = txn.note || "";
-  // Show qty/price row only for item/return types
-  const isPayment = txn.type === "payment";
-  const qtyRow = g("edit-cust-qty-row");
-  if (qtyRow) qtyRow.style.display = isPayment ? "none" : "grid";
-  const priceLabel = g("edit-cust-price-lbl");
-  if (priceLabel) priceLabel.textContent = isPayment ? "Amount" : "Unit Price";
-  const overlay = g("edit-cust-txn-sheet");
-  if (overlay) overlay.classList.add("open");
-}
-window.openEditCustTxn = openEditCustTxn;
-
-function closeEditCustTxn() {
-  const o = document.getElementById("edit-cust-txn-sheet");
-  if (o) o.classList.remove("open");
-}
-window.closeEditCustTxn = closeEditCustTxn;
-
-async function saveEditCustTxn() {
-  const g = (id) => document.getElementById(id);
-  const txnId = parseInt(g("edit-cust-txn-id")?.value) || 0;
-  if (!txnId) return;
-  const txn = (await dbAll("customer_txns")).find((t) => t.id === txnId);
-  if (!txn) {
-    toast("Transaction not found", "err");
-    return;
-  }
-
-  const date = g("edit-cust-txn-date")?.value || todayDateStr();
-  const desc = (g("edit-cust-txn-desc")?.value || "").trim();
-  const price = parseFloat(g("edit-cust-txn-price")?.value) || 0;
-  const qty = parseFloat(g("edit-cust-txn-qty")?.value) || 1;
-  const note = (g("edit-cust-txn-note")?.value || "").trim();
-
-  if (txn.type === "payment") {
-    if (price <= 0) {
-      toast("Amount must be > 0", "err");
-      return;
-    }
-    txn.amount = price;
-  } else {
-    if (!desc) {
-      toast("Description required", "err");
-      return;
-    }
-    if (price <= 0) {
-      toast("Price must be > 0", "err");
-      return;
-    }
-    txn.itemName = desc;
-    txn.qty = qty;
-    txn.unitPrice = price;
-    txn.totalValue = qty * price;
-    txn.amount = txn.totalValue;
-  }
-  txn.date = date;
-  txn.note = note;
-  txn.updatedAt = new Date().toISOString();
-
-  await dbPut("customer_txns", txn);
-  await _recalcBalance(txn.customerId);
-  fbSyncCustTxn(txn);
-  const upd = (await dbAll("customers")).find(
-    (c) => c.customerId === txn.customerId,
-  );
-  if (upd) _custUpdateHeaderBal(upd.balance || 0);
-  closeEditCustTxn();
-  showCustomerTab("ledger");
-  toast("✓ Updated", "ok");
-}
-window.saveEditCustTxn = saveEditCustTxn;
-
-async function deleteCustTxn(txnId) {
-  if (!confirm("Delete this record? The balance will be recalculated.")) return;
-  const txns = await dbAll("customer_txns");
-  const txn = txns.find((t) => t.id === txnId);
-  if (!txn) return;
-  await fbDeleteCustTxn(txn);
-  await dbDelete("customer_txns", txnId);
-  await _recalcBalance(txn.customerId);
-  const upd = (await dbAll("customers")).find(
-    (c) => c.customerId === txn.customerId,
-  );
-  if (upd) _custUpdateHeaderBal(upd.balance || 0);
-  showCustomerTab("ledger");
-  // Refresh header balance
-  const all = await dbAll("customers");
-  const cust = all.find((c) => c.customerId === txn.customerId);
-  if (cust) {
-    const balEl = document.getElementById("cust-detail-bal");
-    if (balEl) {
-      const bal = cust.balance || 0;
-      balEl.textContent =
-        bal > 0
-          ? `Ksh ${fmt(bal)} owed`
-          : bal < 0
-            ? `Ksh ${fmt(Math.abs(bal))} credit`
-            : "Balance clear";
-      // color handled by _custUpdateHeaderBal
-    }
-  }
-  toast("Record deleted", "");
-}
-window.deleteCustTxn = deleteCustTxn;

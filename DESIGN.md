@@ -190,7 +190,7 @@ The app uses IndexedDB as the primary transactional store because browser storag
 - App files: network-first, fallback to cache
 - Firebase CDN: separate cache with network-first behavior
 - `CACHE_NAME` must be bumped on every deploy
-- Current documented version: `mandela-2026.12.15.05`
+- Current cache name: `mandela-2026.12.16.03`; user-facing app version is `1.0` in `app.js` and `version.json`.
 
 ---
 
