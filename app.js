@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "1.0";
+const APP_VERSION = "1.1";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -4574,7 +4574,7 @@ function renderTypeChips() {
             aria-label="Scroll categories forward"
             title="Next categories"
             disabled
-          ><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+          ><span aria-hidden="true">&gt;</span></button>
         </div>
       </div>`;
     chips.querySelectorAll("[data-type-filter]").forEach((button) => {
@@ -4601,13 +4601,11 @@ function renderTypeChips() {
 function setTrackingFilter(name) {
   if (!["all", "record", "track"].includes(name)) return;
   activeTrackingFilter = name;
-  if (typeof _inventoryPage !== "undefined") _inventoryPage = 1;
   renderList();
 }
 
 function setTypeFilter(name) {
   activeTypeFilter = name;
-  if (typeof _inventoryPage !== "undefined") _inventoryPage = 1;
   renderList();
 }
 
@@ -21113,7 +21111,6 @@ window.gscViewAll = gscViewAll;
 
 // ── Inventory search wrapper (adds clear button, re-uses renderList) ─
 function onInventorySearch(val, source) {
-  if (typeof _inventoryPage !== "undefined") _inventoryPage = 1;
   document.querySelectorAll("[data-stocklist]").forEach((component) => {
     const search = component.querySelector("[data-stocklist-search]");
     const clearButton = component.querySelector(

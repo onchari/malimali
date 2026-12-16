@@ -253,6 +253,7 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
 }
 .inventory-category-filter-group {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -274,6 +275,7 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
   border-radius: 50%;
   background: #fff;
   color: #075e54;
+  font: 800 15px/1 var(--sans);
   cursor: pointer;
 }
 .inventory-category-scroll-button:hover {
@@ -293,10 +295,10 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
   width: auto;
   flex: 1;
   min-width: 0;
-  min-height: 38px;
+  min-height: 30px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   padding: 0;
 }
 .inventory-category-label {
@@ -361,35 +363,6 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
   border-radius: 0;
   background: var(--surface);
   scrollbar-width: thin;
-}
-.inventory-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  margin: 12px 0 2px;
-  padding: 8px;
-  border-top: 1px solid #e5ece9;
-  color: var(--text2);
-  font-size: 12px;
-  font-weight: 650;
-  text-align: center;
-}
-.inventory-pagination button {
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  display: grid;
-  place-items: center;
-  border: 1px solid #dce7e0;
-  border-radius: 10px;
-  background: #fff;
-  color: var(--accent);
-  cursor: pointer;
-}
-.inventory-pagination button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 .inventory-stock-table {
   width: 100%;
@@ -642,16 +615,6 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
     padding: 2px 3px;
     font-size: 10px;
   }
-  .inventory-pagination {
-    gap: 7px;
-    padding: 8px 2px;
-    font-size: 10px;
-  }
-  .inventory-pagination button {
-    width: 32px;
-    height: 32px;
-    flex-basis: 32px;
-  }
   .inventory-empty-actions {
     flex-wrap: wrap;
     gap: 8px;
@@ -890,7 +853,7 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
   min-height: 0;
   display: flex;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: 5px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scroll-snap-type: x proximity;
@@ -906,16 +869,16 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
 
 body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-category-chip {
-  min-height: 34px;
+  min-height: 27px;
   flex: 0 0 auto;
   scroll-snap-align: start;
-  padding: 0 14px;
+  padding: 0 8px;
   border: 1px solid #d9e0e3;
   border-radius: 999px;
   background: #ffffff;
   color: #3b4a54;
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 650;
   white-space: nowrap;
   cursor: pointer;

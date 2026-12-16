@@ -1408,34 +1408,6 @@ async function renderList() {
   renderStockMonitorSummary();
 }
 
-let _inventoryPage = 1;
-const _INVENTORY_PAGE_SIZE = 50;
-let _inventoryTotalPages = 1;
-
-function _inventoryPagerMarkup(totalItems) {
-  if (totalItems <= _INVENTORY_PAGE_SIZE) return "";
-  const start = (_inventoryPage - 1) * _INVENTORY_PAGE_SIZE + 1;
-  const end = Math.min(_inventoryPage * _INVENTORY_PAGE_SIZE, totalItems);
-  return `<nav class="inventory-pagination" aria-label="Stock list pagination">
-    <button type="button" aria-label="Previous page" title="Previous page" onclick="changeInventoryPage(-1)" ${_inventoryPage <= 1 ? "disabled" : ""}>
-      <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
-    </button>
-    <span>Page <strong>${_inventoryPage}</strong> of ${_inventoryTotalPages} <span aria-hidden="true">·</span> ${start}-${end} of ${totalItems} items</span>
-    <button type="button" aria-label="Next page" title="Next page" onclick="changeInventoryPage(1)" ${_inventoryPage >= _inventoryTotalPages ? "disabled" : ""}>
-      <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
-    </button>
-  </nav>`;
-}
-
-function changeInventoryPage(delta) {
-  _inventoryPage = Math.max(
-    1,
-    Math.min(_inventoryTotalPages, _inventoryPage + delta),
-  );
-  renderList();
-}
-window.changeInventoryPage = changeInventoryPage;
-
 async function renderInventoryStockTable() {
   allItems = await dbAll("items");
   const search = (
@@ -1491,17 +1463,6 @@ async function renderInventoryStockTable() {
     stockListCount.textContent =
       filtered.length + " of " + allItems.length + " items";
 
-  _inventoryTotalPages = Math.max(
-    1,
-    Math.ceil(filtered.length / _INVENTORY_PAGE_SIZE),
-  );
-  _inventoryPage = Math.min(
-    Math.max(1, _inventoryPage),
-    _inventoryTotalPages,
-  );
-  const pageStart = (_inventoryPage - 1) * _INVENTORY_PAGE_SIZE;
-  const pageItems = filtered.slice(pageStart, pageStart + _INVENTORY_PAGE_SIZE);
-
   const lists = document.querySelectorAll("[data-stocklist-items]");
   if (!lists.length) return;
 
@@ -1556,7 +1517,7 @@ async function renderInventoryStockTable() {
   );
   const itemQuantities = new Map(
     await Promise.all(
-      pageItems.map(async (item) => [item.id, await displayStockQty(item)]),
+      filtered.map(async (item) => [item.id, await displayStockQty(item)]),
     ),
   );
 
@@ -1706,7 +1667,7 @@ async function renderInventoryStockTable() {
       </tr>`);
   };
 
-  for (const item of pageItems) {
+  for (const item of filtered) {
     if (item.isShoe) {
       const allItemSizes = allSizes
         .filter((size) => size.itemCode === item.code)
@@ -1780,7 +1741,7 @@ async function renderInventoryStockTable() {
           <tbody>${rows.join("")}</tbody>
         </table>
       </div>
-      ${_inventoryPagerMarkup(filtered.length)}`;
+      `;
 
     list.querySelectorAll(".stock-table-expand").forEach((button) => {
       const childRow = button.closest("tr")?.nextElementSibling;

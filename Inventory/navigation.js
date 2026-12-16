@@ -41,7 +41,6 @@ function showInventoryTab(tab) {
   mountInventoryPage();
   if (_activeInventoryTab === "stock") {
     activeTypeFilter = "all";
-    if (typeof _inventoryPage !== "undefined") _inventoryPage = 1;
     document
       .querySelectorAll("#inventory-stock-slot [data-stocklist-search]")
       .forEach((search) => {

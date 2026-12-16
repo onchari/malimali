@@ -96,6 +96,7 @@ for (const appPath of [
       assert.match(container.innerHTML, /Filter stock by category/);
       assert.match(container.innerHTML, /data-category-scroll="-1"/);
       assert.match(container.innerHTML, /data-category-scroll="1"/);
+      assert.match(container.innerHTML, /<span aria-hidden="true">&gt;<\/span>/);
       assert.doesNotMatch(container.innerHTML, /Filter stock by tracking mode/);
     }
   });
@@ -174,4 +175,73 @@ test("category scroll arrows move in the selected direction", () => {
   button.disabled = true;
   context.handleCategoryScrollClick(event);
   assert.equal(scrollCalls.length, 2);
+});
+
+test("inventory list renders every filtered item without pagination", async () => {
+  const source = fs.readFileSync(
+    path.join(root, "Inventory", "inventory-items.js"),
+    "utf8",
+  );
+  const items = Array.from({ length: 51 }, (_, index) => ({
+    id: index + 1,
+    code: `GEN-${index + 1}`,
+    name: `General item ${index + 1}`,
+    type: "General",
+    createdAt: new Date(2026, 0, index + 1).toISOString(),
+    qty: 2,
+    buyPrice: 1,
+    sellPrice: 2,
+  }));
+  items.push({
+    id: 52,
+    code: "SH-1",
+    name: "Shoes",
+    type: "Shoes",
+    createdAt: new Date(2026, 0, 52).toISOString(),
+    qty: 3,
+    buyPrice: 2,
+    sellPrice: 4,
+  });
+  const list = {
+    innerHTML: "",
+    style: {},
+    querySelectorAll: () => [],
+  };
+  const context = vm.createContext({
+    activeTrackingFilter: "all",
+    activeTypeFilter: "General",
+    allItems: [],
+    dbAll: async (store) => (store === "items" ? items : []),
+    document: {
+      querySelector: () => null,
+      querySelectorAll: (selector) =>
+        selector === "[data-stocklist-items]" ? [list] : [],
+    },
+    displayStockQty: async (item) => item.qty,
+    escapeHtml: (value) => String(value || ""),
+    fmt: String,
+    fmtN: String,
+    getItemPhoto: () => "",
+    getTypeObj: () => ({ emoji: "📦" }),
+    itemMatchesTrackingFilter: () => true,
+    itemMatchesTypeFilter: (item, filter) =>
+      filter === "all" || item.type === filter,
+    LOW_STOCK_LEVEL: 5,
+    renderStockMonitorSummary() {},
+    renderTypeChips() {},
+    readableStockQty: async (size) => size.qty,
+    UI: { el: () => null },
+    updateHeader() {},
+    _gscScore: () => 0,
+  });
+  vm.runInContext(
+    `async ${extractFunction(source, "renderInventoryStockTable")}`,
+    context,
+  );
+
+  await context.renderInventoryStockTable();
+
+  assert.equal((list.innerHTML.match(/data-item-id="/g) || []).length, 51);
+  assert.doesNotMatch(list.innerHTML, /inventory-pagination|Page\s+\d+\s+of/);
+  assert.doesNotMatch(list.innerHTML, /SH-1/);
 });

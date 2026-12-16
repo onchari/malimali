@@ -3326,7 +3326,7 @@
 
     <script>
       (async function loadInventoryAndApp() {
-        const response = await fetch("Inventory/inventory.html?v=20261216.03");
+        const response = await fetch("Inventory/inventory.html?v=20261216.04");
         if (!response.ok) {
           throw new Error(
             "Inventory markup request failed: " + response.status,
@@ -3352,7 +3352,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261216.03",
+          "Inventory/stocklist.html?v=20261216.04",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -3368,7 +3368,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261216.03");
+        const salesResponse = await fetch("Sales/sales.html?v=20261216.04");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -3444,8 +3444,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261216.03"
-                : path + "?v=20261216.03";
+                ? "app.js?v=20261216.04"
+                : path + "?v=20261216.04";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);
