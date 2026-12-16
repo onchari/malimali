@@ -82,7 +82,7 @@ for (const appPath of [
       escapeHtml: (value) => String(value),
       isCategoryActive: () => true,
       itemMatchesTypeFilter: () => true,
-      types: [],
+      types: isStaging2 ? [] : [{ name: "General", emoji: "📦" }],
       _sortTypes: () => 0,
     });
     vm.runInContext(extractFunction(source, "renderTypeChips"), context);
@@ -97,6 +97,11 @@ for (const appPath of [
       assert.match(container.innerHTML, /data-category-scroll="-1"/);
       assert.match(container.innerHTML, /data-category-scroll="1"/);
       assert.match(container.innerHTML, /<span aria-hidden="true">&gt;<\/span>/);
+      assert.match(
+        container.innerHTML,
+        /data-type-filter="General"[^>]*>General<\/button>/,
+      );
+      assert.doesNotMatch(container.innerHTML, /⚠️|📦/);
       assert.doesNotMatch(container.innerHTML, /Filter stock by tracking mode/);
     }
   });

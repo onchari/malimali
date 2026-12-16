@@ -1,7 +1,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-const APP_VERSION = "1.1";
+const APP_VERSION = "1.2";
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -4531,11 +4531,11 @@ function renderTypeChips() {
     { value: "all", label: "All items" },
     {
       value: "incomplete",
-      label: "⚠️ Incomplete",
+      label: "Incomplete",
     },
     ...topActive.map((type) => ({
       value: type.name,
-      label: `${type.emoji || "📦"} ${type.name}`,
+      label: type.name,
     })),
   ];
   const selectedOption =
