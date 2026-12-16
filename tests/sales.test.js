@@ -103,6 +103,53 @@ test("split tenders are allocated across cart lines without losing cents", () =>
   ]);
 });
 
+for (const [environment, source] of [
+  ["production", salesSource],
+  ["Staging 2", stage2SalesSource],
+]) {
+  test(`prepaid ledger tenders validate available and previously applied balances in ${environment}`, async () => {
+    let toastMessage = "";
+    const context = createContext(
+      [extractFunction(source, "_validateLedgerTender")],
+      {
+        window: {
+          getBusinessLedgerSnapshot: async () => ({
+            customerDeposits: 30,
+            vouchers: 0,
+          }),
+        },
+        toast: (message) => {
+          toastMessage = message;
+        },
+      },
+    );
+
+    assert.equal(
+      await context._validateLedgerTender("customer_deposit", 40, {
+        paymentMethod: "cash",
+        revenue: 40,
+        paymentBreakdown: [
+          { method: "customer_deposit", amount: 10 },
+          { method: "cash", amount: 30 },
+        ],
+      }),
+      true,
+    );
+    assert.equal(
+      await context._validateLedgerTender("customer_deposit", 41, {
+        paymentMethod: "cash",
+        revenue: 41,
+        paymentBreakdown: [
+          { method: "customer_deposit", amount: 10 },
+          { method: "cash", amount: 31 },
+        ],
+      }),
+      false,
+    );
+    assert.match(toastMessage, /deposits do not cover/i);
+  });
+}
+
 test("business-day totals split tender revenue and preserve unknown legacy profit", () => {
   const context = createContext([
     extractFunction(appSource, "_businessDaySalesTotals"),
