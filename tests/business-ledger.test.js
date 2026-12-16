@@ -83,12 +83,16 @@ function loadLedgerModel(source) {
       extractFunction(source, "businessLedgerFilters"),
       extractFunction(source, "businessLedgerEntryMatchesDirection"),
       extractFunction(source, "businessLedgerEntryMatchesRange"),
+      extractFunction(source, "businessLedgerDateParts"),
+      extractFunction(source, "businessLedgerCashMovementsForDay"),
+      extractFunction(source, "businessLedgerCashMovementTotals"),
       extractFunction(source, "businessLedgerSummaryForFilters"),
       "async " + extractFunction(source, "_businessLedgerTotalsForDay"),
+      "async " + extractFunction(source, "_businessLedgerCashFlowsForDay"),
       extractFunction(source, "showBusinessLedgerCardInfo"),
       extractFunction(source, "businessLedgerCardEntryRows"),
       "async " + extractFunction(source, "showBusinessLedgerCardEntries"),
-      extractFunction(source, "arrangeBusinessLedgerSummaryCards"),
+      extractFunction(source, "bindBusinessLedgerSummaryActions"),
       extractFunction(source, "normalizeBusinessLedgerAccount"),
       extractFunction(source, "businessLedgerStockValue"),
       extractFunction(source, "buildBusinessLedgerData"),
@@ -102,6 +106,315 @@ for (const appPath of [
   path.join(root, "app.js"),
   path.join(root, "staging2", "app.js"),
 ]) {
+  test(`Ledger dates show weekday and full date in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    assert.deepEqual(
+      { ...context.businessLedgerDateParts("2026-12-16") },
+      { weekday: "Wed", date: "16 Dec 2026" },
+    );
+    assert.deepEqual(
+      { ...context.businessLedgerDateParts("", "—") },
+      { weekday: "", date: "—" },
+    );
+  });
+
+  test(`Finances mounts the hidden cash flow form below the date financial summary in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const isStaging2 = path.relative(root, appPath).startsWith("staging2");
+    const html = fs.readFileSync(
+      path.join(root, isStaging2 ? "staging2" : "", "index.html"),
+      "utf8",
+    );
+    const makeNode = (children) => {
+      const node = {
+        children: children || [],
+        classList: { add() {}, remove() {} },
+        appendChild(child) {
+          if (child.parentNode) {
+            const previousIndex = child.parentNode.children.indexOf(child);
+            if (previousIndex >= 0)
+              child.parentNode.children.splice(previousIndex, 1);
+          }
+          this.children.push(child);
+          child.parentNode = this;
+        },
+        insertBefore(child, before) {
+          if (child.parentNode) {
+            const previousIndex = child.parentNode.children.indexOf(child);
+            if (previousIndex >= 0)
+              child.parentNode.children.splice(previousIndex, 1);
+          }
+          const index = this.children.indexOf(before);
+          this.children.splice(index < 0 ? this.children.length : index, 0, child);
+          child.parentNode = this;
+        },
+      };
+      node.children.forEach((child) => {
+        child.parentNode = node;
+      });
+      return node;
+    };
+    const formSlot = makeNode([]);
+    const summary = makeNode([formSlot]);
+    const dayStepOpen = {};
+    const reconciledSection = {};
+    const entryPanel = {};
+    const dayPage = makeNode([summary, dayStepOpen, reconciledSection]);
+    const ledgerPage = makeNode([entryPanel]);
+    const financesSlot = makeNode([]);
+    const elements = {
+      "ops-finances-slot": financesSlot,
+      "page-day": dayPage,
+      "page-business-ledger": ledgerPage,
+      "ledger-entry-panel": entryPanel,
+      "day-cash-flow-form-slot": formSlot,
+      "day-step-open": dayStepOpen,
+      "day-step-reconciled": reconciledSection,
+    };
+    const rendered = [];
+    const context = vm.createContext({
+      _operationsMounted: false,
+      document: { getElementById: (id) => elements[id] || null },
+      updateDayLiveStats: () => rendered.push("day"),
+      renderDaySessionsList: () => {},
+      renderDayState: () => {},
+      renderBusinessLedger: () => rendered.push("ledger"),
+      saveLastView() {},
+    });
+    vm.runInContext(
+      [
+        extractFunction(source, "mountOperationsPage"),
+        extractFunction(source, "showOperationsTab"),
+      ].join("\n"),
+      context,
+    );
+
+    context.showOperationsTab();
+
+    assert.deepEqual(financesSlot.children, [ledgerPage, dayPage]);
+    assert.deepEqual(dayPage.children, [summary, dayStepOpen, reconciledSection]);
+    assert.deepEqual(summary.children, [formSlot]);
+    assert.deepEqual(formSlot.children, [entryPanel]);
+    assert.equal(entryPanel.parentNode, formSlot);
+    assert.deepEqual(rendered, ["day", "ledger"]);
+    assert.match(html, /<div class="stock-title">Finances<\/div>/);
+    assert.match(html, /id="ops-finances-slot"/);
+    assert.ok(
+      html.indexOf('id="ledger-summary-grid"') <
+        html.indexOf('id="page-day"'),
+    );
+    assert.doesNotMatch(html, /class="ops-tabs"/);
+  });
+
+  test(`opening balances populate the collapsed financial summary in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const ids = [
+      "day-opening-cash",
+      "day-opening-till",
+      "day-opening-mpesa",
+      "day-opening-total",
+    ];
+    const elements = new Map(
+      ids.map((id) => [id, { textContent: "", value: "" }]),
+    );
+    const context = vm.createContext({
+      document: { getElementById: (id) => elements.get(id) || null },
+      fmt: (value) => "KES " + value,
+    });
+    vm.runInContext(extractFunction(source, "_renderOpeningSummary"), context);
+
+    context._renderOpeningSummary({
+      opening: { cash: 500, till: 6000, mpesa: 200, total: 6700 },
+    });
+
+    assert.equal(elements.get("day-opening-cash").value, "500");
+    assert.equal(elements.get("day-opening-till").value, "6000");
+    assert.equal(elements.get("day-opening-mpesa").value, "200");
+    assert.equal(elements.get("day-opening-total").textContent, "KES 6700");
+  });
+
+  test(`unlocking opening balances preserves editable values and clears closing reconciliation in ${path.relative(root, appPath)}`, async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const opening = { cash: 500, till: 6000, mpesa: 200, total: 6700 };
+    const inputs = new Map(
+      [
+        "op-cash",
+        "op-till",
+        "op-mpesa",
+        "day-opening-cash",
+        "day-opening-till",
+        "day-opening-mpesa",
+      ].map((id) => [id, { value: "" }]),
+    );
+    const saved = [];
+    const clearedDates = [];
+    const toasts = [];
+    const context = vm.createContext({
+      activeDay: { businessDate: "2026-12-16", status: "OPEN" },
+      todayDateStr: () => "2026-12-16",
+      document: { getElementById: (id) => inputs.get(id) || null },
+      _getDayRecon: () => ({ opening, step: "reconciled", closing: {} }),
+      _saveDayRecon: (date, data) => saved.push({ date, data }),
+      _clearDayReconciliationEntries: async (date) => clearedDates.push(date),
+      _clearClosingInputsOnly() {},
+      renderDayState() {},
+      loadActiveDay: async () => {},
+      confirm: () => true,
+      toast: (...args) => toasts.push(args),
+    });
+    vm.runInContext(
+      extractFunction(source, "_clearOpeningInputsOnly") +
+        "\n" +
+        source.slice(
+          source.indexOf("let unlockOpeningBalances;"),
+          source.indexOf(
+            "window.unlockOpeningBalances = unlockOpeningBalances;",
+            source.indexOf("let unlockOpeningBalances;"),
+          ),
+        ) +
+        "\nthis.unlockOpeningBalances = unlockOpeningBalances;",
+      context,
+    );
+
+    context._clearOpeningInputsOnly(opening);
+    await context.unlockOpeningBalances();
+
+    assert.deepEqual(
+      ["day-opening-cash", "day-opening-till", "day-opening-mpesa"]
+        .map((id) => inputs.get(id).value),
+      ["500", "6000", "200"],
+    );
+    assert.equal(saved[0].date, "2026-12-16");
+    assert.equal(saved[0].data.step, "opening_form");
+    assert.deepEqual(saved[0].data.opening, opening);
+    assert.deepEqual(clearedDates, ["2026-12-16"]);
+    assert.ok(toasts.some(([message]) => message.includes("You can edit them now")));
+  });
+
+  test(`unlocking opening balances displays inline input fields in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const ids = [
+      "day-banner-title",
+      "day-banner-sub",
+      "day-business-status",
+      "day-step-open",
+      "day-step-opening-form",
+      "day-step-reconciled",
+      "day-opening-locked",
+      "day-reconcile-fields",
+      "day-financial-summary",
+      "day-opening-cash",
+      "day-opening-till",
+      "day-opening-mpesa",
+      "day-opening-unlock-btn",
+      "day-opening-lock-btn",
+    ];
+    const elements = new Map(
+      ids.map((id) => [
+        id,
+        { style: { display: "none" }, textContent: "", className: "", disabled: true },
+      ]),
+    );
+    elements.get("day-financial-summary").open = false;
+    const opening = { cash: 500, till: 6000, mpesa: 200, total: 6700 };
+    let recon = { step: "opening_form", opening };
+    const context = vm.createContext({
+      activeDay: { businessDate: "2026-12-16", status: "OPEN" },
+      todayDateStr: () => "2026-12-16",
+      fmtFullDate: (date) => date,
+      _getDayRecon: () => recon,
+      _renderOpeningSummary() {},
+      _renderReconcileInsights() {},
+      _clearOpeningInputsOnly: (values) => {
+        elements.get("day-opening-cash").value = String(values.cash);
+        elements.get("day-opening-till").value = String(values.till);
+        elements.get("day-opening-mpesa").value = String(values.mpesa);
+      },
+      document: { getElementById: (id) => elements.get(id) || null },
+    });
+    const start = source.indexOf("let renderDayState;");
+    const end = source.indexOf("window.renderDayState = renderDayState;", start);
+    assert.notEqual(start, -1);
+    assert.notEqual(end, -1);
+    vm.runInContext(
+      source.slice(start, end) + "\nthis.renderDayState = renderDayState;",
+      context,
+    );
+
+    context.renderDayState();
+
+    assert.equal(elements.get("day-financial-summary").open, true);
+    assert.equal(elements.get("day-opening-locked").style.display, "");
+    for (const id of ["day-opening-cash", "day-opening-till", "day-opening-mpesa"])
+      assert.equal(elements.get(id).disabled, false);
+    assert.equal(elements.get("day-opening-unlock-btn").style.display, "none");
+    assert.equal(elements.get("day-opening-lock-btn").style.display, "");
+    assert.equal(elements.get("day-opening-cash").value, "500");
+    assert.equal(elements.get("day-opening-till").value, "6000");
+    assert.equal(elements.get("day-opening-mpesa").value, "200");
+
+    recon = { step: "opening_locked", opening };
+    context.renderDayState();
+    for (const id of ["day-opening-cash", "day-opening-till", "day-opening-mpesa"])
+      assert.equal(elements.get(id).disabled, true);
+    assert.equal(elements.get("day-opening-unlock-btn").style.display, "");
+    assert.equal(elements.get("day-opening-lock-btn").style.display, "none");
+  });
+
+  test(`locking edited opening balances saves values from the inline fields in ${path.relative(root, appPath)}`, async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const requestedIds = [];
+    const saved = [];
+    const context = vm.createContext({
+      activeDay: { businessDate: "2026-12-16", status: "OPEN" },
+      todayDateStr: () => "2026-12-16",
+      _getDayRecon: () => ({
+        step: "opening_form",
+        opening: { cash: 500, till: 6000, mpesa: 200, total: 6700 },
+      }),
+      Input: {
+        money: (id) => {
+          requestedIds.push(id);
+          return {
+            "day-opening-cash": "900",
+            "day-opening-till": "6500",
+            "day-opening-mpesa": "300",
+          }[id];
+        },
+        moneyZero: (cash, till, mpesa) => [cash, till, mpesa].map(Number),
+      },
+      Validate: { dayOpening: () => true },
+      _saveDayRecon: (date, data) => saved.push({ date, data }),
+      toast() {},
+      renderDayState() {},
+      getBusinessDay: async () => null,
+      createDayRecord: async () => null,
+    });
+    const start = source.indexOf("let lockOpeningBalances;");
+    const end = source.indexOf("window.lockOpeningBalances = lockOpeningBalances;", start);
+    assert.notEqual(start, -1);
+    assert.notEqual(end, -1);
+    vm.runInContext(
+      source.slice(start, end) + "\nthis.lockOpeningBalances = lockOpeningBalances;",
+      context,
+    );
+
+    await context.lockOpeningBalances();
+
+    assert.deepEqual(requestedIds, [
+      "day-opening-cash",
+      "day-opening-till",
+      "day-opening-mpesa",
+    ]);
+    assert.equal(saved[0].date, "2026-12-16");
+    assert.equal(saved[0].data.step, "opening_locked");
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(saved[0].data.opening)),
+      { cash: 900, till: 6500, mpesa: 300, total: 7700 },
+    );
+  });
+
   test(`day reconciliation totals include Business Ledger entries in ${path.relative(root, appPath)}`, async () => {
     const source = fs.readFileSync(appPath, "utf8");
     const context = loadLedgerModel(source);
@@ -152,6 +465,407 @@ for (const appPath of [
       { ...totals },
       { injection: 50, expense: 19, withdrawal: 13 },
     );
+  });
+
+  test(`day reconciliation uses cash sales and counted Ledger accounts in ${path.relative(root, appPath)}`, async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const day = "2026-12-16";
+    const stores = {
+      finances: [
+        {
+          type: "ledger_entry",
+          ledgerType: "injection",
+          amount: 20,
+          date: day,
+          account: "cash",
+        },
+        { type: "stock_purchase", amount: 30, date: day },
+        {
+          type: "ledger_entry",
+          ledgerType: "expense",
+          amount: 10,
+          date: day,
+          account: "cash",
+        },
+        {
+          type: "ledger_entry",
+          ledgerType: "customer_deposit",
+          amount: 40,
+          date: day,
+          account: "cash",
+        },
+        {
+          type: "ledger_entry",
+          ledgerType: "other_income",
+          amount: 50,
+          date: day,
+          account: "bank",
+        },
+        {
+          type: "ledger_entry",
+          ledgerType: "opening_balance",
+          amount: 999,
+          date: day,
+          account: "cash",
+        },
+        {
+          type: "ledger_entry",
+          ledgerType: "account_transfer",
+          amount: 15,
+          date: day,
+          fromAccount: "cash",
+          toAccount: "bank",
+        },
+        {
+          type: "ledger_entry",
+          ledgerType: "account_transfer",
+          amount: 5,
+          date: day,
+          fromAccount: "bank",
+          toAccount: "till",
+        },
+      ],
+      sales: [
+        {
+          id: 1,
+          businessDate: day,
+          revenue: 170,
+          qty: 1,
+          paymentMethod: "cash",
+          paymentBreakdown: [
+            { method: "cash", amount: 100 },
+            { method: "credit", amount: 50 },
+            { method: "voucher", amount: 20 },
+          ],
+        },
+      ],
+      customer_txns: [
+        { id: 1, type: "payment", amount: 30, date: day, paymentMethod: "cash" },
+      ],
+    };
+    context.dbAll = async (store) => stores[store] || [];
+
+    const flows = await context._businessLedgerCashFlowsForDay(day);
+
+    assert.deepEqual(
+      { ...flows },
+      { moneyIn: 195, moneyOut: 55, net: 140 },
+    );
+  });
+
+  test(`past-session cash movements include transactions and preserve transfer totals in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const movements = context.businessLedgerCashMovementsForDay(
+      [
+        {
+          date: "2026-12-15",
+          ledgerType: "injection",
+          cashEffect: 100,
+          account: "cash",
+        },
+        {
+          date: "2026-12-15",
+          ledgerType: "expense",
+          cashEffect: -20,
+          account: "mpesa",
+        },
+        {
+          date: "2026-12-15",
+          ledgerType: "account_transfer",
+          amount: 10,
+          fromAccount: "cash",
+          toAccount: "till",
+        },
+        {
+          date: "2026-12-15",
+          ledgerType: "opening_balance",
+          cashEffect: 50,
+          account: "cash",
+        },
+        {
+          date: "2026-12-15",
+          ledgerType: "credit_sale",
+          cashEffect: 0,
+          account: "cash",
+        },
+        {
+          date: "2026-12-14",
+          ledgerType: "injection",
+          cashEffect: 40,
+          account: "cash",
+        },
+      ],
+      "2026-12-15",
+    );
+
+    assert.equal(movements.length, 3);
+    assert.deepEqual(
+      { ...context.businessLedgerCashMovementTotals(movements) },
+      { moneyIn: 100, moneyOut: 20, net: 80 },
+    );
+    assert.equal(movements[2].movement, 0);
+    assert.equal(movements[2].amount, 10);
+  });
+
+  test(`past-session details list cash transactions in ${path.relative(root, appPath)}`, async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const date = "2026-12-15";
+    const content = { innerHTML: "" };
+    const sheet = { classList: { add(value) { this.opened = value; } } };
+    const exportButton = { onclick: null };
+    const elements = {
+      "past-session-content": content,
+      "past-session-sheet": sheet,
+      "export-day-btn": exportButton,
+    };
+    const stores = {
+      finances: [
+        {
+          id: 1,
+          type: "ledger_entry",
+          ledgerType: "injection",
+          amount: 50,
+          date,
+          account: "cash",
+          description: "Owner cash injection",
+        },
+        {
+          id: 2,
+          type: "ledger_entry",
+          ledgerType: "expense",
+          amount: 12,
+          date,
+          account: "mpesa",
+          description: "Shop supplies",
+        },
+      ],
+      sales: [
+        {
+          id: 3,
+          itemName: "Notebook",
+          qty: 1,
+          revenue: 80,
+          businessDate: date,
+          paymentMethod: "cash",
+        },
+      ],
+      customer_txns: [],
+    };
+    context.document = {
+      getElementById: (id) => elements[id] || null,
+    };
+    context.dbGet = async () => ({
+      id: 4,
+      businessDate: date,
+      status: "LOCKED",
+      salesCount: 1,
+      revenue: 80,
+      profit: 20,
+    });
+    context.dbAll = async (store) => stores[store] || [];
+    context.fmt = (value) => String(value);
+    context.fmtFullDate = (value) => value;
+    context._unknownSalesLabel = () => "Unknown";
+    context.escapeHtml = (value) => String(value);
+    context.toast = () => {};
+    vm.runInContext(
+      "async " +
+        extractFunction(source, "_pastSessionCashMovementsForDate") +
+        "\nasync " +
+        extractFunction(source, "viewPastSession") +
+        "\nthis.viewPastSession = viewPastSession;",
+      context,
+    );
+
+    await context.viewPastSession(4);
+
+    assert.equal(sheet.classList.opened, "open");
+    assert.match(content.innerHTML, /Cash movements/);
+    assert.match(content.innerHTML, /Owner cash injection/);
+    assert.match(content.innerHTML, /Shop supplies/);
+    assert.match(content.innerHTML, /Notebook x 1/);
+    assert.match(content.innerHTML, /Cash In/);
+    assert.match(content.innerHTML, /Cash Out/);
+    assert.equal(typeof exportButton.onclick, "function");
+  });
+
+  test(`historical sale tracking snapshots override current item mode in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const data = context.buildBusinessLedgerData(
+      [],
+      [
+        {
+          id: 1,
+          itemId: 1,
+          qty: 2,
+          revenue: 50,
+          buyPrice: 10,
+          isRecord: false,
+        },
+        {
+          id: 2,
+          itemId: 2,
+          qty: 2,
+          revenue: 50,
+          buyPrice: 10,
+          isRecord: true,
+        },
+      ],
+      [],
+      [
+        { id: 1, isRecord: true, buyPrice: 10 },
+        { id: 2, isRecord: false, buyPrice: 10 },
+      ],
+    );
+
+    assert.deepEqual(
+      Array.from(data.entries, (entry) => entry.costOfGoodsSold),
+      [20, 0],
+    );
+  });
+
+  test(`day reconciliation persists without closing the business day in ${path.relative(root, appPath)}`, async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const start = source.indexOf("let reconcileDay;");
+    const end = source.indexOf("window.reconcileDay = reconcileDay;", start);
+    assert.notEqual(start, -1);
+    assert.notEqual(end, -1);
+    const day = "2026-12-16";
+    const saved = [];
+    const activeDay = { businessDate: day, status: "OPEN" };
+    let closeCalls = 0;
+    const context = vm.createContext({
+      activeDay,
+      todayDateStr: () => day,
+      _getDayRecon: () => ({
+        lockedAt: "opening",
+        opening: { cash: 50, till: 0, mpesa: 0 },
+      }),
+      Input: {
+        money: (id) => (id === "cl-cash" ? "62" : "0"),
+        moneyZero: (cash, till, mpesa) =>
+          [cash, till, mpesa].map((value) => Number(value)),
+      },
+      Validate: { dayClosingPhysical: () => true },
+      _businessLedgerTotalsForDay: async () => ({
+        injection: 0,
+        expense: 0,
+        withdrawal: 0,
+      }),
+      _businessLedgerCashFlowsForDay: async () => ({
+        moneyIn: 12,
+        moneyOut: 0,
+        net: 12,
+      }),
+      _doCloseDay: async () => {
+        closeCalls += 1;
+        return true;
+      },
+      dbAll: async () => [],
+      _historySaleDate: () => day,
+      _businessDaySalesTotals: () => ({
+        revenue: 0,
+        profit: 0,
+        unknownRevenue: 0,
+        unknownProfit: 0,
+      }),
+      _businessDayPaymentTotals: () => ({ revenue: 0 }),
+      _saveDayRecon: (_date, data) => saved.push(data),
+      scheduleSync() {},
+      toast() {},
+      renderDayState() {},
+      renderDaySessionsList() {},
+      loadActiveDay: async () => {},
+    });
+    vm.runInContext(
+      source.slice(start, end) + "\nthis.reconcileDay = reconcileDay;",
+      context,
+    );
+
+    await context.reconcileDay();
+
+    assert.equal(activeDay.status, "OPEN");
+    assert.equal(closeCalls, 0);
+    assert.equal(saved[0].step, "reconciled");
+    assert.equal(saved[0].analysis.correctDay, 62);
+    assert.equal(saved[0].analysis.actualDay, 62);
+    assert.equal(saved[0].analysis.variance, 0);
+    assert.equal(saved[0].analysis.ledgerNetMove, 12);
+  });
+
+  test(`reconciliation explanation does not count sales twice in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const output = { innerHTML: "" };
+    const context = vm.createContext({
+      document: { getElementById: () => output },
+      fmt: (value) => String(value),
+      escapeHtml: (value) => String(value),
+      _unknownSalesLabel: () => "unknown sale values",
+    });
+    vm.runInContext(
+      extractFunction(source, "_renderReconcileInsights"),
+      context,
+    );
+
+    context._renderReconcileInsights(
+      {
+        closing: {
+          injected: 0,
+          cash: 62,
+          till: 0,
+          mpesa: 0,
+          expenses: 0,
+          withdrawn: 0,
+        },
+        system: {
+          unknownProfitCount: 0,
+          sysTotalProf: 10,
+          margin: 10,
+          sysTotalRev: 100,
+          salesCount: 1,
+        },
+        analysis: {
+          opTotal: 50,
+          correctDay: 62,
+          actualDay: 62,
+          variance: 0,
+          netMove: 12,
+          ledgerNetMove: 12,
+        },
+        reconciledAt: "2026-12-16T18:00:00.000Z",
+      },
+      "2026-12-16",
+    );
+
+    assert.match(output.innerHTML, /Day Money Check/);
+    assert.match(output.innerHTML, /fa-calendar-days/);
+    assert.match(
+      output.innerHTML,
+      /class="reconcile-money-line"><span>Opening:<\/span><strong>50<\/strong>/,
+    );
+    assert.match(
+      output.innerHTML,
+      /class="reconcile-money-line"><span>\+ Ledger cash movement:<\/span><strong>\+12<\/strong>/,
+    );
+    assert.match(
+      output.innerHTML,
+      /class="reconcile-insight-row-detail">Opening 50 \+ Ledger cash movement \+12<\/div><\/div><strong class="reconcile-insight-row-total">62<\/strong>/,
+    );
+    assert.match(
+      output.innerHTML,
+      /class="reconcile-insight-row-detail">Cash 62 \+ Till 0 \+ M-Pesa 0<\/div><\/div><strong class="reconcile-insight-row-total">62<\/strong>/,
+    );
+    assert.match(output.innerHTML, /reconcile-insight-status rc-ok/);
+    assert.match(output.innerHTML, /Perfect - every shilling accounted for!/);
+    assert.doesNotMatch(
+      output.innerHTML,
+      /Should have: Opening 50 \+ Sales 100 \+ Ledger cash movement/,
+    );
+    assert.doesNotMatch(output.innerHTML, /Today Summary|Variance|Reconciled at/);
   });
 
   test(`summary cards expose the entries behind their totals in ${path.relative(root, appPath)}`, () => {
@@ -463,7 +1177,6 @@ for (const appPath of [
     }));
     const elements = new Map();
     [
-      "ledger-date",
       "ledger-money-in",
       "ledger-money-out",
       "ledger-net",
@@ -738,7 +1451,7 @@ for (const appPath of [
 
   test(`ledger add action opens the entry form in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
-    const panel = { open: false };
+    const panel = { hidden: true };
     const field = {
       focused: false,
       scrolled: false,
@@ -765,7 +1478,7 @@ for (const appPath of [
 
     context.openBusinessLedgerForm();
 
-    assert.equal(panel.open, true);
+    assert.equal(panel.hidden, false);
     assert.equal(field.focused, true);
     assert.equal(field.scrolled, true);
   });
@@ -804,7 +1517,7 @@ for (const appPath of [
     assert.match(options[1].textContent, /^\+ /);
   });
 
-  test(`ledger transaction choices show their impact sign in ${path.relative(root, appPath)}`, () => {
+  test(`cash flow dropdown contains only the requested categories in ${path.relative(root, appPath)}`, () => {
     const html = fs.readFileSync(
       path.join(path.dirname(appPath), "index.html"),
       "utf8",
@@ -820,9 +1533,97 @@ for (const appPath of [
       ),
     ].filter(([, value]) => value);
 
-    assert.ok(options.length > 0);
-    for (const [, value, label] of options)
-      assert.match(label, /^[+−±]\s/, `${value} should have an impact sign`);
+    assert.deepEqual(
+      options.map(([, value, label]) => [value, label]),
+      [
+        ["stock_purchase", "− Stocking"],
+        ["injection", "+ Cash Injection"],
+        ["withdrawal", "− Personal withdrawal"],
+        ["wages", "− Daily Wage"],
+        ["customer_payment", "+ Customer Debt Payment"],
+        ["rent", "− Rent"],
+        ["expense", "− Shop Expenses"],
+        ["damages", "− Damages"],
+        ["personal_usage", "− Personal Usage"],
+        ["other_income", "+ Other"],
+      ],
+    );
+  });
+
+  test(`requested cash flow categories have matching balance effects in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const effect = (type) => context.businessLedgerEffects(type, 10);
+
+    assert.equal(effect("stock_purchase").cash, -10);
+    assert.equal(effect("stock_purchase").ownerEquity, 0);
+    assert.equal(effect("injection").cash, 10);
+    assert.equal(effect("withdrawal").cash, -10);
+    assert.equal(effect("withdrawal").ownerEquity, -10);
+    assert.equal(effect("wages").cash, -10);
+    assert.equal(effect("wages").expenses, 10);
+    assert.equal(effect("customer_payment").cash, 10);
+    assert.equal(effect("customer_payment").customerReceivables, -10);
+    for (const type of ["rent", "expense", "damages"]) {
+      assert.equal(effect(type).cash, -10);
+      assert.equal(effect(type).expenses, 10);
+    }
+    assert.equal(effect("personal_usage").cash, -10);
+    assert.equal(effect("personal_usage").ownerEquity, -10);
+    assert.equal(effect("other_income").cash, 10);
+    assert.equal(effect("other_income").income, 10);
+  });
+
+  test(`Available Funds combines Cash, M-Pesa, and Till movements in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const entry = (id, ledgerType, amount, account, extra = {}) => ({
+      id,
+      type: "ledger_entry",
+      ledgerType,
+      amount,
+      account,
+      accountingEffects: context.businessLedgerEffects(ledgerType, amount),
+      ...extra,
+    });
+    const data = context.buildBusinessLedgerData(
+      [
+        entry(1, "injection", 100, "cash"),
+        entry(2, "other_income", 50, "mpesa"),
+        entry(3, "other_income", 25, "till"),
+        entry(4, "account_transfer", 10, "cash", {
+          fromAccount: "cash",
+          toAccount: "till",
+        }),
+      ],
+      [],
+    );
+    const summary = context.businessLedgerSummaryForFilters(
+      data,
+      data.entries,
+      data.entries,
+      "all",
+    );
+
+    assert.equal(data.accountBalances.cash, 90);
+    assert.equal(data.accountBalances.mpesa, 50);
+    assert.equal(data.accountBalances.till, 35);
+    assert.equal(summary.currentBalance, 175);
+  });
+
+  test(`multiple restocks add each purchase to Money Out in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const data = context.buildBusinessLedgerData(
+      [
+        { id: 1, type: "stock_purchase", amount: 30 },
+        { id: 2, type: "stock_purchase", amount: 45 },
+      ],
+      [],
+    );
+
+    assert.equal(data.moneyOut, 75);
+    assert.equal(data.currentBalance, -75);
   });
 
   test(`ledger transactions render in a compact table in ${path.relative(root, appPath)}`, async () => {
@@ -983,18 +1784,28 @@ for (const appPath of [
     assert.equal(elements.get("ledger-customer-deposits").textContent, "5");
   });
 
-  test(`ledger form separates custom cash flow type and notes in ${path.relative(root, appPath)}`, () => {
+  test(`ledger form uses automatic dates and transaction notes in ${path.relative(root, appPath)}`, () => {
     const html = fs.readFileSync(
       path.join(path.dirname(appPath), "index.html"),
       "utf8",
     );
     const app = fs.readFileSync(appPath, "utf8");
-    assert.match(html, /id="ledger-flow-type"/);
-    assert.match(html, /Notes \/ description \*/);
     assert.match(html, /<textarea[\s\S]*?id="ledger-desc"/);
+    assert.match(html, /Notes \*/);
+    assert.doesNotMatch(html, /id="ledger-flow-type"|id="ledger-date"/);
+    assert.match(html, /Cash flow type \*/);
+    assert.doesNotMatch(html, /Accounting treatment|Notes \/ description/);
+    assert.doesNotMatch(
+      html,
+      /Sales, credit payments, and inventory restocks are linked from their modules/,
+    );
+    assert.match(app, /const date = todayDateStr\(\);/);
     assert.doesNotMatch(html, /id="ledger-party"|id="ledger-reference"/);
     assert.doesNotMatch(html, /Supplier \/ customer \/ reference|Receipt \/ reference number/);
-    assert.match(html, /id="ops-tab-business-ledger"/);
+    assert.match(html, /id="ops-finances-slot"/);
+    assert.match(html, /class="[^"]*day-ledger-entry-panel/);
+    assert.doesNotMatch(html, /Add Record|Record another business transaction/);
+    assert.doesNotMatch(html, /class="ops-tabs"/);
     assert.doesNotMatch(html, /ops-tab-finance|page-finance|saveFinanceEntry/);
     assert.doesNotMatch(
       app,
@@ -1005,7 +1816,7 @@ for (const appPath of [
     assert.match(html, /id="ledger-custom-to"[\s\S]*?onchange="changeBusinessLedgerCustomRange/);
   });
 
-  test(`ledger summary exposes all balance cards in ${path.relative(root, appPath)}`, () => {
+  test(`ledger summary presents balances in compact tables in ${path.relative(root, appPath)}`, () => {
     const html = fs.readFileSync(
       path.join(path.dirname(appPath), "index.html"),
       "utf8",
@@ -1016,61 +1827,187 @@ for (const appPath of [
     const entryPosition = html.indexOf('id="ledger-entry-panel"');
     assert.ok(filterPosition >= 0);
     assert.ok(filterPosition < summaryPosition);
-    assert.ok(filterPosition < entryPosition);
-    assert.match(html, /<option value="all" selected>All<\/option>/);
-    assert.match(
-      html,
-      /class="fin-filter-btn active"[\s\S]*?id="ledger-filter-all"/,
-    );
-    assert.match(app, /let _businessLedgerFilter = "all";/);
+    assert.ok(entryPosition >= 0);
+    assert.match(html, /<option value="today" selected>Today<\/option>/);
     assert.match(html, /class="ledger-filter-note"/);
-    const historyPanel = html.match(
-      /<details id="business-ledger-history-panel"[^>]*>/,
-    );
-    assert.ok(historyPanel);
-    assert.doesNotMatch(historyPanel[0], /\sopen(?:\s|>)/);
-    assert.match(html, /<summary>Transaction history<\/summary>/);
-    const cardOrder = [
-      "ledger-stock-value",
-      "ledger-money-in",
-      "ledger-net",
-      "ledger-money-out",
-      "ledger-net-position",
-      "ledger-receivables",
-      "ledger-supplier-payables",
-      "ledger-customer-deposits",
-    ];
-    for (const id of cardOrder)
-      assert.match(html, new RegExp(`id="${id}"`));
-    const cardPositions = cardOrder.map((id) => html.indexOf(`id="${id}"`));
-    assert.deepEqual(cardPositions, [...cardPositions].sort((a, b) => a - b));
-    assert.match(html, /Available Funds/);
-    assert.doesNotMatch(html, /Cash Balance/);
     assert.doesNotMatch(
       html,
-      /id="ledger-opening-balance"|Deposits \/ Vouchers Owed/,
+      /Transaction history|business-ledger-history-panel|business-ledger-list/,
+    );
+    assert.doesNotMatch(html, /id="ledger-filter-(?:all|in|out|memo)"/);
+    const summaryOrder = [
+      "ledger-net",
+      "ledger-stock-value",
+      "ledger-receivables",
+      "ledger-net-position",
+    ];
+    for (const id of summaryOrder)
+      assert.match(html, new RegExp(`id="${id}"`));
+    const summaryPositions = summaryOrder.map((id) => html.indexOf(`id="${id}"`));
+    assert.deepEqual(summaryPositions, [...summaryPositions].sort((a, b) => a - b));
+    assert.match(html, /Available Funds/);
+    assert.doesNotMatch(html, /Cash Balance/);
+    assert.doesNotMatch(html, /Supplier Payables|Customer Deposits Owed/);
+    assert.doesNotMatch(
+      html,
+      /<th scope="row">Locked<\/th>|id="day-opening-locked-at"/,
     );
     assert.doesNotMatch(html, /class="ledger-add-entry-btn"/);
-    assert.match(html, /id="ledger-entry-panel"/);
+    assert.match(html, /id="ledger-entry-panel"[^>]*\shidden(?:\s|>)/);
     const css = fs.readFileSync(
       path.join(path.dirname(appPath), "app.css"),
       "utf8",
     );
-    assert.match(css, /min-height:\s*54px/);
-    assert.match(css, /white-space:\s*nowrap/);
-    assert.match(css, /flex-direction:\s*column/);
+    assert.match(html, /<table id="ledger-summary-grid" class="ledger-summary-table"/);
+    assert.match(
+      html,
+      /<details id="day-financial-summary" class="day-card day-overview-card">/,
+    );
+    assert.doesNotMatch(
+      html,
+      /id="day-header-bar"|id="day-business-status"|day-status-pill|Day activities/,
+    );
+    assert.match(
+      html,
+      /<div id="day-compat-data" hidden>[\s\S]*?<span id="day-banner-title" style="display: none"><\/span>[\s\S]*?<span id="day-status-badge" style="display: none"><\/span>/,
+    );
+    assert.match(
+      html,
+      /<\/details>\s*<!--[\s\S]*?-->\s*<div id="day-step-open"/,
+    );
+    assert.doesNotMatch(html, /<details id="day-financial-summary"[^>]*\bopen\b/);
+    assert.match(html, /<summary>Today's Financial Summary<\/summary>/);
+    assert.match(
+      html,
+      /id="day-opening-locked"[\s\S]*?id="day-opening-cash"[\s\S]*?Sales Revenue[\s\S]*?id="day-revenue"[\s\S]*?id="day-money-in"[\s\S]*?id="day-money-out"/,
+    );
+    assert.doesNotMatch(html, /<th scope="row">Sales<\/th>/);
+    assert.doesNotMatch(html, /id="day-profit"|id="day-margin-pct"/);
+    assert.equal((html.match(/<th scope="row">Money In<\/th>/g) || []).length, 1);
+    assert.equal((html.match(/<th scope="row">Money Out<\/th>/g) || []).length, 1);
+    assert.doesNotMatch(html, /data-ledger-card="moneyIn"|data-ledger-card="moneyOut"/);
+    const daySummary = html.match(
+      /<details id="day-financial-summary" class="day-card day-overview-card">[\s\S]*?<\/details>/,
+    );
+    assert.ok(daySummary);
+    for (const id of ["day-opening-cash", "day-opening-till", "day-opening-mpesa"])
+      assert.match(
+        daySummary[0],
+        new RegExp(
+          `<input id="${id}"[^>]*class="day-recon-input day-summary-input day-opening-summary-input"[^>]*disabled`,
+        ),
+      );
+    const daySummaryTable = daySummary[0].match(
+      /<table\b[^>]*id="day-sales-details"[\s\S]*?<\/table>/,
+    );
+    assert.ok(daySummaryTable);
+    assert.doesNotMatch(daySummaryTable[0], /<thead>|scope="col"/);
+    assert.match(daySummary[0], /id="day-reconcile-fields" style="display: none"/);
+    for (const id of ["cl-cash", "cl-till", "cl-mpesa"])
+      assert.match(
+        daySummary[0],
+        new RegExp(
+          `<td><input id="${id}"[^>]*class="day-recon-input day-summary-input"`,
+        ),
+      );
+    assert.match(
+      daySummary[0],
+      /<th colspan="2" scope="rowgroup">Closing Balances<\/th>[\s\S]*?<button onclick="reconcileDay\(\)" class="day-recon-btn">Reconcile Day<\/button>/,
+    );
+    assert.match(daySummary[0], /Opening Balances[\s\S]*?Closing Balances/);
+    assert.match(
+      daySummary[0],
+      /class="day-opening-unlock-btn"[\s\S]*?onclick="unlockOpeningBalances\(\)"[\s\S]*?>Unlock<\/button>/,
+    );
+    assert.match(
+      daySummary[0],
+      /id="day-opening-lock-btn"[\s\S]*?onclick="lockOpeningBalances\(\)"[\s\S]*?>Lock<\/button>/,
+    );
+    assert.doesNotMatch(
+      daySummary[0],
+      /aria-label="Edit sales records"|>Edit<\/button>/,
+    );
+    assert.match(
+      daySummary[0],
+      /onclick="openBusinessLedgerForm\(\)" aria-label="Record cash flow">Record Cash Flow <span class="day-summary-action-arrow" aria-hidden="true">↓<\/span><\/button>/,
+    );
+    const addCashFlowPosition = daySummary[0].indexOf("Record Cash Flow");
+    const formSlotPosition = daySummary[0].indexOf('id="day-cash-flow-form-slot"');
+    const closingBalancesPosition = daySummary[0].indexOf("Closing Balances");
+    assert.ok(addCashFlowPosition >= 0);
+    assert.ok(addCashFlowPosition < formSlotPosition);
+    assert.ok(formSlotPosition < closingBalancesPosition);
+    assert.ok(daySummary[0].indexOf("</table>") < formSlotPosition);
+    assert.equal(
+      (daySummary[0].match(/onclick="openBusinessLedgerForm\(\)"/g) || []).length,
+      1,
+    );
+    assert.doesNotMatch(
+      html,
+      /Closing balances locked - business day remains OPEN/,
+    );
+    assert.match(
+      html,
+      /<button\s+onclick="dayStartOver\(\)"[\s\S]*?Unlock Closing Balances/,
+    );
+    assert.match(
+      fs.readFileSync(appPath, "utf8"),
+      /Unlock today's closing balances and clear the reconciliation/,
+    );
+    assert.doesNotMatch(html, /id="day-step-close-btn"|id="day-step-closing-form"/);
+    assert.match(css, /\.ledger-summary-table\s*\{/);
+    assert.match(css, /\.finance-summary-table\s*\{/);
+    assert.match(css, /\.day-overview-card\s*\{/);
     assert.match(
       css,
-      /#page-business-ledger > #ledger-entry-panel\s*\{\s*grid-column:\s*2;/,
+      /\.day-summary-table \.day-overview-section th\s*\{[\s\S]*?border-top:\s*2px solid var\(--accent\)/,
     );
+    assert.match(
+      css,
+      /\.day-summary-table #day-opening-locked \+ tbody > tr:first-child > \*\s*\{\s*border-top:\s*2px solid var\(--accent\)/,
+    );
+    assert.match(css, /\.day-opening-unlock-btn\s*\{/);
+    assert.match(
+      css,
+      /\.day-opening-summary-input:disabled\s*\{[\s\S]*?background:\s*var\(--surface2\)/,
+    );
+    assert.match(css, /\.day-summary-action\s*\{/);
+    assert.match(
+      css,
+      /\.day-summary-record-row td\s*\{[\s\S]*?text-align:\s*center/,
+    );
+    assert.match(css, /\.day-summary-action-arrow\s*\{/);
+    assert.match(css, /\.day-ledger-entry-grid\s*\{[\s\S]*?repeat\(2, minmax\(0, 1fr\)\)/);
+    assert.match(css, /@media \(max-width: 520px\)\s*\{[\s\S]*?\.day-ledger-entry-grid/);
+    assert.match(
+      css,
+      /#day-cash-flow-form-slot > #ledger-entry-panel\s*\{[\s\S]*?position:\s*static[\s\S]*?height:\s*auto[\s\S]*?overflow:\s*visible/,
+    );
+    assert.match(
+      css,
+      /\.ledger-summary-table-wrap\s*\{[\s\S]*?border:\s*1px solid var\(--accent-light\)/,
+    );
+    assert.match(
+      css,
+      /\.ledger-summary-table thead th\s*\{[\s\S]*?background:\s*var\(--accent-light\)[\s\S]*?color:\s*var\(--accent\)/,
+    );
+    assert.match(
+      css,
+      /\.finance-summary-table thead th\s*\{[\s\S]*?background:\s*var\(--accent-light\)[\s\S]*?color:\s*var\(--accent\)/,
+    );
+    assert.match(
+      css,
+      /\.day-overview-card > summary\s*\{[\s\S]*?color:\s*var\(--accent\)[\s\S]*?background:\s*var\(--accent-light\)/,
+    );
+    assert.match(
+      css,
+      /\.day-card\.day-overview-card\s*\{[\s\S]*?border-color:\s*var\(--accent-light\)/,
+    );
+    assert.doesNotMatch(css, /#page-business-ledger > #ledger-entry-panel/);
     for (const key of [
-      "moneyIn",
-      "moneyOut",
       "availableFunds",
       "trackedStock",
       "customerCredit",
-      "supplierPayables",
-      "customerDeposits",
       "netPosition",
     ])
       assert.match(
@@ -1078,20 +2015,15 @@ for (const appPath of [
         new RegExp(`showBusinessLedgerCardInfo\\('${key}'\\)`),
       );
     for (const key of [
-      "moneyIn",
-      "moneyOut",
       "availableFunds",
       "trackedStock",
       "customerCredit",
-      "supplierPayables",
-      "customerDeposits",
       "netPosition",
     ])
       assert.match(html, new RegExp(`data-ledger-card="${key}"`));
     assert.match(html, /<dialog id="business-ledger-info-dialog"/);
     assert.match(html, /id="business-ledger-info-calculation"/);
     assert.match(html, /id="business-ledger-info-entries"/);
-    assert.match(html, /class="fin-kpi-row fin-kpi-grid ledger-summary-grid"/);
   });
 
   test(`ledger card info opens the matching explanation in ${path.relative(root, appPath)}`, () => {
@@ -1129,6 +2061,7 @@ for (const appPath of [
       );
       assert.equal(elements["business-ledger-info-entries"].hidden, true);
     }
+
     assert.throws(
       () => context.showBusinessLedgerCardInfo("unknown"),
       /Unknown Business Ledger card information/,
@@ -1206,64 +2139,119 @@ for (const appPath of [
     );
   });
 
-  test(`ledger summary groups red and green cards in separate columns in ${path.relative(root, appPath)}`, () => {
+  test(`ledger summary table buttons open matching details in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
     const context = loadLedgerModel(source);
-    const cards = ["green", "red", "red", "green"].map((color) => ({
-      classList: { contains: (name) => name === color },
-      dataset: {},
-      style: {},
+    const buttons = ["availableFunds", "netPosition"].map((ledgerCard) => ({
+      ledgerCard,
+      onclick: null,
     }));
-    context.document = {
-      getElementById: () => ({
-        querySelectorAll: () => cards,
-      }),
-    };
-
-    context.arrangeBusinessLedgerSummaryCards();
-
-    assert.deepEqual(
-      cards.map(({ style }) => [style.gridColumn, style.gridRow]),
-      [
-        ["1", "1"],
-        ["2", "1"],
-        ["2", "2"],
-        ["1", "2"],
-      ],
-    );
-  });
-
-  test(`ledger summary cards open their detail dialog by click or keyboard in ${path.relative(root, appPath)}`, () => {
-    const source = fs.readFileSync(appPath, "utf8");
-    const context = loadLedgerModel(source);
-    const card = {
-      dataset: { ledgerCard: "moneyIn" },
-      classList: { contains: () => false },
-      style: {},
-      setAttribute() {},
-    };
-    let openedCard = "";
+    const rows = buttons.map((button) => ({
+      dataset: { ledgerCard: button.ledgerCard },
+      querySelector: () => button,
+    }));
+    const openedCards = [];
     context.showBusinessLedgerCardEntries = (key) => {
-      openedCard = key;
+      openedCards.push(key);
     };
     context.document = {
-      getElementById: () => ({ querySelectorAll: () => [card] }),
+      getElementById: () => ({ querySelectorAll: () => rows }),
     };
 
-    context.arrangeBusinessLedgerSummaryCards();
-    card.onclick({ target: { closest: () => null } });
-    assert.equal(openedCard, "moneyIn");
-
-    openedCard = "";
-    let prevented = false;
-    card.onkeydown({
-      target: card,
-      key: "Enter",
-      preventDefault() {
-        prevented = true;
-      },
-    });
-    assert.equal(openedCard, "moneyIn");
-    assert.equal(prevented, true);
+    context.bindBusinessLedgerSummaryActions();
+    buttons.forEach((button) => button.onclick());
+    assert.deepEqual(openedCards, ["availableFunds", "netPosition"]);
   });
 }
+
+test("Production bulk conversion preserves stock and historical sale modes", async () => {
+  const source = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  const stores = {
+    items: [
+      { id: 1, isRecord: false, qty: 8, qtyCache: 8 },
+      { id: 2, isRecord: false, isShoe: true, qty: 12, qtyCache: 12 },
+      { id: 3, isRecord: true, qty: 4, qtyCache: 4 },
+    ],
+    sales: [
+      { id: 11, itemId: 1, qty: 1 },
+      { id: 12, itemId: 2, qty: 1, isRecord: false },
+      { id: 13, itemId: 999, qty: 1 },
+    ],
+    shoe_sizes: [{ id: 21, itemId: 2, size: 42, qty: 6 }],
+  };
+  let pushCount = 0;
+  let pullOptions = null;
+  const messages = [];
+  const context = vm.createContext({
+    currentUser: { role: "super", username: "onchari" },
+    location: { hostname: "onchari.github.io" },
+    navigator: { onLine: true },
+    fbReady: true,
+    fbDb: {},
+    getFirebaseEnv: () => "production",
+    confirm: () => true,
+    toast: (message) => messages.push(message),
+    _overlay: { show() {}, hide() {} },
+    forcePushToFirebase: async () => {
+      pushCount += 1;
+    },
+    pullFromFirebase: async (_silent, options) => {
+      pullOptions = options;
+    },
+    dbAll: async (store) => stores[store] || [],
+    dbPut: async (store, record) => {
+      const index = stores[store].findIndex((entry) => entry.id === record.id);
+      stores[store][index] = record;
+    },
+    enrichShoeItems: async () => {},
+    renderList() {},
+    renderDashboard() {},
+    updateHeader() {},
+    console: { error() {} },
+  });
+  vm.runInContext(
+    "async " + extractFunction(source, "setAllProductionItemsUntracked"),
+    context,
+  );
+
+  await context.setAllProductionItemsUntracked();
+
+  assert.equal(pullOptions.full, true);
+  assert.equal(pushCount, 2);
+  assert.equal(stores.items[0].isRecord, true);
+  assert.equal(stores.items[0].qty, 8);
+  assert.equal(stores.items[0].qtyCache, 8);
+  assert.equal(stores.items[1].isRecord, true);
+  assert.equal(stores.items[1].qty, 12);
+  assert.deepEqual(stores.shoe_sizes, [{ id: 21, itemId: 2, size: 42, qty: 6 }]);
+  assert.equal(stores.sales[0].isRecord, false);
+  assert.equal(stores.sales[1].isRecord, false);
+  assert.equal(stores.sales[2].isRecord, undefined);
+  assert.match(messages[0], /2 items set to Untracked/);
+});
+
+test("Production bulk conversion cannot run from local Development", async () => {
+  const source = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  let pushCount = 0;
+  const messages = [];
+  const context = vm.createContext({
+    currentUser: { role: "super", username: "onchari" },
+    location: { hostname: "127.0.0.1" },
+    navigator: { onLine: true },
+    getFirebaseEnv: () => "development",
+    toast: (message) => messages.push(message),
+    forcePushToFirebase: async () => {
+      pushCount += 1;
+    },
+    console: { error() {} },
+  });
+  vm.runInContext(
+    "async " + extractFunction(source, "setAllProductionItemsUntracked"),
+    context,
+  );
+
+  await context.setAllProductionItemsUntracked();
+
+  assert.equal(pushCount, 0);
+  assert.match(messages[0], /only in the Production deployment/);
+});

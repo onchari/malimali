@@ -989,6 +989,7 @@ for (const [environment, source] of [
     assert.equal(persisted.item.qty, 2);
     assert.equal(persisted.sale.revenue, 45);
     assert.equal(persisted.sale.paymentMethod, "cash");
+    assert.equal(persisted.sale.isRecord, false);
     assert.equal(persisted.sale.businessDate, "2026-12-16");
   });
 }

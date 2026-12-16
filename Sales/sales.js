@@ -848,6 +848,7 @@ async function submitQuickSell() {
   const sale = {
     itemName: name,
     qty: saleQty,
+    isRecord: addToInventory ? _quickSellIsRecord : true,
     sellPrice,
     actualPrice: sellPrice,
     revenue: saleQty * sellPrice,
@@ -1306,6 +1307,7 @@ async function confirmSaleUnlocked() {
       itemCode: item.code,
       itemName: item.name || item.code,
       itemType: item.type || "",
+      isRecord: Boolean(item.isRecord),
       itemSize:
         _isShoeSale && _sellShoeSize
           ? String(_sellShoeSize.size)

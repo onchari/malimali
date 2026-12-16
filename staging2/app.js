@@ -2846,43 +2846,67 @@ async function _businessLedgerTotalsForDay(today) {
   };
 }
 
-function _warnBusinessLedgerClosingMismatch(ledgerTotals, closing, tolerance) {
-  const tol = tolerance ?? 1;
-  const lines = [];
-  if (
-    Math.abs((ledgerTotals.expense || 0) - closing.expenses) > tol &&
-    ((ledgerTotals.expense || 0) > 0 || closing.expenses > 0)
-  ) {
-    lines.push(
-      "Business expenses: closing " +
-        fmt(closing.expenses) +
-        " vs Business Ledger records " +
-        fmt(ledgerTotals.expense || 0),
-    );
-  }
-  if (
-    Math.abs((ledgerTotals.withdrawal || 0) - closing.withdrawn) > tol &&
-    ((ledgerTotals.withdrawal || 0) > 0 || closing.withdrawn > 0)
-  ) {
-    lines.push(
-      "Personal withdraws: closing " +
-        fmt(closing.withdrawn) +
-        " vs Business Ledger records " +
-        fmt(ledgerTotals.withdrawal || 0),
-    );
-  }
-  if (
-    Math.abs((ledgerTotals.injection || 0) - closing.injected) > tol &&
-    ((ledgerTotals.injection || 0) > 0 || closing.injected > 0)
-  ) {
-    lines.push(
-      "Cash to business: closing " +
-        fmt(closing.injected) +
-        " vs Business Ledger records " +
-        fmt(ledgerTotals.injection || 0),
-    );
-  }
-  return lines;
+function businessLedgerCashMovementsForDay(entries, today) {
+  const day = (today || "").slice(0, 10);
+  const countedAccounts = new Set(["cash", "mpesa", "till"]);
+  return entries
+    .filter((entry) => {
+      if ((entry.date || "").slice(0, 10) !== day) return false;
+      if (entry.ledgerType === "opening_balance") return false;
+      if (entry.ledgerType === "account_transfer") {
+        const fromAccount = normalizeBusinessLedgerAccount(entry.fromAccount);
+        const toAccount = normalizeBusinessLedgerAccount(entry.toAccount);
+        return countedAccounts.has(fromAccount) || countedAccounts.has(toAccount);
+      }
+      return countedAccounts.has(entry.account) && Number(entry.cashEffect || 0) !== 0;
+    })
+    .map((entry) => {
+      const isTransfer = entry.ledgerType === "account_transfer";
+      if (isTransfer) {
+        const amount = Number(entry.amount) || 0;
+        const fromAccount = normalizeBusinessLedgerAccount(
+          entry.fromAccount,
+        );
+        const toAccount = normalizeBusinessLedgerAccount(entry.toAccount);
+        const movement =
+          (countedAccounts.has(toAccount) ? amount : 0) -
+          (countedAccounts.has(fromAccount) ? amount : 0);
+        return { entry, movement, amount };
+      }
+      const movement = Number(entry.cashEffect || 0);
+      return { entry, movement, amount: Math.abs(movement) };
+    });
+}
+
+function businessLedgerCashMovementTotals(movements) {
+  const totals = movements.reduce(
+    (result, { movement }) => {
+      if (movement > 0) result.moneyIn += movement;
+      else if (movement < 0) result.moneyOut -= movement;
+      return result;
+    },
+    { moneyIn: 0, moneyOut: 0 },
+  );
+  return {
+    ...totals,
+    net: totals.moneyIn - totals.moneyOut,
+  };
+}
+
+async function _businessLedgerCashFlowsForDay(today) {
+  const [finances, sales, customerTransactions] = await Promise.all([
+    dbAll("finances"),
+    dbAll("sales"),
+    dbAll("customer_txns"),
+  ]);
+  const entries = buildBusinessLedgerData(
+    finances,
+    sales,
+    customerTransactions,
+  ).entries;
+  return businessLedgerCashMovementTotals(
+    businessLedgerCashMovementsForDay(entries, today),
+  );
 }
 
 // ── Standard 3: ShoeState class - encapsulates all shoe form state ──
@@ -3365,7 +3389,6 @@ function getTypeObj(name) {
 
 // ===== PAGES =====
 let _operationsMounted = false;
-let _activeOperationsTab = "day";
 let _inventoryMounted = false;
 let _activeInventoryTab = "stock";
 let _activeSalesTab = "sell";
@@ -3380,7 +3403,6 @@ function saveLastView() {
           typeof _activeWishlistSection === "string"
             ? _activeWishlistSection
             : "list",
-        operationsTab: _activeOperationsTab,
         salesTab: _activeSalesTab,
       }),
     );
@@ -3406,12 +3428,6 @@ function restoreLastView() {
     )
       _activeInventoryTab = "wishlist";
     if (saved.wishlistSection === "list") _activeWishlistSection = "list";
-    if (saved.operationsTab === "day") _activeOperationsTab = "day";
-    if (
-      saved.operationsTab === "business-ledger" ||
-      saved.operationsTab === "finance"
-    )
-      _activeOperationsTab = "business-ledger";
     if (["sell", "history"].includes(saved.salesTab))
       _activeSalesTab = saved.salesTab;
   } catch (_) {}
@@ -3498,38 +3514,30 @@ function showStockControlTab(tab) {
 
 function mountOperationsPage() {
   if (_operationsMounted) return;
-  const daySlot = document.getElementById("ops-day-slot");
-  const ledgerSlot = document.getElementById("ops-business-ledger-slot");
+  const financesSlot = document.getElementById("ops-finances-slot");
   const dayPage = document.getElementById("page-day");
   const ledgerPage = document.getElementById("page-business-ledger");
-  if (!daySlot || !ledgerSlot || !dayPage || !ledgerPage)
-    return;
+  if (!financesSlot || !dayPage || !ledgerPage) return;
 
   dayPage.classList.remove("active");
   ledgerPage.classList.remove("active");
   dayPage.classList.add("op-module");
   ledgerPage.classList.add("op-module");
-  daySlot.appendChild(dayPage);
-  ledgerSlot.appendChild(ledgerPage);
+  financesSlot.appendChild(ledgerPage);
+  financesSlot.appendChild(dayPage);
+  const ledgerEntryPanel = document.getElementById("ledger-entry-panel");
+  const cashFlowFormSlot = document.getElementById("day-cash-flow-form-slot");
+  if (ledgerEntryPanel && cashFlowFormSlot)
+    cashFlowFormSlot.appendChild(ledgerEntryPanel);
   _operationsMounted = true;
 }
 
-function showOperationsTab(tab) {
-  _activeOperationsTab = tab === "business-ledger" ? tab : "day";
+function showOperationsTab() {
   mountOperationsPage();
-  ["day", "business-ledger"].forEach((name) => {
-    const btn = document.getElementById("ops-tab-" + name);
-    const slot = document.getElementById("ops-" + name + "-slot");
-    if (btn) btn.classList.toggle("active", name === _activeOperationsTab);
-    if (slot) slot.classList.toggle("active", name === _activeOperationsTab);
-  });
-  if (_activeOperationsTab === "day") {
-    updateDayLiveStats();
-    renderDaySessionsList();
-    renderDayState();
-  } else {
-    renderBusinessLedger();
-  }
+  updateDayLiveStats();
+  renderDaySessionsList();
+  renderDayState();
+  renderBusinessLedger();
   saveLastView();
 }
 
@@ -3540,7 +3548,6 @@ function resolvePageRoute(id) {
     return "inventory";
   }
   if (id === "day" || id === "finance" || id === "business-ledger") {
-    _activeOperationsTab = id === "day" ? "day" : "business-ledger";
     return "operations";
   }
   if (id === "history") {
@@ -3580,7 +3587,7 @@ function showPage(id) {
   if (tabEl) tabEl.classList.add("active");
   if (id === "dash") renderDashboard();
   if (id === "inventory") showInventoryTab(_activeInventoryTab);
-  if (id === "operations") showOperationsTab(_activeOperationsTab);
+  if (id === "operations") showOperationsTab();
   if (id === "day") {
     updateDayLiveStats();
     renderDaySessionsList();
@@ -16565,7 +16572,7 @@ async function runSyncDebug() {
 }
 
 // ===================================================================
-// Day status is tracked in Operations to Day (reports/reconciliation only).
+// Day status is tracked in Finances > Day Activities (reports only).
 // It does not lock tabs, sheets, sales, or inventory actions.
 // ===================================================================
 
@@ -16578,7 +16585,7 @@ function clearDayTabLocks() {
 }
 
 // ===================================================================
-// BUSINESS DAY MANAGEMENT (Operations tab - tracking & reconciliation)
+// BUSINESS DAY MANAGEMENT (Finances > Day Activities)
 // ===================================================================
 
 let activeDay = null;
@@ -17035,7 +17042,7 @@ async function confirmCloseDay() {
   updateDayBanner();
   renderDaySessionsList();
   renderDashboard();
-  toast("Day closed. You can reopen it from Operations to Day anytime.", "ok");
+  toast("Day closed. You can reopen it from Finances > Day Activities.", "ok");
   scheduleSync();
 }
 
@@ -17296,55 +17303,58 @@ function updateDayBanner() {
       mins < 60 ? mins + "m" : Math.floor(mins / 60) + "h " + (mins % 60) + "m";
     banner.style.cssText =
       "background:var(--green-light);border:2px solid #a8d8b5;border-radius:var(--r-lg);padding:20px 18px;margin-bottom:14px;text-align:center;";
-    icon.textContent = "Open";
+    if (icon) icon.textContent = "Open";
     badge.textContent = "OPEN";
     badge.style.cssText =
       "display:inline-block;font-size:11px;font-weight:800;font-family:var(--mono);padding:4px 12px;border-radius:20px;margin-bottom:8px;letter-spacing:1px;background:#dcfce7;color:#16a34a;";
     title.textContent = "Business Day Open";
     title.style.color = "var(--green)";
-    sub.textContent =
-      "Opened " +
-      fmtTime(opened_at) +
-      " - " +
-      dur +
-      " running" +
-      (reopened_count > 0 ? " - Reopened " + reopened_count + "x" : "");
+    if (sub)
+      sub.textContent =
+        "Opened " +
+        fmtTime(opened_at) +
+        " - " +
+        dur +
+        " running" +
+        (reopened_count > 0 ? " - Reopened " + reopened_count + "x" : "");
     if (actionArea) actionArea.innerHTML = ""; // Day tab handles its own buttons now
     clearDayTabLocks();
     updateDayLiveStats();
   } else if (status === "CLOSED") {
     banner.style.cssText =
       "background:#fef3c7;border:2px solid #f5d9a0;border-radius:var(--r-lg);padding:20px 18px;margin-bottom:14px;text-align:center;";
-    icon.textContent = "Closed";
+    if (icon) icon.textContent = "Closed";
     badge.textContent = "CLOSED";
     badge.style.cssText =
       "display:inline-block;font-size:11px;font-weight:800;font-family:var(--mono);padding:4px 12px;border-radius:20px;margin-bottom:8px;letter-spacing:1px;background:#fef3c7;color:#92400e;";
     title.textContent = "Business Day Closed";
     title.style.color = "#d97706";
-    sub.textContent = closed_at
-      ? "Closed at " +
-        fmtTime(closed_at) +
-        (auto_closed ? " - auto" : "") +
-        (reopened_count > 0
-          ? " - Opened " + (reopened_count + 1) + "x today"
-          : "") +
-        " - Tap to reopen"
-      : "Tap Open Day to begin - " + fmtFullDate(todayDateStr());
+    if (sub)
+      sub.textContent = closed_at
+        ? "Closed at " +
+          fmtTime(closed_at) +
+          (auto_closed ? " - auto" : "") +
+          (reopened_count > 0
+            ? " - Opened " + (reopened_count + 1) + "x today"
+            : "") +
+          " - Tap to reopen"
+        : "Tap Open Day to begin - " + fmtFullDate(todayDateStr());
     if (actionArea) actionArea.innerHTML = "";
     clearDayTabLocks();
     updateDayLiveStats();
   } else if (status === "LOCKED") {
     banner.style.cssText =
       "background:var(--surface2);border:2px solid var(--border);border-radius:var(--r-lg);padding:20px 18px;margin-bottom:14px;text-align:center;";
-    icon.textContent = "Locked";
+    if (icon) icon.textContent = "Locked";
     badge.textContent = "LOCKED";
     badge.style.cssText =
       "display:inline-block;font-size:11px;font-weight:800;font-family:var(--mono);padding:4px 12px;border-radius:20px;margin-bottom:8px;letter-spacing:1px;background:var(--surface2);color:var(--muted);";
     title.textContent = "Archived Day";
     title.style.color = "var(--muted)";
-    sub.textContent =
-      fmtFullDate(activeDay.businessDate || activeDay.business_date) +
-      " - archived";
+    if (sub)
+      sub.textContent =
+        fmtFullDate(activeDay.businessDate || activeDay.business_date) +
+        " - archived";
     if (actionArea) actionArea.innerHTML = "";
     clearDayTabLocks();
     updateDayLiveStats();
@@ -17353,13 +17363,13 @@ function updateDayBanner() {
 
 // ── LIVE STATS - full cash flow summary ─────────────────────────────
 async function updateDayLiveStats() {
-  if (!activeDay) return;
   // Always the real calendar date - same as the Dashboard's "Today" filter -
   // so these live figures never drift out of sync with it. (activeDay.businessDate
   // can lag behind if the app stays open across midnight without a reload.)
   const today = todayDateStr();
   const sales = await dbAll("sales");
   const fins = await dbAll("finances");
+  const cashFlows = await _businessLedgerCashFlowsForDay(today);
 
   // Filter to today
   const daySales = sales.filter((s) => _historySaleDate(s) === today);
@@ -17408,9 +17418,9 @@ async function updateDayLiveStats() {
   // Cash at hand = cash sales + cash injections − withdrawals − cash expenses − stock bought with cash
   const cashAtHand = cashRev + injected - withdrawn - expenses - stockBought;
   const mpesaBal = mpesaRev;
-  const netFlow = totalRev + injected - withdrawn - expenses - stockBought;
-  const totalIn = cashRev + mpesaRev + tillRev + injected;
-  const totalOut = stockBought + expenses + withdrawn;
+  const netFlow = cashFlows.net;
+  const totalIn = cashFlows.moneyIn;
+  const totalOut = cashFlows.moneyOut;
 
   // ── Populate UI ────────────────────────────────────────────
   const set = (id, v) => {
@@ -17472,7 +17482,13 @@ async function updateDayLiveStats() {
       ? _unknownSalesLabel(dayTotals.unknownRevenue)
       : fmt(totalIn),
   );
-
+  set(
+    "day-money-in",
+    revenueUnavailable
+      ? _unknownSalesLabel(dayTotals.unknownRevenue)
+      : fmt(totalIn),
+  );
+  set("day-money-out", fmt(totalOut));
   // Money Out
   set("day-stock-purchased", fmt(stockBought));
   const stockEntries = dayFins.filter((e) => e.type === "stock_purchase");
@@ -17722,27 +17738,196 @@ async function renderDaySessionsList() {
 
 // ── View past session detail ──────────────────────────────────────────
 async function viewPastSession(id) {
-  const bday = await dbGet("business_days", id);
-  if (!bday) {
-    toast("Session not found", "err");
-    return;
+  try {
+    const bday = await dbGet("business_days", id);
+    if (!bday) {
+      toast("Session not found", "err");
+      return;
+    }
+    const content = document.getElementById("past-session-content");
+    const sheet = document.getElementById("past-session-sheet");
+    if (!content || !sheet) {
+      toast("Past session details are unavailable", "err");
+      return;
+    }
+
+    const date = bday.businessDate || bday.business_date || "";
+    const movements = await _pastSessionCashMovementsForDate(date);
+    const totals = businessLedgerCashMovementTotals(movements);
+    const revenueUnavailable =
+      bday.unknownRevenueCount > 0 ||
+      (bday.salesCount > 0 &&
+        (bday.revenue == null || !Number.isFinite(Number(bday.revenue))));
+    const profitUnavailable =
+      bday.unknownProfitCount > 0 ||
+      (bday.salesCount > 0 &&
+        (bday.profit == null || !Number.isFinite(Number(bday.profit))));
+    const revenue = revenueUnavailable
+      ? _unknownSalesLabel(bday.unknownRevenueCount || 1)
+      : fmt(bday.revenue || 0);
+    const profit = profitUnavailable
+      ? _unknownSalesLabel(bday.unknownProfitCount || 1)
+      : fmt(bday.profit || 0);
+    const transactionRows = movements.length
+      ? movements
+          .map(({ entry, movement, amount }) => {
+            const account =
+              entry.ledgerType === "account_transfer"
+                ? (BUSINESS_LEDGER_ACCOUNTS[
+                    normalizeBusinessLedgerAccount(entry.fromAccount)
+                  ] || "Unassigned") +
+                  " → " +
+                  (BUSINESS_LEDGER_ACCOUNTS[
+                    normalizeBusinessLedgerAccount(entry.toAccount)
+                  ] || "Unassigned")
+                : BUSINESS_LEDGER_ACCOUNTS[entry.account] ||
+                  entry.account ||
+                  "Unassigned";
+            const title = entry.label || "Business transaction";
+            const details = [entry.cashFlowType, entry.description]
+              .filter(Boolean)
+              .join(" · ");
+            const sign =
+              movement === 0
+                ? "↔ "
+                : movement > 0
+                  ? "+ "
+                  : "− ";
+            const color =
+              movement > 0
+                ? "var(--green)"
+                : movement < 0
+                  ? "var(--red)"
+                  : "var(--muted)";
+            return (
+              '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;padding:9px 0;border-bottom:1px solid var(--border);">' +
+              '<div style="min-width:0;"><div style="font-size:12px;font-weight:700;">' +
+              escapeHtml(title) +
+              '</div><div style="font-size:10px;color:var(--muted);overflow-wrap:anywhere;">' +
+              escapeHtml(details || account) +
+              (details ? " · " + escapeHtml(account) : "") +
+              "</div></div>" +
+              '<div style="font-size:12px;font-family:var(--mono);font-weight:800;color:' +
+              color +
+              ';">' +
+              sign +
+              fmt(amount) +
+              "</div></div>"
+            );
+          })
+          .join("")
+      : '<div style="padding:12px 0;color:var(--muted);font-size:12px;">No cash movements recorded for this session.</div>';
+
+    content.innerHTML =
+      '<div style="padding:4px 0;">' +
+      '<div style="font-size:18px;font-weight:800;margin-bottom:3px;">' +
+      escapeHtml(fmtFullDate(date)) +
+      "</div>" +
+      '<div style="font-size:11px;color:var(--muted);margin-bottom:12px;">' +
+      (bday.status === "LOCKED" ? "Locked" : "Closed") +
+      " · " +
+      (bday.salesCount || 0) +
+      " sales · Revenue " +
+      escapeHtml(revenue) +
+      " · Profit " +
+      escapeHtml(profit) +
+      "</div>" +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px;">' +
+      '<div style="background:var(--green-light);border-radius:var(--r);padding:10px;text-align:center;"><div style="font-size:15px;font-weight:800;color:var(--green);font-family:var(--mono);">+' +
+      fmt(totals.moneyIn) +
+      '</div><div style="font-size:10px;color:var(--muted);">Cash In</div></div>' +
+      '<div style="background:var(--red-light);border-radius:var(--r);padding:10px;text-align:center;"><div style="font-size:15px;font-weight:800;color:var(--red);font-family:var(--mono);">−' +
+      fmt(totals.moneyOut) +
+      '</div><div style="font-size:10px;color:var(--muted);">Cash Out</div></div>' +
+      "</div>" +
+      '<div style="font-size:13px;font-weight:800;margin-bottom:2px;">Cash movements</div>' +
+      '<div style="font-size:10px;color:var(--muted);margin-bottom:4px;">Cash, Till, and M-Pesa transactions for this business date.</div>' +
+      transactionRows +
+      "</div>";
+
+    const exportButton = document.getElementById("export-day-btn");
+    if (exportButton)
+      exportButton.onclick = () => exportPastSessionTransactions(date);
+    sheet.classList.add("open");
+  } catch (error) {
+    console.error("[viewPastSession]", error);
+    toast("Could not load past session: " + error.message, "err");
   }
-  const date = bday.businessDate || bday.business_date || "";
-  const revenue = fmt(bday.revenue || 0);
-  const profit = fmt(bday.profit || 0);
-  const sales = bday.salesCount || 0;
-  toast(
-    fmtFullDate(date) +
-      " — Rev: " +
-      revenue +
-      ", Profit: " +
-      profit +
-      ", Sales: " +
-      sales,
-    "ok",
-  );
 }
 window.viewPastSession = viewPastSession;
+
+async function _pastSessionCashMovementsForDate(date) {
+  const [finances, sales, customerTransactions] = await Promise.all([
+    dbAll("finances"),
+    dbAll("sales"),
+    dbAll("customer_txns"),
+  ]);
+  const entries = buildBusinessLedgerData(
+    finances,
+    sales,
+    customerTransactions,
+  ).entries;
+  return businessLedgerCashMovementsForDay(entries, date);
+}
+
+async function exportPastSessionTransactions(date) {
+  try {
+    const movements = await _pastSessionCashMovementsForDate(date);
+    const rows = [
+      ["Date", "Transaction", "Details", "Account", "Amount", "Pool impact"],
+      ...movements.map(({ entry, movement, amount }) => {
+        const account =
+          entry.ledgerType === "account_transfer"
+            ? (BUSINESS_LEDGER_ACCOUNTS[
+                normalizeBusinessLedgerAccount(entry.fromAccount)
+              ] || "Unassigned") +
+              " to " +
+              (BUSINESS_LEDGER_ACCOUNTS[
+                normalizeBusinessLedgerAccount(entry.toAccount)
+              ] || "Unassigned")
+            : BUSINESS_LEDGER_ACCOUNTS[entry.account] ||
+              entry.account ||
+              "Unassigned";
+        const details = [entry.cashFlowType, entry.description]
+          .filter(Boolean)
+          .join(" · ");
+        const poolImpact =
+          movement === 0 ? "0 (internal transfer)" : String(movement);
+        return [
+          date,
+          entry.label || "Business transaction",
+          details,
+          account,
+          amount,
+          poolImpact,
+        ];
+      }),
+    ];
+    const csv = rows
+      .map((row) =>
+        row
+          .map((value) => '"' + String(value ?? "").replace(/"/g, '""') + '"')
+          .join(","),
+      )
+      .join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download =
+      "past-session-transactions-" +
+      String(date || "session").replace(/[^0-9-]/g, "") +
+      ".csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast("Past session transactions exported", "ok");
+  } catch (error) {
+    console.error("[exportPastSessionTransactions]", error);
+    toast("Could not export past session: " + error.message, "err");
+  }
+}
 
 // ═══════════════════════════════════════════════════════════
 // RESTOCK
@@ -18157,7 +18342,7 @@ function showUserProfile() {
     wishlist: "Wishlist",
     add: "Add Item",
     sell: "Sale",
-    operations: "Operations",
+    operations: "Finances",
     settings: "Settings",
   };
   document.getElementById("profile-name").textContent = currentUser.name;
@@ -18624,7 +18809,6 @@ function resolveLandingPage(user, rawLastPage) {
   }
   let last = rawLastPage || "dash";
   if (last === "day" || last === "finance" || last === "business-ledger") {
-    _activeOperationsTab = last === "day" ? "day" : "business-ledger";
     last = "operations";
   }
   if (
@@ -20810,6 +20994,17 @@ function _clearDayRecon(date) {
   }
 }
 
+async function _clearDayReconciliationEntries(date) {
+  const finances = await dbAll("finances");
+  for (const entry of finances) {
+    if (
+      entry.type === "reconciliation" &&
+      (entry.date || "").slice(0, 10) === date
+    )
+      await dbDelete("finances", entry.id);
+  }
+}
+
 // ── openDay: existing logic + advance to opening form ────────────
 // Wrap the existing openDay to also advance the state
 const _origOpenDay = openDay;
@@ -20839,7 +21034,8 @@ async function initCloseDay() {
   }
   const data = _getDayRecon(today) || {};
   _saveDayRecon(today, { ...data, step: "closing_form" });
-  renderDayState(); // resets the closing form to 0 as part of showing it
+  _clearClosingInputsOnly();
+  renderDayState();
 }
 window.initCloseDay = initCloseDay;
 
@@ -20904,34 +21100,19 @@ async function _doCloseDay(expectedDate) {
 
 // ── Render locked opening summary ───────────────────────────────
 function _renderOpeningSummary(data) {
-  const el = document.getElementById("day-opening-summary");
-  if (!el || !data || !data.opening) return;
+  if (!data || !data.opening) return;
   const o = data.opening;
-  const f = (v) => (v ? fmt(v) : "-");
-  const t = new Date(data.lockedAt || 0).toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  el.innerHTML =
-    '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px;">' +
-    '<div style="text-align:center;"><div style="font-size:15px;font-weight:900;font-family:var(--mono);">' +
-    f(o.cash) +
-    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Cash</div></div>' +
-    '<div style="text-align:center;"><div style="font-size:15px;font-weight:900;font-family:var(--mono);">' +
-    f(o.till) +
-    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Till</div></div>' +
-    '<div style="text-align:center;"><div style="font-size:15px;font-weight:900;font-family:var(--mono);color:#6366f1;">' +
-    f(o.mpesa) +
-    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">M-Pesa</div></div>' +
-    "</div>" +
-    '<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid #a8d8b5;padding-top:8px;">' +
-    '<span style="font-size:10px;color:var(--muted);">Locked ' +
-    t +
-    "</span>" +
-    '<span style="font-size:13px;font-weight:900;font-family:var(--mono);color:var(--green);">Total: ' +
-    fmt(o.total || 0) +
-    "</span>" +
-    "</div>";
+  const values = [
+    ["day-opening-cash", o.cash || 0],
+    ["day-opening-till", o.till || 0],
+    ["day-opening-mpesa", o.mpesa || 0],
+  ];
+  for (const [id, value] of values) {
+    const el = document.getElementById(id);
+    if (el) el.value = String(value);
+  }
+  const total = document.getElementById("day-opening-total");
+  if (total) total.textContent = fmt(o.total || 0);
 }
 
 // ── Render reconcile insights ────────────────────────────────────
@@ -20941,10 +21122,11 @@ function _renderReconcileInsights(data, today) {
   const cl = data.closing;
   const sy = data.system;
   const an = data.analysis || {};
-  const profitLabel = sy.unknownProfitCount
-    ? _unknownSalesLabel(sy.unknownProfitCount)
-    : fmt(sy.sysTotalProf);
-  const marginLabel = sy.margin == null ? "N/A" : sy.margin.toFixed(1) + "%";
+  const usesLedgerNetMove =
+    an.ledgerNetMove !== null &&
+    an.ledgerNetMove !== undefined &&
+    Number.isFinite(Number(an.ledgerNetMove));
+  const ledgerNetMove = usesLedgerNetMove ? Number(an.ledgerNetMove) : 0;
   if (an.correctDay == null && an.correct != null) an.correctDay = an.correct;
   if (an.actualDay == null && an.exact != null) an.actualDay = an.exact;
   if (an.variance == null && an.correctDay != null)
@@ -20955,61 +21137,62 @@ function _renderReconcileInsights(data, today) {
   const absV = Math.abs(an.variance || 0);
   const isOk = absV <= 5;
   const isWn = !isOk && absV <= 300;
-  const vc = isOk ? "var(--green)" : isWn ? "#d97706" : "var(--red)";
-  const vi = isOk ? "OK" : an.variance > 0 ? "Up" : "Down";
-  const vl = isOk
-    ? "Balanced"
-    : an.variance > 0
-      ? "+" + fmt(an.variance) + " surplus"
-      : fmt(absV) + " short";
-  // ── Insights ──────────────────────────────────────────
+  const actualCardStatus = isOk
+    ? "is-balanced"
+    : isWn
+      ? "is-warning"
+      : "is-short";
   const ins = [];
-  // Show the working behind the verdict, not just the conclusion - one line per calculation.
-  ins.push({
-    i: "",
-    c: "rc-info",
-    t:
-      "Should have: Opening " +
+  const expectedRows = [
+    ["Opening:", fmt(an.opTotal)],
+    usesLedgerNetMove
+      ? [
+          "+ Ledger cash movement:",
+          (ledgerNetMove >= 0 ? "+" : "−") + fmt(Math.abs(ledgerNetMove)),
+        ]
+      : ["+ Sales:", fmt(sy.sysTotalRev)],
+  ];
+  const actualRows = [];
+  if (!usesLedgerNetMove && cl.injected > 0)
+    actualRows.push(["Injected:", fmt(cl.injected)]);
+  actualRows.push(
+    ["Cash:", fmt(cl.cash)],
+    ["Till:", fmt(cl.till)],
+    ["M-Pesa:", fmt(cl.mpesa)],
+  );
+  if (!usesLedgerNetMove) {
+    if (cl.expenses > 0) actualRows.push(["Expenses:", fmt(cl.expenses)]);
+    if (cl.withdrawn > 0) actualRows.push(["Withdrawn:", fmt(cl.withdrawn)]);
+  }
+  const expectedBreakdown = usesLedgerNetMove
+    ? "Opening " +
       fmt(an.opTotal) +
-      " + Sales " +
-      fmt(sy.sysTotalRev) +
-      " = <b>" +
-      fmt(an.correctDay) +
-      "</b><br>" +
-      "Actually have: Injected " +
-      fmt(cl.injected) +
-      " + Cash " +
-      fmt(cl.cash) +
-      " + Till " +
-      fmt(cl.till) +
-      " + M-Pesa " +
-      fmt(cl.mpesa) +
-      " + Expenses " +
-      fmt(cl.expenses) +
-      " + Withdrawn " +
-      fmt(cl.withdrawn) +
-      " = <b>" +
-      fmt(an.actualDay) +
-      "</b><br>" +
-      "Variance: " +
-      fmt(an.actualDay) +
-      " − " +
-      fmt(an.correctDay) +
-      " = <b>" +
-      (an.variance >= 0 ? "+" : "") +
-      fmt(an.variance) +
-      "</b>",
+      " + Ledger cash movement " +
+      (ledgerNetMove >= 0 ? "+" : "−") +
+      fmt(Math.abs(ledgerNetMove))
+    : "Opening " + fmt(an.opTotal) + " + Sales " + fmt(sy.sysTotalRev);
+  const actualBreakdown = actualRows
+    .map(([label, amount]) => label.replace(/:$/, "") + " " + amount)
+    .join(" + ");
+  ins.push({
+    type: "breakdown",
+    expected: expectedBreakdown,
+    expectedTotal: fmt(an.correctDay),
+    actual: actualBreakdown,
+    actualTotal: fmt(an.actualDay),
   });
   if (isOk) {
     ins.push({
-      i: "",
+      type: "status",
       c: "rc-ok",
+      icon: "fa-circle-check",
       t: "Perfect - every shilling accounted for!",
     });
   } else if (an.variance > 0) {
     ins.push({
-      i: "",
+      type: "status",
       c: "rc-warn",
+      icon: "fa-triangle-exclamation",
       t:
         "Surplus of " +
         fmt(an.variance) +
@@ -21017,8 +21200,9 @@ function _renderReconcileInsights(data, today) {
     });
   } else {
     ins.push({
-      i: "",
+      type: "status",
       c: "rc-bad",
+      icon: "fa-circle-xmark",
       t:
         "Short by " +
         fmt(absV) +
@@ -21031,8 +21215,9 @@ function _renderReconcileInsights(data, today) {
     cl.expenses > sy.sysTotalRev * 0.35
   )
     ins.push({
-      i: "",
+    type: "status",
       c: "rc-warn",
+    icon: "fa-triangle-exclamation",
       t:
         "Expenses (" +
         fmt(cl.expenses) +
@@ -21042,185 +21227,133 @@ function _renderReconcileInsights(data, today) {
     });
   if (sy.margin != null && sy.margin < 10 && sy.sysTotalRev > 0)
     ins.push({
-      i: "",
+      type: "status",
       c: "rc-warn",
+      icon: "fa-triangle-exclamation",
       t: "Low margin: " + sy.margin.toFixed(1) + "%. Review prices or costs.",
     });
   else if (sy.margin != null && sy.margin >= 30 && sy.sysTotalRev > 0)
     ins.push({
-      i: "",
+      type: "status",
       c: "rc-ok",
+      icon: "fa-circle-check",
       t: "Great margin: " + sy.margin.toFixed(1) + "%!",
     });
   if (an.netMove < 0)
     ins.push({
-      i: "",
+      type: "status",
       c: "rc-bad",
+      icon: "fa-circle-xmark",
       t:
         "Net movement is negative (" +
         fmt(an.netMove) +
-        "). Business paid out more than it earned today.",
+        "). More money left counted accounts than entered them today.",
     });
   if (sy.salesCount === 0)
-    ins.push({ i: "", c: "rc-warn", t: "No sales recorded today." });
+    ins.push({
+      type: "status",
+      c: "rc-warn",
+      icon: "fa-triangle-exclamation",
+      t: "No sales recorded today.",
+    });
+
+  const renderMoneyLines = (rows) =>
+    rows
+      .map(
+        ([label, amount]) =>
+          '<div class="reconcile-money-line"><span>' +
+          escapeHtml(label) +
+          "</span><strong>" +
+          escapeHtml(amount) +
+          "</strong></div>",
+      )
+      .join("");
+  const renderInsightRow = (title, detail, total) =>
+    '<div class="reconcile-insight-row"><span class="reconcile-insight-row-icon"><i class="fa-solid fa-check" aria-hidden="true"></i></span><div class="reconcile-insight-row-copy"><div class="reconcile-insight-row-title">' +
+    title +
+    '</div><div class="reconcile-insight-row-detail">' +
+    escapeHtml(detail) +
+    '</div></div><strong class="reconcile-insight-row-total">' +
+    escapeHtml(total) +
+    "</strong></div>";
+  const insightsMarkup = ins
+    .map((insight) => {
+      if (insight.type === "breakdown")
+        return (
+          renderInsightRow(
+            "Should Have",
+            insight.expected,
+            insight.expectedTotal,
+          ) +
+          renderInsightRow(
+            "Actually Have",
+            insight.actual,
+            insight.actualTotal,
+          )
+        );
+      return (
+        '<div class="reconcile-insight-status ' +
+        insight.c +
+        '"><span class="reconcile-insight-status-icon"><i class="fa-solid ' +
+        insight.icon +
+        '" aria-hidden="true"></i></span><div>' +
+        escapeHtml(insight.t) +
+        "</div></div>"
+      );
+    })
+    .join("");
 
   el.innerHTML =
-    // ── Sales summary ──────────────────────────────────
-    '<div class="day-section-label">Today Summary</div>' +
-    '<div style="border:1.5px solid #a8d8b5;border-radius:var(--r-lg);overflow:hidden;margin-bottom:8px;">' +
-    '<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;text-align:center;background:var(--surface);">' +
-    '<div style="padding:10px 4px;border-right:1px solid var(--border);"><div style="font-size:16px;font-weight:900;font-family:var(--mono);color:var(--green);">' +
-    sy.salesCount +
-    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Sales</div></div>' +
-    '<div style="padding:10px 4px;border-right:1px solid var(--border);"><div style="font-size:13px;font-weight:900;font-family:var(--mono);color:var(--green);">' +
-    fmt(sy.sysTotalRev) +
-    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Revenue</div></div>' +
-    '<div style="padding:10px 4px;border-right:1px solid var(--border);"><div style="font-size:13px;font-weight:900;font-family:var(--mono);color:var(--green);">' +
-    profitLabel +
-    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Profit</div></div>' +
-    '<div style="padding:10px 4px;"><div style="font-size:13px;font-weight:900;font-family:var(--mono);color:var(--accent);">' +
-    marginLabel +
-    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Margin</div></div>' +
+    '<section class="reconcile-money-check">' +
+    '<div class="reconcile-money-check-header"><span class="reconcile-money-check-calendar"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i></span><h2>Day Money Check</h2><i class="fa-solid fa-ellipsis-vertical reconcile-money-check-more" aria-hidden="true"></i></div>' +
+    '<div class="reconcile-money-cards">' +
+    '<article class="reconcile-money-card">' +
+    '<div class="reconcile-money-card-header"><span class="reconcile-money-card-icon"><i class="fa-solid fa-wallet" aria-hidden="true"></i></span><h3>Should Have</h3></div>' +
+    '<div class="reconcile-money-lines">' +
+    renderMoneyLines(expectedRows) +
     "</div>" +
-    (cl.injected > 0
-      ? '<div style="display:flex;justify-content:space-between;padding:7px 12px;border-top:1px solid var(--border);font-size:11px;background:var(--surface);"><span>Injected</span><span style="font-weight:800;color:var(--green);">+' +
-        fmt(cl.injected) +
-        "</span></div>"
-      : "") +
-    (cl.expenses > 0
-      ? '<div style="display:flex;justify-content:space-between;padding:7px 12px;border-top:1px solid var(--border);font-size:11px;background:var(--surface);"><span>Expenses</span><span style="font-weight:800;color:var(--red);">-' +
-        fmt(cl.expenses) +
-        "</span></div>"
-      : "") +
-    (cl.withdrawn > 0
-      ? '<div style="display:flex;justify-content:space-between;padding:7px 12px;border-top:1px solid var(--border);font-size:11px;background:var(--surface);"><span>Withdrawn</span><span style="font-weight:800;color:#d97706;">-' +
-        fmt(cl.withdrawn) +
-        "</span></div>"
-      : "") +
-    '<div style="display:flex;justify-content:space-between;padding:9px 12px;border-top:1px solid #a8d8b5;background:#f0faf4;font-size:12px;font-weight:800;">' +
-    '<span style="color:var(--green);">Net Movement</span>' +
-    '<span style="font-family:var(--mono);color:' +
-    (an.netMove >= 0 ? "var(--green)" : "var(--red)") +
-    ';">' +
-    (an.netMove >= 0 ? "+" : "") +
-    fmt(an.netMove) +
-    "</span>" +
+    '<div class="reconcile-money-total">' +
+    escapeHtml(fmt(an.correctDay)) +
+    "</div></article>" +
+    '<article class="reconcile-money-card reconcile-money-card-actual ' +
+    actualCardStatus +
+    '">' +
+    '<div class="reconcile-money-card-header"><span class="reconcile-money-card-icon"><i class="fa-solid fa-coins" aria-hidden="true"></i></span><h3>Actually Have</h3></div>' +
+    '<div class="reconcile-money-lines">' +
+    renderMoneyLines(actualRows) +
     "</div>" +
-    "</div>" +
-    // ── The two money totals ────────────────────────────
-    '<div class="day-section-label">Day Money Check</div>' +
-    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
-    '<div style="background:var(--surface2);border:1.5px solid var(--border);border-radius:var(--r-lg);padding:12px 14px;">' +
-    '<div style="font-size:10px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;">Should Have</div>' +
-    '<div style="font-size:10px;color:var(--muted);line-height:2;margin-bottom:8px;">' +
-    "Opening: <b>" +
-    fmt(an.opTotal) +
-    "</b><br>+ Sales: <b>" +
-    fmt(sy.sysTotalRev) +
-    "</b>" +
-    "</div>" +
-    '<div style="font-size:18px;font-weight:900;font-family:var(--mono);color:var(--accent);border-top:1px solid var(--border);padding-top:8px;">' +
-    fmt(an.correctDay) +
-    "</div>" +
-    "</div>" +
-    '<div style="background:' +
-    (isOk ? "var(--green-light)" : isWn ? "#fef3c7" : "var(--red-light)") +
-    ";border:1.5px solid " +
-    (isOk ? "#a8d8b5" : isWn ? "#f5d9a0" : "#fca5a5") +
-    ';border-radius:var(--r-lg);padding:12px 14px;">' +
-    '<div style="font-size:10px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;">Actually Have</div>' +
-    '<div style="font-size:10px;color:var(--muted);line-height:2;margin-bottom:8px;">' +
-    (cl.injected > 0 ? "Injected: <b>" + fmt(cl.injected) + "</b><br>" : "") +
-    "Cash: <b>" +
-    fmt(cl.cash) +
-    "</b><br>Till: <b>" +
-    fmt(cl.till) +
-    "</b><br>M-Pesa: <b>" +
-    fmt(cl.mpesa) +
-    "</b>" +
-    (cl.expenses > 0 ? "<br>Expenses: <b>" + fmt(cl.expenses) + "</b>" : "") +
-    (cl.withdrawn > 0
-      ? "<br>Withdrawn: <b>" + fmt(cl.withdrawn) + "</b>"
-      : "") +
-    "</div>" +
-    '<div style="font-size:18px;font-weight:900;font-family:var(--mono);color:' +
-    vc +
-    ";border-top:1px solid " +
-    (isOk ? "#a8d8b5" : isWn ? "#f5d9a0" : "#fca5a5") +
-    ';padding-top:8px;">' +
-    fmt(an.actualDay) +
-    "</div>" +
-    "</div>" +
-    "</div>" +
-    '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:' +
-    (isOk ? "var(--green-light)" : isWn ? "#fef3c7" : "var(--red-light)") +
-    ";border:1.5px solid " +
-    (isOk ? "#a8d8b5" : isWn ? "#f5d9a0" : "#fca5a5") +
-    ';border-radius:var(--r-lg);margin-bottom:8px;">' +
-    '<span style="font-size:13px;font-weight:800;color:' +
-    vc +
-    ';">Variance</span>' +
-    '<span style="font-size:20px;font-weight:900;font-family:var(--mono);color:' +
-    vc +
-    ';">' +
-    vi +
-    " " +
-    vl +
-    "</span>" +
-    "</div>" +
-    // ── Insights ─────────────────────────────────────────
-    '<div class="day-section-label">Insights</div>' +
-    ins
-      .map(
-        (i) =>
-          '<div class="' +
-          i.c +
-          '" style="display:flex;align-items:flex-start;gap:10px;padding:9px 12px;border-radius:var(--r);margin-bottom:5px;font-size:12px;font-weight:600;line-height:1.4;"><span style="font-size:16px;flex-shrink:0;">' +
-          i.i +
-          "</span><span>" +
-          i.t +
-          "</span></div>",
-      )
-      .join("") +
-    '<div style="text-align:center;font-size:10px;color:var(--muted);padding:6px 0;">Reconciled at ' +
-    new Date(data.reconciledAt || 0).toLocaleTimeString("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-    }) +
-    "</div>";
+    '<div class="reconcile-money-total">' +
+    escapeHtml(fmt(an.actualDay)) +
+    "</div></article>" +
+    "</div></section>" +
+    '<section class="reconcile-insights-panel">' +
+    '<div class="reconcile-insights-header"><i class="fa-solid fa-lightbulb" aria-hidden="true"></i><h2>Insights</h2></div>' +
+    '<div class="reconcile-insights-body">' +
+    insightsMarkup +
+    "</div></section>";
 }
 
 // ── Auto-close at 11:59 PM ───────────────────────────────────────
 function _clearClosingInputsOnly() {
-  [
-    "cl-injected",
-    "cl-cash",
-    "cl-till",
-    "cl-mpesa",
-    "cl-expenses",
-    "cl-withdrawn",
-  ].forEach((id) => {
+  ["cl-cash", "cl-till", "cl-mpesa"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.value = "0";
   });
 }
 
-function _clearOpeningInputsOnly() {
-  ["op-cash", "op-till", "op-mpesa"].forEach((id) => {
+function _clearOpeningInputsOnly(opening) {
+  const values = {
+    "op-cash": opening?.cash ?? 0,
+    "op-till": opening?.till ?? 0,
+    "op-mpesa": opening?.mpesa ?? 0,
+    "day-opening-cash": opening?.cash ?? 0,
+    "day-opening-till": opening?.till ?? 0,
+    "day-opening-mpesa": opening?.mpesa ?? 0,
+  };
+  for (const [id, value] of Object.entries(values)) {
     const el = document.getElementById(id);
-    if (el) el.value = "0";
-  });
-}
-
-function _moveSalesDetailsAfterOpening() {
-  const sales = document.getElementById("day-sales-details");
-  const openingLocked = document.getElementById("day-opening-locked");
-  const openingForm = document.getElementById("day-step-opening-form");
-  if (!sales) return;
-  if (openingLocked && openingLocked.style.display !== "none")
-    openingLocked.insertAdjacentElement("afterend", sales);
-  else if (openingForm && openingForm.style.display !== "none")
-    openingForm.insertAdjacentElement("afterend", sales);
+    if (el) el.value = String(value);
+  }
 }
 
 let renderDayState;
@@ -21230,20 +21363,23 @@ renderDayState = function () {
     : todayDateStr();
   const titleEl = document.getElementById("day-banner-title");
   const subEl = document.getElementById("day-banner-sub");
-  const iconEl = document.getElementById("day-banner-icon");
+  const statusEl = document.getElementById("day-business-status");
   if (titleEl) titleEl.textContent = fmtFullDate(today);
   if (subEl) subEl.textContent = today;
-  if (iconEl) iconEl.textContent = "";
 
   const data = _getDayRecon(today);
   const isOpen = activeDay && activeDay.status === "OPEN";
+  if (statusEl) {
+    const status = activeDay?.status || "NOT OPEN";
+    statusEl.textContent = status;
+    statusEl.className =
+      "day-status-pill" +
+      (status === "OPEN" ? " is-open" : status === "CLOSED" ? " is-closed" : "");
+  }
   const step = data ? data.step : isOpen ? "opening_form" : "open";
+  const isEditingOpening = step === "opening_form" && !!(data && data.opening);
 
-  const salesDetails = document.getElementById("day-sales-details");
-  if (salesDetails)
-    salesDetails.style.display = step === "reconciled" ? "none" : "grid";
-
-  ["open", "opening-form", "close-btn", "closing-form", "reconciled"].forEach(
+  ["open", "opening-form", "reconciled"].forEach(
     (s) => {
       const el = document.getElementById("day-step-" + s);
       if (el) el.style.display = "none";
@@ -21251,8 +21387,28 @@ renderDayState = function () {
   );
   const openLocked = document.getElementById("day-opening-locked");
   if (openLocked) openLocked.style.display = "none";
+  for (const id of [
+    "day-opening-cash",
+    "day-opening-till",
+    "day-opening-mpesa",
+  ]) {
+    const input = document.getElementById(id);
+    if (input) input.disabled = !isEditingOpening;
+  }
+  const unlockButton = document.getElementById("day-opening-unlock-btn");
+  if (unlockButton) unlockButton.style.display = isEditingOpening ? "none" : "";
+  const lockButton = document.getElementById("day-opening-lock-btn");
+  if (lockButton) lockButton.style.display = isEditingOpening ? "" : "none";
+  const reconcileFields = document.getElementById("day-reconcile-fields");
+  if (reconcileFields) reconcileFields.style.display = "none";
 
-  if (step === "reconciled") {
+  if (isEditingOpening) {
+    if (openLocked) openLocked.style.display = "";
+    _renderOpeningSummary(data);
+    _clearOpeningInputsOnly(data.opening);
+    const summary = document.getElementById("day-financial-summary");
+    if (summary) summary.open = true;
+  } else if (step === "reconciled") {
     if (openLocked) openLocked.style.display = "";
     _renderOpeningSummary(data);
     const el = document.getElementById("day-step-reconciled");
@@ -21261,23 +21417,19 @@ renderDayState = function () {
   } else if (step === "closing_form") {
     if (openLocked) openLocked.style.display = "";
     _renderOpeningSummary(data);
-    const el = document.getElementById("day-step-closing-form");
-    if (el) el.style.display = "";
-    _clearClosingInputsOnly(); // always 0 on every render of this form - no stale values ever
+    if (reconcileFields) reconcileFields.style.display = "";
   } else if (step === "opening_locked" || (data && data.opening)) {
     if (openLocked) openLocked.style.display = "";
     _renderOpeningSummary(data);
-    const el = document.getElementById("day-step-close-btn");
-    if (el) el.style.display = "";
+    if (reconcileFields) reconcileFields.style.display = "";
   } else if (step === "opening_form" || isOpen) {
     const el = document.getElementById("day-step-opening-form");
     if (el) el.style.display = "";
-    _clearOpeningInputsOnly(); // always 0 on every render of this form - no stale values ever
+    _clearOpeningInputsOnly(data && data.opening);
   } else {
     const el = document.getElementById("day-step-open");
     if (el) el.style.display = "";
   }
-  _moveSalesDetailsAfterOpening();
 };
 window.renderDayState = renderDayState;
 
@@ -21289,14 +21441,16 @@ lockOpeningBalances = async function () {
     if (!bday) bday = await createDayRecord(today);
     activeDay = bday;
   }
-  const cashRaw = Input.money("op-cash");
-  const tillRaw = Input.money("op-till");
-  const mpesaRaw = Input.money("op-mpesa");
+  const today = activeDay.businessDate || activeDay.business_date;
+  const currentRecon = _getDayRecon(today);
+  const inputPrefix = currentRecon && currentRecon.opening
+    ? "day-opening-"
+    : "op-";
+  const cashRaw = Input.money(inputPrefix + "cash");
+  const tillRaw = Input.money(inputPrefix + "till");
+  const mpesaRaw = Input.money(inputPrefix + "mpesa");
   if (!Validate.dayOpening(cashRaw, tillRaw, mpesaRaw)) return;
   const [cash, till, mpesa] = Input.moneyZero(cashRaw, tillRaw, mpesaRaw);
-  const today = activeDay
-    ? activeDay.businessDate || activeDay.business_date
-    : todayDateStr();
   _saveDayRecon(today, {
     step: "opening_locked",
     date: today,
@@ -21307,6 +21461,43 @@ lockOpeningBalances = async function () {
   renderDayState();
 };
 window.lockOpeningBalances = lockOpeningBalances;
+
+let unlockOpeningBalances;
+unlockOpeningBalances = async function () {
+  const today = todayDateStr();
+  if ((activeDay?.businessDate || activeDay?.business_date) !== today) {
+    await loadActiveDay();
+    renderDayState();
+    toast("The business date changed. Review today's opening balances.", "err");
+    return;
+  }
+  if (!activeDay || activeDay.status !== "OPEN") {
+    toast("Today's business day must be open to unlock opening balances.", "err");
+    return;
+  }
+  const data = _getDayRecon(today);
+  if (!data || !data.opening) {
+    toast("No locked opening balances to unlock.", "err");
+    return;
+  }
+  if (
+    !confirm(
+      "Unlock today's opening balances? Any closing reconciliation will be cleared, and the business day will remain open.",
+    )
+  )
+    return;
+
+  _saveDayRecon(today, {
+    step: "opening_form",
+    date: today,
+    opening: data.opening,
+  });
+  await _clearDayReconciliationEntries(today);
+  _clearClosingInputsOnly();
+  toast("Opening balances unlocked. You can edit them now.", "ok");
+  renderDayState();
+};
+window.unlockOpeningBalances = unlockOpeningBalances;
 
 let reconcileDay;
 reconcileDay = async function () {
@@ -21330,58 +21521,22 @@ reconcileDay = async function () {
     return;
   }
 
-  const injectedRaw = Input.money("cl-injected");
   const cashRaw = Input.money("cl-cash");
   const tillRaw = Input.money("cl-till");
   const mpesaRaw = Input.money("cl-mpesa");
-  const expensesRaw = Input.money("cl-expenses");
-  const withdrawnRaw = Input.money("cl-withdrawn");
 
   if (!Validate.dayClosingPhysical(cashRaw, tillRaw, mpesaRaw)) return;
-  if (!Validate.moneyOptional(injectedRaw, "cl-injected", "Cash to business"))
-    return;
-  if (!Validate.moneyOptional(expensesRaw, "cl-expenses", "Expenses")) return;
-  if (!Validate.moneyOptional(withdrawnRaw, "cl-withdrawn", "Withdrawn"))
-    return;
 
-  const [injected, cash, till, mpesa, expenses, withdrawn] = Input.moneyZero(
-    injectedRaw,
-    cashRaw,
-    tillRaw,
-    mpesaRaw,
-    expensesRaw,
-    withdrawnRaw,
-  );
+  const [cash, till, mpesa] = Input.moneyZero(cashRaw, tillRaw, mpesaRaw);
 
-  let useInjected = injected;
-  let useExpenses = expenses;
-  let useWithdrawn = withdrawn;
-
-  const ledgerTotals = await _businessLedgerTotalsForDay(today);
-  const mismatchLines = _warnBusinessLedgerClosingMismatch(ledgerTotals, {
-    injected,
-    expenses,
-    withdrawn,
-  });
-  if (mismatchLines.length) {
-    const useLedger = confirm(
-      "Closing figures differ from Business Ledger records:\n\n" +
-        mismatchLines.join("\n") +
-        "\n\nUse Business Ledger totals instead?",
-    );
-    if (useLedger) {
-      useInjected = ledgerTotals.injection || 0;
-      useExpenses = ledgerTotals.expense || 0;
-      useWithdrawn = ledgerTotals.withdrawal || 0;
-      const setVal = (id, v) => {
-        const el = document.getElementById(id);
-        if (el) el.value = String(v || 0);
-      };
-      setVal("cl-injected", useInjected);
-      setVal("cl-expenses", useExpenses);
-      setVal("cl-withdrawn", useWithdrawn);
-    } else if (!confirm("Continue with the figures you entered?")) return;
-  }
+  const [ledgerTotals, cashFlows] = await Promise.all([
+    _businessLedgerTotalsForDay(today),
+    _businessLedgerCashFlowsForDay(today),
+  ]);
+  const injected = ledgerTotals.injection || 0;
+  const expenses = ledgerTotals.expense || 0;
+  const withdrawn = ledgerTotals.withdrawal || 0;
+  const ledgerNetMove = cashFlows.net;
 
   const allSales = await dbAll("sales");
   const daySales = allSales.filter((s) => _historySaleDate(s) === today);
@@ -21407,21 +21562,18 @@ reconcileDay = async function () {
         ? (sysTotalProf / sysTotalRev) * 100
         : 0;
 
-  // Expected total = Opening + Revenue only. Reconciliation checks the
+  // Reconciliation checks the
   // day's TOTAL money, not per-pocket - cash/till/mpesa balances shift
   // around between each other during the day (e.g. topping up M-Pesa
-  // float from cash), so a per-pocket "expected vs physical" check would
-  // flag normal transfers as if they were discrepancies.
+  // float), so a per-pocket comparison would flag normal transfers.
   const opTotal =
     (data.opening.cash || 0) +
     (data.opening.till || 0) +
     (data.opening.mpesa || 0);
-  const correctDay = opTotal + sysTotalRev;
-  // Actual/"Day Money" = Injected + Cash + Till + M-Pesa + Expenses + Withdrawn.
-  const actualDay =
-    useInjected + cash + till + mpesa + useExpenses + useWithdrawn;
+  const correctDay = opTotal + ledgerNetMove;
+  const actualDay = cash + till + mpesa;
   const variance = actualDay - correctDay;
-  const netMove = sysTotalRev + useInjected - useExpenses - useWithdrawn;
+  const netMove = ledgerNetMove;
 
   if (
     todayDateStr() !== today ||
@@ -21442,12 +21594,12 @@ reconcileDay = async function () {
     opening: data.opening,
     reconciledAt: new Date().toISOString(),
     closing: {
-      injected: useInjected,
+      injected,
       cash,
       till,
       mpesa,
-      expenses: useExpenses,
-      withdrawn: useWithdrawn,
+      expenses,
+      withdrawn,
     },
     system: {
       sysCashRev,
@@ -21459,13 +21611,18 @@ reconcileDay = async function () {
       salesCount,
       margin,
     },
-    analysis: { opTotal, correctDay, actualDay, variance, netMove },
+    analysis: {
+      opTotal,
+      correctDay,
+      actualDay,
+      variance,
+      netMove,
+      ledgerNetMove,
+    },
   });
 
-  if (!(await _doCloseDay(today))) return;
-  await _cleanupFinanceCoherence(true);
   scheduleSync();
-  toast("Day closed and reconciled", "ok");
+  toast("Day reconciled. The business day remains open.", "ok");
   renderDayState();
   renderDaySessionsList();
 };
@@ -21478,7 +21635,7 @@ dayStartOver = async function () {
     : todayDateStr();
   if (
     !confirm(
-      "Clear today's closing records only?\n\nOpening balances will be kept.",
+      "Unlock today's closing balances and clear the reconciliation?\n\nOpening balances will be kept and the business day will remain open.",
     )
   )
     return;
@@ -21493,23 +21650,14 @@ dayStartOver = async function () {
   } else {
     _clearDayRecon(today);
   }
-  const fins = await dbAll("finances");
-  for (const e of fins) {
-    if (e.type === "reconciliation" && (e.date || "").slice(0, 10) === today)
-      await dbDelete("finances", e.id);
-  }
-  if (activeDay) {
-    activeDay.status = "OPEN";
-    activeDay.closed_at = null;
-    await dbPut("business_days", activeDay);
-    clearDayTabLocks();
-  }
-  toast("Closing cleared - redo end-of-day", "");
-  renderDayState(); // resets the closing form to 0 as part of showing it
+  await _clearDayReconciliationEntries(today);
+  toast("Closing balances unlocked - the business day remains open", "");
+  _clearClosingInputsOnly();
+  renderDayState();
 };
 window.dayStartOver = dayStartOver;
 
-// Midnight auto-close removed - day status is for Operations reporting only.
+// Midnight auto-close removed - day status is for Finances reporting only.
 
 // ═══════════════════════════════════════════════════════════
 // INITIALISATION
@@ -21579,14 +21727,17 @@ const BUSINESS_LEDGER_ACCOUNTS = {
 
 const BUSINESS_LEDGER_LABELS = {
   opening_balance: "Opening cash balance",
-  injection: "Owner cash injection",
+  injection: "Cash Injection",
   investment: "Additional investment",
   loan_received: "Loan received",
-  other_income: "Other income",
-  stock_purchase: "Stock purchase",
-  expense: "Operating expense",
-  wages: "Wages / commissions",
-  withdrawal: "Owner cash withdrawal",
+  other_income: "Other",
+  stock_purchase: "Stocking",
+  expense: "Shop Expenses",
+  wages: "Daily Wage",
+  withdrawal: "Personal withdrawal",
+  rent: "Rent",
+  damages: "Damages",
+  personal_usage: "Personal Usage",
   loan_repayment: "Loan principal repaid",
   customer_deposit: "Customer deposit received",
   customer_deposit_applied: "Customer deposit applied to sale",
@@ -21621,7 +21772,7 @@ const BUSINESS_LEDGER_LABELS = {
   credit_sale: "Credit sale (not collected)",
   deposit_sale: "Sale paid from customer deposit",
   voucher_redemption_sale: "Sale paid by gift card / voucher",
-  customer_payment: "Customer credit payment",
+  customer_payment: "Customer Debt Payment",
 };
 
 const BUSINESS_LEDGER_STOCK_TYPES = new Set([
@@ -21687,10 +21838,13 @@ function businessLedgerEffects(type, amount, adjustmentDirection = "in") {
       break;
     case "expense":
     case "wages":
+    case "rent":
+    case "damages":
       cashOut();
       apply("expenses", 1);
       break;
     case "withdrawal":
+    case "personal_usage":
       cashOut();
       apply("ownerEquity", -1);
       break;
@@ -21701,6 +21855,13 @@ function businessLedgerEffects(type, amount, adjustmentDirection = "in") {
     case "customer_deposit":
       cashIn();
       apply("customerDeposits", 1);
+      break;
+    case "customer_payment":
+      cashIn();
+      apply("customerReceivables", -1);
+      break;
+    case "stock_purchase":
+      cashOut();
       break;
     case "customer_deposit_applied":
       apply("customerDeposits", -1);
@@ -21890,7 +22051,10 @@ function buildBusinessLedgerData(
         : Number(sale.priceUsed || 0) * qty;
     if (!Number.isFinite(revenue) || revenue < 0) continue;
     const item = itemById.get(String(sale.itemId));
-    const isRecord = Boolean(sale.isRecord || item?.isRecord);
+    const isRecord =
+      sale.isRecord === undefined || sale.isRecord === null
+        ? Boolean(item?.isRecord)
+        : Boolean(sale.isRecord);
     const buyPrice = Number(sale.buyPrice ?? item?.buyPrice ?? item?.buy);
     const cogs =
       isRecord || !Number.isFinite(buyPrice) || buyPrice < 0
@@ -22170,7 +22334,7 @@ const BUSINESS_LEDGER_CARD_INFO = Object.freeze({
     title: "Available Funds",
     calculation: "Opening Balance + Money In − Money Out",
     description:
-      "Combines recorded balances across cash, M-Pesa, Till, and Bank. This is not profit.",
+      "Combines Cash, M-Pesa, Till, and Bank as Available Funds. Transfers between these accounts do not change the total. This is not profit.",
   },
   trackedStock: {
     title: "Stock Cost",
@@ -22260,6 +22424,25 @@ function businessLedgerEntryMatchesDirection(entry, direction) {
 function businessLedgerEntryMatchesRange(entry, range, today, includeUndated) {
   if (includeUndated && !entry.date) return true;
   return _saleMatchesHistoryRange(entry, range, today);
+}
+
+function businessLedgerDateParts(dateValue, missingLabel = "-") {
+  if (!dateValue) return { weekday: "", date: missingLabel };
+  const parsedDate = new Date(
+    /^\d{4}-\d{2}-\d{2}$/.test(dateValue)
+      ? dateValue + "T12:00:00"
+      : dateValue,
+  );
+  if (Number.isNaN(parsedDate.getTime()))
+    return { weekday: "", date: missingLabel };
+  return {
+    weekday: parsedDate.toLocaleDateString("en-GB", { weekday: "short" }),
+    date: parsedDate.toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }),
+  };
 }
 
 function businessLedgerSummaryForFilters(
@@ -22516,29 +22699,20 @@ async function showBusinessLedgerCardEntries(cardKey) {
       ? '<div class="ledger-card-detail-table-wrap"><table class="ledger-card-detail-table"><thead><tr><th>Date</th><th>Entry</th><th class="ledger-detail-amount">Amount</th></tr></thead><tbody>' +
         rows
           .map((row) => {
-            const parsedDate = row.date
-              ? new Date(
-                  /^\d{4}-\d{2}-\d{2}$/.test(row.date)
-                    ? row.date + "T12:00:00"
-                    : row.date,
-                )
-              : null;
-            const dateLabel =
-              parsedDate && !Number.isNaN(parsedDate.getTime())
-                ? parsedDate.toLocaleDateString("en-GB", {
-                    day: "2-digit",
-                    month: "short",
-                    year: "numeric",
-                  })
-                : "—";
+            const dateParts = businessLedgerDateParts(row.date, "—");
             const amountLabel =
               row.amount === null || !Number.isFinite(Number(row.amount))
                 ? "Not recorded"
                 : (row.amount > 0 ? "+" : row.amount < 0 ? "−" : "") +
                   fmtN(Math.abs(row.amount));
             return (
-              "<tr><td>" +
-              escapeHtml(dateLabel) +
+              '<tr><td class="ledger-card-detail-date">' +
+              (dateParts.weekday
+                ? '<span class="ledger-card-detail-weekday">' +
+                  escapeHtml(dateParts.weekday) +
+                  "</span>"
+                : "") +
+              escapeHtml(dateParts.date) +
               "</td><td><strong>" +
               escapeHtml(row.label) +
               "</strong>" +
@@ -22563,28 +22737,14 @@ async function showBusinessLedgerCardEntries(cardKey) {
   }
 }
 
-function arrangeBusinessLedgerSummaryCards() {
-  const grid = document.getElementById("ledger-summary-grid");
-  if (!grid) return;
-  let redRow = 0;
-  let greenRow = 0;
-  for (const card of grid.querySelectorAll(".fin-kpi")) {
-    const isRed = card.classList.contains("red");
-    card.style.gridColumn = isRed ? "2" : "1";
-    card.style.gridRow = String(isRed ? ++redRow : ++greenRow);
-    const cardKey = card.dataset.ledgerCard;
-    if (!cardKey) continue;
-    card.setAttribute("role", "button");
-    card.tabIndex = 0;
-    card.onclick = (event) => {
-      if (event.target.closest(".ledger-info-button")) return;
-      showBusinessLedgerCardEntries(cardKey);
-    };
-    card.onkeydown = (event) => {
-      if (event.target !== card || !["Enter", " "].includes(event.key)) return;
-      event.preventDefault();
-      showBusinessLedgerCardEntries(cardKey);
-    };
+function bindBusinessLedgerSummaryActions() {
+  const table = document.getElementById("ledger-summary-grid");
+  if (!table) return;
+  for (const row of table.querySelectorAll("tr[data-ledger-card]")) {
+    const button = row.querySelector(".ledger-summary-detail-button");
+    if (button)
+      button.onclick = () =>
+        showBusinessLedgerCardEntries(row.dataset.ledgerCard);
   }
 }
 
@@ -22609,8 +22769,6 @@ async function renderBusinessLedger() {
   const { period, historyRange } = filters;
   const customRange = document.getElementById("ledger-custom-range");
   if (customRange) customRange.hidden = period !== "custom";
-  const dateInput = document.getElementById("ledger-date");
-  if (dateInput && !dateInput.value) dateInput.value = today;
   const periodEntries = data.entries.filter((entry) =>
     businessLedgerEntryMatchesRange(
       entry,
@@ -22647,7 +22805,8 @@ async function renderBusinessLedger() {
   const receivablesKpi = document.getElementById("ledger-receivables-kpi");
   if (receivablesKpi)
     receivablesKpi.className =
-      "fin-kpi " + (summary.customerReceivables >= 0 ? "green" : "red");
+      "ledger-summary-row " +
+      (summary.customerReceivables >= 0 ? "is-positive" : "is-negative");
   setText("ledger-receivables", Math.abs(summary.customerReceivables));
   const receivablesLabel = document.getElementById(
     "ledger-receivables-label",
@@ -22660,12 +22819,14 @@ async function renderBusinessLedger() {
   const netKpi = document.getElementById("ledger-net-kpi");
   if (netKpi)
     netKpi.className =
-      "fin-kpi " + (summary.currentBalance >= 0 ? "green" : "red");
+      "ledger-summary-row " +
+      (summary.currentBalance >= 0 ? "is-positive" : "is-negative");
   const netPositionKpi = document.getElementById("ledger-net-position-kpi");
   if (netPositionKpi)
     netPositionKpi.className =
-      "fin-kpi " + (summary.netBusinessPosition >= 0 ? "green" : "red");
-  arrangeBusinessLedgerSummaryCards();
+      "ledger-summary-row " +
+      (summary.netBusinessPosition >= 0 ? "is-positive" : "is-negative");
+  bindBusinessLedgerSummaryActions();
 
   ["all", "in", "out", "memo"].forEach((filter) => {
     const button = document.getElementById("ledger-filter-" + filter);
@@ -22699,18 +22860,7 @@ async function renderBusinessLedger() {
     entries
       .map((entry) => {
         const dateValue = entry.date || "";
-        const parsedDate = new Date(
-          /^\d{4}-\d{2}-\d{2}$/.test(dateValue)
-            ? dateValue + "T12:00:00"
-            : dateValue,
-        );
-        const dateLabel = Number.isNaN(parsedDate.getTime())
-          ? "-"
-          : parsedDate.toLocaleDateString("en-GB", {
-              day: "2-digit",
-              month: "short",
-              year: "numeric",
-            });
+        const dateParts = businessLedgerDateParts(dateValue);
         const isIn = entry.direction === "in";
         const isOut = entry.direction === "out";
         const color = isIn
@@ -22764,7 +22914,12 @@ async function renderBusinessLedger() {
         return (
           "<tr>" +
           '<td class="business-ledger-date">' +
-          dateLabel +
+          (dateParts.weekday
+            ? '<span class="business-ledger-weekday">' +
+              escapeHtml(dateParts.weekday) +
+              "</span>"
+            : "") +
+          escapeHtml(dateParts.date) +
           "</td>" +
           '<td class="business-ledger-description">' +
           '<div class="business-ledger-title">' +
@@ -22825,14 +22980,6 @@ async function updateBusinessLedgerForm() {
   const previousType = typeSelect?.dataset.ledgerType || "";
   if (typeSelect && previousType !== type && amountInput)
     amountInput.value = "";
-  const cashFlowTypeInput = document.getElementById("ledger-flow-type");
-  if (
-    cashFlowTypeInput &&
-    previousType !== type &&
-    (!cashFlowTypeInput.value ||
-      cashFlowTypeInput.value === BUSINESS_LEDGER_LABELS[previousType])
-  )
-    cashFlowTypeInput.value = BUSINESS_LEDGER_LABELS[type] || "";
   if (typeSelect) typeSelect.dataset.ledgerType = type;
   const stockFields = document.getElementById("ledger-stock-fields");
   const adjustmentField = document.getElementById("ledger-adjustment-field");
@@ -23005,10 +23152,7 @@ async function persistBusinessLedgerEntry(entry, stockMutation = null) {
 
 async function _saveBusinessLedgerEntry() {
   const type = document.getElementById("ledger-type")?.value || "";
-  const cashFlowType = String(
-    document.getElementById("ledger-flow-type")?.value || "",
-  ).trim();
-  const date = document.getElementById("ledger-date")?.value || todayDateStr();
+  const date = todayDateStr();
   const description = String(
     document.getElementById("ledger-desc")?.value || "",
   ).trim();
@@ -23019,14 +23163,11 @@ async function _saveBusinessLedgerEntry() {
     document.getElementById("ledger-adjustment-direction")?.value || "in";
   if (!BUSINESS_LEDGER_LABELS[type])
     return Validate.fail("Choose a transaction type", "ledger-type");
-  if (!cashFlowType)
-    return Validate.fail("Enter a cash flow type", "ledger-flow-type");
-  if (cashFlowType.length > 100)
-    return Validate.fail("Cash flow type is too long", "ledger-flow-type");
   if (!description)
     return Validate.fail("Enter notes for this transaction", "ledger-desc");
   if (description.length > 200)
     return Validate.fail("Notes are too long", "ledger-desc");
+  const cashFlowType = BUSINESS_LEDGER_LABELS[type];
   const dateCheck = Validate.financeDate(date, "ledger-date");
   if (dateCheck === false) return;
   if (
@@ -23171,6 +23312,7 @@ async function _saveBusinessLedgerEntry() {
     existingCustomerTransactions,
   );
   const balanceConstraints = {
+    customer_payment: ["customerReceivables"],
     customer_deposit_applied: ["customerDeposits", "customerReceivables"],
     customer_deposit_refund: ["customerDeposits"],
     customer_deposit_forfeit: ["customerDeposits"],
@@ -23245,7 +23387,6 @@ async function _saveBusinessLedgerEntry() {
   }
   [
     "ledger-type",
-    "ledger-flow-type",
     "ledger-amount",
     "ledger-desc",
     "ledger-stock-item",
@@ -23256,11 +23397,10 @@ async function _saveBusinessLedgerEntry() {
     const element = document.getElementById(id);
     if (element) element.value = "";
   });
-  const dateInput = document.getElementById("ledger-date");
-  if (dateInput) dateInput.value = todayDateStr();
   await updateBusinessLedgerForm();
   await renderBusinessLedger();
   renderDashboard();
+  await updateDayLiveStats();
   scheduleSync();
   toast("Ledger entry saved: " + fmtN(amount), "ok");
 }
@@ -23348,6 +23488,7 @@ async function _reverseBusinessLedgerEntry(id) {
   }
   await renderBusinessLedger();
   renderDashboard();
+  await updateDayLiveStats();
   scheduleSync();
   toast("Reversal recorded", "ok");
 }
@@ -23386,7 +23527,7 @@ function openBusinessLedgerForm() {
     toast("Ledger entry form is unavailable", "err");
     return;
   }
-  panel.open = true;
+  panel.hidden = false;
   const transactionType = document.getElementById("ledger-type");
   if (transactionType) {
     transactionType.focus();
