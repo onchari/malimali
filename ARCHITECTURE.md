@@ -87,7 +87,10 @@ Customer records and customer transactions support customer lookup and related a
 
 - Business-day records use the states `OPEN`, `CLOSED`, and `LOCKED`. Opening creates or reopens the current day; closing summarizes sales and reconciliation values; locking archives the day against further edits.
 - The dashboard and day views derive sales, profit, stock, and business-day summaries from local records.
-- Finance records represent money flows such as investments, expenses, withdrawals, and reconciliation-related entries. Finance tools provide entry, review, cleanup, and reporting.
+- Finance records hold manual money flows and automatic stock-purchase entries. The Business Ledger combines those records with sales and customer-payment transactions without duplicating their source records.
+- Ledger balances are tracked by cash, M-Pesa, till, and bank account. Transfers change account balances but net to zero for the business; opening balances, capital, loans, expenses, withdrawals, repayments, and adjustments retain separate categories.
+- Profit and loss is calculated separately from cash movement: sales cost of goods sold drives gross profit, while capital, loans, stock purchases, transfers, withdrawals, and loan repayments are excluded from operating profit.
+- The ledger supports all-time, daily, weekly, monthly, yearly, and custom-date views, transaction filters, CSV export, and print-to-PDF.
 
 ## Data storage
 

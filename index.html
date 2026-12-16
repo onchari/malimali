@@ -60,7 +60,7 @@
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="Sync_UI_plugin/src/sync-plugin.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261215.05" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261216.02" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -1033,11 +1033,11 @@
       <div class="fin-kpi-row fin-kpi-grid" style="padding: 10px 12px 4px">
         <div class="fin-kpi" id="fin-net-kpi">
           <div class="fin-kpi-val" id="fin-net">0</div>
-          <div class="fin-kpi-lbl">Business Pool</div>
+          <div class="fin-kpi-lbl">Current Balance</div>
         </div>
         <div class="fin-kpi fin-extra">
           <div class="fin-kpi-val" id="fin-invested">0</div>
-          <div class="fin-kpi-lbl">Sales Out</div>
+          <div class="fin-kpi-lbl">Cost of Goods Sold</div>
         </div>
         <div
           class="fin-kpi fin-extra"
@@ -1050,160 +1050,40 @@
           >
             0
           </div>
-          <div class="fin-kpi-lbl">Revenue</div>
+          <div class="fin-kpi-lbl">Sales Revenue</div>
         </div>
       </div>
 
       <div class="fin-kpi-row fin-kpi-grid" style="padding: 0 12px 8px">
         <div class="fin-kpi green">
           <div class="fin-kpi-val" id="fin-profit">0</div>
-          <div class="fin-kpi-lbl">Profit Realized</div>
+          <div class="fin-kpi-lbl">Net Profit</div>
         </div>
         <div class="fin-kpi red">
           <div class="fin-kpi-val" id="fin-expenses">0</div>
-          <div class="fin-kpi-lbl">Business Spend</div>
+          <div class="fin-kpi-lbl">Operating Expenses</div>
         </div>
         <div class="fin-kpi amber">
           <div class="fin-kpi-val" id="fin-withdrawn">0</div>
-          <div class="fin-kpi-lbl">Personal Withdraw</div>
+          <div class="fin-kpi-lbl">Owner Withdrawals</div>
         </div>
       </div>
 
-      <!-- ── Cash flow recording ─────────────────────────────────── -->
-      <div class="sec-label" style="padding: 0 14px; margin-bottom: 4px">
-        CASH FLOW RECORDING
+      <div class="ledger-note">
+        Record income, expenses, and account movements in the Business Ledger.
       </div>
-      <div
-        style="
-          margin: 0 12px 10px;
-          background: var(--surface);
-          border: 1.5px solid var(--border);
-          border-radius: var(--r-lg);
-          padding: 12px;
-        "
-      >
-        <div
-          style="
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-            margin-bottom: 8px;
-          "
-        >
-          <div>
-            <select
-              class="add-select"
-              id="fin-type"
-              onchange="updateFinTypeColor()"
-              aria-label="Transaction type"
-            >
-              <option value="">Transaction type *</option>
-              <option value="injection">Cash to Business</option>
-              <option value="expense">Business Expense</option>
-              <option value="withdrawal">Personal Withdraw</option>
-            </select>
-          </div>
-          <div>
-            <input
-              class="add-input add-mono"
-              id="fin-amount"
-              type="number"
-              min="0"
-              inputmode="decimal"
-              placeholder="Amount (KES) *"
-              aria-label="Amount"
-            />
-          </div>
-        </div>
-
-        <div style="margin-bottom: 8px">
-          <input
-            class="add-input"
-            id="fin-desc"
-            type="text"
-            maxlength="200"
-            placeholder="Description * - what is this for?"
-            aria-label="Description"
-          />
-        </div>
-
-        <div style="margin-bottom: 10px">
-          <input
-            class="add-input"
-            id="fin-date"
-            type="date"
-            aria-label="Transaction date"
-            title="Transaction date"
-          />
-        </div>
-
-        <!-- hidden compat -->
-        <select id="fin-category" style="display: none">
-          <option value="general">General</option>
-          <option value="stock">Stock / Goods</option>
-          <option value="rent">Rent / Utilities</option>
-          <option value="transport">Transport</option>
-          <option value="salaries">Salaries / Wages</option>
-          <option value="marketing">Marketing</option>
-          <option value="tax">Tax / Levy</option>
-          <option value="equipment">Equipment / Tools</option>
-          <option value="cash_drawer">Cash Drawer</option>
-          <option value="owner_capital">Owner Capital</option>
-          <option value="other">Other</option>
-        </select>
-
-        <button
-          type="button"
-          id="fin-save-btn"
-          onclick="saveFinanceEntry()"
-          style="
-            width: 100%;
-            padding: 13px;
-            background: var(--accent);
-            color: white;
-            border: none;
-            border-radius: var(--r);
-            font-size: 14px;
-            font-weight: 800;
-            cursor: pointer;
-            font-family: var(--sans);
-          "
-        >
-          Save Entry
-        </button>
+      <div class="ledger-reconcile-tools">
         <button
           type="button"
           id="fin-reconcile-btn"
+          class="ledger-secondary-btn"
           onclick="reconcileFinances()"
-          style="
-            display: none;
-            width: 100%;
-            padding: 11px;
-            margin-top: 8px;
-            background: var(--surface2);
-            color: var(--text);
-            border: 1.5px solid var(--border);
-            border-radius: var(--r);
-            font-size: 13px;
-            font-weight: 700;
-            cursor: pointer;
-            font-family: var(--sans);
-          "
+          style="display: none"
         >
-          Reconcile finances with sales
+          Reconcile sales records
         </button>
-        <div
-          id="fin-reconcile-hint"
-          style="
-            display: none;
-            font-size: 10px;
-            color: var(--muted);
-            margin-top: 6px;
-            line-height: 1.4;
-          "
-        >
-          Removes duplicate sale rows and fixes figures to match inventory
-          sales.
+        <div id="fin-reconcile-hint" class="ledger-note" style="display: none">
+          Rebuilds legacy finance figures from sales and manual records.
         </div>
       </div>
 
@@ -1218,53 +1098,278 @@
     <!-- /page-finance -->
 
     <div class="page" id="page-business-ledger">
-      <div class="sec-label" style="padding: 10px 14px 0">BUSINESS LEDGER</div>
-      <p style="margin: 0 14px 10px; color: var(--muted); font-size: 11px">
-        Totals use recorded transactions only and do not include an opening balance.
+      <div class="sec-label ledger-page-heading">BUSINESS LEDGER</div>
+      <p class="ledger-note">
+        Sales, customer credit payments, and stock receipts are linked from POS
+        records. Internal transfers move money between accounts without changing
+        the business balance.
       </p>
-      <div class="fin-kpi-row fin-kpi-grid" style="padding: 0 12px 8px">
+
+      <div class="ledger-summary-grid">
         <div class="fin-kpi green">
           <div class="fin-kpi-val" id="ledger-money-in">0</div>
-          <div class="fin-kpi-lbl">Recorded In</div>
+          <div class="fin-kpi-lbl">Money In</div>
         </div>
         <div class="fin-kpi red">
           <div class="fin-kpi-val" id="ledger-money-out">0</div>
-          <div class="fin-kpi-lbl">Recorded Out</div>
+          <div class="fin-kpi-lbl">Money Out</div>
         </div>
         <div class="fin-kpi" id="ledger-net-kpi">
-          <div class="fin-kpi-val" id="ledger-net">0</div>
-          <div class="fin-kpi-lbl">Net Movement</div>
+          <div class="fin-kpi-val" id="ledger-current-balance">0</div>
+          <div class="fin-kpi-lbl">Current Balance</div>
+        </div>
+        <div class="fin-kpi">
+          <div class="fin-kpi-val" id="ledger-net-movement">0</div>
+          <div class="fin-kpi-lbl">Net Cash Movement</div>
         </div>
       </div>
-      <div class="fin-transactions-body" style="padding: 0 12px 12px">
-        <div class="fin-transactions-filters">
+      <div class="ledger-account-grid" id="ledger-account-balances"></div>
+
+      <section class="ledger-report-section">
+        <div class="ledger-section-title">Reports</div>
+        <div class="ledger-period-row">
+          <label for="ledger-period">Reporting period</label>
+          <select
+            id="ledger-period"
+            class="add-select"
+            onchange="renderBusinessLedger()"
+          >
+            <option value="all">All time</option>
+            <option value="today">Today</option>
+            <option value="week">This week</option>
+            <option value="month">This month</option>
+            <option value="year">This year</option>
+            <option value="custom">Custom dates</option>
+          </select>
+        </div>
+        <div class="ledger-custom-range" id="ledger-custom-range" hidden>
+          <label
+            >From
+            <input
+              id="ledger-date-from"
+              class="add-input"
+              type="date"
+              onchange="renderBusinessLedger()"
+            />
+          </label>
+          <label
+            >To
+            <input
+              id="ledger-date-to"
+              class="add-input"
+              type="date"
+              onchange="renderBusinessLedger()"
+            />
+          </label>
+        </div>
+        <div class="ledger-reports-grid">
+          <div class="ledger-report-card">
+            <h3>Profit &amp; Loss</h3>
+            <div class="ledger-report-row">
+              <span>Sales revenue</span><strong id="ledger-pnl-revenue">0</strong>
+            </div>
+            <div class="ledger-report-row">
+              <span>Cost of goods sold</span><strong id="ledger-pnl-cogs">0</strong>
+            </div>
+            <div class="ledger-report-row">
+              <span>Gross profit</span><strong id="ledger-pnl-gross">0</strong>
+            </div>
+            <div class="ledger-report-row">
+              <span>Other income</span><strong id="ledger-pnl-other-income">0</strong>
+            </div>
+            <div class="ledger-report-row">
+              <span>Operating expenses</span><strong id="ledger-pnl-expenses">0</strong>
+            </div>
+            <div class="ledger-report-row ledger-report-total">
+              <span>Net profit</span><strong id="ledger-pnl-net">0</strong>
+            </div>
+            <div id="ledger-pnl-warning" class="ledger-note"></div>
+          </div>
+          <div class="ledger-report-card">
+            <h3>Cash Flow</h3>
+            <div class="ledger-report-row">
+              <span>Money received</span><strong id="ledger-cash-in">0</strong>
+            </div>
+            <div class="ledger-report-row">
+              <span>Money spent</span><strong id="ledger-cash-out">0</strong>
+            </div>
+            <div class="ledger-report-row ledger-report-total">
+              <span>Net movement</span><strong id="ledger-cash-net">0</strong>
+            </div>
+            <div class="ledger-note">
+              Internal account transfers are excluded from these totals.
+            </div>
+          </div>
+        </div>
+        <div class="ledger-actions">
           <button
             type="button"
-            class="fin-filter-btn active"
-            id="ledger-filter-all"
-            onclick="filterBusinessLedger('all')"
+            class="ledger-secondary-btn"
+            onclick="exportBusinessLedgerCsv()"
           >
-            All
+            Export for Excel (CSV)
           </button>
           <button
             type="button"
-            class="fin-filter-btn"
-            id="ledger-filter-in"
-            onclick="filterBusinessLedger('in')"
+            class="ledger-secondary-btn"
+            onclick="printBusinessLedgerPdf()"
           >
-            Money In
-          </button>
-          <button
-            type="button"
-            class="fin-filter-btn"
-            id="ledger-filter-out"
-            onclick="filterBusinessLedger('out')"
-          >
-            Money Out
+            Print / Save as PDF
           </button>
         </div>
-        <div id="business-ledger-list"></div>
-      </div>
+      </section>
+
+      <details class="ledger-entry-panel" open>
+        <summary class="ledger-section-title">Add a money transaction</summary>
+        <p class="ledger-note">
+          Inventory restocks and customer credit payments are added
+          automatically. Only enter stock purchases here if they were not
+          recorded through Inventory.
+        </p>
+        <div class="ledger-form-grid">
+          <label
+            >Transaction type
+            <select
+              id="ledger-type"
+              class="add-select"
+              onchange="updateLedgerTypeFields()"
+            >
+              <option value="">Choose type *</option>
+              <option value="opening_balance">Opening balance</option>
+              <option value="injection">Owner capital</option>
+              <option value="investment">Additional investment</option>
+              <option value="loan_received">Loan received</option>
+              <option value="other_income">Other income</option>
+              <option value="stock_purchase">Stock purchase</option>
+              <option value="expense">Operating expense</option>
+              <option value="withdrawal">Owner withdrawal</option>
+              <option value="loan_repayment">Loan repayment</option>
+              <option value="transfer">Transfer between accounts</option>
+              <option value="adjustment">Balance adjustment</option>
+            </select>
+          </label>
+          <label
+            >Category
+            <select id="ledger-category" class="add-select">
+              <option value="">Choose category *</option>
+            </select>
+          </label>
+          <label
+            >Amount (KES)
+            <input
+              id="ledger-amount"
+              class="add-input add-mono"
+              type="number"
+              min="0.01"
+              step="0.01"
+              inputmode="decimal"
+              placeholder="Amount *"
+            />
+          </label>
+          <label
+            >Description
+            <input
+              id="ledger-desc"
+              class="add-input"
+              type="text"
+              maxlength="200"
+              placeholder="Description *"
+            />
+          </label>
+          <label
+            >Date
+            <input id="ledger-date" class="add-input" type="date" />
+          </label>
+          <label
+            >Account / payment method
+            <select id="ledger-account" class="add-select">
+              <option value="cash">Cash</option>
+              <option value="mpesa">M-Pesa</option>
+              <option value="till">Till</option>
+              <option value="bank">Bank</option>
+            </select>
+          </label>
+          <div class="ledger-extra-fields" id="ledger-transfer-fields" hidden>
+            <label
+              >Transfer from
+              <select id="ledger-transfer-from" class="add-select">
+                <option value="cash">Cash</option>
+                <option value="mpesa">M-Pesa</option>
+                <option value="till">Till</option>
+                <option value="bank">Bank</option>
+              </select>
+            </label>
+            <label
+              >Transfer to
+              <select id="ledger-transfer-to" class="add-select">
+                <option value="mpesa">M-Pesa</option>
+                <option value="cash">Cash</option>
+                <option value="till">Till</option>
+                <option value="bank">Bank</option>
+              </select>
+            </label>
+          </div>
+          <label class="ledger-extra-fields" id="ledger-adjustment-field" hidden
+            >Adjustment direction
+            <select id="ledger-adjustment-direction" class="add-select">
+              <option value="in">Add money</option>
+              <option value="out">Remove money</option>
+            </select>
+          </label>
+        </div>
+        <button
+          type="button"
+          id="ledger-save-btn"
+          class="ledger-primary-btn"
+          onclick="saveBusinessLedgerEntry()"
+        >
+          Save transaction
+        </button>
+      </details>
+
+      <section class="ledger-history-section">
+        <div class="ledger-section-title">Ledger entries</div>
+        <div class="ledger-filter-row">
+          <input
+            id="ledger-search"
+            class="add-input"
+            type="search"
+            placeholder="Search descriptions or categories"
+            oninput="renderBusinessLedger()"
+          />
+          <select
+            id="ledger-direction-filter"
+            class="add-select"
+            onchange="renderBusinessLedger()"
+          >
+            <option value="all">All movements</option>
+            <option value="in">Money in</option>
+            <option value="out">Money out</option>
+            <option value="transfer">Transfers</option>
+          </select>
+          <select
+            id="ledger-category-filter"
+            class="add-select"
+            onchange="renderBusinessLedger()"
+          >
+            <option value="all">All categories</option>
+          </select>
+        </div>
+        <div class="ledger-table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Description</th>
+                <th>Money In</th>
+                <th>Money Out</th>
+                <th>Balance</th>
+              </tr>
+            </thead>
+            <tbody id="business-ledger-list"></tbody>
+          </table>
+        </div>
+      </section>
     </div>
 
     <!-- ==============================================================
@@ -4066,7 +4171,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261215.12",
+          "Inventory/stocklist.html?v=20261216.02",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4082,7 +4187,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261215.12");
+        const salesResponse = await fetch("Sales/sales.html?v=20261216.02");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -4158,8 +4263,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261215.12"
-                : path + "?v=20261215.12";
+                ? "app.js?v=20261216.02"
+                : path + "?v=20261216.02";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);
