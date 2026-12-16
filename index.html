@@ -1883,12 +1883,15 @@
               Production inventory tracking
             </div>
             <p class="settings-hint">
-              New items already start as Untracked. This one-time action marks
-              every existing Production item as Untracked while preserving
-              stored quantities and footwear sizes. Existing sale tracking
-              modes are saved so historical Ledger costs remain unchanged.
-              Back up Production data first. To track an item later, edit it
-              and select Track Stock.
+              New items already start as Record Only. This one-time action
+              switches every existing Production item to Record Only while
+              preserving stored quantities and footwear sizes. Record Only
+              items remain available for sales but are excluded from tracked
+              stock valuation and stock-based business position; sales do not
+              deduct their quantities. Historical sale tracking modes are
+              saved so past Ledger costs remain unchanged. Back up Production
+              data first. To include an item in tracked stock and its
+              financials later, edit it and select Track Stock.
             </p>
             <div class="sync-actions-grid">
               <button
@@ -1896,7 +1899,7 @@
                 class="sync-action-btn sync-action-danger"
                 onclick="setAllProductionItemsUntracked()"
               >
-                Set all Production items to Untracked
+                Set all Production items to Record Only
               </button>
             </div>
           </div>

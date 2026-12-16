@@ -185,11 +185,24 @@
   padding-left: 48px;
 }
 .stocklist-component [data-stocklist-chips] {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 0 14px;
+  padding: 2px 0 4px;
+}
+.inventory-tracking-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inventory-tracking-filter-group .chip {
+  flex: 1 1 0;
+}
+.inventory-category-filter-group {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   gap: 6px;
-  margin: 0 0 14px;
-  padding: 2px 0 4px;
 }
 .stocklist-component [data-stocklist-chips][hidden] {
   display: none;
@@ -525,7 +538,6 @@
     width: 80%;
   }
   .stocklist-component [data-stocklist-chips] {
-    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
     gap: 5px;
   }
   .stocklist-component [data-stocklist-chips] .chip {

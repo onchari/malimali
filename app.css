@@ -11586,256 +11586,48 @@ body.photo-lightbox-open {
 .rc-bad {
   background: #fff0f0;
 }
-.reconcile-money-check {
-  margin-bottom: 12px;
+.rc-info {
+  background: #eef4ff;
 }
-.reconcile-money-check-header {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 66px;
-  padding: 7px 18px;
-  border-radius: 16px;
-  background: var(--green);
-  color: #fff;
+.rc-insight {
+  border-radius: var(--r);
+  margin-bottom: 5px;
+  padding: 9px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
 }
-.reconcile-money-check-header h2,
-.reconcile-insights-header h2 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 800;
-}
-.reconcile-money-check-calendar {
+.rc-insight-breakdown {
   display: grid;
-  width: 48px;
-  height: 48px;
-  flex: 0 0 48px;
-  place-items: center;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 14%);
-  font-size: 25px;
-}
-.reconcile-money-check-more {
-  margin-left: auto;
-  font-size: 22px;
-}
-.reconcile-money-cards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin: 12px 12px 18px;
-}
-.reconcile-money-card {
-  overflow: hidden;
-  border: 1.5px solid var(--green);
-  border-radius: 18px;
-  background: var(--surface);
-}
-.reconcile-money-card.is-warning {
-  border-color: #e7aa3b;
-}
-.reconcile-money-card.is-short {
-  border-color: #e57474;
-}
-.reconcile-money-card-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 66px;
-  padding: 8px 14px;
-  background: #d3f5e1;
-  color: #075b2b;
-}
-.reconcile-money-card-icon {
-  display: grid;
-  width: 46px;
-  height: 46px;
-  flex: 0 0 46px;
-  place-items: center;
-  border-radius: 50%;
-  background: #8de8b8;
-  font-size: 24px;
-}
-.reconcile-money-card-header h3 {
-  margin: 0;
-  font-size: 21px;
-  font-weight: 800;
-}
-.reconcile-money-lines {
-  display: grid;
-  align-content: center;
-  min-height: 96px;
-  gap: 5px;
-  padding: 10px 18px;
-}
-.reconcile-money-line {
-  display: flex;
-  justify-content: space-between;
   gap: 8px;
-  color: var(--text);
-  font-size: 14px;
-  line-height: 1.4;
 }
-.reconcile-money-line strong {
-  font-weight: 500;
-  white-space: nowrap;
-}
-.reconcile-money-total {
-  padding: 5px 8px;
-  border-top: 1px solid #c3efd4;
-  background: #d3f5e1;
-  color: #075b2b;
-  font-family: var(--mono);
-  font-size: 29px;
-  font-weight: 900;
-  line-height: 1.2;
-  text-align: center;
-}
-.reconcile-money-card.is-warning .reconcile-money-total {
-  border-color: #f1d398;
-  background: #fff2cc;
-  color: #92400e;
-}
-.reconcile-money-card.is-short .reconcile-money-total {
-  border-color: #f1c1c1;
-  background: var(--red-light);
-  color: var(--red);
-}
-.reconcile-insights-panel {
-  overflow: hidden;
-  margin: 0 12px 8px;
-  border: 1px solid #d5e8ff;
-  border-radius: 18px;
-  background: var(--surface);
-  box-shadow: 0 3px 8px rgb(22 92 160 / 12%);
-}
-.reconcile-insights-header {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 58px;
-  padding: 8px 20px;
-  background: #1678e7;
-  color: #fff;
-}
-.reconcile-insights-header > i {
-  width: 34px;
-  font-size: 27px;
-  text-align: center;
-}
-.reconcile-insights-body {
-  padding: 6px 18px 14px;
-}
-.reconcile-insight-row {
+.rc-insight-line {
   display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px 12px;
-  padding: 12px 2px;
-  border-bottom: 1px solid var(--border);
+  gap: 8px 12px;
 }
-.reconcile-insight-row-icon,
-.reconcile-insight-status-icon {
-  display: grid;
-  width: 40px;
-  height: 40px;
-  place-items: center;
-  border-radius: 50%;
-  background: #147fe8;
-  color: #fff;
-  font-size: 20px;
-}
-.reconcile-insight-row-title {
+.rc-insight-label {
   margin-bottom: 2px;
-  color: var(--text);
-  font-size: 15px;
+  color: var(--muted);
+  font-size: 10px;
   font-weight: 800;
+  letter-spacing: 0.35px;
+  text-transform: uppercase;
 }
-.reconcile-insight-row-detail {
-  color: var(--text);
-  font-size: 13px;
+.rc-insight-detail {
+  font-size: 11px;
   font-weight: 500;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.reconcile-insight-row-total {
-  color: var(--text);
+.rc-insight-total {
   font-family: var(--mono);
-  font-size: 19px;
-  font-weight: 900;
+  font-size: 14px;
   white-space: nowrap;
 }
-.reconcile-insight-status {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1.5px solid transparent;
-  border-radius: 15px;
-  font-size: 15px;
-  font-weight: 800;
-  line-height: 1.4;
-}
-.reconcile-insight-status.rc-ok {
-  border-color: #35bd78;
-  background: #ddf8e8;
-  color: #075b2b;
-}
-.reconcile-insight-status.rc-ok .reconcile-insight-status-icon {
-  background: #108f4e;
-}
-.reconcile-insight-status.rc-warn {
-  border-color: #e7c36e;
-  background: #fff5d8;
-  color: #81530b;
-}
-.reconcile-insight-status.rc-warn .reconcile-insight-status-icon {
-  background: #d28a16;
-}
-.reconcile-insight-status.rc-bad {
-  border-color: #e89a9a;
-  background: #fff0f0;
-  color: #9c2525;
-}
-.reconcile-insight-status.rc-bad .reconcile-insight-status-icon {
-  background: #c83e3e;
-}
-@media (max-width: 560px) {
-  .reconcile-money-cards {
-    grid-template-columns: 1fr;
-    margin: 10px 6px 14px;
-  }
-  .reconcile-money-check-header {
-    min-height: 56px;
-    padding: 5px 12px;
-  }
-  .reconcile-money-check-header h2,
-  .reconcile-insights-header h2 {
-    font-size: 19px;
-  }
-  .reconcile-insights-panel {
-    margin-right: 6px;
-    margin-left: 6px;
-  }
-  .reconcile-insights-body {
-    padding-right: 10px;
-    padding-left: 10px;
-  }
-  .reconcile-insight-row {
-    grid-template-columns: 36px minmax(0, 1fr);
-    gap: 8px 10px;
-  }
-  .reconcile-insight-row-icon {
-    width: 34px;
-    height: 34px;
-    font-size: 17px;
-  }
-  .reconcile-insight-row-total {
-    grid-column: 2;
-    font-size: 17px;
-  }
+.rc-insight-divider {
+  border-top: 1px solid var(--border);
 }
 
 /* ── Empty state ───────────────────────────────────────────── */

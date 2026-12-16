@@ -77,11 +77,21 @@ function loadLedgerModel(source) {
       extractFunction(historySource, "_historySaleDate"),
       extractFunction(historySource, "_saleMatchesHistoryRange"),
       extractConstDeclaration(source, "BUSINESS_LEDGER_ACCOUNTS"),
+      'const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till"]);',
       extractConstDeclaration(source, "BUSINESS_LEDGER_LABELS"),
       extractConstDeclaration(source, "BUSINESS_LEDGER_CARD_INFO"),
       extractFunction(source, "businessLedgerEffects"),
+      extractFunction(source, "_businessDaySalesTotals"),
+      extractFunction(source, "businessLedgerPoolEffect"),
+      extractFunction(source, "businessLedgerAccountEffect"),
+      extractFunction(source, "businessLedgerAccountBalance"),
+      extractFunction(source, "businessLedgerBalanceAnchors"),
+      extractFunction(source, "businessLedgerLatestBalanceAnchor"),
+      extractFunction(source, "businessLedgerAvailableFunds"),
+      extractFunction(source, "businessLedgerStockPurchaseSummary"),
       extractFunction(source, "businessLedgerFilters"),
       extractFunction(source, "businessLedgerEntryMatchesDirection"),
+      extractFunction(source, "businessLedgerEntryMatchesPoolDirection"),
       extractFunction(source, "businessLedgerEntryMatchesRange"),
       extractFunction(source, "businessLedgerDateParts"),
       extractFunction(source, "businessLedgerCashMovementsForDay"),
@@ -94,8 +104,11 @@ function loadLedgerModel(source) {
       "async " + extractFunction(source, "showBusinessLedgerCardEntries"),
       extractFunction(source, "bindBusinessLedgerSummaryActions"),
       extractFunction(source, "normalizeBusinessLedgerAccount"),
+      extractFunction(source, "businessLedgerRecordedValue"),
       extractFunction(source, "businessLedgerStockValue"),
+      extractFunction(source, "businessLedgerStockRetailValue"),
       extractFunction(source, "buildBusinessLedgerData"),
+      "async " + extractFunction(source, "_computeFinanceMovement"),
     ].join("\n"),
     context,
   );
@@ -803,7 +816,6 @@ for (const appPath of [
     const context = vm.createContext({
       document: { getElementById: () => output },
       fmt: (value) => String(value),
-      escapeHtml: (value) => String(value),
       _unknownSalesLabel: () => "unknown sale values",
     });
     vm.runInContext(
@@ -841,31 +853,19 @@ for (const appPath of [
       "2026-12-16",
     );
 
-    assert.match(output.innerHTML, /Day Money Check/);
-    assert.match(output.innerHTML, /fa-calendar-days/);
     assert.match(
       output.innerHTML,
-      /class="reconcile-money-line"><span>Opening:<\/span><strong>50<\/strong>/,
+      /class="rc-insight-label">Should Have<\/div><div class="rc-insight-detail">Opening 50 \+ Ledger cash movement \+12<\/div><\/div><strong class="rc-insight-total">62<\/strong>/,
     );
     assert.match(
       output.innerHTML,
-      /class="reconcile-money-line"><span>\+ Ledger cash movement:<\/span><strong>\+12<\/strong>/,
+      /class="rc-insight-label">Actually Have<\/div><div class="rc-insight-detail">Cash 62 \+ Till 0 \+ M-Pesa 0<\/div><\/div><strong class="rc-insight-total">62<\/strong>/,
     );
-    assert.match(
-      output.innerHTML,
-      /class="reconcile-insight-row-detail">Opening 50 \+ Ledger cash movement \+12<\/div><\/div><strong class="reconcile-insight-row-total">62<\/strong>/,
-    );
-    assert.match(
-      output.innerHTML,
-      /class="reconcile-insight-row-detail">Cash 62 \+ Till 0 \+ M-Pesa 0<\/div><\/div><strong class="reconcile-insight-row-total">62<\/strong>/,
-    );
-    assert.match(output.innerHTML, /reconcile-insight-status rc-ok/);
-    assert.match(output.innerHTML, /Perfect - every shilling accounted for!/);
     assert.doesNotMatch(
       output.innerHTML,
       /Should have: Opening 50 \+ Sales 100 \+ Ledger cash movement/,
     );
-    assert.doesNotMatch(output.innerHTML, /Today Summary|Variance|Reconciled at/);
+    assert.doesNotMatch(output.innerHTML, /Variance/);
   });
 
   test(`summary cards expose the entries behind their totals in ${path.relative(root, appPath)}`, () => {
@@ -1154,6 +1154,185 @@ for (const appPath of [
     assert.equal(data.netBusinessPosition, 147);
   });
 
+  test(`Available Funds only includes Cash, Till, and M-Pesa and uses day opening balances as anchors in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const entry = (id, ledgerType, amount, date, account, extra = {}) => ({
+      id,
+      type: "ledger_entry",
+      ledgerType,
+      amount,
+      date,
+      account,
+      accountingEffects: context.businessLedgerEffects(ledgerType, amount),
+      ...extra,
+    });
+    const data = context.buildBusinessLedgerData(
+      [
+        entry(1, "injection", 100, "2026-12-10", "cash"),
+        entry(2, "other_income", 50, "2026-12-14", "cash"),
+        entry(3, "other_income", 700, "2026-12-15", "bank"),
+        entry(4, "other_income", 25, "2026-12-15", "cash"),
+        entry(5, "stock_purchase", 10, "2026-12-16", "till"),
+        entry(6, "account_transfer", 5, "2026-12-16", "cash", {
+          fromAccount: "cash",
+          toAccount: "bank",
+        }),
+        entry(7, "account_transfer", 8, "2026-12-16", "bank", {
+          fromAccount: "bank",
+          toAccount: "mpesa",
+        }),
+      ],
+      [],
+      [],
+      [],
+      [],
+      [
+        {
+          businessDate: "2026-12-15",
+          reconciliation: {
+            opening: { cash: 500, till: 200, mpesa: 300 },
+          },
+        },
+      ],
+    );
+
+    assert.equal(data.currentBalance, 1018);
+    assert.equal(data.netBusinessPosition, 1715);
+    assert.equal(
+      context.businessLedgerAvailableFunds(
+        [
+          {
+            ledgerType: "opening_balance",
+            amount: 500,
+            cashEffect: 500,
+            account: "cash",
+            date: "2026-12-20",
+          },
+          {
+            ledgerType: "other_income",
+            amount: 15,
+            cashEffect: 15,
+            account: "cash",
+            date: "2026-12-14",
+          },
+        ],
+        [],
+        "2026-12-15",
+      ),
+      15,
+    );
+    const beforeAnchor = data.entries.filter(
+      (row) => row.date <= "2026-12-14",
+    );
+    const summary = context.businessLedgerSummaryForFilters(
+      data,
+      beforeAnchor,
+      beforeAnchor,
+      "all",
+      "2026-12-14",
+    );
+    assert.equal(summary.currentBalance, 150);
+  });
+
+  test(`daily stocking totals include restocks and ledger stock purchases in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const totals = context.businessLedgerStockPurchaseSummary(
+      [
+        { id: 1, type: "stock_purchase", amount: 30, date: "2026-12-16" },
+        { id: 2, type: "stock_purchase", amount: 45, date: "2026-12-16" },
+        {
+          id: 3,
+          type: "ledger_entry",
+          ledgerType: "supplier_credit_purchase",
+          amount: 10,
+          date: "2026-12-16",
+        },
+        {
+          id: 4,
+          type: "ledger_entry",
+          ledgerType: "supplier_freight",
+          amount: 5,
+          date: "2026-12-16",
+        },
+        {
+          id: 5,
+          type: "ledger_entry",
+          ledgerType: "supplier_return_credit",
+          amount: 4,
+          date: "2026-12-16",
+        },
+        {
+          id: 6,
+          type: "ledger_entry",
+          ledgerType: "supplier_rebate",
+          amount: 2,
+          date: "2026-12-16",
+        },
+      ],
+      "2026-12-16",
+    );
+
+    assert.deepEqual({ ...totals }, { count: 3, value: 84 });
+  });
+
+  test(`Dashboard Available Funds uses ledger cash effects instead of legacy profit arithmetic in ${path.relative(root, appPath)}`, async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const day = "2026-12-16";
+    const stores = {
+      finances: [
+        {
+          id: 1,
+          type: "ledger_entry",
+          ledgerType: "injection",
+          amount: 100,
+          date: day,
+          account: "cash",
+        },
+        { id: 2, type: "stock_purchase", amount: 30, date: day },
+        {
+          id: 3,
+          type: "ledger_entry",
+          ledgerType: "other_income",
+          amount: 1000,
+          date: day,
+          account: "bank",
+        },
+        {
+          id: 4,
+          type: "ledger_entry",
+          ledgerType: "account_transfer",
+          amount: 10,
+          date: day,
+          fromAccount: "cash",
+          toAccount: "bank",
+        },
+      ],
+      sales: [
+        {
+          id: 1,
+          qty: 2,
+          revenue: 100,
+          buyPrice: 20,
+          paymentMethod: "cash",
+          date: day,
+        },
+      ],
+      customer_txns: [],
+      business_days: [],
+    };
+    context._cleanupFinanceCoherence = async () => {};
+    context.dbAll = async (store) => stores[store] || [];
+    context.todayDateStr = () => day;
+
+    const result = await context._computeFinanceMovement();
+
+    assert.equal(result.businessPool, 160);
+    assert.equal(result.salesProfit, 60);
+  });
+
   test(`ledger summary cards display calculated balances in ${path.relative(root, appPath)}`, async () => {
     const source = fs.readFileSync(appPath, "utf8");
     const context = loadLedgerModel(source);
@@ -1363,8 +1542,8 @@ for (const appPath of [
     );
 
     assert.equal(data.moneyIn, 120);
-    assert.equal(data.moneyOut, 0);
-    assert.equal(data.currentBalance, 120);
+    assert.equal(data.moneyOut, 20);
+    assert.equal(data.currentBalance, 100);
     assert.equal(data.accountBalances.cash, 70);
     assert.equal(data.accountBalances.mpesa, 30);
     assert.equal(data.accountBalances.bank, 20);
@@ -2227,7 +2406,7 @@ test("Production bulk conversion preserves stock and historical sale modes", asy
   assert.equal(stores.sales[0].isRecord, false);
   assert.equal(stores.sales[1].isRecord, false);
   assert.equal(stores.sales[2].isRecord, undefined);
-  assert.match(messages[0], /2 items set to Untracked/);
+  assert.match(messages[0], /2 items set to Record Only/);
 });
 
 test("Production bulk conversion cannot run from local Development", async () => {

@@ -245,12 +245,30 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
 }
 .stocklist-component [data-stocklist-chips] {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
   min-width: 0;
   margin: 0;
 }
+.inventory-tracking-filter-group,
+.inventory-category-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.inventory-tracking-filter-label {
+  flex: 0 0 62px;
+  color: #607168;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
 .inventory-filter-bar {
-  width: 100%;
+  width: auto;
+  flex: 1;
   min-width: 0;
   min-height: 38px;
   display: flex;
@@ -660,6 +678,10 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
   }
   .inventory-category-label {
     display: none;
+  }
+  .inventory-tracking-filter-label {
+    flex-basis: 54px;
+    font-size: 9px;
   }
 }
 

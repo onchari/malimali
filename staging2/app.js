@@ -2549,6 +2549,13 @@ function itemMatchesTypeFilter(item, filterName) {
   return false;
 }
 
+function itemMatchesTrackingFilter(item, filterName) {
+  if (filterName === "all") return true;
+  if (filterName === "record") return item.isRecord !== false;
+  if (filterName === "track") return item.isRecord === false;
+  return false;
+}
+
 async function getShoeSizes(itemCode) {
   if (!itemCode) return [];
   const all = await dbAll("shoe_sizes");
@@ -3327,6 +3334,7 @@ async function migrateData() {
 let types = [];
 let allItems = [];
 let activeTypeFilter = "all";
+let activeTrackingFilter = "all";
 let selectedEmoji = "📦";
 const currency = "KES";
 let currentDetailId = null;
@@ -4514,7 +4522,17 @@ function renderTypeChips() {
     .sort(_sortTypes);
   const typeCount = (name) =>
     allItems.filter((item) => itemMatchesTypeFilter(item, name)).length;
+  const trackingMarkup = `
+    <div class="inventory-tracking-filter-group" role="group" aria-label="Filter stock by tracking mode">
+      <button type="button" class="chip ${activeTrackingFilter === "all" ? "active" : ""}"
+        onclick="setTrackingFilter('all')" aria-pressed="${activeTrackingFilter === "all"}">All modes</button>
+      <button type="button" class="chip ${activeTrackingFilter === "record" ? "active" : ""}"
+        onclick="setTrackingFilter('record')" aria-pressed="${activeTrackingFilter === "record"}">Record Only</button>
+      <button type="button" class="chip ${activeTrackingFilter === "track" ? "active" : ""}"
+        onclick="setTrackingFilter('track')" aria-pressed="${activeTrackingFilter === "track"}">Track Stock</button>
+    </div>`;
   const markup = `
+    <div class="inventory-category-filter-group" role="group" aria-label="Filter stock by category">
     <button type="button" class="chip ${activeTypeFilter === "all" ? "active" : ""}"
       onclick="setTypeFilter('all', this)" aria-pressed="${activeTypeFilter === "all"}">
       <i class="fa-solid fa-grip" aria-hidden="true"></i> All
@@ -4536,10 +4554,18 @@ function renderTypeChips() {
           <span class="chip-count">${typeCount(type.name)}</span>
         </button>`;
       })
-      .join("")}`;
+      .join("")}
+    </div>`;
   chipContainers.forEach((chips) => {
-    chips.innerHTML = markup;
+    chips.innerHTML = trackingMarkup + markup;
   });
+}
+
+function setTrackingFilter(name) {
+  if (!["all", "record", "track"].includes(name)) return;
+  activeTrackingFilter = name;
+  if (typeof _inventoryPage !== "undefined") _inventoryPage = 1;
+  renderList();
 }
 
 function setTypeFilter(name, el) {
@@ -7597,6 +7623,7 @@ function parsePriceInput(value) {
 // ===== SAVE ITEM =====
 function resetInventoryListForNewItem() {
   activeTypeFilter = "all";
+  activeTrackingFilter = "all";
   document.querySelectorAll("[data-stocklist-search]").forEach((search) => {
     search.value = "";
   });
@@ -8536,7 +8563,11 @@ async function renderList() {
     .filter((item) => {
       const matchSearch = !search || _gscScore(item, search) > 0;
       const matchType = itemMatchesTypeFilter(item, activeTypeFilter);
-      return matchSearch && matchType;
+      const matchTracking = itemMatchesTrackingFilter(
+        item,
+        activeTrackingFilter,
+      );
+      return matchSearch && matchType && matchTracking;
     })
     .sort((a, b) => {
       if (search) return _gscScore(b, search) - _gscScore(a, search);
@@ -8554,7 +8585,10 @@ async function renderList() {
 
   if (!filtered.length) {
     const hasNoItems =
-      allItems.length === 0 && !search && activeTypeFilter === "all";
+      allItems.length === 0 &&
+      !search &&
+      activeTypeFilter === "all" &&
+      activeTrackingFilter === "all";
     const emptyMarkup = hasNoItems
       ? `<div class="inventory-empty-state inventory-empty-first">
           <div class="inventory-empty-art" aria-hidden="true">
@@ -10589,9 +10623,11 @@ async function _renderDashSummary(ctx) {
     outStk,
     lowStk,
     margin,
+    salesTotals,
     today,
     todayDashSales,
     todayDashProf,
+    todayDashTotals,
   } = ctx;
 
   const periodLbl = _dashPeriodLabel();
@@ -10633,15 +10669,34 @@ async function _renderDashSummary(ctx) {
 
   const prevRange = _dashPrevDateRange();
   const prevSales = _filterSalesByRange(allSales, prevRange);
-  const prevRev = prevSales.reduce((s, x) => s + (x.revenue || 0), 0);
+  const prevTotals = _businessDaySalesTotals(prevSales);
+  const prevRev = prevTotals.revenue;
+  const revenueLabel = salesTotals.unknownRevenue
+    ? _unknownSalesLabel(salesTotals.unknownRevenue)
+    : fmt(totalRevenue);
+  const profitLabel = salesTotals.unknownProfit
+    ? _unknownSalesLabel(salesTotals.unknownProfit)
+    : fmt(totalProfitEarned);
+  const marginLabel = margin == null ? "N/A" : margin.toFixed(1) + "%";
   let trendNote = "";
-  if (_dashPeriod !== "all" && prevRev > 0) {
+  if (
+    _dashPeriod !== "all" &&
+    !prevTotals.unknownRevenue &&
+    !salesTotals.unknownRevenue &&
+    prevRev > 0
+  ) {
     const chg = ((totalRevenue - prevRev) / prevRev) * 100;
     trendNote =
       chg >= 0
         ? "↑ " + chg.toFixed(0) + "% vs prior period"
         : "↓ " + Math.abs(chg).toFixed(0) + "% vs prior period";
-  } else if (_dashPeriod !== "all" && totalRevenue > 0 && prevRev === 0) {
+  } else if (
+    _dashPeriod !== "all" &&
+    !prevTotals.unknownRevenue &&
+    !salesTotals.unknownRevenue &&
+    totalRevenue > 0 &&
+    prevRev === 0
+  ) {
     trendNote = "Up from prior period";
   }
 
@@ -10670,7 +10725,7 @@ async function _renderDashSummary(ctx) {
     if (totalSalesCount > 0) {
       headlineChips.push({
         icon: "chart-line",
-        text: fmtN(totalSalesCount) + " sales · " + fmt(totalRevenue),
+        text: fmtN(totalSalesCount) + " sales · " + revenueLabel,
         tone: "sales",
       });
     }
@@ -10718,10 +10773,10 @@ async function _renderDashSummary(ctx) {
   cards.push(
     _dashSumCard(
       "",
-      fmt(totalRevenue),
+      revenueLabel,
       periodLbl + " revenue",
       trendNote ||
-        fmt(totalProfitEarned) + " profit - " + margin.toFixed(1) + "% margin",
+        profitLabel + " profit - " + marginLabel + " margin",
       totalProfitEarned >= 0 ? "var(--green)" : "var(--red)",
     ),
   );
@@ -10731,7 +10786,9 @@ async function _renderDashSummary(ctx) {
       fmtN(totalSalesCount),
       "Sales",
       totalSalesCount
-        ? "Avg " + fmt(totalRevenue / totalSalesCount) + " per sale"
+        ? salesTotals.unknownRevenue
+          ? "Average unavailable"
+          : "Avg " + fmt(totalRevenue / totalSalesCount) + " per sale"
         : "No sales in period",
     ),
   );
@@ -10743,10 +10800,12 @@ async function _renderDashSummary(ctx) {
       _dashPeriod === "today" && todayDashSales.length
         ? fmtN(todayDashSales.length) +
             " sales - " +
-            fmt(todayDashProf) +
+            (todayDashTotals.unknownProfit
+              ? _unknownSalesLabel(todayDashTotals.unknownProfit)
+              : fmt(todayDashProf)) +
             " profit today"
         : money
-          ? "Pool " + fmt(money.businessPool)
+          ? "Available funds " + fmt(money.businessPool)
           : dayLabel,
     ),
   );
@@ -10783,11 +10842,8 @@ async function _renderDashSummary(ctx) {
       _dashSumCard(
         "",
         fmt(money.businessPool),
-        "Business pool",
-        "Profit " +
-          fmt(money.salesProfit) +
-          " - cost out " +
-          fmt(money.salesCostOut),
+        "Available funds",
+        "Cash + Till + M-Pesa · not profit",
         money.businessPool >= 0 ? "var(--accent2)" : "var(--red)",
       ),
     );
@@ -10812,12 +10868,17 @@ async function renderDashboard() {
 
   const totalItems = allItems.length;
 
-  const totalRevenue = sales.reduce((s, x) => s + (x.revenue || 0), 0);
-  const totalProfitEarned = sales.reduce((s, x) => s + (x.profit || 0), 0);
-  const totalPiecesSold = sales.reduce((s, x) => s + (x.qty || 0), 0);
+  const periodSalesTotals = _businessDaySalesTotals(sales);
+  const totalRevenue = periodSalesTotals.revenue;
+  const totalProfitEarned = periodSalesTotals.profit;
+  const totalPiecesSold = periodSalesTotals.itemsSold;
   const totalSalesCount = sales.length;
   const margin =
-    totalRevenue > 0 ? (totalProfitEarned / totalRevenue) * 100 : 0;
+    periodSalesTotals.unknownRevenue || periodSalesTotals.unknownProfit
+      ? null
+      : totalRevenue > 0
+        ? (totalProfitEarned / totalRevenue) * 100
+        : 0;
   const avgSale = totalSalesCount > 0 ? totalRevenue / totalSalesCount : 0;
 
   const itemQuantities = await Promise.all(
@@ -10835,7 +10896,8 @@ async function renderDashboard() {
   const todayDashSales = allSales.filter(
     (s) => (s.businessDate || (s.date || "").split("T")[0]) === today,
   );
-  const todayDashProf = todayDashSales.reduce((s, x) => s + (x.profit || 0), 0);
+  const todayDashTotals = _businessDaySalesTotals(todayDashSales);
+  const todayDashProf = todayDashTotals.profit;
 
   await _renderDashSummary({
     allSales,
@@ -10847,9 +10909,11 @@ async function renderDashboard() {
     outStk,
     lowStk,
     margin,
+    salesTotals: periodSalesTotals,
     today,
     todayDashSales,
     todayDashProf,
+    todayDashTotals,
   });
 
   // ── 7-day sparkline ───────────────────────────────────────
@@ -10867,19 +10931,27 @@ async function renderDashboard() {
       );
       return date.toISOString().slice(0, 10);
     });
-    const dayRevs = days7.map((date) =>
-      allSales
-        .filter(
-          (s) => (s.businessDate || (s.date || "").split("T")[0]) === date,
-        )
-        .reduce((s, x) => s + (x.revenue || 0), 0),
+    const dailySalesTotals = days7.map((date) =>
+      _businessDaySalesTotals(
+        allSales.filter(
+          (sale) =>
+            (sale.businessDate || (sale.date || "").split("T")[0]) === date,
+        ),
+      ),
+    );
+    const dayRevs = dailySalesTotals.map((totals) => totals.revenue);
+    const sparkIncomplete = dailySalesTotals.some(
+      (totals) => totals.unknownRevenue > 0,
     );
     const hasData = dayRevs.some((v) => v > 0);
     sparkWrap.style.display = hasData ? "" : "none";
     if (hasData) {
       const maxRev = Math.max(...dayRevs, 1);
       const weekTotal = dayRevs.reduce((s, v) => s + v, 0);
-      setEl("d-spark-total", fmt(weekTotal));
+      setEl(
+        "d-spark-total",
+        fmt(weekTotal) + (sparkIncomplete ? " (partial)" : ""),
+      );
       sparkEl.innerHTML = dayRevs
         .map((v, i) => {
           const h = Math.max(3, Math.round((v / maxRev) * 44));
@@ -16681,8 +16753,14 @@ function _businessDaySalesTotals(sales) {
       rawBuyPrice == null || rawBuyPrice === "" ? NaN : Number(rawBuyPrice);
     const profit = Number.isFinite(recordedProfit)
       ? recordedProfit
-      : Number.isFinite(unitPrice) && Number.isFinite(buyPrice) && buyPrice >= 0
-        ? qty * (unitPrice - buyPrice)
+      : Number.isFinite(buyPrice) &&
+          buyPrice >= 0 &&
+          Number.isFinite(revenue)
+        ? revenue - buyPrice * qty
+        : Number.isFinite(unitPrice) &&
+            Number.isFinite(buyPrice) &&
+            buyPrice >= 0
+          ? qty * (unitPrice - buyPrice)
         : NaN;
     if (Number.isFinite(profit)) totals.profit += profit;
     else totals.unknownProfit++;
@@ -16799,15 +16877,14 @@ async function openDay() {
 
   if (!bday.opened_at) {
     // First open of the day - snapshot opening stock value
-    const items = await dbAll("items");
-    bday.openingStockCost = items.reduce(
-      (s, i) => s + (i.buyPrice || i.buy || 0) * (i.qty || 0),
-      0,
-    );
-    bday.openingStockRetail = items.reduce(
-      (s, i) => s + (i.sellPrice || i.sell || 0) * (i.qty || 0),
-      0,
-    );
+    const [items, shoeSizes] = await Promise.all([
+      dbAll("items"),
+      dbAll("shoe_sizes"),
+    ]);
+    const openingStock = businessLedgerStockValue(items, shoeSizes);
+    bday.openingStockCost = openingStock.value;
+    bday.openingStockUnknownCostCount = openingStock.unknownCostCount;
+    bday.openingStockRetail = businessLedgerStockRetailValue(items, shoeSizes);
   }
 
   bday.status = "OPEN";
@@ -16848,19 +16925,14 @@ async function closeDay() {
   const revenue = totals.revenue;
   const profit = totals.profit;
   const itemsSold = totals.itemsSold;
-  // Note: tracks NEW items added today (by createdAt).
-  // Restocks to existing items are not separately tracked - a future
-  // 'stock_events' log store would capture this properly.
-  const todayStart =
-    (activeDay.businessDate || activeDay.business_date) + "T00:00:00";
-  const items = await dbAll("items");
-  const purchases = items.filter(
-    (i) => i.createdAt && i.createdAt >= todayStart,
-  );
-  const closingStockCost = items.reduce(
-    (s, i) => s + (i.buyPrice || i.buy || 0) * (i.qty || 0),
-    0,
-  );
+  const [items, shoeSizes, finances] = await Promise.all([
+    dbAll("items"),
+    dbAll("shoe_sizes"),
+    dbAll("finances"),
+  ]);
+  const purchases = businessLedgerStockPurchaseSummary(finances, _dayDate);
+  const closingStock = businessLedgerStockValue(items, shoeSizes);
+  const closingStockCost = closingStock.value;
   if (todayDateStr() !== _dayDate) {
     await loadActiveDay();
     renderDayState();
@@ -16913,27 +16985,31 @@ async function closeDay() {
   set("ds-sales", daySales.length);
   set("ds-items-sold", itemsSold);
   set("ds-custom-price", daySales.filter((s) => s.overridden).length);
-  set("ds-opening-stock", fmt(activeDay.openingStockCost || 0));
-  set("ds-closing-stock", fmt(closingStockCost));
-  set("ds-purchases", purchases.length);
   set(
-    "ds-purchases-val",
-    fmt(purchases.reduce((s, i) => s + i.buy * i.qty, 0)),
+    "ds-opening-stock",
+    activeDay.openingStockUnknownCostCount
+      ? "N/A"
+      : fmt(activeDay.openingStockCost || 0),
   );
+  set(
+    "ds-closing-stock",
+    closingStock.unknownCostCount ? "N/A" : fmt(closingStockCost),
+  );
+  set("ds-purchases", purchases.count);
+  set("ds-purchases-val", fmt(purchases.value));
 
   // Stock movement bar
   const opening = activeDay.openingStockCost || 0;
   const pct =
-    opening > 0
-      ? Math.min(
-          100,
-          Math.round(((opening - closingStockCost) / opening) * 100),
-        )
-      : 0;
+    activeDay.openingStockUnknownCostCount || closingStock.unknownCostCount
+      ? null
+      : opening > 0
+        ? Math.round(((opening - closingStockCost) / opening) * 100)
+        : 0;
   const bar = document.getElementById("ds-stock-bar");
   const lbl = document.getElementById("ds-stock-pct-label");
-  if (bar) bar.style.width = pct + "%";
-  if (lbl) lbl.textContent = pct + "%";
+  if (bar) bar.style.width = Math.max(0, Math.min(100, pct || 0)) + "%";
+  if (lbl) lbl.textContent = pct == null ? "N/A" : pct + "%";
 
   // Verdict
   const verdictEl = document.getElementById("ds-verdict");
@@ -17003,12 +17079,13 @@ async function confirmCloseDay() {
   const _dayDate = activeDay.businessDate || activeDay.business_date;
   const daySales = sales.filter((s) => _historySaleDate(s) === _dayDate);
   const totals = _businessDaySalesTotals(daySales);
-  const items = await dbAll("items");
-  const todayStart2 =
-    (activeDay.businessDate || activeDay.business_date) + "T00:00:00";
-  const purchases = items.filter(
-    (i) => i.createdAt && i.createdAt >= todayStart2,
-  );
+  const [items, shoeSizes, finances] = await Promise.all([
+    dbAll("items"),
+    dbAll("shoe_sizes"),
+    dbAll("finances"),
+  ]);
+  const purchases = businessLedgerStockPurchaseSummary(finances, _dayDate);
+  const closingStock = businessLedgerStockValue(items, shoeSizes);
 
   if (todayDateStr() !== _dayDate) {
     await loadActiveDay();
@@ -17026,15 +17103,10 @@ async function confirmCloseDay() {
   activeDay.itemsSold = totals.itemsSold;
   activeDay.unknownRevenueCount = totals.unknownRevenue;
   activeDay.unknownProfitCount = totals.unknownProfit;
-  activeDay.purchasesCount = purchases.length;
-  activeDay.purchaseCost = purchases.reduce(
-    (s, i) => s + (i.buyPrice || i.buy || 0) * (i.qty || 0),
-    0,
-  );
-  activeDay.closingStockCost = items.reduce(
-    (s, i) => s + (i.buyPrice || i.buy || 0) * (i.qty || 0),
-    0,
-  );
+  activeDay.purchasesCount = purchases.count;
+  activeDay.purchaseCost = purchases.value;
+  activeDay.closingStockCost = closingStock.value;
+  activeDay.closingStockUnknownCostCount = closingStock.unknownCostCount;
 
   await dbPut("business_days", activeDay);
   document.getElementById("day-summary-sheet").classList.remove("open");
@@ -17367,14 +17439,27 @@ async function updateDayLiveStats() {
   // so these live figures never drift out of sync with it. (activeDay.businessDate
   // can lag behind if the app stays open across midnight without a reload.)
   const today = todayDateStr();
-  const sales = await dbAll("sales");
-  const fins = await dbAll("finances");
-  const cashFlows = await _businessLedgerCashFlowsForDay(today);
+  const [sales, fins, customerTransactions] = await Promise.all([
+    dbAll("sales"),
+    dbAll("finances"),
+    dbAll("customer_txns"),
+  ]);
+  const ledgerEntries = buildBusinessLedgerData(
+    fins,
+    sales,
+    customerTransactions,
+  ).entries;
+  const dayLedgerEntries = ledgerEntries.filter(
+    (entry) => (entry.date || "").slice(0, 10) === today,
+  );
+  const cashFlows = businessLedgerCashMovementTotals(
+    businessLedgerCashMovementsForDay(ledgerEntries, today),
+  );
 
   // Filter to today
   const daySales = sales.filter((s) => _historySaleDate(s) === today);
   const dayFins = fins.filter(
-    (e) => (e.date || (e.createdAt || "").split("T")[0]) === today,
+    (e) => (e.date || (e.createdAt || "").split("T")[0]).slice(0, 10) === today,
   );
 
   // ── Sales split by payment method ──────────────────────────
@@ -17401,23 +17486,34 @@ async function updateDayLiveStats() {
   const salesCount = daySales.length;
 
   // ── Finance entries today ──────────────────────────────────
-  const injected = dayFins
-    .filter((e) => e.type === "injection" || e.type === "investment")
-    .reduce((a, e) => a + (e.amount || 0), 0);
-  const stockBought = dayFins
-    .filter((e) => e.type === "stock_purchase")
-    .reduce((a, e) => a + (e.amount || 0), 0);
-  const expenses = dayFins
-    .filter((e) => e.type === "expense")
-    .reduce((a, e) => a + (e.amount || 0), 0);
-  const withdrawn = dayFins
-    .filter((e) => e.type === "withdrawal")
-    .reduce((a, e) => a + (e.amount || 0), 0);
+  const sumDayTypes = (types) =>
+    dayLedgerEntries
+      .filter((entry) => types.includes(entry.ledgerType))
+      .reduce((total, entry) => total + Math.abs(entry.amount || 0), 0);
+  const injected = sumDayTypes(["injection", "investment"]);
+  const purchases = businessLedgerStockPurchaseSummary(fins, today);
+  const stockBought = purchases.value;
+  const expenses = sumDayTypes(["expense", "wages", "rent", "damages"]);
+  const withdrawn = sumDayTypes(["withdrawal", "personal_usage"]);
 
   // ── Cash position ──────────────────────────────────────────
-  // Cash at hand = cash sales + cash injections − withdrawals − cash expenses − stock bought with cash
-  const cashAtHand = cashRev + injected - withdrawn - expenses - stockBought;
-  const mpesaBal = mpesaRev;
+  const opening = _getDayRecon(today)?.opening;
+  const cashAtHand =
+    opening == null
+      ? null
+      : Number(opening.cash || 0) +
+        dayLedgerEntries.reduce(
+          (total, entry) => total + businessLedgerAccountEffect(entry, "cash"),
+          0,
+        );
+  const mpesaBal =
+    opening == null
+      ? null
+      : Number(opening.mpesa || 0) +
+        dayLedgerEntries.reduce(
+          (total, entry) => total + businessLedgerAccountEffect(entry, "mpesa"),
+          0,
+        );
   const netFlow = cashFlows.net;
   const totalIn = cashFlows.moneyIn;
   const totalOut = cashFlows.moneyOut;
@@ -17476,32 +17572,23 @@ async function updateDayLiveStats() {
           .join(", ")
       : "no injections today",
   );
-  set(
-    "day-total-in",
-    revenueUnavailable
-      ? _unknownSalesLabel(dayTotals.unknownRevenue)
-      : fmt(totalIn),
-  );
-  set(
-    "day-money-in",
-    revenueUnavailable
-      ? _unknownSalesLabel(dayTotals.unknownRevenue)
-      : fmt(totalIn),
-  );
+  set("day-total-in", fmt(totalIn) + (revenueUnavailable ? " (incomplete)" : ""));
+  set("day-money-in", fmt(totalIn) + (revenueUnavailable ? " (incomplete)" : ""));
   set("day-money-out", fmt(totalOut));
   // Money Out
   set("day-stock-purchased", fmt(stockBought));
-  const stockEntries = dayFins.filter((e) => e.type === "stock_purchase");
   set(
     "day-stock-purchased-desc",
-    stockEntries.length
-      ? stockEntries.length +
+    purchases.count
+      ? purchases.count +
           " purchase" +
-          (stockEntries.length !== 1 ? "s" : "")
+          (purchases.count !== 1 ? "s" : "")
       : "no purchases today",
   );
   set("day-expenses", fmt(expenses));
-  const expEntries = dayFins.filter((e) => e.type === "expense");
+  const expEntries = dayLedgerEntries.filter((entry) =>
+    ["expense", "wages", "rent", "damages"].includes(entry.ledgerType),
+  );
   set(
     "day-expenses-desc",
     expEntries.length
@@ -17509,7 +17596,9 @@ async function updateDayLiveStats() {
       : "no expenses today",
   );
   set("day-withdrawn", fmt(withdrawn));
-  const wdEntries = dayFins.filter((e) => e.type === "withdrawal");
+  const wdEntries = dayLedgerEntries.filter((entry) =>
+    ["withdrawal", "personal_usage"].includes(entry.ledgerType),
+  );
   set(
     "day-withdrawn-desc",
     wdEntries.length
@@ -17521,25 +17610,27 @@ async function updateDayLiveStats() {
   // Cash position
   set(
     "day-cash-at-hand",
-    revenueUnavailable
-      ? _unknownSalesLabel(dayTotals.unknownRevenue)
+    cashAtHand == null
+      ? "Record opening balance"
       : (cashAtHand >= 0 ? "" : "-") + fmt(Math.abs(cashAtHand)),
   );
   set(
     "day-mpesa-balance",
-    mpesaTotals.unknownRevenue
-      ? _unknownSalesLabel(mpesaTotals.unknownRevenue)
-      : fmt(mpesaBal),
+    mpesaBal == null ? "Record opening balance" : fmt(mpesaBal),
   );
   set(
     "day-net-flow",
-    revenueUnavailable
-      ? _unknownSalesLabel(dayTotals.unknownRevenue)
-      : (netFlow >= 0 ? "+" : "") + fmt(netFlow),
+    (netFlow >= 0 ? "+" : "") +
+      fmt(netFlow) +
+      (revenueUnavailable ? " (incomplete)" : ""),
   );
   setColor(
     "day-cash-at-hand",
-    cashAtHand >= 0 ? "var(--accent)" : "var(--red)",
+    cashAtHand == null
+      ? "var(--muted)"
+      : cashAtHand >= 0
+        ? "var(--accent)"
+        : "var(--red)",
   );
   setColor("day-net-flow", netFlow >= 0 ? "var(--green)" : "var(--red)");
   const netEl = document.getElementById("day-net-flow");
@@ -19315,50 +19406,28 @@ async function _cleanupFinanceCoherence(force) {
 
 async function _computeFinanceMovement() {
   await _cleanupFinanceCoherence();
-  const finances = await dbAll("finances");
-  const sales = await dbAll("sales");
-  const cleanFin = finances.filter(
-    (e) => e.type !== "reconciliation" && e.type !== "revenue",
-  );
-  const cashToBusiness = cleanFin
-    .filter((e) => e.type === "injection" || e.type === "investment")
-    .reduce((s, e) => s + (e.amount || 0), 0);
-  const stockAdded = cleanFin
-    .filter((e) => e.type === "stock_purchase")
-    .reduce((s, e) => s + (e.amount || 0), 0);
-  const businessSpend = cleanFin
-    .filter((e) => e.type === "expense" || e.type === "other")
-    .reduce((s, e) => s + (e.amount || 0), 0);
-  const personalWithdraws = cleanFin
-    .filter((e) => e.type === "withdrawal")
-    .reduce((s, e) => s + (e.amount || 0), 0);
-  const salesRevenue = sales.reduce((s, e) => s + (e.revenue || 0), 0);
-  const salesProfit = sales.reduce((s, e) => s + (e.profit || 0), 0);
-  const salesCostOut = sales.reduce((s, e) => {
-    const cost =
-      Number.isFinite(e.buyPrice) && e.qty
-        ? (e.buyPrice || 0) * (e.qty || 0)
-        : (e.revenue || 0) - (e.profit || 0);
-    return s + Math.max(0, cost || 0);
-  }, 0);
-  const businessPool =
-    cashToBusiness +
-    stockAdded -
-    salesCostOut +
-    salesProfit -
-    businessSpend -
-    personalWithdraws;
-  return {
-    finances: cleanFin,
+  const [finances, sales, customerTransactions, businessDays] =
+    await Promise.all([
+      dbAll("finances"),
+      dbAll("sales"),
+      dbAll("customer_txns"),
+      dbAll("business_days"),
+    ]);
+  const ledger = buildBusinessLedgerData(
+    finances,
     sales,
-    cashToBusiness,
-    stockAdded,
-    businessSpend,
-    personalWithdraws,
-    salesRevenue,
-    salesProfit,
-    salesCostOut,
-    businessPool,
+    customerTransactions,
+    [],
+    [],
+    businessDays,
+  );
+  const salesTotals = _businessDaySalesTotals(sales);
+  return {
+    finances,
+    sales,
+    salesRevenue: salesTotals.revenue,
+    salesProfit: salesTotals.profit,
+    businessPool: ledger.currentBalance,
   };
 }
 
@@ -21067,7 +21136,13 @@ async function _doCloseDay(expectedDate) {
   if (today !== expectedDate) return false;
   const allSales = await dbAll("sales");
   const daySales = allSales.filter((s) => _historySaleDate(s) === today);
-  const items = await dbAll("items");
+  const [items, shoeSizes, finances] = await Promise.all([
+    dbAll("items"),
+    dbAll("shoe_sizes"),
+    dbAll("finances"),
+  ]);
+  const closingStock = businessLedgerStockValue(items, shoeSizes);
+  const purchases = businessLedgerStockPurchaseSummary(finances, today);
   if (
     todayDateStr() !== expectedDate ||
     (activeDay.businessDate || activeDay.business_date) !== expectedDate
@@ -21088,10 +21163,10 @@ async function _doCloseDay(expectedDate) {
   activeDay.itemsSold = totals.itemsSold;
   activeDay.unknownRevenueCount = totals.unknownRevenue;
   activeDay.unknownProfitCount = totals.unknownProfit;
-  activeDay.closingStockCost = items.reduce(
-    (s, i) => s + (i.buyPrice || i.buy || 0) * (i.qty || 0),
-    0,
-  );
+  activeDay.closingStockCost = closingStock.value;
+  activeDay.closingStockUnknownCostCount = closingStock.unknownCostCount;
+  activeDay.purchasesCount = purchases.count;
+  activeDay.purchaseCost = purchases.value;
   await dbPut("business_days", activeDay);
   clearDayTabLocks();
   renderDashboard();
@@ -21137,62 +21212,60 @@ function _renderReconcileInsights(data, today) {
   const absV = Math.abs(an.variance || 0);
   const isOk = absV <= 5;
   const isWn = !isOk && absV <= 300;
-  const actualCardStatus = isOk
-    ? "is-balanced"
-    : isWn
-      ? "is-warning"
-      : "is-short";
+  const vc = isOk ? "var(--green)" : isWn ? "#d97706" : "var(--red)";
+  const profitLabel = sy.unknownProfitCount
+    ? _unknownSalesLabel(sy.unknownProfitCount)
+    : fmt(sy.sysTotalProf);
+  const marginLabel = sy.margin == null ? "N/A" : sy.margin.toFixed(1) + "%";
   const ins = [];
-  const expectedRows = [
-    ["Opening:", fmt(an.opTotal)],
-    usesLedgerNetMove
-      ? [
-          "+ Ledger cash movement:",
-          (ledgerNetMove >= 0 ? "+" : "−") + fmt(Math.abs(ledgerNetMove)),
-        ]
-      : ["+ Sales:", fmt(sy.sysTotalRev)],
-  ];
-  const actualRows = [];
-  if (!usesLedgerNetMove && cl.injected > 0)
-    actualRows.push(["Injected:", fmt(cl.injected)]);
-  actualRows.push(
-    ["Cash:", fmt(cl.cash)],
-    ["Till:", fmt(cl.till)],
-    ["M-Pesa:", fmt(cl.mpesa)],
-  );
-  if (!usesLedgerNetMove) {
-    if (cl.expenses > 0) actualRows.push(["Expenses:", fmt(cl.expenses)]);
-    if (cl.withdrawn > 0) actualRows.push(["Withdrawn:", fmt(cl.withdrawn)]);
-  }
-  const expectedBreakdown = usesLedgerNetMove
-    ? "Opening " +
-      fmt(an.opTotal) +
-      " + Ledger cash movement " +
-      (ledgerNetMove >= 0 ? "+" : "−") +
-      fmt(Math.abs(ledgerNetMove))
-    : "Opening " + fmt(an.opTotal) + " + Sales " + fmt(sy.sysTotalRev);
-  const actualBreakdown = actualRows
-    .map(([label, amount]) => label.replace(/:$/, "") + " " + amount)
-    .join(" + ");
+  const expectedBreakdown =
+    "Opening " +
+    fmt(an.opTotal) +
+    (usesLedgerNetMove
+      ? " + Ledger cash movement " +
+        (ledgerNetMove >= 0 ? "+" : "") +
+        fmt(ledgerNetMove)
+      : " + Sales " + fmt(sy.sysTotalRev));
+  const actualBreakdown =
+    (usesLedgerNetMove
+      ? ""
+      : "Injected " + fmt(cl.injected) + " + ") +
+    "Cash " +
+    fmt(cl.cash) +
+    " + Till " +
+    fmt(cl.till) +
+    " + M-Pesa " +
+    fmt(cl.mpesa) +
+    (usesLedgerNetMove
+      ? ""
+      : " + Expenses " +
+        fmt(cl.expenses) +
+        " + Withdrawn " +
+        fmt(cl.withdrawn));
   ins.push({
-    type: "breakdown",
-    expected: expectedBreakdown,
-    expectedTotal: fmt(an.correctDay),
-    actual: actualBreakdown,
-    actualTotal: fmt(an.actualDay),
+    c: "rc-info",
+    t:
+      '<div class="rc-insight-breakdown">' +
+      '<div class="rc-insight-line"><div><div class="rc-insight-label">Should Have</div><div class="rc-insight-detail">' +
+      expectedBreakdown +
+      '</div></div><strong class="rc-insight-total">' +
+      fmt(an.correctDay) +
+      "</strong></div>" +
+      '<div class="rc-insight-divider"></div>' +
+      '<div class="rc-insight-line"><div><div class="rc-insight-label">Actually Have</div><div class="rc-insight-detail">' +
+      actualBreakdown +
+      '</div></div><strong class="rc-insight-total">' +
+      fmt(an.actualDay) +
+      "</strong></div></div>",
   });
   if (isOk) {
     ins.push({
-      type: "status",
       c: "rc-ok",
-      icon: "fa-circle-check",
       t: "Perfect - every shilling accounted for!",
     });
   } else if (an.variance > 0) {
     ins.push({
-      type: "status",
       c: "rc-warn",
-      icon: "fa-triangle-exclamation",
       t:
         "Surplus of " +
         fmt(an.variance) +
@@ -21200,9 +21273,7 @@ function _renderReconcileInsights(data, today) {
     });
   } else {
     ins.push({
-      type: "status",
       c: "rc-bad",
-      icon: "fa-circle-xmark",
       t:
         "Short by " +
         fmt(absV) +
@@ -21215,9 +21286,7 @@ function _renderReconcileInsights(data, today) {
     cl.expenses > sy.sysTotalRev * 0.35
   )
     ins.push({
-    type: "status",
       c: "rc-warn",
-    icon: "fa-triangle-exclamation",
       t:
         "Expenses (" +
         fmt(cl.expenses) +
@@ -21227,110 +21296,140 @@ function _renderReconcileInsights(data, today) {
     });
   if (sy.margin != null && sy.margin < 10 && sy.sysTotalRev > 0)
     ins.push({
-      type: "status",
       c: "rc-warn",
-      icon: "fa-triangle-exclamation",
       t: "Low margin: " + sy.margin.toFixed(1) + "%. Review prices or costs.",
     });
   else if (sy.margin != null && sy.margin >= 30 && sy.sysTotalRev > 0)
     ins.push({
-      type: "status",
       c: "rc-ok",
-      icon: "fa-circle-check",
       t: "Great margin: " + sy.margin.toFixed(1) + "%!",
     });
   if (an.netMove < 0)
     ins.push({
-      type: "status",
       c: "rc-bad",
-      icon: "fa-circle-xmark",
       t:
         "Net movement is negative (" +
         fmt(an.netMove) +
         "). More money left counted accounts than entered them today.",
     });
   if (sy.salesCount === 0)
-    ins.push({
-      type: "status",
-      c: "rc-warn",
-      icon: "fa-triangle-exclamation",
-      t: "No sales recorded today.",
-    });
-
-  const renderMoneyLines = (rows) =>
-    rows
-      .map(
-        ([label, amount]) =>
-          '<div class="reconcile-money-line"><span>' +
-          escapeHtml(label) +
-          "</span><strong>" +
-          escapeHtml(amount) +
-          "</strong></div>",
-      )
-      .join("");
-  const renderInsightRow = (title, detail, total) =>
-    '<div class="reconcile-insight-row"><span class="reconcile-insight-row-icon"><i class="fa-solid fa-check" aria-hidden="true"></i></span><div class="reconcile-insight-row-copy"><div class="reconcile-insight-row-title">' +
-    title +
-    '</div><div class="reconcile-insight-row-detail">' +
-    escapeHtml(detail) +
-    '</div></div><strong class="reconcile-insight-row-total">' +
-    escapeHtml(total) +
-    "</strong></div>";
-  const insightsMarkup = ins
-    .map((insight) => {
-      if (insight.type === "breakdown")
-        return (
-          renderInsightRow(
-            "Should Have",
-            insight.expected,
-            insight.expectedTotal,
-          ) +
-          renderInsightRow(
-            "Actually Have",
-            insight.actual,
-            insight.actualTotal,
-          )
-        );
-      return (
-        '<div class="reconcile-insight-status ' +
-        insight.c +
-        '"><span class="reconcile-insight-status-icon"><i class="fa-solid ' +
-        insight.icon +
-        '" aria-hidden="true"></i></span><div>' +
-        escapeHtml(insight.t) +
-        "</div></div>"
-      );
-    })
-    .join("");
+    ins.push({ c: "rc-warn", t: "No sales recorded today." });
 
   el.innerHTML =
-    '<section class="reconcile-money-check">' +
-    '<div class="reconcile-money-check-header"><span class="reconcile-money-check-calendar"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i></span><h2>Day Money Check</h2><i class="fa-solid fa-ellipsis-vertical reconcile-money-check-more" aria-hidden="true"></i></div>' +
-    '<div class="reconcile-money-cards">' +
-    '<article class="reconcile-money-card">' +
-    '<div class="reconcile-money-card-header"><span class="reconcile-money-card-icon"><i class="fa-solid fa-wallet" aria-hidden="true"></i></span><h3>Should Have</h3></div>' +
-    '<div class="reconcile-money-lines">' +
-    renderMoneyLines(expectedRows) +
+    '<div class="day-section-label">Today Summary</div>' +
+    '<div style="border:1.5px solid #a8d8b5;border-radius:var(--r-lg);overflow:hidden;margin-bottom:8px;">' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;text-align:center;background:var(--surface);">' +
+    '<div style="padding:10px 4px;border-right:1px solid var(--border);"><div style="font-size:16px;font-weight:900;font-family:var(--mono);color:var(--green);">' +
+    sy.salesCount +
+    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Sales</div></div>' +
+    '<div style="padding:10px 4px;border-right:1px solid var(--border);"><div style="font-size:13px;font-weight:900;font-family:var(--mono);color:var(--green);">' +
+    fmt(sy.sysTotalRev) +
+    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Revenue</div></div>' +
+    '<div style="padding:10px 4px;border-right:1px solid var(--border);"><div style="font-size:13px;font-weight:900;font-family:var(--mono);color:var(--green);">' +
+    profitLabel +
+    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Profit</div></div>' +
+    '<div style="padding:10px 4px;"><div style="font-size:13px;font-weight:900;font-family:var(--mono);color:var(--accent);">' +
+    marginLabel +
+    '</div><div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-top:2px;">Margin</div></div>' +
     "</div>" +
-    '<div class="reconcile-money-total">' +
-    escapeHtml(fmt(an.correctDay)) +
-    "</div></article>" +
-    '<article class="reconcile-money-card reconcile-money-card-actual ' +
-    actualCardStatus +
-    '">' +
-    '<div class="reconcile-money-card-header"><span class="reconcile-money-card-icon"><i class="fa-solid fa-coins" aria-hidden="true"></i></span><h3>Actually Have</h3></div>' +
-    '<div class="reconcile-money-lines">' +
-    renderMoneyLines(actualRows) +
+    (cl.injected > 0
+      ? '<div style="display:flex;justify-content:space-between;padding:7px 12px;border-top:1px solid var(--border);font-size:11px;background:var(--surface);"><span>Injected</span><span style="font-weight:800;color:var(--green);">+' +
+        fmt(cl.injected) +
+        "</span></div>"
+      : "") +
+    (cl.expenses > 0
+      ? '<div style="display:flex;justify-content:space-between;padding:7px 12px;border-top:1px solid var(--border);font-size:11px;background:var(--surface);"><span>Expenses</span><span style="font-weight:800;color:var(--red);">-' +
+        fmt(cl.expenses) +
+        "</span></div>"
+      : "") +
+    (cl.withdrawn > 0
+      ? '<div style="display:flex;justify-content:space-between;padding:7px 12px;border-top:1px solid var(--border);font-size:11px;background:var(--surface);"><span>Withdrawn</span><span style="font-weight:800;color:#d97706;">-' +
+        fmt(cl.withdrawn) +
+        "</span></div>"
+      : "") +
+    '<div style="display:flex;justify-content:space-between;padding:9px 12px;border-top:1px solid #a8d8b5;background:#f0faf4;font-size:12px;font-weight:800;">' +
+    '<span style="color:var(--green);">Net Cash Movement</span>' +
+    '<span style="font-family:var(--mono);color:' +
+    (an.netMove >= 0 ? "var(--green)" : "var(--red)") +
+    ';">' +
+    (an.netMove >= 0 ? "+" : "") +
+    fmt(an.netMove) +
+    "</span>" +
     "</div>" +
-    '<div class="reconcile-money-total">' +
-    escapeHtml(fmt(an.actualDay)) +
-    "</div></article>" +
-    "</div></section>" +
-    '<section class="reconcile-insights-panel">' +
-    '<div class="reconcile-insights-header"><i class="fa-solid fa-lightbulb" aria-hidden="true"></i><h2>Insights</h2></div>' +
-    '<div class="reconcile-insights-body">' +
-    insightsMarkup +
-    "</div></section>";
+    "</div>" +
+    '<div class="day-section-label">Day Money Check</div>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
+    '<div style="background:var(--surface2);border:1.5px solid var(--border);border-radius:var(--r-lg);padding:12px 14px;">' +
+    '<div style="font-size:10px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;">Should Have</div>' +
+    '<div style="font-size:10px;color:var(--muted);line-height:2;margin-bottom:8px;">' +
+    "Opening: <b>" +
+    fmt(an.opTotal) +
+    "</b>" +
+    (usesLedgerNetMove
+      ? "<br>+ Ledger cash movement: <b>" +
+        (ledgerNetMove >= 0 ? "+" : "") +
+        fmt(ledgerNetMove) +
+        "</b>"
+      : "<br>+ Sales: <b>" + fmt(sy.sysTotalRev) + "</b>") +
+    "</div>" +
+    '<div style="font-size:18px;font-weight:900;font-family:var(--mono);color:var(--accent);border-top:1px solid var(--border);padding-top:8px;">' +
+    fmt(an.correctDay) +
+    "</div>" +
+    "</div>" +
+    '<div style="background:' +
+    (isOk ? "var(--green-light)" : isWn ? "#fef3c7" : "var(--red-light)") +
+    ";border:1.5px solid " +
+    (isOk ? "#a8d8b5" : isWn ? "#f5d9a0" : "#fca5a5") +
+    ';border-radius:var(--r-lg);padding:12px 14px;">' +
+    '<div style="font-size:10px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;">Actually Have</div>' +
+    '<div style="font-size:10px;color:var(--muted);line-height:2;margin-bottom:8px;">' +
+    (usesLedgerNetMove
+      ? ""
+      : cl.injected > 0
+        ? "Injected: <b>" + fmt(cl.injected) + "</b><br>"
+        : "") +
+    "Cash: <b>" +
+    fmt(cl.cash) +
+    "</b><br>Till: <b>" +
+    fmt(cl.till) +
+    "</b><br>M-Pesa: <b>" +
+    fmt(cl.mpesa) +
+    "</b>" +
+    (usesLedgerNetMove
+      ? ""
+      : (cl.expenses > 0
+          ? "<br>Expenses: <b>" + fmt(cl.expenses) + "</b>"
+          : "") +
+        (cl.withdrawn > 0
+          ? "<br>Withdrawn: <b>" + fmt(cl.withdrawn) + "</b>"
+          : "")) +
+    "</div>" +
+    '<div style="font-size:18px;font-weight:900;font-family:var(--mono);color:' +
+    vc +
+    ";border-top:1px solid " +
+    (isOk ? "#a8d8b5" : isWn ? "#f5d9a0" : "#fca5a5") +
+    ';padding-top:8px;">' +
+    fmt(an.actualDay) +
+    "</div>" +
+    "</div>" +
+    "</div>" +
+    '<div class="day-section-label">Insights</div>' +
+    ins
+      .map(
+        (i) =>
+          '<div class="' +
+          i.c +
+          ' rc-insight">' +
+          i.t +
+          "</div>",
+      )
+      .join("") +
+    '<div style="text-align:center;font-size:10px;color:var(--muted);padding:6px 0;">Reconciled at ' +
+    new Date(data.reconciledAt || 0).toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }) +
+    "</div>";
 }
 
 // ── Auto-close at 11:59 PM ───────────────────────────────────────
@@ -21976,6 +22075,113 @@ function normalizeBusinessLedgerAccount(account) {
   return "unassigned";
 }
 
+const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till"]);
+
+function businessLedgerPoolEffect(entry) {
+  if (entry.ledgerType === "account_transfer") {
+    const amount = Number(entry.amount);
+    if (!Number.isFinite(amount) || amount < 0) return 0;
+    const fromAccount = normalizeBusinessLedgerAccount(entry.fromAccount);
+    const toAccount = normalizeBusinessLedgerAccount(entry.toAccount);
+    return (
+      (BUSINESS_MONEY_POOL_ACCOUNTS.has(toAccount) ? amount : 0) -
+      (BUSINESS_MONEY_POOL_ACCOUNTS.has(fromAccount) ? amount : 0)
+    );
+  }
+  const account = normalizeBusinessLedgerAccount(
+    entry.account || entry.paymentMethod || "cash",
+  );
+  return BUSINESS_MONEY_POOL_ACCOUNTS.has(account)
+    ? Number(entry.cashEffect || 0)
+    : 0;
+}
+
+function businessLedgerAccountEffect(entry, account) {
+  const targetAccount = normalizeBusinessLedgerAccount(account);
+  if (entry.ledgerType === "account_transfer") {
+    const amount = Number(entry.amount);
+    if (!Number.isFinite(amount) || amount < 0) return 0;
+    const fromAccount = normalizeBusinessLedgerAccount(entry.fromAccount);
+    const toAccount = normalizeBusinessLedgerAccount(entry.toAccount);
+    return (toAccount === targetAccount ? amount : 0) -
+      (fromAccount === targetAccount ? amount : 0);
+  }
+  return normalizeBusinessLedgerAccount(
+    entry.account || entry.paymentMethod || "cash",
+  ) === targetAccount
+    ? Number(entry.cashEffect || 0)
+    : 0;
+}
+
+function businessLedgerAccountBalance(entries, account) {
+  return entries.reduce(
+    (total, entry) => total + businessLedgerAccountEffect(entry, account),
+    0,
+  );
+}
+
+function businessLedgerBalanceAnchors(businessDays) {
+  return businessDays
+    .map((day) => {
+      const date = String(day.businessDate || day.business_date || "").slice(
+        0,
+        10,
+      );
+      const opening = day.reconciliation?.opening;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !opening) return null;
+      const amounts = ["cash", "till", "mpesa"].map((key) =>
+        opening[key] == null || opening[key] === ""
+          ? NaN
+          : Number(opening[key]),
+      );
+      if (amounts.some((amount) => !Number.isFinite(amount) || amount < 0))
+        return null;
+      return {
+        date,
+        total: amounts.reduce((sum, amount) => sum + amount, 0),
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function businessLedgerLatestBalanceAnchor(anchors, asOfDate) {
+  const eligible = anchors.filter(
+    (anchor) => !asOfDate || anchor.date <= asOfDate,
+  );
+  return eligible.length ? eligible[eligible.length - 1] : null;
+}
+
+function businessLedgerAvailableFunds(entries, anchors, asOfDate) {
+  const anchor = businessLedgerLatestBalanceAnchor(anchors, asOfDate);
+  let balance = anchor
+    ? anchor.total
+    : entries.reduce((total, entry) => {
+        if (entry.ledgerType !== "opening_balance") return total;
+        const date = String(entry.date || "").slice(0, 10);
+        if (asOfDate && date && date > asOfDate) return total;
+        return total + businessLedgerPoolEffect(entry);
+      }, 0);
+  for (const entry of entries) {
+    const date = String(entry.date || "").slice(0, 10);
+    if (asOfDate && date && date > asOfDate) continue;
+    if (anchor) {
+      if (!date || date < anchor.date) continue;
+      if (entry.ledgerType === "opening_balance" && date === anchor.date)
+        continue;
+    } else if (entry.ledgerType === "opening_balance") {
+      continue;
+    }
+    balance += businessLedgerPoolEffect(entry);
+  }
+  return balance;
+}
+
+function businessLedgerRecordedValue(...values) {
+  const value = values.find((candidate) => candidate != null && candidate !== "");
+  return value === undefined ? NaN : Number(value);
+}
+
 function businessLedgerStockValue(items, shoeSizes) {
   const sizesByItem = new Map();
   for (const size of shoeSizes) {
@@ -21987,23 +22193,68 @@ function businessLedgerStockValue(items, shoeSizes) {
   let unknownCostCount = 0;
   for (const item of items) {
     if (item.isRecord) continue;
-    const unitCost = Number(item.buyPrice ?? item.buy ?? item.defaultBuy);
+    const unitCost = businessLedgerRecordedValue(
+      item.buyPrice,
+      item.buy,
+      item.defaultBuy,
+    );
     if (item.isShoe) {
       for (const size of sizesByItem.get(String(item.id)) || []) {
-        const qty = Number(size.qtyCache ?? size.qty ?? 0);
-        const cost = Number(size.buyPrice ?? size.buy ?? unitCost);
-        if (qty <= 0) continue;
+        const rawQty = size.qtyCache ?? size.qty ?? 0;
+        const qty = rawQty === "" ? NaN : Number(rawQty);
+        const cost = businessLedgerRecordedValue(
+          size.buyPrice,
+          size.buy,
+          unitCost,
+        );
+        if (!Number.isFinite(qty) || qty <= 0) continue;
         if (Number.isFinite(cost) && cost >= 0) value += qty * cost;
         else unknownCostCount += 1;
       }
       continue;
     }
-    const qty = Number(item.qtyCache ?? item.qty ?? 0);
-    if (qty <= 0) continue;
+    const rawQty = item.qtyCache ?? item.qty ?? 0;
+    const qty = rawQty === "" ? NaN : Number(rawQty);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
     if (Number.isFinite(unitCost) && unitCost >= 0) value += qty * unitCost;
     else unknownCostCount += 1;
   }
   return { value, unknownCostCount };
+}
+
+function businessLedgerStockRetailValue(items, shoeSizes) {
+  const sizesByItem = new Map();
+  for (const size of shoeSizes) {
+    const key = String(size.itemId || "");
+    if (!sizesByItem.has(key)) sizesByItem.set(key, []);
+    sizesByItem.get(key).push(size);
+  }
+  let value = 0;
+  for (const item of items) {
+    if (item.isRecord) continue;
+    const unitPrice = businessLedgerRecordedValue(
+      item.sellPrice,
+      item.sell,
+      item.defaultSell,
+    );
+    const quantities = item.isShoe
+      ? (sizesByItem.get(String(item.id)) || []).map((size) => {
+          const rawPrice = size.sellPrice ?? size.sell;
+          return {
+            qty: size.qtyCache ?? size.qty ?? 0,
+            price: businessLedgerRecordedValue(rawPrice, unitPrice),
+          };
+        })
+      : [{ qty: item.qtyCache ?? item.qty ?? 0, price: unitPrice }];
+    for (const stock of quantities) {
+      const qty = stock.qty === "" ? NaN : Number(stock.qty);
+      const price =
+        stock.price == null || stock.price === "" ? NaN : Number(stock.price);
+      if (Number.isFinite(qty) && qty > 0 && Number.isFinite(price) && price >= 0)
+        value += qty * price;
+    }
+  }
+  return value;
 }
 
 function buildBusinessLedgerData(
@@ -22012,6 +22263,7 @@ function buildBusinessLedgerData(
   customerTransactions = [],
   items = [],
   shoeSizes = [],
+  businessDays = [],
 ) {
   const entries = [];
   const totals = {
@@ -22032,6 +22284,7 @@ function buildBusinessLedgerData(
   const addEntry = (entry, effects) => {
     entry.accountingEffects = effects;
     entry.cashEffect = Number(effects.cash || 0);
+    entry.poolEffect = businessLedgerPoolEffect(entry);
     entry.direction =
       entry.ledgerType === "account_transfer"
         ? "transfer"
@@ -22044,18 +22297,19 @@ function buildBusinessLedgerData(
   };
 
   for (const sale of sales) {
-    const qty = Number(sale.qty || 0);
-    const revenue =
-      sale.revenue !== undefined && sale.revenue !== null && sale.revenue !== ""
-        ? Number(sale.revenue)
-        : Number(sale.priceUsed || 0) * qty;
-    if (!Number.isFinite(revenue) || revenue < 0) continue;
+    const saleTotals = _businessDaySalesTotals([sale]);
+    if (saleTotals.unknownRevenue > 0) continue;
+    const revenue = saleTotals.revenue;
+    const rawQty = sale.qty == null || sale.qty === "" ? 1 : Number(sale.qty);
+    const qty = Number.isFinite(rawQty) && rawQty >= 0 ? rawQty : 0;
     const item = itemById.get(String(sale.itemId));
     const isRecord =
       sale.isRecord === undefined || sale.isRecord === null
         ? Boolean(item?.isRecord)
         : Boolean(sale.isRecord);
-    const buyPrice = Number(sale.buyPrice ?? item?.buyPrice ?? item?.buy);
+    const rawBuyPrice = sale.buyPrice ?? item?.buyPrice ?? item?.buy;
+    const buyPrice =
+      rawBuyPrice == null || rawBuyPrice === "" ? NaN : Number(rawBuyPrice);
     const cogs =
       isRecord || !Number.isFinite(buyPrice) || buyPrice < 0
         ? 0
@@ -22257,10 +22511,10 @@ function buildBusinessLedgerData(
       0,
     );
   }
-  const openingBalance = entries.reduce(
+  let openingBalance = entries.reduce(
     (total, entry) =>
       entry.ledgerType === "opening_balance"
-        ? total + entry.cashEffect
+        ? total + businessLedgerPoolEffect(entry)
         : total,
     0,
   );
@@ -22269,7 +22523,7 @@ function buildBusinessLedgerData(
       total +
       (entry.ledgerType === "opening_balance"
         ? 0
-        : Math.max(0, entry.cashEffect)),
+        : Math.max(0, businessLedgerPoolEffect(entry))),
     0,
   );
   const moneyOut = entries.reduce(
@@ -22277,11 +22531,23 @@ function buildBusinessLedgerData(
       total +
       (entry.ledgerType === "opening_balance"
         ? 0
-        : Math.max(0, -entry.cashEffect)),
+        : Math.max(0, -businessLedgerPoolEffect(entry))),
     0,
   );
+  const balanceAnchors = businessLedgerBalanceAnchors(businessDays);
+  const currentAsOfDate =
+    typeof todayDateStr === "function" ? todayDateStr() : undefined;
+  const latestAnchor = businessLedgerLatestBalanceAnchor(
+    balanceAnchors,
+    currentAsOfDate,
+  );
+  openingBalance = latestAnchor ? latestAnchor.total : openingBalance;
   const netCashMovement = moneyIn - moneyOut;
-  const currentBalance = openingBalance + netCashMovement;
+  const currentBalance = businessLedgerAvailableFunds(
+    entries,
+    balanceAnchors,
+    currentAsOfDate,
+  );
   entries.sort(
     (a, b) =>
       new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime() ||
@@ -22290,6 +22556,7 @@ function buildBusinessLedgerData(
   const stock = businessLedgerStockValue(items, shoeSizes);
   const netBusinessPosition =
     currentBalance +
+    accountBalances.bank +
     stock.value +
     totals.customerReceivables +
     totals.supplierAdvances +
@@ -22307,6 +22574,8 @@ function buildBusinessLedgerData(
     moneyOut,
     netCashMovement,
     currentBalance,
+    balanceAnchors,
+    availableFundsOpening: openingBalance,
     accountBalances,
     stockValue: stock.value,
     unknownStockCostCount: stock.unknownCostCount,
@@ -22315,26 +22584,51 @@ function buildBusinessLedgerData(
   };
 }
 
+function businessLedgerStockPurchaseSummary(finances, businessDate) {
+  const purchaseTypes = new Set([
+    "stock_purchase",
+    "supplier_credit_purchase",
+    "supplier_advance_settled",
+  ]);
+  const adjustmentTypes = new Set([
+    "supplier_return_refund",
+    "supplier_return_credit",
+    "supplier_rebate",
+  ]);
+  const entries = buildBusinessLedgerData(finances, [], []).entries.filter(
+    (entry) => (entry.date || "").slice(0, 10) === businessDate,
+  );
+  const purchases = entries.filter((entry) =>
+    purchaseTypes.has(entry.ledgerType),
+  );
+  const value = entries.reduce((total, entry) => {
+    if (purchaseTypes.has(entry.ledgerType)) return total + entry.amount;
+    if (entry.ledgerType === "supplier_freight") return total + entry.amount;
+    if (adjustmentTypes.has(entry.ledgerType)) return total - entry.amount;
+    return total;
+  }, 0);
+  return { count: purchases.length, value };
+}
+
 const BUSINESS_LEDGER_CARD_INFO = Object.freeze({
   moneyIn: {
     title: "Money In",
-    calculation:
-      "Add all positive cash movements. Exclude Opening Balance.",
+    calculation: "Add positive movements into Cash, Till, and M-Pesa.",
     description:
-      "Shows cash received by the business during its recorded transactions.",
+      "Shows money received into the shop's available Cash, Till, and M-Pesa pool. Bank-only receipts are excluded.",
   },
   moneyOut: {
     title: "Money Out",
     calculation:
-      "Add the absolute value of all negative cash movements. Exclude Opening Balance and non-cash adjustments.",
+      "Add the absolute value of negative movements from Cash, Till, and M-Pesa.",
     description:
-      "Shows cash paid out by the business.",
+      "Shows money paid from the shop's available Cash, Till, and M-Pesa pool. Bank-only payments are excluded.",
   },
   availableFunds: {
     title: "Available Funds",
-    calculation: "Opening Balance + Money In − Money Out",
+    calculation: "Opening Cash + Till + M-Pesa + pool movements since opening",
     description:
-      "Combines Cash, M-Pesa, Till, and Bank as Available Funds. Transfers between these accounts do not change the total. This is not profit.",
+      "Combines Cash, Till, and M-Pesa. Transfers between these three accounts do not change the total; transfers to or from Bank change it. Bank funds are excluded. This is not profit.",
   },
   trackedStock: {
     title: "Stock Cost",
@@ -22366,7 +22660,7 @@ const BUSINESS_LEDGER_CARD_INFO = Object.freeze({
   netPosition: {
     title: "Net Business Position",
     calculation:
-      "Available Funds + Tracked Stock + Net Customer Credit + Supplier Advances + Equipment + Stock-Cost Adjustments − Deposits − Vouchers − Supplier Payables − Loans − Taxes",
+      "Available Funds + Bank Balance + Tracked Stock + Net Customer Credit + Supplier Advances + Equipment + Stock-Cost Adjustments − Deposits − Vouchers − Supplier Payables − Loans − Taxes",
     description:
       "Estimates recorded assets minus liabilities. It is not profit, and it depends on the accuracy of recorded stock costs and balances.",
   },
@@ -22421,6 +22715,17 @@ function businessLedgerEntryMatchesDirection(entry, direction) {
   );
 }
 
+function businessLedgerEntryMatchesPoolDirection(entry, direction) {
+  if (direction === "all") return true;
+  const movement = businessLedgerPoolEffect(entry);
+  if (direction === "in") return movement > 0;
+  if (direction === "out") return movement < 0;
+  return (
+    movement === 0 &&
+    (entry.direction === "memo" || entry.direction === "transfer")
+  );
+}
+
 function businessLedgerEntryMatchesRange(entry, range, today, includeUndated) {
   if (includeUndated && !entry.date) return true;
   return _saleMatchesHistoryRange(entry, range, today);
@@ -22450,6 +22755,7 @@ function businessLedgerSummaryForFilters(
   periodEntries,
   asOfEntries,
   direction,
+  asOfDate,
 ) {
   const totals = {
     customerDeposits: 0,
@@ -22465,23 +22771,32 @@ function businessLedgerSummaryForFilters(
     expenses: 0,
     stockCostAdjustments: 0,
   };
-  let openingBalance = 0;
-  let balanceMoneyIn = 0;
-  let balanceMoneyOut = 0;
+  const latestAnchor = businessLedgerLatestBalanceAnchor(
+    data.balanceAnchors || [],
+    asOfDate,
+  );
+  const openingBalance = latestAnchor
+    ? latestAnchor.total
+    : asOfEntries.reduce(
+        (total, entry) =>
+          total +
+          (entry.ledgerType === "opening_balance"
+            ? businessLedgerPoolEffect(entry)
+            : 0),
+        0,
+      );
   for (const entry of asOfEntries) {
-    if (entry.ledgerType === "opening_balance")
-      openingBalance += entry.cashEffect;
-    else {
-      balanceMoneyIn += Math.max(0, entry.cashEffect);
-      balanceMoneyOut += Math.max(0, -entry.cashEffect);
-    }
     for (const key of Object.keys(totals))
       totals[key] += Number(entry.accountingEffects[key] || 0);
   }
-  const currentBalance =
-    openingBalance + balanceMoneyIn - balanceMoneyOut;
+  const currentBalance = businessLedgerAvailableFunds(
+    asOfEntries,
+    data.balanceAnchors || [],
+    asOfDate,
+  );
   const netBusinessPosition =
     currentBalance +
+    businessLedgerAccountBalance(asOfEntries, "bank") +
     data.stockValue +
     totals.customerReceivables +
     totals.supplierAdvances +
@@ -22493,14 +22808,14 @@ function businessLedgerSummaryForFilters(
     totals.loans -
     totals.taxesPayable;
   const selectedPeriodEntries = periodEntries.filter((entry) =>
-    businessLedgerEntryMatchesDirection(entry, direction),
+    businessLedgerEntryMatchesPoolDirection(entry, direction),
   );
   const moneyIn = selectedPeriodEntries.reduce(
     (total, entry) =>
       total +
       (entry.ledgerType === "opening_balance"
         ? 0
-        : Math.max(0, entry.cashEffect)),
+        : Math.max(0, businessLedgerPoolEffect(entry))),
     0,
   );
   const moneyOut = selectedPeriodEntries.reduce(
@@ -22508,7 +22823,7 @@ function businessLedgerSummaryForFilters(
       total +
       (entry.ledgerType === "opening_balance"
         ? 0
-        : Math.max(0, -entry.cashEffect)),
+        : Math.max(0, -businessLedgerPoolEffect(entry))),
     0,
   );
   return {
@@ -22542,12 +22857,24 @@ function businessLedgerCardEntryRows(
     for (const item of items) {
       if (item.isRecord) continue;
       const itemName = item.name || item.code || "Unnamed item";
-      const unitCost = Number(item.buyPrice ?? item.buy ?? item.defaultBuy);
+      const unitCost = businessLedgerRecordedValue(
+        item.buyPrice,
+        item.buy,
+        item.defaultBuy,
+      );
       if (item.isShoe) {
         for (const size of sizesByItem.get(String(item.id)) || []) {
-          const quantity = Number(size.qtyCache ?? size.qty ?? 0);
-          if (quantity <= 0) continue;
-          const cost = Number(size.buyPrice ?? size.buy ?? unitCost);
+          const quantity = businessLedgerRecordedValue(
+            size.qtyCache,
+            size.qty,
+            0,
+          );
+          if (!Number.isFinite(quantity) || quantity <= 0) continue;
+          const cost = businessLedgerRecordedValue(
+            size.buyPrice,
+            size.buy,
+            unitCost,
+          );
           rows.push({
             date: "",
             label: itemName + " · size " + (size.size || "?"),
@@ -22563,8 +22890,12 @@ function businessLedgerCardEntryRows(
         }
         continue;
       }
-      const quantity = Number(item.qtyCache ?? item.qty ?? 0);
-      if (quantity <= 0) continue;
+      const quantity = businessLedgerRecordedValue(
+        item.qtyCache,
+        item.qty,
+        0,
+      );
+      if (!Number.isFinite(quantity) || quantity <= 0) continue;
       rows.push({
         date: "",
         label: itemName,
@@ -22583,6 +22914,13 @@ function businessLedgerCardEntryRows(
     return rows;
   }
 
+  const balanceAnchor =
+    cardKey === "availableFunds"
+      ? businessLedgerLatestBalanceAnchor(
+          data.balanceAnchors || [],
+          filters?.historyRange?.to || filters?.today,
+        )
+      : null;
   const scopedEntries = filters
     ? entries.filter((entry) => {
         if (cardKey === "moneyIn" || cardKey === "moneyOut")
@@ -22593,7 +22931,7 @@ function businessLedgerCardEntryRows(
               filters.today,
               filters.period === "all",
             ) &&
-            businessLedgerEntryMatchesDirection(entry, filters.direction)
+            businessLedgerEntryMatchesPoolDirection(entry, filters.direction)
           );
         return businessLedgerEntryMatchesRange(
           entry,
@@ -22609,22 +22947,34 @@ function businessLedgerCardEntryRows(
     customerDeposits: "customerDeposits",
   };
   const filteredEntries = scopedEntries.filter((entry) => {
+    const movement = businessLedgerPoolEffect(entry);
     if (cardKey === "moneyIn")
-      return entry.ledgerType !== "opening_balance" && entry.cashEffect > 0;
+      return entry.ledgerType !== "opening_balance" && movement > 0;
     if (cardKey === "moneyOut")
-      return entry.ledgerType !== "opening_balance" && entry.cashEffect < 0;
-    if (cardKey === "availableFunds") return entry.cashEffect !== 0;
+      return entry.ledgerType !== "opening_balance" && movement < 0;
+    if (cardKey === "availableFunds") {
+      const date = String(entry.date || "").slice(0, 10);
+      if (balanceAnchor && (!date || date < balanceAnchor.date)) return false;
+      if (
+        balanceAnchor &&
+        entry.ledgerType === "opening_balance" &&
+        date === balanceAnchor.date
+      )
+        return false;
+      return movement !== 0;
+    }
     if (cardKey === "netPosition") return true;
     const effectField = effectFields[cardKey];
     if (!effectField) throw new Error("Unknown Business Ledger card entries");
     return Number(entry.accountingEffects[effectField] || 0) !== 0;
   });
-  return filteredEntries.map((entry) => {
+  const rows = filteredEntries.map((entry) => {
     const effectField = effectFields[cardKey];
     let amount = Number(entry.amount || 0);
-    if (cardKey === "moneyIn") amount = Number(entry.cashEffect);
-    if (cardKey === "moneyOut") amount = Math.abs(Number(entry.cashEffect));
-    if (cardKey === "availableFunds") amount = Number(entry.cashEffect);
+    if (cardKey === "moneyIn") amount = businessLedgerPoolEffect(entry);
+    if (cardKey === "moneyOut")
+      amount = Math.abs(businessLedgerPoolEffect(entry));
+    if (cardKey === "availableFunds") amount = businessLedgerPoolEffect(entry);
     if (effectField) amount = Number(entry.accountingEffects[effectField] || 0);
     return {
       date: entry.date || "",
@@ -22635,19 +22985,28 @@ function businessLedgerCardEntryRows(
       amount,
     };
   });
+  if (balanceAnchor)
+    rows.unshift({
+      date: balanceAnchor.date,
+      label: "Opening Cash + Till + M-Pesa",
+      description: "Opening funds recorded in Day Money Check",
+      amount: balanceAnchor.total,
+    });
+  return rows;
 }
 
 async function showBusinessLedgerCardEntries(cardKey) {
   const info = BUSINESS_LEDGER_CARD_INFO[cardKey];
   if (!info) throw new Error("Unknown Business Ledger card entries");
   try {
-    const [finances, sales, customerTransactions, items, shoeSizes] =
+    const [finances, sales, customerTransactions, items, shoeSizes, businessDays] =
       await Promise.all([
         dbAll("finances"),
         dbAll("sales"),
         dbAll("customer_txns"),
         dbAll("items"),
         dbAll("shoe_sizes"),
+        dbAll("business_days"),
       ]);
     const data = buildBusinessLedgerData(
       finances,
@@ -22655,6 +23014,7 @@ async function showBusinessLedgerCardEntries(cardKey) {
       customerTransactions,
       items,
       shoeSizes,
+      businessDays,
     );
     const today = todayDateStr();
     const filters = businessLedgerFilters(today);
@@ -22749,13 +23109,14 @@ function bindBusinessLedgerSummaryActions() {
 }
 
 async function renderBusinessLedger() {
-  const [finances, sales, customerTransactions, items, shoeSizes] =
+  const [finances, sales, customerTransactions, items, shoeSizes, businessDays] =
     await Promise.all([
       dbAll("finances"),
       dbAll("sales"),
       dbAll("customer_txns"),
       dbAll("items"),
       dbAll("shoe_sizes"),
+      dbAll("business_days"),
     ]);
   const data = buildBusinessLedgerData(
     finances,
@@ -22763,6 +23124,7 @@ async function renderBusinessLedger() {
     customerTransactions,
     items,
     shoeSizes,
+    businessDays,
   );
   const today = todayDateStr();
   const filters = businessLedgerFilters(today);
@@ -22790,6 +23152,7 @@ async function renderBusinessLedger() {
     periodEntries,
     asOfEntries,
     filters.direction,
+    historyRange.to || today,
   );
   const setText = (id, value) => {
     const el = document.getElementById(id);
