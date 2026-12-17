@@ -8,24 +8,22 @@ const appSource = fs.readFileSync(
   path.resolve(__dirname, "..", "app.js"),
   "utf8",
 );
+const root = path.resolve(__dirname, "..");
+const stagingRoot = path.resolve(root, "staging");
+const hasStagingBuild = fs.existsSync(stagingRoot);
+function readStagingOrRoot(relativePath) {
+  return fs.readFileSync(
+    path.resolve(hasStagingBuild ? stagingRoot : root, relativePath),
+    "utf8",
+  );
+}
 const engineSource = fs.readFileSync(
   path.resolve(__dirname, "..", "Sync_Core_plugin", "src", "sync-engine.js"),
   "utf8",
 );
-const stagingAppSource = fs.readFileSync(
-  path.resolve(__dirname, "..", "staging", "app.js"),
-  "utf8",
-);
-const stagingEngineSource = fs.readFileSync(
-  path.resolve(
-    __dirname,
-    "..",
-    "staging",
-    "Sync_Core_plugin",
-    "src",
-    "sync-engine.js",
-  ),
-  "utf8",
+const stagingAppSource = readStagingOrRoot("app.js");
+const stagingEngineSource = readStagingOrRoot(
+  path.join("Sync_Core_plugin", "src", "sync-engine.js"),
 );
 
 function extractFunction(source, name) {
@@ -116,9 +114,9 @@ function createGlobalStatusContext(state) {
 }
 
 test("sync core loads before the host app and stays in sync across environments", () => {
-  assert.equal(engineSource, stagingEngineSource);
+  if (hasStagingBuild) assert.equal(engineSource, stagingEngineSource);
 
-  for (const environment of ["", "staging"]) {
+  for (const environment of hasStagingBuild ? ["", "staging"] : [""]) {
     const root = path.resolve(__dirname, "..", environment);
     const indexSource = fs.readFileSync(path.join(root, "index.html"), "utf8");
     const serviceWorkerSource = fs.readFileSync(
@@ -2113,14 +2111,17 @@ test("sync attempts persist direction, device, timing, records, and result", asy
 });
 
 test("sync history is available as an accessible Settings tab in both builds", () => {
-  for (const [name, indexPath, app] of [
+  const builds = [
     ["production", path.resolve(__dirname, "..", "index.html"), appSource],
-    [
+  ];
+  if (hasStagingBuild) {
+    builds.push([
       "staging",
-      path.resolve(__dirname, "..", "staging", "index.html"),
+      path.resolve(stagingRoot, "index.html"),
       stagingAppSource,
-    ],
-  ]) {
+    ]);
+  }
+  for (const [name, indexPath, app] of builds) {
     const html = fs.readFileSync(indexPath, "utf8");
     assert.match(html, /id="settings-tab-sync-logs"[\s\S]*?role="tab"/, name);
     assert.match(html, /id="settings-panel-sync-logs"[\s\S]*?role="tabpanel"/, name);

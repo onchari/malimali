@@ -8,6 +8,15 @@ const appSource = fs.readFileSync(
   path.join(__dirname, "..", "app.js"),
   "utf8",
 );
+const root = path.join(__dirname, "..");
+const stagingRoot = path.join(root, "staging");
+const hasStagingBuild = fs.existsSync(stagingRoot);
+function readStagingOrRoot(relativePath) {
+  return fs.readFileSync(
+    path.join(hasStagingBuild ? stagingRoot : root, relativePath),
+    "utf8",
+  );
+}
 
 function extractFunction(source, name) {
   const declaration = new RegExp(`function\\s+${name}\\s*\\(`);
@@ -147,10 +156,7 @@ test("development seed data is release-versioned and auto-updates", () => {
 });
 
 test("shoe size matching treats numeric strings and numbers as the same size", () => {
-  const stagingSource = fs.readFileSync(
-    path.join(__dirname, "..", "staging", "app.js"),
-    "utf8",
-  );
+  const stagingSource = readStagingOrRoot("app.js");
   for (const source of [appSource, stagingSource]) {
     const context = vm.createContext({});
     vm.runInContext(
@@ -170,10 +176,7 @@ test("shoe size matching treats numeric strings and numbers as the same size", (
 });
 
 test("item deletion closes the detail sheet and awaits inventory refresh", () => {
-  const stagingSource = fs.readFileSync(
-    path.join(__dirname, "..", "staging", "app.js"),
-    "utf8",
-  );
+  const stagingSource = readStagingOrRoot("app.js");
   const inventorySource = fs.readFileSync(
     path.join(__dirname, "..", "Inventory", "inventory-items.js"),
     "utf8",
@@ -195,7 +198,7 @@ test("item deletion closes the detail sheet and awaits inventory refresh", () =>
 test("CRUD sheets and sales refreshes use null-safe closes and awaited refreshes", () => {
   const salesSources = [
     fs.readFileSync(path.join(__dirname, "..", "Sales", "sales.js"), "utf8"),
-    fs.readFileSync(path.join(__dirname, "..", "staging", "Sales", "sales.js"), "utf8"),
+    readStagingOrRoot(path.join("Sales", "sales.js")),
   ];
   for (const source of salesSources) {
     assert.match(source, /async function refreshSalesAfterSave/);
@@ -204,7 +207,7 @@ test("CRUD sheets and sales refreshes use null-safe closes and awaited refreshes
 
   const appSources = [
     appSource,
-    fs.readFileSync(path.join(__dirname, "..", "staging", "app.js"), "utf8"),
+    readStagingOrRoot("app.js"),
   ];
   for (const source of appSources) {
     assert.match(source, /await renderWishlistPage\(\)/);

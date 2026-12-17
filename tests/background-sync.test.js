@@ -12,17 +12,18 @@ const engineSource = fs.readFileSync(
   path.resolve(__dirname, "..", "Sync_Core_plugin", "src", "sync-engine.js"),
   "utf8",
 );
-const stagingEngineSource = fs.readFileSync(
-  path.resolve(
-    __dirname,
-    "..",
-    "staging",
-    "Sync_Core_plugin",
-    "src",
-    "sync-engine.js",
-  ),
-  "utf8",
+const stagingEnginePath = path.resolve(
+  __dirname,
+  "..",
+  "staging",
+  "Sync_Core_plugin",
+  "src",
+  "sync-engine.js",
 );
+const hasStagingBuild = fs.existsSync(path.resolve(__dirname, "..", "staging"));
+const stagingEngineSource = hasStagingBuild
+  ? fs.readFileSync(stagingEnginePath, "utf8")
+  : engineSource;
 
 function extractFunction(source, name) {
   const match = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`).exec(

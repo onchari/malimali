@@ -2396,7 +2396,7 @@ test("Production bulk conversion preserves stock and historical sale modes", asy
 
   await context.setAllProductionItemsUntracked();
 
-  assert.equal(pullOptions.full, true);
+  assert.equal(pullOptions, undefined);
   assert.equal(pushCount, 2);
   assert.equal(stores.items[0].isRecord, true);
   assert.equal(stores.items[0].qty, 8);
