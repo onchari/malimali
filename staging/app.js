@@ -12245,6 +12245,22 @@ function _formatSyncHistoryDuration(log) {
     : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
+function _formatSyncHistoryType(log) {
+  const labels = {
+    incremental_pull: "Incremental download",
+    full_pull: "Full download",
+    realtime: "Realtime update",
+    upload: "Queued upload",
+    background_upload: "Background upload",
+  };
+  if (labels[log.syncType]) return labels[log.syncType];
+  return log.direction === "pull"
+    ? "Incremental download"
+    : log.direction === "push"
+      ? "Queued upload"
+      : "Unknown";
+}
+
 async function renderSyncHistory() {
   const body = document.getElementById("sync-history-rows");
   const summary = document.getElementById("sync-history-summary");
@@ -12271,7 +12287,7 @@ async function renderSyncHistory() {
     if (!logs.length) {
       const row = document.createElement("tr");
       const cell = document.createElement("td");
-      cell.colSpan = 9;
+      cell.colSpan = 10;
       cell.textContent = "Sync attempts will appear here.";
       row.appendChild(cell);
       body.appendChild(row);
@@ -12305,6 +12321,7 @@ async function renderSyncHistory() {
             ? "Upload"
             : log.direction || "Unknown",
       );
+      addCell(_formatSyncHistoryType(log));
       const synced = Object.entries(log.collectionCounts || {})
         .filter(([, count]) => Number(count) > 0)
         .map(([collection, count]) => `${collection} (${count})`)
@@ -15694,6 +15711,7 @@ if (
       checkPublishedAppVersion();
       navigator.serviceWorker.addEventListener("message", (e) => {
         if (e.data && e.data.type === "BACKGROUND_SYNC") {
+          if (_activeSettingsTab === "sync-logs") renderSyncHistory();
           if (fbReady && fbDb && navigator.onLine)
             forcePushToFirebase(true)
               .then(() => pullFromFirebase(true))
@@ -15704,6 +15722,7 @@ if (
                 updateSyncDot();
               });
         } else if (e.data && e.data.type === "BACKGROUND_SYNC_FAILED") {
+          if (_activeSettingsTab === "sync-logs") renderSyncHistory();
           _lastSyncError = e.data.error || "Background sync failed";
           setFbStatus("error");
           console.error("[SYNC] background sync failed:", _lastSyncError);

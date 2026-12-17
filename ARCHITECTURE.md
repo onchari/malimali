@@ -101,7 +101,7 @@ Customer records and customer transactions support customer lookup and related a
 
 ### IndexedDB
 
-The database is opened at schema version `17` in `app.js`. Production uses `InventoryApp`; development uses `InventoryApp_dev`. They are separate browser databases.
+The database is opened at schema version `19` in `app.js`. Production uses `InventoryApp`; development uses `InventoryApp_dev`. They are separate browser databases.
 
 | Store | Purpose |
 | --- | --- |
@@ -121,6 +121,8 @@ The database is opened at schema version `17` in `app.js`. Production uses `Inve
 | `sync_meta` | Sync clock, lease, and pull-cursor metadata. |
 | `sync_dead_letters` | Failed sync entries retained for diagnosis/recovery. |
 | `sync_audit` | Local sync audit records. |
+| `sync_sessions` | Bounded local run history, including stable run IDs and bounded stage attempts. |
+| `sync_events` | Bounded local, redacted activity log with run and stage correlation IDs. |
 
 Use the `dbAll`, `dbGet`, `dbAdd`, `dbPut`, and `dbDelete` helpers for ordinary local CRUD. Syncable writes generally update the record, Lamport/HLC metadata, and outbox together. The specialized sale persistence path additionally makes its stock/sale writes atomic.
 
@@ -130,9 +132,26 @@ The configured project is `mandela-generals`. Production uses the unprefixed col
 
 Syncable data includes items, sales, footwear sizes, stock moves, finances, business days, wishlist entries, purchase budgets, customers, and customer transactions. Types and photos are local-only. Firestore document IDs are based on each record's `fbId`.
 
-Records carry sync version/client/time/mutation metadata. Local changes enter the durable outbox; queue processing writes deterministic documents and represents deletes as tombstones. Pull applies remote records to IndexedDB, uses per-collection update cursors where available, and falls back to full collection reads when incremental pulls are unavailable. A sync lock/lease coordinates work across tabs, and realtime listeners refresh local views.
+Records carry sync version/client/time/mutation metadata. Local changes enter the durable outbox; queue processing writes deterministic documents and represents deletes as tombstones. Normal pulls and realtime listeners use per-collection update cursors; incremental pull failures stop instead of falling back to full collection reads. Full reads are reserved for explicit recovery. `runNormalSync()` coalesces same-tab triggers and holds the shared Web Lock and renewable IndexedDB lease across the selected push/pull workflow, result validation, cursor commit and cleanup. Startup, local-change, online/visibility recovery, listener retry, service-worker and manual triggers use this coordinator. Coordinated pulls apply remote deletion markers in a separate stage and defer cursors until validation succeeds.
 
 Settings also exposes explicit recovery operations. **Restoring local data from cloud replaces local syncable data and discards unsynced local changes; it is not a merge or a Firestore backup restore.**
+
+### Sync monitoring and current limits
+
+- Sync Management is available from Settings and reads the current IndexedDB outbox, dead letters, first-sync checkpoints, session summaries, and recent events. It does not run a second sync process.
+- First Sync and normal-sync coordinator runs record stages in the existing local session/event stores. Normal push/pull share one session, direction-specific skipped stages include reasons, and the history shows the current/last stage and completed-stage count; comprehensive result invariants and independent upload read-back remain unimplemented.
+- First Sync records a local per-environment device registration, probes server read access for every supported collection before downloading, verifies local persistence before advancing page cursors, and checks footwear/customer links plus a report-only stock ledger. No remote device/initialization registry or consistent multi-collection snapshot boundary is available in the current client-only design.
+- First Sync downloads the full business dataset once, derives its totals from the completed paginated downloads without separate aggregate count reads, then performs a timestamp-based catch-up for records changed since the run began. Subsequent pulls and realtime listeners use per-collection `_syncUpdatedAt` cursors; failed incremental pulls stop visibly rather than falling back to full collection reads. Full stock snapshots and the report-only comparison run only during explicit full recovery, not routine incremental pulls.
+- The collection summary shows the latest locally recorded event per collection; it is an activity view, not a remote integrity or device-health check.
+- Session history is device-local and bounded to 100 sessions and 1,000 events. Events exclude record payloads and redact common credential-like strings.
+- Incremental pull queries use `_syncUpdatedAt`; a successful query does not include legacy documents where that field is missing. A full pull is currently needed to discover those documents.
+- Moving an exhausted operation to `sync_dead_letters` and removing it from `sync_queue` uses one IndexedDB transaction. If that archive transaction fails, the operation remains in the queue as a retained dead-letter and is excluded from automatic upload.
+- Outbox errors are classified; retryable failures use bounded exponential backoff with jitter adapted for slow/data-saving connections. Pull errors surface instead of being treated as an empty/optional collection.
+- New queued payloads carry a sync schema version, unsupported future payloads are rejected, and normal sync checks that the local IndexedDB version matches the app. Unmarked legacy payloads remain accepted. Outbox compaction is limited to mutable records; sales and stock movements are preserved.
+- Pull page sizes adapt to browser-reported network quality and measured page latency. Conflict outcomes use the existing HLC policy; queued local writes superseded by newer remote versions are retained in dead letters for review. There is no entity-specific merge policy or manual conflict-resolution workflow.
+- Local device health stores this browser profile's last-seen time, last sync status, last successful sync, and latest error in `sync_meta`; Sync Management displays those local values only. It is not a remote device registry or cross-device health check.
+- The app has no authenticated remote device registry, periodic cross-device reconciliation, tombstone acknowledgement/garbage collection, or Firebase Storage attachment sync. Do not add remote administrative recovery or destructive cleanup until Firebase authentication, security rules, and retention/conflict policies are designed.
+- The management page currently reports this browser only. Individual dead-letter inspection is available; manual per-operation retry, remote-device views, and cross-device integrity repair are not yet implemented.
 
 ## Offline and update behavior
 

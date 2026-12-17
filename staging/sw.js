@@ -4,7 +4,7 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const CACHE_VERSION = "2026.12.17.18";
+const CACHE_VERSION = "2026.12.17.19";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
@@ -14,9 +14,9 @@ const APP_FILES = [
   "./index.html",
   "./app.css",
   "./app.js",
-  "./app.js?v=20261217.04",
+  "./app.js?v=20261217.05",
   "./Sync_Core_plugin/src/sync-engine.js",
-  "./Sync_Core_plugin/src/sync-engine.js?v=20261217.04",
+  "./Sync_Core_plugin/src/sync-engine.js?v=20261217.05",
   "./Inventory/inventory.html",
   "./Inventory/inventory.html?v=20261217.03",
   "./Inventory/stocklist.html?v=20261217.03",
@@ -234,6 +234,29 @@ function writeBackgroundSyncMeta(database, value) {
     transaction.onabort = () =>
       reject(transaction.error || new Error("Sync metadata transaction aborted"));
   });
+}
+
+async function saveBackgroundSyncLog(database, entry) {
+  try {
+    await writeBackgroundSyncMeta(database, entry);
+    return true;
+  } catch (error) {
+    console.error("[SW] Could not save sync history:", error);
+    return false;
+  }
+}
+
+async function pruneBackgroundSyncLogs(database) {
+  try {
+    const logs = (await readBackgroundSyncStore(database, "sync_meta"))
+      .filter((entry) => String(entry.key || "").startsWith("sync-log:"))
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+    for (const entry of logs.slice(500)) {
+      await deleteBackgroundSyncMeta(database, entry.key);
+    }
+  } catch (error) {
+    console.error("[SW] Could not prune sync history:", error);
+  }
 }
 
 function deleteBackgroundSyncMeta(database, key) {
@@ -624,6 +647,7 @@ async function syncBackgroundOutbox(environment) {
   const database = await openBackgroundSyncDatabase(config.database);
   let leaseOwner = null;
   let leaseRenewTimer = null;
+  let syncLog = null;
   try {
     if (
       !database.objectStoreNames.contains("sync_queue") ||
@@ -694,6 +718,42 @@ async function syncBackgroundOutbox(environment) {
     const entries = Array.from(newestByRecord.values()).sort(
       (a, b) => (a.createdAt || 0) - (b.createdAt || 0),
     );
+    if (entries.length) {
+      const collectionCounts = {};
+      for (const entry of entries) {
+        const collection = entry.collection || "unknown";
+        collectionCounts[collection] = (collectionCounts[collection] || 0) + 1;
+      }
+      const startedAt = new Date().toISOString();
+      const clientId =
+        entries[0].payload?._syncClient ||
+        entries[0].clientId ||
+        "background-worker";
+      const logId =
+        self.crypto && self.crypto.randomUUID
+          ? self.crypto.randomUUID()
+          : Date.now() + "-" + Math.random().toString(36).slice(2);
+      syncLog = {
+        key: "sync-log:" + logId,
+        direction: "push",
+        syncType: "background_upload",
+        deviceId: clientId,
+        deviceName: "Background sync",
+        environment,
+        status: "in_progress",
+        startedAt,
+        updatedAt: startedAt,
+        finishedAt: null,
+        collections: Object.keys(collectionCounts),
+        collectionCounts,
+        recordsTotal: entries.length,
+        recordsProcessed: 0,
+        recordsFailed: 0,
+        error: null,
+      };
+      await saveBackgroundSyncLog(database, syncLog);
+      await pruneBackgroundSyncLogs(database);
+    }
     const needsForeignKeys = entries.some(
       (entry) =>
         entry.operation !== "delete" &&
@@ -774,6 +834,7 @@ async function syncBackgroundOutbox(environment) {
           total: Math.max(entries.length, resumeDone + entries.length),
         });
         processed++;
+        if (syncLog) syncLog.recordsProcessed = processed;
       } catch (error) {
         entry.status = "pending";
         entry.lastError = error.message || String(error);
@@ -789,6 +850,18 @@ async function syncBackgroundOutbox(environment) {
         entry.status !== "done" && entry.status !== "dead-letter",
     );
     if (!outstanding) await deleteBackgroundSyncMeta(database, resumeKey);
+    if (syncLog) {
+      const finishedAt = new Date().toISOString();
+      syncLog.status = "passed";
+      syncLog.updatedAt = finishedAt;
+      syncLog.finishedAt = finishedAt;
+      syncLog.durationMs = Math.max(
+        0,
+        Date.parse(finishedAt) - Date.parse(syncLog.startedAt),
+      );
+      syncLog.recordsProcessed = processed;
+      await saveBackgroundSyncLog(database, syncLog);
+    }
     const backgroundSync = self.registration && self.registration.sync;
     if (
       remaining.some(
@@ -799,6 +872,21 @@ async function syncBackgroundOutbox(environment) {
       typeof backgroundSync.register === "function"
     )
       await backgroundSync.register("firebase-sync-" + environment);
+  } catch (error) {
+    if (syncLog) {
+      const finishedAt = new Date().toISOString();
+      syncLog.status = "failed";
+      syncLog.updatedAt = finishedAt;
+      syncLog.finishedAt = finishedAt;
+      syncLog.durationMs = Math.max(
+        0,
+        Date.parse(finishedAt) - Date.parse(syncLog.startedAt),
+      );
+      syncLog.recordsFailed = 1;
+      syncLog.error = error.message || String(error);
+      await saveBackgroundSyncLog(database, syncLog);
+    }
+    throw error;
   } finally {
     if (leaseRenewTimer && typeof clearInterval === "function")
       clearInterval(leaseRenewTimer);
