@@ -2034,7 +2034,11 @@ test("sync attempts persist direction, device, timing, records, and result", asy
     let id = 0;
     const context = vm.createContext({
       db: { objectStoreNames: { contains: () => true } },
-      navigator: { platform: "Test platform" },
+      navigator: {
+        platform: "Win32",
+        userAgent:
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+      },
       document: { dispatchEvent: (event) => events.push(event) },
       CustomEvent: class {
         constructor(type, options) {
@@ -2084,9 +2088,14 @@ test("sync attempts persist direction, device, timing, records, and result", asy
     assert.equal(pullLog.direction, "pull", name);
     assert.equal(pullLog.syncType, "full_pull", name);
     assert.equal(pullLog.deviceId, "device-test", name);
-    assert.equal(pullLog.deviceName, "Test platform", name);
+    assert.equal(pullLog.deviceName, "Windows_device-t_Chrome", name);
     assert.equal(pullLog.environment, "staging", name);
     assert.equal(pullLog.status, "passed", name);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(pullLog.failureDetails)),
+      [],
+      name,
+    );
     assert.deepEqual(
       JSON.parse(JSON.stringify(pullLog.collectionCounts)),
       { items: 2, sales: 1 },
@@ -2111,6 +2120,35 @@ test("sync attempts persist direction, device, timing, records, and result", asy
       { items: 2, sales: 1 },
       name,
     );
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(blockedLog.failureDetails)),
+      [],
+      name,
+    );
+
+    const failedLogId = await context._startSyncLog("push", {
+      syncType: "upload",
+      collections: ["items"],
+      recordsTotal: 1,
+    });
+    const failureDetails = [
+      {
+        collection: "items",
+        operation: "upsert",
+        recordKey: "item-42",
+        error: "Permission denied",
+      },
+    ];
+    await context._finishSyncLog(failedLogId, "failed", {
+      recordsFailed: 1,
+      error: "Permission denied",
+      failureDetails,
+    });
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(records.get(failedLogId).failureDetails)),
+      failureDetails,
+      name,
+    );
     assert.ok(events.length >= 5, `${name}: log updates notify the settings page`);
   }
 });
@@ -2127,9 +2165,37 @@ test("sync history is available as an accessible Settings tab in both builds", (
     const html = fs.readFileSync(indexPath, "utf8");
     assert.match(html, /id="settings-tab-sync-logs"[\s\S]*?role="tab"/, name);
     assert.match(html, /id="settings-panel-sync-logs"[\s\S]*?role="tabpanel"/, name);
-    assert.match(html, /Started[\s\S]*Finished[\s\S]*Device[\s\S]*Direction[\s\S]*Sync type[\s\S]*What synced[\s\S]*Status/, name);
+    assert.match(
+      html,
+      /<th scope="col">Time<\/th>[\s\S]*?<th scope="col">Device<\/th>[\s\S]*?<th scope="col">Activity<\/th>[\s\S]*?<th scope="col">Data changed<\/th>[\s\S]*?<th scope="col">Records<\/th>[\s\S]*?<th scope="col">Result<\/th>/,
+      name,
+    );
+    assert.doesNotMatch(html, /<th scope="col">Finished<\/th>/, name);
+    assert.doesNotMatch(html, /<th scope="col">Duration<\/th>/, name);
+    assert.doesNotMatch(html, /<th scope="col">Error<\/th>/, name);
     assert.match(app, /SETTINGS_TABS = \["general", "stock", "plugins", "sync-logs"\]/, name);
     assert.match(app, /if \(_activeSettingsTab === "sync-logs"\) renderSyncHistory\(\)/, name);
+    assert.match(app, /label: "Started"[\s\S]*?label: "Finished"[\s\S]*?label: "Duration"[\s\S]*?label: "How long ago"/, name);
+    assert.match(app, /sync-history-failure/);
+    assert.match(app, /failure\.recordKey/);
+  }
+});
+
+test("sync history formats recent activity age", () => {
+  const now = Date.parse("2026-12-17T20:00:00.000Z");
+  class FixedDate extends Date {
+    static now() {
+      return now;
+    }
+  }
+  for (const source of [appSource, stagingAppSource]) {
+    const context = vm.createContext({ Date: FixedDate });
+    vm.runInContext(extractFunction(source, "_formatSyncHistoryAge"), context);
+    assert.equal(
+      context._formatSyncHistoryAge("2026-12-17T19:58:00.000Z"),
+      "2 min ago",
+    );
+    assert.equal(context._formatSyncHistoryAge("invalid"), "—");
   }
 });
 
@@ -2419,6 +2485,7 @@ test("local apps can select Staging but cannot access Production", async () => {
       "fb-sync-actions-wrap",
       "fb-diagnostics-wrap",
       "staging-clone-wrap",
+      "staging-seed-wrap",
     ]) {
       elements.set(id, element());
     }
@@ -2499,11 +2566,13 @@ test("local apps can select Staging but cannot access Production", async () => {
     );
 
     context.DB_NAME = "InventoryApp_staging";
+    context.currentUser = { role: "super" };
     context.updateFirebaseEnvUI();
     assert.equal(elements.get("fb-env-prod").style.display, "none", name);
     assert.equal(elements.get("fb-env-stage").classList.active, true, name);
     assert.equal(elements.get("fb-sync-actions-wrap").style.display, "", name);
     assert.equal(elements.get("staging-clone-wrap").style.display, "none", name);
+    assert.equal(elements.get("staging-seed-wrap").style.display, "", name);
 
     const promptsBeforeBlockedActions = confirmations.length;
     await context.cloneProductionDataToStaging();
@@ -2519,5 +2588,93 @@ test("local apps can select Staging but cannot access Production", async () => {
     assert.equal(context.isLocalHost(), true, `${name}: local network`);
     context.location.hostname = "example.com";
     assert.equal(context.isLocalHost(), false, `${name}: public host`);
+  }
+});
+
+test("Staging seed reset is restricted to the local Staging database", async () => {
+  for (const source of [appSource, stagingAppSource]) {
+    let environment = "production";
+    let promptCount = 0;
+    let clearStores = null;
+    let seedRuns = 0;
+    const deletedKeys = [];
+    const context = vm.createContext({
+      getFirebaseEnv: () => environment,
+      DB_NAME: "InventoryApp_staging",
+      currentUser: { role: "super" },
+      prompt: () => {
+        promptCount++;
+        return "SEED";
+      },
+      toast() {},
+      DB: {
+        clearAll: async (stores) => {
+          clearStores = stores;
+        },
+      },
+      STORES: {
+        ITEMS: "items",
+        SALES: "sales",
+        SIZES: "shoe_sizes",
+        FINANCES: "finances",
+        BDAYS: "business_days",
+        TYPES: "types",
+        WISHLIST: "wishlist",
+        PURCHASE_BUDGETS: "purchase_budgets",
+      },
+      _withSyncLock: async (operation) => operation(),
+      _withSyncLease: async (operation) => operation(() => {}),
+      dbAll: async (store) =>
+        store === "sync_meta" ? [{ key: "sync-log:old" }, { key: "hlc" }] : [],
+      dbDelete: async (_store, key) => deletedKeys.push(key),
+      allItems: [],
+      activeDay: null,
+      types: [],
+      _selectedWishlistIds: new Set(),
+      _activeWishlistView: "main",
+      clearAllPhotoCache() {},
+      _clearAllDayReconKeys() {},
+      async loadTypes() {},
+      async seedDevDatabase() {
+        seedRuns++;
+      },
+      async runStockLedgerMigrationCutover() {},
+      async loadActiveDay() {},
+      async enrichShoeItems() {},
+      async renderList() {},
+      async renderDashboard() {},
+      updateHeader() {},
+      async updateLowStockBadge() {},
+      async renderWishlistPage() {},
+      async renderPurchaseBudget() {},
+      async renderDaySessionsList() {},
+      renderDayState() {},
+      async renderSyncHistory() {},
+      updateSyncDot() {},
+      console: { error() {} },
+    });
+    vm.runInContext(
+      "async " + extractFunction(source, "rebuildStagingDatabaseWithSeed"),
+      context,
+    );
+
+    await context.rebuildStagingDatabaseWithSeed();
+    assert.equal(promptCount, 0);
+    assert.equal(clearStores, null);
+
+    environment = "staging";
+    context.currentUser = { role: "user" };
+    await context.rebuildStagingDatabaseWithSeed();
+    assert.equal(promptCount, 0);
+    assert.equal(clearStores, null);
+
+    context.currentUser = { role: "super" };
+    await context.rebuildStagingDatabaseWithSeed();
+    assert.ok(clearStores.includes("sales"));
+    assert.ok(clearStores.includes("business_days"));
+    assert.ok(clearStores.includes("sync_queue"));
+    assert.ok(!clearStores.includes("sync_meta"));
+    assert.deepEqual(deletedKeys, ["sync-log:old"]);
+    assert.equal(seedRuns, 1);
   }
 });

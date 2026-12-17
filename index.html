@@ -1728,6 +1728,20 @@
             Deploy Staging data to Production
           </button>
         </div>
+        <div id="staging-seed-wrap" style="display: none; margin-top: 12px">
+          <p class="settings-hint">
+            Replace this device’s local Staging database with the Development
+            sample dataset. Sample changes may sync to Staging; this does not
+            delete Staging cloud data or touch Production.
+          </p>
+          <button
+            type="button"
+            class="settings-btn settings-btn--purple"
+            onclick="rebuildStagingDatabaseWithSeed()"
+          >
+            Reset Staging database &amp; load sample data
+          </button>
+        </div>
 
         <input type="hidden" id="fb-config-input" />
 
@@ -2206,11 +2220,12 @@
         hidden
       >
         <div class="sync-history-header">
-          <div>
+          <div class="sync-history-heading">
+            <p class="sync-history-eyebrow">SYNC ACTIVITY</p>
             <h2>Sync History</h2>
             <p class="settings-hint">
-              Incremental and full downloads, realtime updates, and foreground
-              or background uploads. The latest 500 attempts are kept locally.
+              Review downloads, uploads, realtime updates, and sync results.
+              History is stored on this device.
             </p>
           </div>
           <div class="sync-history-actions">
@@ -2230,27 +2245,48 @@
             </button>
           </div>
         </div>
-        <p id="sync-history-summary" class="sync-history-summary" aria-live="polite">
-          Loading sync history…
-        </p>
+        <div
+          id="sync-history-summary"
+          class="sync-history-overview"
+          role="group"
+          aria-label="Sync summary"
+          aria-live="polite"
+        >
+          <div class="sync-history-stat">
+            <span class="sync-history-stat-label">Attempts</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">recent on this device</small>
+          </div>
+          <div class="sync-history-stat">
+            <span class="sync-history-stat-label">Successful</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">completed syncs</small>
+          </div>
+          <div class="sync-history-stat" data-tone="attention">
+            <span class="sync-history-stat-label">Needs attention</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">issues to review</small>
+          </div>
+          <div class="sync-history-stat">
+            <span class="sync-history-stat-label">Records processed</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">across these attempts</small>
+          </div>
+        </div>
         <div class="sync-history-table-wrap">
           <table class="sync-history-table">
             <thead>
               <tr>
-                <th scope="col">Started</th>
-                <th scope="col">Finished</th>
+                <th scope="col">Time</th>
                 <th scope="col">Device</th>
-                <th scope="col">Direction</th>
-                <th scope="col">Sync type</th>
-                <th scope="col">What synced</th>
+                <th scope="col">Activity</th>
+                <th scope="col">Data changed</th>
                 <th scope="col">Records</th>
-                <th scope="col">Status</th>
-                <th scope="col">Duration</th>
-                <th scope="col">Error</th>
+                <th scope="col">Result</th>
               </tr>
             </thead>
             <tbody id="sync-history-rows">
-              <tr><td colspan="10">Loading sync history…</td></tr>
+              <tr><td colspan="6">Loading sync history…</td></tr>
             </tbody>
           </table>
         </div>
