@@ -12,7 +12,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-    <meta name="theme-color" content="#008f55" />
+    <meta name="theme-color" content="#176b4d" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Mandela General Stores" />
@@ -36,16 +36,31 @@
 
     <!-- ── External CSS ─────────────────────────────────────────── -->
     <!-- Animate.css - used for shake/pulse animations -->
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css"
+    />
     <!-- Font Awesome 6 - nav icons, action icons -->
     <link
       rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
     />
+    <!-- Material 3 template typography/icons -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap"
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0"
+    />
     <!-- App styles -->
-    <link rel="stylesheet" href="dreams-pos-main/assets/css/style.css" />
-    <link rel="stylesheet" href="app.css?v=20261213.19" />
-    <link rel="stylesheet" href="Inventory/inventory.css?v=20261213.13" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261213.13" />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="Sync_UI_plugin/src/sync-plugin.css" />
+    <link rel="stylesheet" href="Inventory/inventory.css" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261215.05" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -64,17 +79,17 @@
         setDoc,
         deleteDoc,
         getDocs,
-        getDocsFromServer,
         onSnapshot,
         writeBatch,
         serverTimestamp,
         query,
         where,
-        documentId,
         orderBy,
         startAfter,
         limit,
+        documentId,
         runTransaction,
+        Timestamp,
       } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
       window._fbImports = {
@@ -87,17 +102,17 @@
         setDoc,
         deleteDoc,
         getDocs,
-        getDocsFromServer,
         onSnapshot,
         writeBatch,
         serverTimestamp,
         query,
         where,
-        documentId,
         orderBy,
         startAfter,
         limit,
+        documentId,
         runTransaction,
+        Timestamp,
       };
     </script>
     <script>
@@ -449,10 +464,18 @@
             flex-shrink: 0;
           "
         />
-        <div class="header-brand-copy">
-          <span class="header-brand-name">Mandela General Stores</span>
-          <span class="header-brand-tagline">Smart Stock • Better Business</span>
-        </div>
+        <span
+          class="header-brand-name"
+          style="
+            font-size: 15px;
+            font-weight: 800;
+            color: white;
+            letter-spacing: -0.3px;
+            white-space: nowrap;
+          "
+        >
+          Mandela General Stores
+        </span>
       </div>
 
       <!-- User menu (hidden until login) -->
@@ -475,26 +498,10 @@
         id="user-menu-wrap"
         style="position: relative; flex-shrink: 0; display: none"
       >
-        <!-- Sync status badge — dot + short label next to username -->
-        <button
-          type="button"
-          id="sync-dot"
-          class="sync-badge"
-          aria-controls="sync-bar"
-          aria-expanded="false"
-          onclick="openSyncPanel()"
-          title="Tap to manage sync"
-        >
-          <span class="sync-badge-dot"></span>
-          <span id="sync-badge-label" class="sync-badge-label">Sync</span>
-        </button>
-
         <!-- Pill button shows username; click opens dropdown -->
         <button
           class="user-pill"
           id="user-pill"
-          aria-label="Open profile menu"
-          title="Profile"
           onclick="toggleUserMenu()"
           style="display: none"
         ></button>
@@ -576,124 +583,57 @@
           </button>
         </div>
       </div>
-      <button
-        id="header-settings-btn"
-        class="header-settings-btn"
-        type="button"
-        onclick="showPage('settings')"
-        aria-label="Settings"
-        title="Settings"
-        style="display: none"
-      >
-        <i class="fa-solid fa-gear" aria-hidden="true"></i>
-      </button>
     </div>
     <!-- /header -->
 
-    <!-- ==============================================================
-     SYNC STATUS BAR
-     Compact status card below header. Shows sync state, stage progress,
-     and the action needed for the current state.
-     setFbStatus() in app.js controls this.
-     ============================================================== -->
-    <!-- ── SYNC STATUS BAR ──────────────────────────────────────────── -->
-    <div id="sync-bar" class="sync-status-bar">
-      <!-- Left: dot + status label -->
-      <div class="ssb-left">
-        <span id="sync-bar-dot" class="ssb-dot"></span>
-        <span id="sync-bar-text" class="ssb-text"></span>
-      </div>
-      <!-- Right: context-sensitive action buttons -->
-      <div id="ssb-actions" class="ssb-actions">
-        <button
-          id="ssb-btn-push"
-          class="ssb-btn ssb-btn-push"
-          onclick="syncPushOnly()"
-          style="display: none"
-          aria-label="Upload changes"
-          title="Upload changes"
-        >
-          <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>
-          <span class="ssb-btn-label">Upload</span>
-        </button>
-        <button
-          id="ssb-btn-pull"
-          class="ssb-btn ssb-btn-pull"
-          onclick="syncPullOnly()"
-          style="display: none"
-          aria-label="Download changes"
-          title="Download changes"
-        >
-          <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
-          <span class="ssb-btn-label">Download</span>
-        </button>
-        <button
-          id="ssb-btn-sync"
-          class="ssb-btn ssb-btn-sync"
-          onclick="runForceSync()"
-          aria-label="Sync changes"
-          title="Sync changes"
-        >
-          <i class="fa-solid fa-rotate" aria-hidden="true"></i>
-          <span class="ssb-btn-label">Sync</span>
-        </button>
-        <button
-          id="ssb-btn-offline"
-          class="ssb-btn ssb-btn-offline"
-          onclick="retryConnection()"
-          style="display: none"
-          aria-label="Reconnect to Firebase"
-          title="Reconnect to Firebase"
-        >
-          <i class="fa-solid fa-wifi" aria-hidden="true"></i>
-          <span class="ssb-btn-label">Reconnect</span>
-        </button>
-      </div>
-      <div
-        id="sync-progress"
-        class="sync-progress"
-        role="status"
-        aria-live="polite"
+    <button
+      type="button"
+      id="sync-status-bar"
+      class="global-sync-status-bar"
+      data-network="online"
+      data-connection="connecting"
+      data-operation="idle"
+      onclick="openSyncPage()"
+      aria-label="Checking sync status. Open the Sync page."
+    >
+      <span class="global-sync-network">
+        <span class="global-sync-network-dot" aria-hidden="true"></span>
+        <span id="sync-status-network">Online</span>
+      </span>
+      <i
+        id="sync-status-icon"
+        class="fa-solid fa-circle-check global-sync-icon"
+        aria-hidden="true"
+      ></i>
+      <span class="global-sync-summary">
+        <strong id="sync-status-title">Checking connection…</strong>
+        <span id="sync-status-detail"></span>
+      </span>
+      <span id="sync-status-progress" class="global-sync-progress" hidden>
+        <span id="sync-status-operation"></span>
+        <strong id="sync-status-percent"></strong>
+      </span>
+      <span
+        id="sync-status-progress-track"
+        class="global-sync-progress-track"
+        role="progressbar"
+        aria-label="Synchronization progress"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
         hidden
       >
-        <div class="sync-progress-heading">
-          <span id="sync-progress-label" class="sync-progress-label"
-            >Syncing</span
-          >
-          <span id="sync-progress-count" class="sync-progress-count"
-            >No changes waiting</span
-          >
-        </div>
-        <div id="sync-progress-activity" class="sync-progress-activity"></div>
-        <div class="sync-progress-row">
-          <div
-            class="sync-progress-track"
-            role="progressbar"
-            aria-label="Synchronization progress"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow="100"
-          >
-            <div
-              id="sync-progress-fill"
-              class="sync-progress-fill"
-              style="width: 100%"
-            ></div>
-          </div>
-          <span id="sync-progress-percent" class="sync-progress-percent"
-            >100%</span
-          >
-        </div>
-      </div>
-    </div>
+        <span
+          id="sync-status-progress-fill"
+          class="global-sync-progress-fill"
+        ></span>
+      </span>
+      <span id="sync-status-pending" class="global-sync-pending" hidden></span>
+      <span id="sync-status-last" class="global-sync-last" hidden></span>
+      <i class="fa-solid fa-chevron-right global-sync-chevron" aria-hidden="true"></i>
+    </button>
 
-    <!-- ==============================================================
-     NOTIFICATION OVERLAY & PANEL
-     Slides down from top when bell icon is tapped (future use).
-     Currently used for Sync History log.
-     ============================================================== -->
-
-    <!-- Semi-transparent backdrop - closes panel on tap -->
+    <!-- Sync plugin panel -->
     <div
       id="notif-backdrop"
       onclick="toggleNotifPanel()"
@@ -706,7 +646,6 @@
       "
     ></div>
 
-    <!-- Notification panel -->
     <div
       id="notif-panel"
       style="
@@ -715,104 +654,38 @@
         top: 0;
         left: 0;
         right: 0;
-        max-width: 520px;
+        width: min(920px, calc(100vw - 24px));
+        max-height: 92vh;
         margin: 0 auto;
         z-index: 999;
-        background: var(--surface);
-        border-radius: 0 0 16px 16px;
-        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
-        overflow: hidden;
+        overflow-y: auto;
       "
     >
-      <!-- Panel header -->
-      <div
-        style="
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 52px 18px 12px;
-          background: linear-gradient(135deg, #1e7a3e, #2d9e54);
-        "
-      >
-        <div style="font-size: 16px; font-weight: 800; color: white">
-          Sync History
-        </div>
-        <div style="display: flex; gap: 10px; align-items: center">
-          <button
-            onclick="clearNotifs()"
-            style="
-              font-size: 12px;
-              font-weight: 700;
-              color: white;
-              background: rgba(255, 255, 255, 0.2);
-              border: none;
-              border-radius: 6px;
-              padding: 5px 12px;
-              cursor: pointer;
-              font-family: var(--sans);
-            "
-          >
-            Clear all
-          </button>
-          <button
-            onclick="toggleNotifPanel()"
-            style="
-              font-size: 22px;
-              background: none;
-              border: none;
-              cursor: pointer;
-              color: white;
-              line-height: 1;
-              padding: 0 4px;
-            "
-          >
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-      </div>
-
-      <!-- Log entries injected here by addSyncLog() -->
-      <div
-        id="notif-list"
-        style="padding: 0 18px 16px; max-height: 55vh; overflow-y: auto"
-      >
-        <div
-          style="
-            text-align: center;
-            padding: 24px 0;
-            color: var(--muted);
-            font-size: 13px;
-          "
-        >
-          No sync events yet
-        </div>
+      <div id="sync-plugin-root" hidden></div>
+      <section id="sync-plugin-disabled" class="sync-plugin-disabled" hidden>
+        <h2>Sync panel unavailable</h2>
+        <p id="sync-plugin-disabled-message">
+          The Sync UI plugin is not installed.
+        </p>
+        <p class="settings-hint">
+          Seed data version: <strong id="dev-seed-data-version">1.0</strong>
+          · App: <strong id="dev-seed-app-version">1.3</strong>
+        </p>
+        <button type="button" onclick="openPluginManager()">
+          Open plugin manager
+        </button>
       </div>
     </div>
-    <!-- /notif-panel -->
 
     <!-- ==============================================================
      BOTTOM NAVIGATION BAR
-     Nav: Home - Inventory - Sales - Operations, with secondary destinations in More
-     Role-gated: app.js exposes only destinations in currentUser.tabs[]
-     Day open/close (Operations) does not lock or gray out these tabs
+     Nav: Dashboard - Inventory - Sales - Finances - Settings
+     Role-gated: app.js hides tabs based on currentUser.tabs[]
+     Day reconciliation does not lock or gray out the other tabs
      ============================================================== -->
     <div class="nav">
-      <div class="nav-template-brand" aria-hidden="true">
-        <img src="dreams-pos-main/assets/img/logo-small.png" alt="" />
-        <div>
-          <strong>Mandela</strong>
-          <span>General Stores</span>
-        </div>
-      </div>
-      <button
-        class="nav-btn active"
-        onclick="showPage('dash')"
-        id="tab-dash"
-        aria-label="Home"
-        title="Home"
-      >
-        <span class="icon"><i class="fa-solid fa-house"></i></span>
-        <span class="nav-label">Home</span>
+      <button class="nav-btn active" onclick="showPage('dash')" id="tab-dash">
+        <span class="icon"><i class="fa-solid fa-house"></i></span>Dashboard
       </button>
       <button
         class="nav-btn"
@@ -827,63 +700,15 @@
       </button>
       <button
         class="nav-btn"
-        onclick="showPage('customers')"
-        id="tab-customers"
-      >
-        <span class="icon"><i class="fa-solid fa-users"></i></span>Customers
-      </button>
-      <button
-        class="nav-btn"
         onclick="showPage('operations')"
         id="tab-operations"
       >
         <span class="icon"><i class="fa-solid fa-briefcase"></i></span
-        >Operations
+        >Finances
       </button>
       <button class="nav-btn" onclick="showPage('settings')" id="tab-settings">
         <span class="icon"><i class="fa-solid fa-gear"></i></span>Settings
       </button>
-      <button
-        class="nav-btn nav-more-button"
-        id="nav-more-button"
-        type="button"
-        onclick="toggleMoreNavMenu()"
-        aria-label="More destinations"
-        aria-controls="nav-more-menu"
-        aria-expanded="false"
-        title="More"
-        hidden
-      >
-        <span class="icon"><i class="fa-solid fa-ellipsis"></i></span>
-        <span class="nav-label">More</span>
-      </button>
-      <div
-        class="nav-more-menu"
-        id="nav-more-menu"
-        role="group"
-        aria-label="More destinations"
-        hidden
-        onkeydown="if(event.key === 'Escape') { event.stopPropagation(); toggleMoreNavMenu(false, true); }"
-      >
-        <button
-          id="nav-more-customers"
-          type="button"
-          onclick="openMoreNavPage('customers')"
-          hidden
-        >
-          <i class="fa-solid fa-users" aria-hidden="true"></i>
-          <span>Customers</span>
-        </button>
-        <button
-          id="nav-more-settings"
-          type="button"
-          onclick="openMoreNavPage('settings')"
-          hidden
-        >
-          <i class="fa-solid fa-gear" aria-hidden="true"></i>
-          <span>Settings</span>
-        </button>
-      </div>
     </div>
 
     <!-- ==============================================================
@@ -995,66 +820,106 @@
      Shows high-level KPIs, stock values, sales totals, insights.
      renderDashboard() in app.js populates all the *id* elements.
      ============================================================== -->
-    <div class="page active dreams-dashboard-page" id="page-dash">
-      <header class="page-header dreams-dashboard-header">
-        <div class="page-title">
-          <h4>Dashboard</h4>
-          <h6>Business overview and daily performance</h6>
+    <div class="page active" id="page-dash">
+      <div class="dash-welcome">
+        <div>
+          <h1>Dashboard</h1>
+          <p>Sales, stock, and business-day status at a glance.</p>
         </div>
+        <button
+          type="button"
+          class="dash-welcome-action"
+          onclick="showPage('sell')"
+        >
+          <i class="fa-solid fa-plus" aria-hidden="true"></i>
+          <span>New sale</span>
+        </button>
+      </div>
 
-      <div class="dash-period-bar dreams-dashboard-period" role="group" aria-label="Dashboard period">
+      <!-- ── Global search ────────────────────────────────────────── -->
+      <div class="gsc-wrap" id="gsc-wrap">
+        <div class="gsc-bar">
+          <i class="fa-solid fa-magnifying-glass gsc-icon"></i>
+          <input
+            type="search"
+            id="gsc-input"
+            class="gsc-input"
+            placeholder="Search items — name, code, type…"
+            autocomplete="off"
+            spellcheck="false"
+            oninput="gscOnInput(this.value)"
+            onkeydown="gscOnKey(event)"
+          />
+          <button
+            id="gsc-clear"
+            class="gsc-clear"
+            onclick="gscClear()"
+            style="display: none"
+            aria-label="Clear search"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <div id="gsc-results" class="gsc-results" style="display: none"></div>
+      </div>
+      <div
+        id="gsc-backdrop"
+        class="gsc-backdrop"
+        onclick="gscClear()"
+        style="display: none"
+      ></div>
+
+      <!-- ── Period selector ──────────────────────────────────────── -->
+      <div class="dash-period-bar">
         <button
           onclick="dashSetPeriod('today')"
           id="dash-period-today"
-          class="btn btn-white btn-sm fin-filter-btn active"
+          class="fin-filter-btn active"
         >
           Today
         </button>
         <button
           onclick="dashSetPeriod('week')"
           id="dash-period-week"
-          class="btn btn-white btn-sm fin-filter-btn"
+          class="fin-filter-btn"
         >
           This Week
         </button>
         <button
           onclick="dashSetPeriod('month')"
           id="dash-period-month"
-          class="btn btn-white btn-sm fin-filter-btn"
+          class="fin-filter-btn"
         >
           This Month
         </button>
         <button
           onclick="dashSetPeriod('all')"
           id="dash-period-all"
-          class="btn btn-white btn-sm fin-filter-btn"
+          class="fin-filter-btn"
         >
           All Time
         </button>
       </div>
 
       <!-- ── App overview & summary ───────────────────────────────── -->
-      <section class="card dash-summary dreams-dashboard-summary" id="d-summary-wrap">
-        <div class="card-header dash-summary-head">
-          <div class="page-title">
-            <h5 class="card-title mb-0">Business overview</h5>
-            <h6 id="d-summary-sub" class="dash-summary-sub">
+      <section class="dash-summary" id="d-summary-wrap">
+        <div class="dash-summary-head">
+          <div>
+            <div class="dash-summary-title">Overview</div>
+            <div id="d-summary-sub" class="dash-summary-sub">
               Business snapshot
-            </h6>
+            </div>
           </div>
           <span id="d-summary-period" class="dash-summary-period"></span>
         </div>
-        <div class="card-body">
-          <p id="d-summary-headline" class="dash-summary-headline"></p>
-          <div id="d-summary-cards" class="dash-summary-cards"></div>
-        </div>
+        <p id="d-summary-headline" class="dash-summary-headline"></p>
+        <div id="d-summary-cards" class="dash-summary-cards"></div>
       </section>
-      <section class="card dash-budget dreams-dashboard-budget" aria-labelledby="dash-budget-title">
-        <div class="card-header dash-budget-head">
-          <h5 class="card-title mb-0" id="dash-budget-title">Purchase budget</h5>
+      <section class="dash-budget" aria-labelledby="dash-budget-title">
+        <div class="dash-budget-head">
+          <span id="dash-budget-title">Purchase budget</span>
           <button
             type="button"
-            class="btn btn-primary btn-sm"
             onclick="
               showPage('inventory');
               showInventoryTab('wishlist');
@@ -1063,26 +928,60 @@
             Manage
           </button>
         </div>
-        <div class="card-body">
-          <div id="dash-budget-metrics" class="dash-budget-metrics">
-            No active purchase budget
-          </div>
+        <div id="dash-budget-metrics" class="dash-budget-metrics">
+          No active purchase budget
         </div>
       </section>
 
+      <!-- ── 7-day revenue spark line ─────────────────────────────── -->
       <div
         id="d-sparkline-wrap"
-        class="card dash-extra dreams-dashboard-sparkline"
-        style="display: none"
+        class="dash-extra"
+        style="
+          margin: 0 12px 8px;
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: var(--r-lg);
+          padding: 12px 14px;
+          display: none;
+        "
       >
-        <div class="card-header d-flex justify-content-between align-items-center">
-          <h5 class="card-title mb-0">7-day revenue</h5>
-          <strong id="d-spark-total" class="dash-spark-total"></strong>
+        <div
+          style="
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+          "
+        >
+          <span
+            style="
+              font-size: 11px;
+              font-weight: 700;
+              color: var(--muted);
+              text-transform: uppercase;
+              letter-spacing: 0.5px;
+            "
+            >7-Day Revenue</span
+          >
+          <span
+            id="d-spark-total"
+            style="
+              font-size: 12px;
+              font-weight: 800;
+              font-family: var(--mono);
+              color: var(--accent);
+            "
+          ></span>
         </div>
-        <div class="card-body">
-          <div id="d-sparkline" class="dash-sparkline-bars"></div>
-          <div id="d-sparkline-labels" class="dash-sparkline-labels"></div>
-        </div>
+        <div
+          id="d-sparkline"
+          style="display: flex; align-items: flex-end; gap: 3px; height: 48px"
+        ></div>
+        <div
+          id="d-sparkline-labels"
+          style="display: flex; gap: 3px; margin-top: 4px"
+        ></div>
       </div>
     </div>
     <!-- /page-dash -->
@@ -1090,286 +989,302 @@
     <div id="inventory-pages-mount"></div>
 
     <!-- ==============================================================
-     PAGE: OPERATIONS  (id="page-operations")
-     Contains Day and Finance as inner tabs.
+     PAGE: FINANCES  (id="page-operations")
+     Combines Day Activities and the Business Ledger.
      ============================================================== -->
-    <div class="page dreams-template-page" id="page-operations">
-      <header class="page-header ops-header">
-        <div class="page-title">
-          <h4>Operations</h4>
-          <h6>Day control and business money flow</h6>
+    <div class="page" id="page-operations" style="padding: 12px 12px 0">
+      <div class="ops-header">
+        <div>
+          <div class="stock-title">Finances</div>
         </div>
-      </header>
-      <div class="ops-tabs">
-        <button
-          class="ops-tab active"
-          id="ops-tab-day"
-          onclick="showOperationsTab('day')"
-        >
-          <i class="fa-solid fa-calendar-day"></i> Day
-        </button>
-        <button
-          class="ops-tab"
-          id="ops-tab-finance"
-          onclick="showOperationsTab('finance')"
-        >
-          <i class="fa-solid fa-wallet"></i> Finance
-        </button>
       </div>
-      <div id="ops-day-slot" class="ops-slot active"></div>
-      <div id="ops-finance-slot" class="ops-slot"></div>
+      <div id="ops-finances-slot"></div>
     </div>
 
     <div id="inventory-add-mount"></div>
 
-    <!-- ==============================================================
-     PAGE: FINANCE  (id="page-finance")
-     Money flow: investments, expenses, withdrawals, net position
-     ============================================================== -->
-    <div class="page dreams-template-page" id="page-finance">
-      <header class="page-header business-template-header">
-        <div class="page-title">
-          <h4>Finance</h4>
-          <h6>Track business money and cash flow.</h6>
-        </div>
-      </header>
-      <!-- ── KPI summary (2 rows × 3 cards) ─────────────────────── -->
-      <div class="fin-kpi-row fin-kpi-grid" style="padding: 10px 12px 4px">
-        <div class="fin-kpi" id="fin-net-kpi">
-          <div class="fin-kpi-val" id="fin-net">0</div>
-          <div class="fin-kpi-lbl">Business Pool</div>
-        </div>
-        <div class="fin-kpi fin-extra">
-          <div class="fin-kpi-val" id="fin-invested">0</div>
-          <div class="fin-kpi-lbl">Sales Out</div>
-        </div>
-        <div
-          class="fin-kpi fin-extra"
-          style="background: #fff0f0; border-color: #fca5a5"
-        >
-          <div
-            class="fin-kpi-val"
-            style="color: var(--accent2)"
-            id="fin-revenue"
+    <div class="page" id="page-business-ledger">
+      <div class="sec-label" style="padding: 10px 14px 0">LEDGER</div>
+      <div class="ledger-top-filters" role="group" aria-label="Business Ledger filters">
+        <div class="ledger-history-controls">
+          <label for="ledger-period-filter">Balance period</label>
+          <select
+            id="ledger-period-filter"
+            class="add-select"
+            onchange="changeBusinessLedgerPeriod(this.value)"
           >
-            0
-          </div>
-          <div class="fin-kpi-lbl">Revenue</div>
+            <option value="today" selected>Today</option>
+            <option value="yesterday">Yesterday</option>
+            <option value="week">This Week</option>
+            <option value="prev_week">Last Week</option>
+            <option value="month">This Month</option>
+            <option value="prev_month">Last Month</option>
+            <option value="custom">Custom range</option>
+            <option value="all">All</option>
+          </select>
         </div>
-      </div>
-
-      <div class="fin-kpi-row fin-kpi-grid" style="padding: 0 12px 8px">
-        <div class="fin-kpi green">
-          <div class="fin-kpi-val" id="fin-profit">0</div>
-          <div class="fin-kpi-lbl">Profit Realized</div>
-        </div>
-        <div class="fin-kpi red">
-          <div class="fin-kpi-val" id="fin-expenses">0</div>
-          <div class="fin-kpi-lbl">Business Spend</div>
-        </div>
-        <div class="fin-kpi amber">
-          <div class="fin-kpi-val" id="fin-withdrawn">0</div>
-          <div class="fin-kpi-lbl">Personal Withdraw</div>
-        </div>
-      </div>
-
-      <!-- ── Cash flow recording ─────────────────────────────────── -->
-      <div class="sec-label" style="padding: 0 14px; margin-bottom: 4px">
-        CASH FLOW RECORDING
-      </div>
-      <div
-        style="
-          margin: 0 12px 10px;
-          background: var(--surface);
-          border: 1.5px solid var(--border);
-          border-radius: var(--r-lg);
-          padding: 12px;
-        "
-      >
-        <div
-          style="
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-            margin-bottom: 8px;
-          "
-        >
-          <div>
-            <select
-              class="add-select"
-              id="fin-type"
-              onchange="updateFinTypeColor()"
-              aria-label="Transaction type"
-            >
-              <option value="">Transaction type *</option>
-              <option value="injection">Cash to Business</option>
-              <option value="expense">Business Expense</option>
-              <option value="withdrawal">Personal Withdraw</option>
-            </select>
-          </div>
-          <div>
+        <div id="ledger-custom-range" class="ledger-custom-range" hidden>
+          <label>
+            From
             <input
-              class="add-input add-mono"
-              id="fin-amount"
-              type="number"
-              min="0"
-              inputmode="decimal"
-              placeholder="Amount (KES) *"
-              aria-label="Amount"
+              id="ledger-custom-from"
+              class="add-input"
+              type="date"
+              onchange="changeBusinessLedgerCustomRange()"
             />
-          </div>
-        </div>
-
-        <div style="margin-bottom: 8px">
-          <input
-            class="add-input"
-            id="fin-desc"
-            type="text"
-            maxlength="200"
-            placeholder="Description * - what is this for?"
-            aria-label="Description"
-          />
-        </div>
-
-        <div style="margin-bottom: 10px">
-          <input
-            class="add-input"
-            id="fin-date"
-            type="date"
-            aria-label="Transaction date"
-            title="Transaction date"
-          />
-        </div>
-
-        <!-- hidden compat -->
-        <select id="fin-category" style="display: none">
-          <option value="general">General</option>
-          <option value="stock">Stock / Goods</option>
-          <option value="rent">Rent / Utilities</option>
-          <option value="transport">Transport</option>
-          <option value="salaries">Salaries / Wages</option>
-          <option value="marketing">Marketing</option>
-          <option value="tax">Tax / Levy</option>
-          <option value="equipment">Equipment / Tools</option>
-          <option value="cash_drawer">Cash Drawer</option>
-          <option value="owner_capital">Owner Capital</option>
-          <option value="other">Other</option>
-        </select>
-
-        <button
-          type="button"
-          id="fin-save-btn"
-          onclick="saveFinanceEntry()"
-          style="
-            width: 100%;
-            padding: 13px;
-            background: var(--accent);
-            color: white;
-            border: none;
-            border-radius: var(--r);
-            font-size: 14px;
-            font-weight: 800;
-            cursor: pointer;
-            font-family: var(--sans);
-          "
-        >
-          Save Entry
-        </button>
-        <button
-          type="button"
-          id="fin-reconcile-btn"
-          onclick="reconcileFinances()"
-          style="
-            display: none;
-            width: 100%;
-            padding: 11px;
-            margin-top: 8px;
-            background: var(--surface2);
-            color: var(--text);
-            border: 1.5px solid var(--border);
-            border-radius: var(--r);
-            font-size: 13px;
-            font-weight: 700;
-            cursor: pointer;
-            font-family: var(--sans);
-          "
-        >
-          Reconcile finances with sales
-        </button>
-        <div
-          id="fin-reconcile-hint"
-          style="
-            display: none;
-            font-size: 10px;
-            color: var(--muted);
-            margin-top: 6px;
-            line-height: 1.4;
-          "
-        >
-          Removes duplicate sale rows and fixes figures to match inventory
-          sales.
+          </label>
+          <label>
+            To
+            <input
+              id="ledger-custom-to"
+              class="add-input"
+              type="date"
+              onchange="changeBusinessLedgerCustomRange()"
+            />
+          </label>
         </div>
       </div>
-
-      <!-- ── Transactions (collapsed by default) ─────────────────── -->
-      <details id="fin-transactions-panel" class="fin-transactions-panel">
-        <summary class="fin-transactions-summary">
-          <span>Transactions</span>
-          <span class="fin-transactions-chevron">▼</span>
-        </summary>
-        <div class="fin-transactions-body">
-          <div class="fin-transactions-filters">
-            <button
-              type="button"
-              onclick="filterFinance('all')"
-              id="fin-filter-all"
-              class="fin-filter-btn active"
-            >
-              All
-            </button>
-            <button
-              type="button"
-              onclick="filterFinance('investment')"
-              id="fin-filter-investment"
-              class="fin-filter-btn"
-            >
-              Business
-            </button>
-            <button
-              type="button"
-              onclick="filterFinance('expense')"
-              id="fin-filter-expense"
-              class="fin-filter-btn"
-            >
-              Out
-            </button>
-          </div>
-          <div id="fin-summary-line" class="fin-summary-line"></div>
-          <div id="fin-list"></div>
+      <div class="ledger-filter-note">
+        Balances use records through this period end. Stock Cost is current.
+      </div>
+      <div class="ledger-summary-table-wrap">
+        <table id="ledger-summary-grid" class="ledger-summary-table" aria-label="Business balances">
+          <thead>
+            <tr><th scope="col">Measure</th><th scope="col">Amount</th></tr>
+          </thead>
+          <tbody>
+            <tr class="ledger-summary-row" id="ledger-net-kpi" data-ledger-card="availableFunds">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Available Funds</button><button type="button" class="ledger-info-button" aria-label="Information about Available Funds" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('availableFunds')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-net">0</td>
+            </tr>
+            <tr class="ledger-summary-row is-positive" data-ledger-card="trackedStock">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Stock Cost</button><button type="button" class="ledger-info-button" aria-label="Information about Stock Cost" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('trackedStock')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-stock-value">0</td>
+            </tr>
+            <tr class="ledger-summary-row" id="ledger-receivables-kpi" data-ledger-card="customerCredit">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button"><span id="ledger-receivables-label">Customer Credit (Deni Letu)</span></button><button type="button" class="ledger-info-button" aria-label="Information about Customer Credit" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('customerCredit')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-receivables">0</td>
+            </tr>
+            <tr class="ledger-summary-row" id="ledger-net-position-kpi" data-ledger-card="netPosition">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Net Business Position</button><button type="button" class="ledger-info-button" aria-label="Information about Net Business Position" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('netPosition')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-net-position">0</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <dialog id="business-ledger-info-dialog" class="ledger-info-dialog" aria-labelledby="business-ledger-info-title" aria-describedby="business-ledger-info-calculation business-ledger-info-description">
+        <div class="ledger-info-header">
+          <h2 id="business-ledger-info-title"></h2>
+          <form method="dialog">
+            <button type="submit" class="ledger-info-close" aria-label="Close information">×</button>
+          </form>
         </div>
-      </details>
-      <div style="height: 80px"></div>
-
-      <!-- hidden compat IDs -->
-      <span id="fin-insights" style="display: none"></span>
-      <span id="fin-chart-wrap" style="display: none"></span>
-      <span id="fin-chart" style="display: none"></span>
-      <span id="fin-chart-labels" style="display: none"></span>
+        <p id="business-ledger-info-calculation" class="ledger-info-calculation"></p>
+        <p id="business-ledger-info-description"></p>
+        <div id="business-ledger-info-entries" class="ledger-card-detail-entries" hidden></div>
+        <form method="dialog" class="ledger-info-footer">
+          <button type="submit" class="ledger-info-done">Done</button>
+        </form>
+      </dialog>
+      <div
+        id="ledger-entry-panel"
+        class="ledger-entry-panel day-ledger-entry-panel"
+        hidden
+        style="margin: 6px 0 8px; background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--r-lg); padding: 8px 10px"
+      >
+        <div class="day-ledger-entry-grid">
+          <label style="font-size: 11px; font-weight: 700; grid-column: 1 / -1">
+            Notes *
+            <textarea
+              id="ledger-desc"
+              class="add-input"
+              rows="2"
+              maxlength="200"
+              placeholder="Add a note about this transaction"
+              style="resize: vertical; min-height: 52px"
+            ></textarea>
+          </label>
+          <label style="font-size: 11px; font-weight: 700">
+            Cash flow type *
+            <select
+              id="ledger-type"
+              class="add-select"
+              onchange="updateBusinessLedgerForm()"
+            >
+              <option value="">Choose cash flow *</option>
+              <option value="stock_purchase">− Stocking</option>
+              <option value="injection">+ Cash Injection</option>
+              <option value="withdrawal">− Personal withdrawal</option>
+              <option value="wages">− Daily Wage</option>
+              <option value="customer_payment">+ Customer Debt Payment</option>
+              <option value="rent">− Rent</option>
+              <option value="expense">− Shop Expenses</option>
+              <option value="damages">− Damages</option>
+              <option value="personal_usage">− Personal Usage</option>
+              <option value="other_income">+ Other</option>
+            </select>
+          </label>
+          <label style="font-size: 11px; font-weight: 700">
+            Amount *
+            <input
+              id="ledger-amount"
+              class="add-input add-mono"
+              type="number"
+              min="0.01"
+              step="0.01"
+              inputmode="decimal"
+              placeholder="Amount *"
+            />
+          </label>
+          <label style="font-size: 11px; font-weight: 700">
+            Payment account
+            <select id="ledger-account" class="add-select">
+              <option value="cash">Cash</option>
+              <option value="mpesa">M-Pesa</option>
+              <option value="till">Till</option>
+              <option value="bank">Bank</option>
+            </select>
+          </label>
+          <div id="ledger-stock-fields" hidden style="grid-column: 1 / -1">
+            <label style="font-size: 11px; font-weight: 700">
+              Tracked item / shoe size
+              <select
+                id="ledger-stock-item"
+                class="add-select"
+                onchange="previewBusinessLedgerStockValue()"
+              ></select>
+            </label>
+            <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
+              Quantity
+              <input
+                id="ledger-stock-qty"
+                class="add-input"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                placeholder="Quantity *"
+                oninput="previewBusinessLedgerStockValue()"
+              />
+            </label>
+          </div>
+          <label id="ledger-adjustment-field" hidden style="font-size: 11px; font-weight: 700">
+            Adjustment direction
+            <select
+              id="ledger-adjustment-direction"
+              class="add-select"
+              onchange="updateBusinessLedgerForm()"
+            >
+              <option value="in">Cash received / stock increase</option>
+              <option value="out">Cash paid / stock decrease</option>
+            </select>
+          </label>
+          <div id="ledger-transfer-fields" hidden style="grid-column: 1 / -1">
+            <label style="font-size: 11px; font-weight: 700">
+              Transfer from
+              <select id="ledger-transfer-from" class="add-select">
+                <option value="cash">Cash</option>
+                <option value="mpesa">M-Pesa</option>
+                <option value="till">Till</option>
+                <option value="bank">Bank</option>
+              </select>
+            </label>
+            <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
+              Transfer to
+              <select id="ledger-transfer-to" class="add-select">
+                <option value="mpesa">M-Pesa</option>
+                <option value="cash">Cash</option>
+                <option value="till">Till</option>
+                <option value="bank">Bank</option>
+              </select>
+            </label>
+          </div>
+          <div id="ledger-location-fields" hidden style="grid-column: 1 / -1">
+            <div style="font-size: 10px; color: var(--muted); margin: 4px 0">
+              This records a transfer note only; stock quantities are not separated by location.
+            </div>
+            <label style="font-size: 11px; font-weight: 700">
+              From location
+              <input id="ledger-location-from" class="add-input" type="text" maxlength="80" />
+            </label>
+            <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
+              To location
+              <input id="ledger-location-to" class="add-input" type="text" maxlength="80" />
+            </label>
+          </div>
+        </div>
+        <button
+          type="button"
+          onclick="saveBusinessLedgerEntry()"
+          style="width: 100%; margin-top: 10px; padding: 12px; background: var(--accent); color: white; border: 0; border-radius: var(--r); font-size: 13px; font-weight: 800; cursor: pointer"
+        >
+          Save ledger entry
+        </button>
+      </div>
     </div>
-    <!-- /page-finance -->
 
     <!-- ==============================================================
      PAGE: SETTINGS  (id="page-settings")
      Super-user only tab.
-     Sections: System - Cloud Sync - Diagnostics - Shop Setup - Danger Zone - About
+     Sections: General - Stock - Sync & Plugins
      ============================================================== -->
-    <div class="page dreams-template-page" id="page-settings">
-      <header class="page-header business-template-header">
-        <div class="page-title">
-          <h4>Settings</h4>
-          <h6>Configure this device and shop preferences.</h6>
-        </div>
-      </header>
+    <div class="page" id="page-settings">
+      <div
+        class="settings-tab-nav"
+        role="tablist"
+        aria-label="Settings sections"
+        onkeydown="handleSettingsTabKey(event)"
+      >
+        <button
+          type="button"
+          id="settings-tab-general"
+          role="tab"
+          aria-selected="true"
+          aria-controls="settings-panel-general"
+          onclick="showSettingsTab('general')"
+        >
+          General
+        </button>
+        <button
+          type="button"
+          id="settings-tab-stock"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-stock"
+          tabindex="-1"
+          onclick="showSettingsTab('stock')"
+        >
+          Stock
+        </button>
+        <button
+          type="button"
+          id="settings-tab-plugins"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-plugins"
+          tabindex="-1"
+          onclick="showSettingsTab('plugins')"
+        >
+          Sync &amp; Plugins
+        </button>
+        <button
+          type="button"
+          id="settings-tab-sync-logs"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-sync-logs"
+          tabindex="-1"
+          onclick="showSettingsTab('sync-logs')"
+        >
+          Sync Logs
+        </button>
+      </div>
+      <div
+        id="settings-panel-general"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-general"
+      >
       <!-- ── AI Assistant ───────────────────────────────────────── -->
       <div class="sec-label">AI Assistant</div>
       <div class="card settings-card ai-settings-card">
@@ -1427,102 +1342,6 @@
           <a href="https://aistudio.google.com/app/apikey" target="_blank"
             >Get free key →</a
           >
-        </div>
-      </div>
-
-      <!-- ── Units of Measurement ──────────────────────────────── -->
-      <div class="sec-label">Units of Measurement</div>
-      <div class="card settings-card" style="padding: 16px">
-        <div class="units-header">
-          <div>
-            <div style="font-size: 14px; font-weight: 800">Stock Units</div>
-
-            <div class="sec-label">Wishlist Suppliers</div>
-            <div class="card settings-card" style="padding: 16px">
-              <div
-                style="font-size: 14px; font-weight: 800; margin-bottom: 4px"
-              >
-                Suppliers
-              </div>
-              <div
-                style="
-                  font-size: 11px;
-                  color: var(--muted);
-                  margin-bottom: 12px;
-                "
-              >
-                Add the shops or suppliers used in your wishlist.
-              </div>
-              <div style="display: flex; gap: 8px; align-items: center">
-                <input
-                  class="add-input"
-                  id="supplier-setting-input"
-                  type="text"
-                  maxlength="80"
-                  placeholder="Supplier name"
-                />
-                <button
-                  type="button"
-                  class="settings-btn settings-btn--primary"
-                  onclick="addWishlistSupplier()"
-                >
-                  <i class="fa-solid fa-plus"></i> Add
-                </button>
-              </div>
-              <div id="wishlist-suppliers-list" style="margin-top: 12px"></div>
-            </div>
-            <div style="font-size: 11px; color: var(--muted); margin-top: 2px">
-              Tap to toggle ·
-              <span
-                id="units-active-count"
-                style="color: var(--accent); font-weight: 700"
-              ></span>
-            </div>
-          </div>
-          <button
-            onclick="resetUnitsToDefault()"
-            class="units-reset-btn"
-            title="Reset to defaults"
-          >
-            <i class="fa-solid fa-rotate-left"></i>
-          </button>
-        </div>
-
-        <!-- Unit chips -->
-        <div id="units-chip-list" class="units-chip-list"></div>
-
-        <!-- Add custom unit -->
-        <div class="units-add-row">
-          <input
-            type="text"
-            id="unit-add-abbr"
-            class="add-input units-add-abbr"
-            placeholder="Abbr"
-            maxlength="6"
-            autocomplete="off"
-            spellcheck="false"
-            onkeydown="
-              if (event.key === 'Enter')
-                document.getElementById('unit-add-name').focus();
-            "
-          />
-          <input
-            type="text"
-            id="unit-add-name"
-            class="add-input units-add-name"
-            placeholder="Full name"
-            maxlength="20"
-            autocomplete="off"
-            spellcheck="false"
-            onkeydown="if (event.key === 'Enter') addCustomUnit();"
-          />
-          <button
-            onclick="addCustomUnit()"
-            class="units-add-btn"
-            title="Add unit"
-          >
-            <i class="fa-solid fa-plus"></i>
-          </button>
         </div>
       </div>
 
@@ -1839,31 +1658,12 @@
       <div class="sec-label" style="margin-top: 16px">Cloud sync</div>
       <p class="settings-hint">
         Production syncs to the live cloud database. Staging uses a separate
-        local database and stage_-prefixed Firestore collections in the same
-        Firebase project. Development runs on its own local database only -
-        cloud sync is disabled.
+        local database and stage_-prefixed Firestore collections. On localhost
+        or a local network address, select Staging to test sync with shared
+        Staging data; Production is unavailable. Development stays local-only.
       </p>
 
       <div class="card settings-card" id="firebase-setup-card">
-        <div id="first-sync-panel" class="settings-hint">
-          <strong id="first-sync-title">Initial synchronization required</strong>
-          <div id="first-sync-detail">
-            Connect to the internet to download this business's data before normal sync starts.
-          </div>
-          <button
-            type="button"
-            class="settings-btn settings-btn--purple"
-            id="first-sync-action"
-            onclick="startFirstSync()"
-          >
-            Start Initial Synchronization
-          </button>
-        </div>
-        <div id="fb-status-bar" class="fb-status-bar">
-          <span id="fb-status-dot" class="fb-status-dot"></span>
-          <span id="fb-status-text" class="fb-status-text">Not configured</span>
-        </div>
-
         <div class="fb-env-switch">
           <span class="fb-env-label">Environment</span>
           <div class="fb-env-toggle">
@@ -1995,6 +1795,39 @@
             </div>
           </div>
 
+          <div class="sync-actions-group">
+            <div class="sync-actions-label">Production JSON backup</div>
+            <p class="settings-hint">
+              Export the current Production Firebase collections. Restoring a
+              file replaces those collections exactly, including deleting cloud
+              records that are not in the file. Device-only data such as photos
+              and categories is not included.
+            </p>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                class="sync-action-btn sync-action-pull"
+                onclick="downloadProductionJsonBackup()"
+              >
+                Download production JSON
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-danger"
+                onclick="document.getElementById('production-json-restore-file').click()"
+              >
+                Restore from JSON
+              </button>
+            </div>
+            <input
+              id="production-json-restore-file"
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onchange="restoreProductionJsonBackup(this)"
+            />
+          </div>
+
           <div class="settings-btn-row">
             <button
               type="button"
@@ -2059,159 +1892,6 @@
         </div>
       </div>
 
-      <div class="sec-label" style="margin-top: 16px">
-        Synchronization management
-      </div>
-      <div class="card settings-card">
-        <p class="settings-hint">
-          Review this device's live sync state, queued changes and retained
-          failures.
-        </p>
-        <button
-          type="button"
-          class="settings-btn settings-btn--primary"
-          onclick="showPage('sync-management')"
-        >
-          Open Sync Management
-        </button>
-      </div>
-
-      <!-- ── Shop setup ─────────────────────────────────────────── -->
-      <div class="sec-label" style="margin-top: 16px">Shop setup</div>
-      <p class="settings-hint">
-        Categories for inventory. Toggle size-grid mode (shoes). Nest
-        sub-categories to any depth.
-      </p>
-
-      <div class="card" style="margin-bottom: 8px">
-        <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
-          Add category
-        </div>
-        <div class="cat-cascade-field">
-          <div id="new-sub-parent-cascade" class="add-cascade"></div>
-          <select
-            class="cat-pick-hidden-select form-select form-select-bold"
-            id="new-sub-parent"
-            style="margin-bottom: 8px"
-            aria-label="Parent category (optional)"
-          ></select>
-          <div
-            id="new-sub-parent-breadcrumb"
-            class="add-type-breadcrumb"
-            hidden
-          ></div>
-        </div>
-        <div class="emoji-pick" id="emoji-pick" style="margin-bottom: 10px">
-          <div class="ep sel" data-e="📦" onclick="pickEmoji(this)">📦</div>
-          <div class="ep" data-e="👟" onclick="pickEmoji(this)">👟</div>
-          <div class="ep" data-e="👕" onclick="pickEmoji(this)">👕</div>
-          <div class="ep" data-e="🪣" onclick="pickEmoji(this)">🪣</div>
-          <div class="ep" data-e="📱" onclick="pickEmoji(this)">📱</div>
-          <div class="ep" data-e="🍱" onclick="pickEmoji(this)">🍱</div>
-          <div class="ep" data-e="💄" onclick="pickEmoji(this)">💄</div>
-          <div class="ep" data-e="⛽" onclick="pickEmoji(this)">⛽</div>
-          <div class="ep" data-e="🧴" onclick="pickEmoji(this)">🧴</div>
-          <div class="ep" data-e="🧦" onclick="pickEmoji(this)">🧦</div>
-          <div class="ep" data-e="👜" onclick="pickEmoji(this)">👜</div>
-          <div class="ep" data-e="⌚" onclick="pickEmoji(this)">⌚</div>
-          <div class="ep" data-e="🏠" onclick="pickEmoji(this)">🏠</div>
-          <div class="ep" data-e="🔧" onclick="pickEmoji(this)">🔧</div>
-        </div>
-        <div class="type-add-row" style="margin-top: 0">
-          <input
-            class="type-input"
-            id="new-type-name"
-            placeholder="Category name e.g. Footwear"
-          />
-          <button class="type-add-btn" onclick="addCategoryOrSub()">Add</button>
-        </div>
-        <label
-          style="
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-top: 10px;
-            font-size: 12px;
-            color: var(--text2);
-            cursor: pointer;
-          "
-        >
-          <input
-            type="checkbox"
-            id="new-type-footwear"
-            style="width: 16px; height: 16px"
-          />
-          Use size-grid mode (multi-size stock like shoes) - top-level
-          categories only
-        </label>
-      </div>
-
-      <div class="card" style="margin-bottom: 4px">
-        <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
-          All categories
-        </div>
-        <div id="categories-list"></div>
-      </div>
-
-      <div class="sec-label" style="margin-top: 14px">Shoe size range</div>
-      <div class="card" style="margin-bottom: 4px">
-        <div
-          style="
-            font-size: 12px;
-            color: var(--muted);
-            margin-bottom: 10px;
-            line-height: 1.4;
-          "
-        >
-          Enter the minimum and maximum shoe sizes, then generate the selectable
-          size buttons.
-        </div>
-        <div class="shoe-size-range-settings">
-          <label class="shoe-size-range-field" for="shoe-size-range-min">
-            <span>Minimum size</span>
-            <input
-              id="shoe-size-range-min"
-              type="number"
-              min="1"
-              max="60"
-              step="1"
-              class="type-input"
-            />
-          </label>
-          <span aria-hidden="true">to</span>
-          <label class="shoe-size-range-field" for="shoe-size-range-max">
-            <span>Maximum size</span>
-            <input
-              id="shoe-size-range-max"
-              type="number"
-              min="1"
-              max="60"
-              step="1"
-              class="type-input"
-            />
-          </label>
-        </div>
-        <button
-          type="button"
-          onclick="generateShoeSizeRange()"
-          style="
-            width: 100%;
-            margin-top: 10px;
-            padding: 12px;
-            background: var(--accent);
-            color: white;
-            border: none;
-            border-radius: var(--r);
-            font-size: 13px;
-            font-weight: 800;
-            cursor: pointer;
-            font-family: var(--sans);
-          "
-        >
-          Generate sizes
-        </button>
-      </div>
-
       <!-- ── Danger zone ────────────────────────────────────────── -->
       <div class="sec-label settings-sec-danger" style="margin-top: 16px">
         Danger zone
@@ -2270,85 +1950,313 @@
           Works offline - Syncs with Firebase - Free
         </div>
       </div>
-    </div>
-    <!-- /page-settings -->
-
-    <div class="page dreams-template-page" id="page-sync-management">
-      <div class="sync-manager-header page-header">
-        <div>
-          <div class="sec-label">Sync Management</div>
-          <p class="settings-hint">
-            Live synchronization state for this browser and its local outbox.
-          </p>
+      </div>
+      <div
+        id="settings-panel-stock"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-stock"
+        hidden
+      >
+        <div class="sec-label">Units of Measurement</div>
+        <div class="card settings-card" style="padding: 16px">
+          <div class="units-header">
+            <div>
+              <div style="font-size: 14px; font-weight: 800">Stock Units</div>
+              <div style="font-size: 11px; color: var(--muted); margin-top: 2px">
+                Tap to toggle ·
+                <span
+                  id="units-active-count"
+                  style="color: var(--accent); font-weight: 700"
+                ></span>
+              </div>
+            </div>
+            <button
+              onclick="resetUnitsToDefault()"
+              class="units-reset-btn"
+              title="Reset to defaults"
+            >
+              <i class="fa-solid fa-rotate-left"></i>
+            </button>
+          </div>
+          <div id="units-chip-list" class="units-chip-list"></div>
+          <div class="units-add-row">
+            <input
+              type="text"
+              id="unit-add-abbr"
+              class="add-input units-add-abbr"
+              placeholder="Abbr"
+              maxlength="6"
+              autocomplete="off"
+              spellcheck="false"
+              onkeydown="
+                if (event.key === 'Enter')
+                  document.getElementById('unit-add-name').focus();
+              "
+            />
+            <input
+              type="text"
+              id="unit-add-name"
+              class="add-input units-add-name"
+              placeholder="Full name"
+              maxlength="20"
+              autocomplete="off"
+              spellcheck="false"
+              onkeydown="if (event.key === 'Enter') addCustomUnit();"
+            />
+            <button
+              onclick="addCustomUnit()"
+              class="units-add-btn"
+              title="Add unit"
+            >
+              <i class="fa-solid fa-plus"></i>
+            </button>
+          </div>
         </div>
-        <div class="sync-manager-actions">
-          <button
-            type="button"
-            class="settings-btn"
-            onclick="showPage('settings')"
+
+        <div class="sec-label">Wishlist Suppliers</div>
+        <div class="card settings-card" style="padding: 16px">
+          <div style="font-size: 14px; font-weight: 800; margin-bottom: 4px">
+            Suppliers
+          </div>
+          <div
+            style="font-size: 11px; color: var(--muted); margin-bottom: 12px"
           >
-            Back to Settings
-          </button>
-          <button
-            type="button"
-            class="settings-btn"
-            onclick="refreshSyncManagementPage()"
+            Add the shops or suppliers used in your wishlist.
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <input
+              class="add-input"
+              id="supplier-setting-input"
+              type="text"
+              maxlength="80"
+              placeholder="Supplier name"
+            />
+            <button
+              type="button"
+              class="settings-btn settings-btn--primary"
+              onclick="addWishlistSupplier()"
+            >
+              <i class="fa-solid fa-plus"></i> Add
+            </button>
+          </div>
+          <div id="wishlist-suppliers-list" style="margin-top: 12px"></div>
+        </div>
+
+        <div class="sec-label" style="margin-top: 16px">Shop setup</div>
+        <p class="settings-hint">
+          Categories for inventory. Toggle size-grid mode (shoes). Nest
+          sub-categories to any depth.
+        </p>
+        <div class="card" style="margin-bottom: 8px">
+          <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
+            Add category
+          </div>
+          <div class="cat-cascade-field">
+            <div id="new-sub-parent-cascade" class="add-cascade"></div>
+            <select
+              class="cat-pick-hidden-select form-select form-select-bold"
+              id="new-sub-parent"
+              style="margin-bottom: 8px"
+              aria-label="Parent category (optional)"
+            ></select>
+            <div
+              id="new-sub-parent-breadcrumb"
+              class="add-type-breadcrumb"
+              hidden
+            ></div>
+          </div>
+          <div class="emoji-pick" id="emoji-pick" style="margin-bottom: 10px">
+            <div class="ep sel" data-e="📦" onclick="pickEmoji(this)">📦</div>
+            <div class="ep" data-e="👟" onclick="pickEmoji(this)">👟</div>
+            <div class="ep" data-e="👕" onclick="pickEmoji(this)">👕</div>
+            <div class="ep" data-e="🪣" onclick="pickEmoji(this)">🪣</div>
+            <div class="ep" data-e="📱" onclick="pickEmoji(this)">📱</div>
+            <div class="ep" data-e="🍱" onclick="pickEmoji(this)">🍱</div>
+            <div class="ep" data-e="💄" onclick="pickEmoji(this)">💄</div>
+            <div class="ep" data-e="⛽" onclick="pickEmoji(this)">⛽</div>
+            <div class="ep" data-e="🧴" onclick="pickEmoji(this)">🧴</div>
+            <div class="ep" data-e="🧦" onclick="pickEmoji(this)">🧦</div>
+            <div class="ep" data-e="👜" onclick="pickEmoji(this)">👜</div>
+            <div class="ep" data-e="⌚" onclick="pickEmoji(this)">⌚</div>
+            <div class="ep" data-e="🏠" onclick="pickEmoji(this)">🏠</div>
+            <div class="ep" data-e="🔧" onclick="pickEmoji(this)">🔧</div>
+          </div>
+          <div class="type-add-row" style="margin-top: 0">
+            <input
+              class="type-input"
+              id="new-type-name"
+              placeholder="Category name e.g. Footwear"
+            />
+            <button class="type-add-btn" onclick="addCategoryOrSub()">
+              Add
+            </button>
+          </div>
+          <label
+            style="
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              margin-top: 10px;
+              font-size: 12px;
+              color: var(--text2);
+              cursor: pointer;
+            "
           >
-            Refresh
-          </button>
-          <button
-            type="button"
-            class="settings-btn settings-btn--primary"
-            onclick="runForceSync()"
+            <input
+              type="checkbox"
+              id="new-type-footwear"
+              style="width: 16px; height: 16px"
+            />
+            Use size-grid mode (multi-size stock like shoes) - top-level
+            categories only
+          </label>
+        </div>
+        <div class="card" style="margin-bottom: 4px">
+          <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px">
+            All categories
+          </div>
+          <div id="categories-list"></div>
+        </div>
+
+        <div class="sec-label" style="margin-top: 14px">Footwear sizes</div>
+        <div class="card" style="margin-bottom: 4px">
+          <div
+            style="
+              font-size: 12px;
+              color: var(--muted);
+              margin-bottom: 10px;
+              line-height: 1.4;
+            "
           >
-            Sync now
-          </button>
+            Footwear sizes are fixed from 18 to 45.
+          </div>
+        </div>
+
+        <div
+          id="production-items-untracked-wrap"
+          class="sync-actions-group"
+          style="display: none"
+        >
+          <div class="sync-actions-label sync-actions-label--warn">
+            Production inventory tracking
+          </div>
+          <p class="settings-hint">
+            New items already start as Record Only. This one-time action
+            switches every existing Production item to Record Only while
+            preserving stored quantities and footwear sizes. Record Only
+            items remain available for sales but are excluded from tracked
+            stock valuation and stock-based business position; sales do not
+            deduct their quantities. Historical sale tracking modes are
+            saved so past Ledger costs remain unchanged. Back up Production
+            data first. To include an item in tracked stock and its financials
+            later, edit it and select Track Stock.
+          </p>
+          <div class="sync-actions-grid">
+            <button
+              type="button"
+              class="sync-action-btn sync-action-danger"
+              onclick="setAllProductionItemsUntracked()"
+            >
+              Set all Production items to Record Only
+            </button>
+          </div>
         </div>
       </div>
       <div
-        id="sync-manager-overview"
-        class="sync-manager-overview"
-        aria-live="polite"
+        id="settings-panel-plugins"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-plugins"
+        hidden
       >
-        Loading live sync state…
+        <div class="sec-label">Sync &amp; Plugins</div>
+        <p class="settings-hint">
+          Monitor synchronization and manage trusted plugins bundled with this
+          app. Plugins are installed on this device only; remote code and
+          uploaded plugin files are not allowed.
+        </p>
+        <div id="plugin-manager-card" class="card settings-card">
+          <div class="sec-label">Installed plugins</div>
+          <div
+            id="plugin-manager-list"
+            class="plugin-manager-list"
+            aria-live="polite"
+          ></div>
+        </div>
+        <div class="sec-label">Sync activity</div>
+        <div id="sync-page-plugin-root" hidden></div>
+        <section
+          id="sync-page-plugin-disabled"
+          class="sync-plugin-disabled"
+          hidden
+        >
+          <h2>Sync panel unavailable</h2>
+          <p id="sync-page-plugin-disabled-message">
+            Install the Sync &amp; Connection plugin above to manage sync
+            activity here.
+          </p>
+        </section>
       </div>
-      <section class="card sync-manager-section">
-        <h2>Synchronization stage timeline</h2>
-        <div id="sync-manager-stage-timeline">Loading stage timeline…</div>
-      </section>
-      <section class="card sync-manager-section">
-        <h2>First synchronization</h2>
-        <div id="sync-manager-first-sync">Loading first-sync state…</div>
-      </section>
-      <section class="card sync-manager-section">
-        <h2>Outstanding operations</h2>
-        <div id="sync-manager-queue">Loading queued operations…</div>
-      </section>
-      <section class="card sync-manager-section">
-        <h2>Latest activity by collection</h2>
-        <div id="sync-manager-collections">Loading collection activity…</div>
-      </section>
-      <section class="card sync-manager-section">
-        <h2>Failed operations</h2>
-        <div id="sync-manager-failures">Loading retained failures…</div>
-      </section>
-      <section class="card sync-manager-section">
-        <h2>Recent sync sessions</h2>
-        <div id="sync-manager-history">Loading session history…</div>
-      </section>
-      <section class="card sync-manager-section">
-        <h2>Latest stock reconciliation</h2>
-        <div id="sync-manager-reconciliation">Loading reconciliation report…</div>
-      </section>
-      <section class="card sync-manager-section">
-        <h2>Recent activity</h2>
-        <div id="sync-manager-events">Loading sync activity…</div>
-      </section>
-      <section class="card sync-manager-section">
-        <h2>Device coverage</h2>
-        <div id="sync-manager-device"></div>
-      </section>
+      <div
+        id="settings-panel-sync-logs"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-sync-logs"
+        hidden
+      >
+        <div class="sync-history-header">
+          <div>
+            <h2>Sync History</h2>
+            <p class="settings-hint">
+              Incremental and full downloads, realtime updates, and foreground
+              or background uploads. The latest 500 attempts are kept locally.
+            </p>
+          </div>
+          <div class="sync-history-actions">
+            <button
+              type="button"
+              class="settings-btn settings-btn--ghost"
+              onclick="renderSyncHistory()"
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              class="settings-btn settings-btn--danger-text"
+              onclick="clearSyncHistory()"
+            >
+              Clear history
+            </button>
+          </div>
+        </div>
+        <p id="sync-history-summary" class="sync-history-summary" aria-live="polite">
+          Loading sync history…
+        </p>
+        <div class="sync-history-table-wrap">
+          <table class="sync-history-table">
+            <thead>
+              <tr>
+                <th scope="col">Started</th>
+                <th scope="col">Finished</th>
+                <th scope="col">Device</th>
+                <th scope="col">Direction</th>
+                <th scope="col">Sync type</th>
+                <th scope="col">What synced</th>
+                <th scope="col">Records</th>
+                <th scope="col">Status</th>
+                <th scope="col">Duration</th>
+                <th scope="col">Error</th>
+              </tr>
+            </thead>
+            <tbody id="sync-history-rows">
+              <tr><td colspan="10">Loading sync history…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
+    <!-- /page-settings -->
 
     <div id="sales-page-mount"></div>
 
@@ -2616,19 +2524,12 @@
         ></div>
         <div id="splash-sale-actions" class="splash-sale-actions" hidden>
           <button
-            type="button"
-            class="add-cancel-btn"
-            onclick="cancelSuccessToSalesHistory()"
-          >
-            Cancel
-          </button>
-          <button
-            id="splash-receipt-btn"
+            id="splash-ok-btn"
             type="button"
             class="btn-primary"
-            onclick="printSalesReceipt()"
+            onclick="closeSuccessSplash()"
           >
-            <i class="fa-solid fa-print" aria-hidden="true"></i> Print receipt
+            OK
           </button>
         </div>
       </div>
@@ -2641,6 +2542,30 @@
      toast(msg, type) in app.js drives this - type: 'ok' | 'err' | ''
      ============================================================== -->
     <div class="toast" id="toast"></div>
+
+    <!-- ── FLOATING AI BUTTON ─────────────────────────────────────── -->
+    <button
+      id="ai-fab"
+      class="ai-fab"
+      onclick="openAIPanel()"
+      title="AI Assistant"
+      style="display: none"
+    >
+      <svg
+        width="24"
+        height="24"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M12 2L2 7l10 5 10-5-10-5z" />
+        <path d="M2 17l10 5 10-5" />
+        <path d="M2 12l10 5 10-5" />
+      </svg>
+    </button>
 
     <!-- ── AI ASSISTANT PANEL ─────────────────────────────────────── -->
     <div
@@ -2912,63 +2837,134 @@
     <!-- ==============================================================
      PAGE: DAY CASH FLOW  (id="page-day")
      ============================================================== -->
-    <div class="page dreams-template-page" id="page-day">
-      <!-- ── Date header (always visible) ────────────────────── -->
-      <div
-        id="day-header-bar"
-        class="day-banner-card card"
-        style="margin-bottom: 8px"
-      >
-        <div class="day-banner-inner" style="margin-bottom: 0">
-          <div>
-            <div id="day-banner-title" class="day-banner-title"></div>
-            <div id="day-banner-sub" class="day-banner-sub"></div>
-          </div>
-          <span id="day-banner-icon" class="day-banner-icon"
-            ><i class="fa-solid fa-calendar-day"></i
-          ></span>
-        </div>
-      </div>
-
-      <!-- ── Sales KPIs (always visible) ─────────────────────── -->
-      <div
-        class="day-kpi-grid"
-        id="day-sales-details"
-        style="grid-template-columns: repeat(3, 1fr); margin-bottom: 10px"
-      >
-        <div class="day-kpi day-kpi-green">
-          <div id="day-sales-count" class="day-kpi-val">0</div>
-          <div class="day-kpi-lbl">Sales</div>
-        </div>
-        <div class="day-kpi day-kpi-green">
-          <div id="day-revenue" class="day-kpi-val day-kpi-sm">0</div>
-          <div class="day-kpi-lbl">Revenue</div>
-        </div>
-        <div class="day-kpi day-kpi-green">
-          <div id="day-profit" class="day-kpi-val day-kpi-sm">0</div>
-          <div class="day-kpi-lbl">Profit</div>
-        </div>
-        <div class="day-kpi day-extra">
-          <div
-            id="day-margin-pct"
-            class="day-kpi-val day-kpi-sm"
-            style="color: var(--accent)"
-          >
-            0%
-          </div>
-          <div class="day-kpi-lbl">Margin</div>
-        </div>
-      </div>
+    <div class="page" id="page-day">
+      <details id="day-financial-summary" class="day-card day-overview-card">
+        <summary>Today's Financial Summary</summary>
+        <table
+          id="day-sales-details"
+          class="finance-summary-table day-summary-table"
+          aria-label="Today's financial summary"
+        >
+          <tbody id="day-opening-locked" style="display: none">
+            <tr class="day-overview-section">
+              <th colspan="2" scope="rowgroup">
+                <div class="day-opening-section-heading">
+                  <span class="day-opening-section-title">Opening Balances</span>
+                  <button
+                    id="day-opening-unlock-btn"
+                    type="button"
+                    class="day-opening-unlock-btn"
+                    onclick="unlockOpeningBalances()"
+                    aria-label="Unlock opening balances"
+                  >Unlock</button>
+                  <button
+                    id="day-opening-lock-btn"
+                    type="button"
+                    class="day-opening-unlock-btn"
+                    onclick="lockOpeningBalances()"
+                    aria-label="Save and lock opening balances"
+                    style="display: none"
+                  >Lock</button>
+                </div>
+              </th>
+            </tr>
+            <tr>
+              <th scope="row">Cash</th>
+              <td>
+                <div class="day-opening-value-cell">
+                  <span class="day-opening-currency">KES</span>
+                  <input id="day-opening-cash" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input day-opening-summary-input" aria-label="Opening cash" disabled />
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Till</th>
+              <td>
+                <div class="day-opening-value-cell">
+                  <span class="day-opening-currency">KES</span>
+                  <input id="day-opening-till" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input day-opening-summary-input" aria-label="Opening till" disabled />
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">M-Pesa</th>
+              <td>
+                <div class="day-opening-value-cell">
+                  <span class="day-opening-currency">KES</span>
+                  <input id="day-opening-mpesa" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input day-opening-summary-input" aria-label="Opening M-Pesa" disabled />
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Opening Total</th>
+              <td id="day-opening-total" class="day-kpi-val">—</td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr>
+              <th scope="row">Sales Revenue</th>
+              <td>
+                <span id="day-revenue" class="day-kpi-val">0</span>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Money In</th>
+              <td>
+                <span id="day-money-in" class="day-kpi-val day-kpi-in">0</span>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Money Out</th>
+              <td>
+                <span id="day-money-out" class="day-kpi-val day-kpi-out">0</span>
+              </td>
+            </tr>
+            <tr class="day-summary-record-row">
+              <td colspan="2">
+                <button type="button" class="day-summary-action" onclick="openBusinessLedgerForm()" aria-label="Record cash flow">Record Cash Flow <span class="day-summary-action-arrow" aria-hidden="true">↓</span></button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div id="day-cash-flow-form-slot"></div>
+        <table
+          id="day-closing-summary"
+          class="finance-summary-table day-summary-table"
+          aria-label="Closing balance reconciliation"
+        >
+          <tbody id="day-reconcile-fields" style="display: none">
+            <tr class="day-overview-section">
+              <th colspan="2" scope="rowgroup">Closing Balances</th>
+            </tr>
+            <tr>
+              <th scope="row">Cash at hand</th>
+              <td><input id="cl-cash" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input" aria-label="Cash at hand" /></td>
+            </tr>
+            <tr>
+              <th scope="row">Till</th>
+              <td><input id="cl-till" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input" aria-label="Amount in till" /></td>
+            </tr>
+            <tr>
+              <th scope="row">M-Pesa</th>
+              <td><input id="cl-mpesa" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input" aria-label="M-Pesa balance" /></td>
+            </tr>
+            <tr>
+              <td colspan="2"><button onclick="reconcileDay()" class="day-recon-btn">Reconcile Day</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </details>
 
       <!-- ══════════════════════════════════════════════════════
        STEP 1 - OPEN DAY + RECORD OPENING BALANCES
        Shown when no opening recorded yet for today
        ═════════════════════════════════════════════════════= -->
+
       <div id="day-step-open" style="display: none">
         <button
           onclick="openDay()"
           class="day-recon-btn"
-          style="background: var(--green); margin-bottom: 10px"
+          style="background: var(--green); margin-bottom: 6px"
         >
           Open Day
         </button>
@@ -3043,176 +3039,7 @@
       </div>
 
       <!-- ══════════════════════════════════════════════════════
-       LOCKED OPENING SUMMARY (visible in steps 2 & 3)
-       ═════════════════════════════════════════════════════= -->
-      <div id="day-opening-locked" style="display: none">
-        <div class="day-section-label">
-          Opening Balances
-          <span style="color: var(--green); font-size: 9px; margin-left: 4px"
-            >● LOCKED</span
-          >
-        </div>
-        <div
-          class="day-card"
-          style="
-            border-color: #a8d8b5;
-            background: #f0faf4;
-            padding: 0;
-            overflow: hidden;
-          "
-        >
-          <div id="day-opening-summary" style="padding: 12px 14px"></div>
-        </div>
-      </div>
-
-      <!-- ══════════════════════════════════════════════════════
-       STEP 2 - DAY IS OPEN, SHOW CLOSE BUTTON
-       ═════════════════════════════════════════════════════= -->
-      <div id="day-step-close-btn" style="display: none">
-        <button
-          onclick="initCloseDay()"
-          class="day-recon-btn"
-          style="background: var(--red); margin: 8px 0"
-        >
-          Close Day
-        </button>
-      </div>
-
-      <!-- ══════════════════════════════════════════════════════
-       STEP 3 - RECORD CLOSING BALANCES
-       Shown when Close Day clicked
-       ═════════════════════════════════════════════════════= -->
-      <div id="day-step-closing-form" style="display: none">
-        <div class="day-section-label" style="margin-top: 6px">
-          Closing Balances
-        </div>
-        <div class="day-card">
-          <div class="day-recon-header">
-            <div class="day-recon-header-title">
-              Count and record end-of-day amounts
-            </div>
-            <div class="day-recon-header-sub">
-              Day Money = Injected + Cash + Till + M-Pesa + Expenses + Withdrawn
-            </div>
-          </div>
-          <div class="day-recon-fields">
-            <div class="day-recon-row">
-              <div class="day-recon-info">
-                <div class="day-recon-field-label">Injected</div>
-                <div class="day-recon-field-sub">Extra cash added today</div>
-              </div>
-              <input
-                id="cl-injected"
-                type="number"
-                min="0"
-                inputmode="decimal"
-                value="0"
-                class="day-recon-input"
-                aria-label="Cash injected"
-              />
-            </div>
-            <div class="day-recon-row">
-              <div class="day-recon-info">
-                <div class="day-recon-field-label">Cash</div>
-                <div class="day-recon-field-sub">Loose notes now</div>
-              </div>
-              <input
-                id="cl-cash"
-                type="number"
-                min="0"
-                inputmode="decimal"
-                value="0"
-                class="day-recon-input"
-                aria-label="Cash at hand"
-              />
-            </div>
-            <div class="day-recon-row">
-              <div class="day-recon-info">
-                <div class="day-recon-field-label">Till</div>
-                <div class="day-recon-field-sub">Register now</div>
-              </div>
-              <input
-                id="cl-till"
-                type="number"
-                min="0"
-                inputmode="decimal"
-                value="0"
-                class="day-recon-input"
-                aria-label="Amount in till"
-              />
-            </div>
-            <div class="day-recon-row">
-              <div class="day-recon-info">
-                <div class="day-recon-field-label">M-Pesa</div>
-                <div class="day-recon-field-sub">Balance now</div>
-              </div>
-              <input
-                id="cl-mpesa"
-                type="number"
-                min="0"
-                inputmode="decimal"
-                value="0"
-                class="day-recon-input"
-                aria-label="M-Pesa float"
-              />
-            </div>
-            <div class="day-recon-row">
-              <div class="day-recon-info">
-                <div class="day-recon-field-label">Expenses</div>
-                <div class="day-recon-field-sub">Cash paid out today</div>
-              </div>
-              <input
-                id="cl-expenses"
-                type="number"
-                min="0"
-                inputmode="decimal"
-                value="0"
-                class="day-recon-input"
-                aria-label="Expenses paid"
-              />
-            </div>
-            <div class="day-recon-row" style="border-bottom: none">
-              <div class="day-recon-info">
-                <div class="day-recon-field-label">Withdrawn</div>
-                <div class="day-recon-field-sub">Owner take-out</div>
-              </div>
-              <input
-                id="cl-withdrawn"
-                type="number"
-                min="0"
-                inputmode="decimal"
-                value="0"
-                class="day-recon-input"
-                aria-label="Amount withdrawn"
-              />
-            </div>
-            <button onclick="reconcileDay()" class="day-recon-btn">
-              Reconcile and Close Day
-            </button>
-            <button
-              onclick="cancelCloseDay()"
-              style="
-                width: 100%;
-                padding: 11px;
-                background: transparent;
-                border: 1px solid var(--border);
-                border-radius: var(--r);
-                font-size: 13px;
-                font-weight: 600;
-                cursor: pointer;
-                font-family: var(--sans);
-                color: var(--muted);
-                margin-top: -4px;
-              "
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- ══════════════════════════════════════════════════════
-       STEP 4 - RECONCILED / CLOSED (insights only)
+       STEP 4 - RECONCILED (business day remains open)
        ═════════════════════════════════════════════════════= -->
       <div id="day-step-reconciled" style="display: none">
         <div id="day-reconcile-insights"></div>
@@ -3220,7 +3047,7 @@
           onclick="dayStartOver()"
           style="
             width: 100%;
-            padding: 11px;
+            padding: 9px;
             background: transparent;
             border: 1.5px solid var(--border);
             border-radius: var(--r);
@@ -3232,19 +3059,25 @@
             margin-top: 4px;
           "
         >
-          Redo closing only (keep opening)
+          Unlock Closing Balances
         </button>
       </div>
 
       <!-- ── Past Sessions ──────────────────────────────────── -->
-      <div class="day-section-label day-extra" style="margin-top: 8px">
-        Past Sessions
-      </div>
-      <div id="day-sessions-list" class="day-extra" style="margin-bottom: 80px">
-        <div class="day-empty">No past sessions yet</div>
-      </div>
+      <details class="day-history">
+        <summary>Past Sessions</summary>
+        <div
+          id="day-sessions-list"
+          class="day-extra"
+          style="margin-bottom: 8px"
+        >
+          <div class="day-empty">No past sessions yet</div>
+        </div>
+      </details>
 
       <!-- hidden compat IDs -->
+      <div id="day-compat-data" hidden>
+      <span id="day-banner-title" style="display: none"></span>
       <span id="day-purchases" style="display: none"></span>
       <span id="day-live" style="display: none"></span>
       <span id="day-banner" style="display: none"></span>
@@ -3282,6 +3115,7 @@
       <span id="day-state-opening" style="display: none"></span>
       <span id="day-state-closing" style="display: none"></span>
       <span id="day-state-reconciled" style="display: none"></span>
+      </div>
     </div>
     <!-- /page-day -->
 
@@ -3566,592 +3400,9 @@
 
     <div id="inventory-photo-import-mount"></div>
 
-    <!-- ==============================================================
-     PAGE: CUSTOMERS  (id="page-customers")
-     Credit tracking, balances, transaction history
-     ============================================================== -->
-    <!-- ── CUSTOMERS PAGE ──────────────────────────────────────────── -->
-    <div class="page dreams-template-page" id="page-customers">
-      <div class="customer-page-header page-header">
-        <div class="page-title">
-          <h4 class="customer-page-title">Customers</h4>
-          <h6>Manage customer balances and transactions.</h6>
-        </div>
-        <button
-          onclick="openAddCustomerSheet()"
-          class="customer-add-btn btn btn-added"
-        >
-          <i class="fa-solid fa-plus"></i> Add
-        </button>
-      </div>
-
-      <div class="search-wrap customer-search-wrap">
-        <span class="s-icon"><i class="fa-solid fa-magnifying-glass"></i></span>
-        <input
-          class="search-input"
-          id="cust-search-input"
-          placeholder="Search name or phone…"
-          autocomplete="off"
-          oninput="onCustomerSearch(this.value)"
-        />
-        <button
-          id="cust-search-clear"
-          class="search-clear-btn"
-          onclick="
-            document.getElementById('cust-search-input').value = '';
-            onCustomerSearch('');
-          "
-          style="display: none"
-          aria-label="Clear"
-        >
-          <i class="fa-solid fa-xmark"></i>
-        </button>
-      </div>
-
-      <div id="customer-list"></div>
-    </div>
-    <!-- /page-customers -->
-
-    <!-- ── ADD CUSTOMER ────────────────────────────────────────────── -->
-    <div class="sheet-overlay" id="add-customer-sheet">
-      <div class="sheet">
-        <div class="sheet-handle"></div>
-        <div
-          style="
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 16px;
-          "
-        >
-          <div class="sheet-title" style="margin: 0">New Customer</div>
-          <button
-            onclick="closeAddCustomerSheet()"
-            style="
-              width: 30px;
-              height: 30px;
-              border-radius: 50%;
-              border: 1.5px solid var(--border);
-              background: var(--bg2);
-              color: var(--muted);
-              font-size: 13px;
-              cursor: pointer;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            "
-          >
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-
-        <div style="margin-bottom: 12px">
-          <label
-            style="
-              font-size: 11px;
-              font-weight: 700;
-              color: var(--muted);
-              display: block;
-              margin-bottom: 4px;
-            "
-          >
-            NAME <span style="color: var(--red)">*</span>
-          </label>
-          <input
-            type="text"
-            id="cust-form-name"
-            class="add-input"
-            placeholder="Customer name"
-            autocomplete="off"
-          />
-        </div>
-        <div style="margin-bottom: 20px">
-          <label
-            style="
-              font-size: 11px;
-              font-weight: 700;
-              color: var(--muted);
-              display: block;
-              margin-bottom: 4px;
-            "
-          >
-            PHONE NUMBER
-          </label>
-          <input
-            type="tel"
-            id="cust-form-phone"
-            class="add-input"
-            placeholder="07xx xxx xxx"
-            autocomplete="off"
-          />
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <button
-            onclick="closeAddCustomerSheet()"
-            style="
-              padding: 13px;
-              border-radius: var(--r);
-              border: 1.5px solid var(--border);
-              background: transparent;
-              font-size: 14px;
-              font-weight: 700;
-              color: var(--muted);
-              cursor: pointer;
-            "
-          >
-            Cancel
-          </button>
-          <button
-            onclick="saveNewCustomer()"
-            style="
-              padding: 13px;
-              border-radius: var(--r);
-              border: none;
-              background: var(--accent);
-              color: white;
-              font-size: 14px;
-              font-weight: 800;
-              cursor: pointer;
-            "
-          >
-            Save
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ── CUSTOMER DETAIL PAGE ────────────────────────────────────── -->
-    <div class="page cust-detail-page dreams-template-page" id="page-customer-detail">
-      <!-- Header -->
-      <div class="cust-detail-hdr">
-        <div style="display: flex; align-items: center; gap: 10px">
-          <button onclick="closeCustomerDetail()" class="cust-back-btn">
-            <i class="fa-solid fa-arrow-left"></i>
-          </button>
-          <div style="flex: 1; min-width: 0">
-            <div class="cust-detail-name" id="cust-detail-name"></div>
-            <div class="cust-detail-id" id="cust-detail-id"></div>
-          </div>
-          <button
-            onclick="deleteCustomer()"
-            class="cust-delete-btn"
-            title="Move to recycle bin"
-          >
-            <i class="fa-solid fa-trash"></i>
-          </button>
-        </div>
-        <div
-          class="cust-detail-bal"
-          id="cust-detail-bal"
-          style="margin-top: 12px"
-        ></div>
-        <div
-          id="cust-detail-bal-lbl"
-          style="font-size: 11px; opacity: 0.7; margin-top: 3px"
-        ></div>
-      </div>
-
-      <!-- Ledger content -->
-      <div class="cust-detail-body">
-        <div id="cust-tab-overview" style="display: none"></div>
-        <div id="cust-tab-ledger"></div>
-      </div>
-
-      <!-- Action buttons pinned at bottom -->
-      <div class="cust-actions">
-        <button class="cust-act-item" onclick="openCustItemSheet()">
-          <i class="fa-solid fa-plus"></i> Add Item
-        </button>
-        <button class="cust-act-pay" onclick="openCustPaymentSheet()">
-          <i class="fa-solid fa-coins"></i> Payment
-        </button>
-      </div>
-    </div>
-
-    <!-- ── ADD ITEM TO CUSTOMER ────────────────────────────────────── -->
-    <div class="sheet-overlay" id="cust-item-sheet">
-      <div class="sheet">
-        <div class="sheet-handle"></div>
-        <div
-          style="
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 14px;
-          "
-        >
-          <div class="sheet-title" style="margin: 0">Add Item</div>
-          <button
-            onclick="closeCustItemSheet()"
-            style="
-              width: 30px;
-              height: 30px;
-              border-radius: 50%;
-              border: 1.5px solid var(--border);
-              background: var(--bg2);
-              color: var(--muted);
-              font-size: 13px;
-              cursor: pointer;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            "
-          >
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-
-        <!-- Date first -->
-        <div style="margin-bottom: 12px">
-          <label class="add-field-lbl"
-            >Date <span style="color: var(--red)">*</span></label
-          >
-          <input type="date" id="cust-item-date" class="add-input" />
-        </div>
-        <!-- Type: Items Taken or Return -->
-        <div style="margin-bottom: 12px">
-          <label class="add-field-lbl">Type</label>
-          <select
-            id="cust-item-type"
-            class="add-select"
-            style="width: 100%"
-            onchange="onCustItemTypeChange()"
-          >
-            <option value="item">Items Taken (Debit)</option>
-            <option value="return">Return / Refund (Credit)</option>
-          </select>
-        </div>
-        <div style="margin-bottom: 12px">
-          <label class="add-field-lbl"
-            >Description <span style="color: var(--red)">*</span></label
-          >
-          <input
-            type="text"
-            id="cust-item-name"
-            class="add-input"
-            placeholder="e.g. Men's Shirt, Shoes size 42…"
-            autocomplete="off"
-          />
-        </div>
-        <div
-          style="
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-            margin-bottom: 12px;
-          "
-        >
-          <div>
-            <label class="add-field-lbl"
-              >Qty <span style="color: var(--red)">*</span></label
-            >
-            <input
-              type="number"
-              id="cust-item-qty"
-              class="add-input add-center"
-              value="1"
-              min="0.01"
-              step="any"
-              inputmode="decimal"
-            />
-          </div>
-          <div>
-            <label class="add-field-lbl"
-              >Unit Price <span style="color: var(--red)">*</span></label
-            >
-            <input
-              type="number"
-              id="cust-item-price"
-              class="add-input add-center"
-              placeholder="0"
-              min="0"
-              step="any"
-              inputmode="decimal"
-            />
-          </div>
-        </div>
-        <div style="margin-bottom: 16px">
-          <label class="add-field-lbl">Note</label>
-          <input
-            type="text"
-            id="cust-item-note"
-            class="add-input"
-            placeholder="Optional"
-            autocomplete="off"
-          />
-        </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <button
-            onclick="closeCustItemSheet()"
-            style="
-              padding: 13px;
-              border-radius: var(--r);
-              border: 1.5px solid var(--border);
-              background: transparent;
-              font-size: 14px;
-              font-weight: 700;
-              color: var(--muted);
-              cursor: pointer;
-            "
-          >
-            Cancel
-          </button>
-          <button
-            onclick="saveCustItem()"
-            style="
-              padding: 13px;
-              border-radius: var(--r);
-              border: none;
-              background: var(--accent);
-              color: white;
-              font-size: 14px;
-              font-weight: 800;
-              cursor: pointer;
-            "
-          >
-            Save
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ── RECORD PAYMENT ──────────────────────────────────────────── -->
-    <div class="sheet-overlay" id="cust-payment-sheet">
-      <div class="sheet">
-        <div class="sheet-handle"></div>
-        <div
-          style="
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 14px;
-          "
-        >
-          <div class="sheet-title" style="margin: 0">Record Payment</div>
-          <button
-            onclick="closeCustPaymentSheet()"
-            style="
-              width: 30px;
-              height: 30px;
-              border-radius: 50%;
-              border: 1.5px solid var(--border);
-              background: var(--bg2);
-              color: var(--muted);
-              font-size: 13px;
-              cursor: pointer;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            "
-          >
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-
-        <div style="margin-bottom: 10px">
-          <label class="add-field-lbl"
-            >Amount (Ksh) <span style="color: var(--red)">*</span></label
-          >
-          <input
-            type="number"
-            id="cust-pay-amount"
-            class="add-input add-center"
-            placeholder="0"
-            min="0.01"
-            step="any"
-            inputmode="decimal"
-          />
-        </div>
-        <div style="margin-bottom: 10px">
-          <label class="add-field-lbl">Payment Method</label>
-          <select id="cust-pay-method" class="add-select" style="width: 100%">
-            <option value="Cash">Cash</option>
-            <option value="M-Pesa">M-Pesa</option>
-            <option value="Bank Transfer">Bank Transfer</option>
-            <option value="Other">Other</option>
-          </select>
-        </div>
-        <div style="margin-bottom: 10px">
-          <label class="add-field-lbl">Note</label>
-          <input
-            type="text"
-            id="cust-pay-note"
-            class="add-input"
-            placeholder="Optional"
-            autocomplete="off"
-          />
-        </div>
-        <div style="margin-bottom: 16px">
-          <label class="add-field-lbl">Date</label>
-          <input type="date" id="cust-pay-date" class="add-input" />
-        </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <button
-            onclick="closeCustPaymentSheet()"
-            style="
-              padding: 13px;
-              border-radius: var(--r);
-              border: 1.5px solid var(--border);
-              background: transparent;
-              font-size: 14px;
-              font-weight: 700;
-              color: var(--muted);
-              cursor: pointer;
-            "
-          >
-            Cancel
-          </button>
-          <button
-            onclick="saveCustPayment()"
-            style="
-              padding: 13px;
-              border-radius: var(--r);
-              border: none;
-              background: var(--accent);
-              color: white;
-              font-size: 14px;
-              font-weight: 800;
-              cursor: pointer;
-            "
-          >
-            Save
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ── EDIT CUSTOMER TRANSACTION ──────────────────────────────── -->
-    <div class="sheet-overlay" id="edit-cust-txn-sheet">
-      <div class="sheet">
-        <div class="sheet-handle"></div>
-        <div
-          style="
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 14px;
-          "
-        >
-          <div class="sheet-title" style="margin: 0">Edit Record</div>
-          <button
-            onclick="closeEditCustTxn()"
-            style="
-              width: 30px;
-              height: 30px;
-              border-radius: 50%;
-              border: 1.5px solid var(--border);
-              background: var(--bg2);
-              color: var(--muted);
-              font-size: 13px;
-              cursor: pointer;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            "
-          >
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-        <input type="hidden" id="edit-cust-txn-id" />
-        <div style="margin-bottom: 10px">
-          <label class="add-field-lbl">Date</label>
-          <input type="date" id="edit-cust-txn-date" class="add-input" />
-        </div>
-        <div style="margin-bottom: 10px">
-          <label class="add-field-lbl">Description</label>
-          <input
-            type="text"
-            id="edit-cust-txn-desc"
-            class="add-input"
-            placeholder="Item / description"
-            autocomplete="off"
-          />
-        </div>
-        <div
-          id="edit-cust-qty-row"
-          style="
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-            margin-bottom: 10px;
-          "
-        >
-          <div>
-            <label class="add-field-lbl">Qty</label>
-            <input
-              type="number"
-              id="edit-cust-txn-qty"
-              class="add-input add-center"
-              min="0.01"
-              step="any"
-              inputmode="decimal"
-            />
-          </div>
-          <div>
-            <label class="add-field-lbl" id="edit-cust-price-lbl"
-              >Unit Price</label
-            >
-            <input
-              type="number"
-              id="edit-cust-txn-price"
-              class="add-input add-center"
-              min="0"
-              step="any"
-              inputmode="decimal"
-            />
-          </div>
-        </div>
-        <div style="margin-bottom: 16px">
-          <label class="add-field-lbl">Note</label>
-          <input
-            type="text"
-            id="edit-cust-txn-note"
-            class="add-input"
-            placeholder="Optional"
-            autocomplete="off"
-          />
-        </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <button
-            onclick="closeEditCustTxn()"
-            style="
-              padding: 13px;
-              border-radius: var(--r);
-              border: 1.5px solid var(--border);
-              background: transparent;
-              font-size: 14px;
-              font-weight: 700;
-              color: var(--muted);
-              cursor: pointer;
-            "
-          >
-            Cancel
-          </button>
-          <button
-            onclick="saveEditCustTxn()"
-            style="
-              padding: 13px;
-              border-radius: var(--r);
-              border: none;
-              background: var(--accent);
-              color: white;
-              font-size: 14px;
-              font-weight: 800;
-              cursor: pointer;
-            "
-          >
-            Save
-          </button>
-        </div>
-      </div>
-    </div>
-
     <script>
       (async function loadInventoryAndApp() {
-        const response = await fetch(
-          "Inventory/inventory.html?v=20261213.02",
-        );
+        const response = await fetch("Inventory/inventory.html?v=20261217.03");
         if (!response.ok) {
           throw new Error(
             "Inventory markup request failed: " + response.status,
@@ -4177,7 +3428,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261213.02",
+          "Inventory/stocklist.html?v=20261217.03",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -4193,7 +3444,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261213.10");
+        const salesResponse = await fetch("Sales/sales.html?v=20261217.03");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -4252,21 +3503,6 @@
               search.setAttribute("aria-describedby", "sell-search-status");
               results.id = "sell-results";
               status.id = "sell-search-status";
-            } else if (mountId === "stocklist-inventory-mount") {
-              const search = stocklist.querySelector("[data-stocklist-search]");
-              if (!search) {
-                throw new Error(
-                  "Inventory stock list is missing its search control",
-                );
-              }
-              const updateSearchPlaceholder = () => {
-                search.placeholder =
-                  window.innerWidth <= 560
-                    ? "Search items..."
-                    : "Search items by name, code or category...";
-              };
-              updateSearchPlaceholder();
-              window.addEventListener("resize", updateSearchPlaceholder);
             }
             mount.replaceWith(stocklist);
           },
@@ -4277,7 +3513,7 @@
           "Inventory/inventory-items.js",
           "Inventory/inventory-planning.js",
           "Sales/sales.js",
-          "stock-reconciliation.js",
+          "Sync_Core_plugin/src/sync-engine.js",
           "app.js",
         ];
         for (const path of scripts) {
@@ -4285,15 +3521,14 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261213.16"
-                : path === "stock-reconciliation.js"
-                  ? "stock-reconciliation.js?v=20261212.01"
-                : path + "?v=20261213.07";
+                ? "app.js?v=20261217.04"
+                : path + "?v=20261217.04";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);
           });
         }
+        await window.initializeBundledPlugins();
       })().catch((error) => {
         console.error("[APP BOOT]", error);
         const errorMessage = document.getElementById("app-boot-error");

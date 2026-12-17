@@ -2953,6 +2953,7 @@ async function importPhotoItems() {
         var newItem = {
           code: row.code.toUpperCase(),
           name: row.name,
+          notes: "",
           type: row.category || "",
           category: row.category || "",
           buyPrice: buy,

@@ -26,7 +26,8 @@ The scripts are classic scripts rather than ES modules. They share browser globa
 
 1. `index.html` loads the app shell and asynchronously fetches the inventory, sales, and stock-list fragments.
 2. The shell inserts the fragments into their mount points. It creates separate instances of the shared stock list for inventory browsing and sale search.
-3. It loads the feature scripts and then `app.js`; a load failure displays a boot error in the shell.
+3. It loads the feature scripts, then the always-on `Sync_Core_plugin` engine,
+   then `app.js`; a load failure displays a boot error in the shell.
 4. `app.js` opens the environment-specific IndexedDB database, applies schema upgrades, migrates older records, initializes photos and sync metadata, and bootstraps the active business day and page data.
 5. The login screen authenticates against the locally configured user list. A successful login restores the last accessible page. Sessions are kept in `localStorage` and refreshed on use.
 6. In production, Firebase initialization attaches Firestore listeners and runs the sync flow. In development, cloud initialization exits early: the app uses a separate local database and does not sync to Firestore.
@@ -38,7 +39,8 @@ Top-level navigation is Dashboard, Inventory, Sell, Customers, Operations, and S
 | File | Responsibility |
 | --- | --- |
 | [index.html](./index.html) | SPA shell, navigation, page mount points, and fragment/script boot sequence. |
-| [app.js](./app.js) | Shared state and helpers; IndexedDB schema and CRUD; authentication; page routing; dashboard; business-day and finance operations; customer workflows; Firebase connection, sync, and settings. |
+| [app.js](./app.js) | Shared state and helpers; IndexedDB schema and CRUD; authentication; page routing; dashboard; business-day and finance operations; customer workflows; atomic local sync persistence adapters and settings. |
+| [Sync_Core_plugin/src/sync-engine.js](./Sync_Core_plugin/src/sync-engine.js) | Always-on Firebase sync engine: connection, listeners, outbox processing, push/pull, recovery, and retry orchestration. |
 | [app.css](./app.css) | Shared layout, navigation, component, and responsive styles. |
 | [Inventory/inventory.html](./Inventory/inventory.html) | Inventory markup/templates, loaded into the shell. |
 | [Inventory/navigation.js](./Inventory/navigation.js) | Inventory page mounting and inventory sub-tab navigation. |
@@ -88,6 +90,12 @@ Customer records and customer transactions support customer lookup and related a
 - Business-day records use the states `OPEN`, `CLOSED`, and `LOCKED`. Opening creates or reopens the current day; closing summarizes sales and reconciliation values; locking archives the day against further edits.
 - The dashboard and day views derive sales, profit, stock, and business-day summaries from local records.
 - Finance records represent money flows such as investments, expenses, withdrawals, and reconciliation-related entries. Finance tools provide entry, review, cleanup, and reporting.
+- The Business Ledger combines POS sales, customer credit payments, inventory restocks, and audited manual ledger entries from the existing `finances` store. It separates cash by account from tracked stock at cost and tracks deposits, vouchers, supplier advances/payables, receivables, loans, taxes, and equipment balances.
+- Ledger summary cards exclude opening balance from operating Money In/Out but include it in Available Funds, show key receivable/payable balances, and calculate net business position as recorded assets less recorded liabilities; this position is not profit. Each card's information button opens its calculation and meaning.
+- POS sales can use cash, M-Pesa, Till, credit, customer deposits, or vouchers. Deposit and voucher tenders reduce their recorded liability; manually applying one to a sale already recorded as credit also reduces receivables.
+- Deposit and voucher balances are currently pooled across customers; party and reference fields provide notes but do not enforce customer-specific redemption.
+- Record Only sales add the received revenue without changing stock value. Tracked stock adjustments (owner contributions/draws, shop use, donations, write-offs, supplier-credit receipts, and count differences) also append a `stock_moves` record; correcting a manual ledger entry creates a reversal instead of deleting its audit history.
+- Cash received for customer deposits/vouchers is a liability until applied or redeemed. Supplier advances and credit purchases remain separate from cash purchases. Equipment purchases/contributions are assets; depreciation is a non-cash expense. Location transfers are recorded as notes because stock quantities are not currently tracked by location.
 
 ## Data storage
 
@@ -149,7 +157,7 @@ Settings also exposes explicit recovery operations. **Restoring local data from 
 
 - The service worker caches application files using a network-first strategy with cached fallback for offline use.
 - Firebase SDK scripts use a separate cache-first cache. Firestore and other live Google APIs pass through without being cached.
-- Background sync asks open clients to process the Firebase queue; it does not independently write Firestore from the service worker.
+- Where the browser supports one-off Background Sync, the service worker drains the durable upload queue directly to Firestore, including when no app page is open. Browsers may defer or skip background work; foreground sync remains the fallback, and downloads/realtime updates happen when the app is open.
 - `APP_VERSION`, the published `version.json`, script query versions, and service-worker cache names are separate update signals. Keep them consistent when publishing changes; bump the service-worker cache name so clients install the new asset set.
 
 ## Maintenance notes

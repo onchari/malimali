@@ -1,0 +1,2397 @@
+--- sync-engine.original.js	2026-12-17 18:23:56.114859210 +0000
++++ sync-engine.js	2026-12-17 18:44:51.785006904 +0000
+@@ -24,6 +24,218 @@
+   lastError: null,
+   lastSuccessAt: 0,
+ };
++
++// ══════════════════════════════════════════════════════════════════
++// SYNC CURSORS (v2)
++// Primary cursor: `_serverSyncAt`, a Firestore server timestamp written on
++// every upload, so device clocks can't hide changes from other devices.
++// Secondary cursor: `_syncUpdatedAt` (client time) re-read with a safety
++// overlap, so writes that don't carry `_serverSyncAt` yet (records written by
++// older app versions or the service-worker background upload) are still picked up.
++// ══════════════════════════════════════════════════════════════════
++const SYNC_SERVER_FIELD = "_serverSyncAt";
++const SYNC_CLIENT_OVERLAP_MS = 10 * 60 * 1000;
++// Set to false once every device and the service-worker upload write
++// `_serverSyncAt`. It saves the ~30 extra document reads per pull.
++const SYNC_CLIENT_SAFETY_NET = true;
++const SYNC_PULL_PAGE = 500;
++const SYNC_PUSH_CHUNK = 25;
++const SYNC_REF_STORES = ["sales", "shoe_sizes", "stock_moves", "wishlist", "purchase_budgets"];
++
++function _hasServerCursor() {
++  const f = window._fbImports;
++  return !!(f && typeof f.serverTimestamp === "function" && f.Timestamp);
++}
++
++function _cursorKey(env, store, kind) {
++  return "cursor2:" + env + ":" + store + ":" + kind;
++}
++
++/** Firestore Timestamp (or {seconds,nanoseconds}) -> millis. */
++function _tsMillis(value) {
++  if (!value) return 0;
++  if (typeof value.toMillis === "function") return value.toMillis();
++  if (typeof value.seconds === "number")
++    return value.seconds * 1000 + Math.floor((value.nanoseconds || 0) / 1e6);
++  const parsed = Date.parse(value);
++  return Number.isFinite(parsed) ? parsed : 0;
++}
++
++/**
++ * Clock stamp used to order two versions of a record. Records written before
++ * HLCs existed fall back to their update *time* (not `_syncVersion`, which is a
++ * small counter and made every legacy record lose to every HLC record).
++ */
++function _syncHlcOf(record) {
++  if (record && record._hlc && Number(record._hlc.wall)) return record._hlc;
++  return {
++    wall: _remoteTimestamp(record),
++    counter: Number(record && record._syncVersion) || 0,
++    clientId: String((record && record._syncClient) || ""),
++  };
++}
++
++function _isNetworkError(error) {
++  const code = String((error && error.code) || "");
++  return (
++    !navigator.onLine ||
++    ["unavailable", "deadline-exceeded", "resource-exhausted", "cancelled", "aborted"].some(
++      (c) => code === c || code.endsWith("/" + c),
++    ) ||
++    /network|offline|failed to fetch/i.test(String((error && error.message) || ""))
++  );
++}
++
++/**
++ * In-memory lookup tables used while a pull or listener batch is applied, so
++ * matching an incoming record doesn't re-read a whole IndexedDB store.
++ * Active only inside `_withPullIndex`; everything falls back to dbAll otherwise.
++ */
++let _pullIndex = null;
++
++class _SyncStoreIndex {
++  constructor(rows) {
++    this.byId = new Map();
++    this.keyMaps = new Map(); // name -> { fn, map: Map<key, row[]> }
++    for (const row of rows) this.byId.set(String(row.id), row);
++  }
++  all() {
++    return Array.from(this.byId.values());
++  }
++  _mapFor(name, fn) {
++    let entry = this.keyMaps.get(name);
++    if (!entry) {
++      entry = { fn, map: new Map() };
++      for (const row of this.byId.values()) this._addKey(entry, row);
++      this.keyMaps.set(name, entry);
++    }
++    return entry.map;
++  }
++  _addKey(entry, row) {
++    const key = entry.fn(row);
++    if (key === undefined || key === null || key === "") return;
++    const list = entry.map.get(key);
++    if (list) list.push(row);
++    else entry.map.set(key, [row]);
++  }
++  find(name, fn, key) {
++    if (key === undefined || key === null || key === "") return [];
++    return this._mapFor(name, fn).get(key) || [];
++  }
++  put(row) {
++    this.remove(row.id);
++    this.byId.set(String(row.id), row);
++    for (const entry of this.keyMaps.values()) this._addKey(entry, row);
++  }
++  remove(id) {
++    const old = this.byId.get(String(id));
++    if (!old) return;
++    this.byId.delete(String(id));
++    for (const entry of this.keyMaps.values()) {
++      const key = entry.fn(old);
++      const list = entry.map.get(key);
++      if (!list) continue;
++      const next = list.filter((row) => String(row.id) !== String(id));
++      if (next.length) entry.map.set(key, next);
++      else entry.map.delete(key);
++    }
++  }
++}
++
++async function _withPullIndex(fn) {
++  if (_pullIndex) return fn(); // nested: reuse the outer index
++  _pullIndex = { stores: new Map(), queue: null };
++  try {
++    return await fn();
++  } finally {
++    _pullIndex = null;
++  }
++}
++
++async function _indexFor(store) {
++  if (!_pullIndex) return null;
++  let index = _pullIndex.stores.get(store);
++  if (!index) {
++    index = new _SyncStoreIndex(await dbAll(store));
++    _pullIndex.stores.set(store, index);
++  }
++  return index;
++}
++
++function _indexPut(store, row) {
++  const index = _pullIndex && _pullIndex.stores.get(store);
++  if (index && row && row.id != null) index.put(row);
++}
++
++function _indexRemove(store, id) {
++  const index = _pullIndex && _pullIndex.stores.get(store);
++  if (index) index.remove(id);
++}
++
++function _indexDrop(store) {
++  if (_pullIndex) _pullIndex.stores.delete(store);
++}
++
++/** Pending outbox entries grouped by "collection|recordKey" (cached during a pull). */
++async function _queueEntriesFor(store, recordKey) {
++  if (!db.objectStoreNames.contains("sync_queue")) return [];
++  const key = store + "|" + String(recordKey);
++  if (_pullIndex) {
++    if (!_pullIndex.queue) {
++      _pullIndex.queue = new Map();
++      for (const entry of await dbAll("sync_queue")) {
++        const k = entry.collection + "|" + String(entry.recordKey);
++        if (!_pullIndex.queue.has(k)) _pullIndex.queue.set(k, []);
++        _pullIndex.queue.get(k).push(entry);
++      }
++    }
++    return _pullIndex.queue.get(key) || [];
++  }
++  return (await dbAll("sync_queue")).filter(
++    (entry) => entry.collection === store && entry.recordKey === String(recordKey),
++  );
++}
++
++function _forgetQueueEntry(store, recordKey, entryId) {
++  if (!_pullIndex || !_pullIndex.queue) return;
++  const key = store + "|" + String(recordKey);
++  const list = (_pullIndex.queue.get(key) || []).filter((e) => e.id !== entryId);
++  if (list.length) _pullIndex.queue.set(key, list);
++  else _pullIndex.queue.delete(key);
++}
++
++async function _localPut(store, record) {
++  _syncWriteContext++;
++  try {
++    await dbPut(store, record);
++  } finally {
++    _syncWriteContext--;
++  }
++  _indexPut(store, record);
++}
++
++async function _localAdd(store, record) {
++  let localId;
++  _syncWriteContext++;
++  try {
++    localId = await dbAdd(store, record);
++  } finally {
++    _syncWriteContext--;
++  }
++  _indexPut(store, { ...record, id: localId });
++  return localId;
++}
++
++async function _localDelete(store, id) {
++  _syncWriteContext++;
++  try {
++    await dbDelete(store, id);
++  } finally {
++    _syncWriteContext--;
++  }
++  _indexRemove(store, id);
++}
++
+ function _notifySyncLocalChange(store) {
+   try {
+     if (!_syncChannel) {
+@@ -106,101 +318,93 @@
+   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : "";
+ }
+ 
+-async function _commitCollectionCursor(cursorKey, candidate) {
+-  if (!cursorKey || !candidate) return;
+-  const existing = await _syncMetaGet(cursorKey);
+-  const existingValue = existing && existing.value;
+-  const existingTime = existingValue ? Date.parse(existingValue) : 0;
+-  const candidateTime = Date.parse(candidate);
+-  if (
+-    Number.isFinite(candidateTime) &&
+-    Number.isFinite(existingTime) &&
+-    candidateTime < existingTime
+-  ) {
+-    return;
++async function _getCursor(env, store, kind) {
++  const record = await _syncMetaGet(_cursorKey(env, store, kind));
++  return record ? record.value : null;
++}
++
++async function _setCursor(env, store, kind, value) {
++  if (value === null || value === undefined) return;
++  const existing = await _getCursor(env, store, kind);
++  // Cursors only move forward.
++  if (existing !== null) {
++    const older =
++      kind === "server"
++        ? String(value) < String(existing)
++        : Date.parse(value) < Date.parse(existing);
++    if (older) return;
+   }
+-  await _syncMetaPut({ key: cursorKey, value: candidate });
++  await _syncMetaPut({ key: _cursorKey(env, store, kind), value, updatedAt: Date.now() });
+ }
+ 
+-async function _seedSyncCursorFromLocal(store, cursorKey) {
+-  const existing = await _syncMetaGet(cursorKey);
+-  if (existing && existing.value) return existing;
+-
+-  const records = await dbAll(store);
+-  if (
+-    !records.length ||
+-    records.some(
+-      (record) =>
+-        !record.fbId ||
+-        !record._syncUpdatedAt ||
+-        !_syncTimestampValue({ _syncUpdatedAt: record._syncUpdatedAt }),
++async function _clearCursors(env) {
++  for (const record of await dbAll("sync_meta")) {
++    if (
++      String(record.key).startsWith("cursor2:" + env + ":") ||
++      String(record.key).startsWith("cursor:" + env + ":")
+     )
+-  )
+-    return null;
++      await dbDelete("sync_meta", record.key);
++  }
++}
+ 
+-  const latest = records.reduce((cursor, record) => {
+-    const timestamp = _syncTimestampValue({
+-      _syncUpdatedAt: record._syncUpdatedAt,
+-    });
+-    return timestamp > cursor ? timestamp : cursor;
+-  }, "");
+-  if (!latest) return null;
++/** Server cursor value: sortable "seconds:nanoseconds" string. */
++function _tsKey(ts) {
++  if (!ts || typeof ts.seconds !== "number") return null;
++  return String(ts.seconds).padStart(12, "0") + ":" + String(ts.nanoseconds || 0).padStart(9, "0");
++}
+ 
+-  const seeded = { key: cursorKey, value: latest, seededFromLocal: true };
+-  await _syncMetaPut(seeded);
+-  return seeded;
++function _tsFromKey(key) {
++  const { Timestamp } = window._fbImports;
++  if (!key) return new Timestamp(0, 0);
++  const [seconds, nanos] = String(key).split(":");
++  return new Timestamp(Number(seconds) || 0, Number(nanos) || 0);
+ }
+ 
+-function _syncSinceQuery(collectionName, cursor) {
++/** Query for one page of changes, in cursor order. kind: "server" | "client" | "full". */
++function _changesQuery(collectionName, kind, since, after) {
++  const { query, where, orderBy, startAfter, limit, documentId } = window._fbImports;
++  const constraints = [];
++  if (kind === "server") {
++    constraints.push(
++      where(SYNC_SERVER_FIELD, ">", _tsFromKey(since)),
++      orderBy(SYNC_SERVER_FIELD),
++      orderBy(documentId()),
++    );
++  } else if (kind === "client") {
++    constraints.push(
++      where("_syncUpdatedAt", ">=", since),
++      orderBy("_syncUpdatedAt"),
++      orderBy(documentId()),
++    );
++  } else {
++    constraints.push(orderBy(documentId()));
++  }
++  if (after) constraints.push(startAfter(after));
++  constraints.push(limit(SYNC_PULL_PAGE));
++  return query(fbCol(collectionName), ...constraints);
++}
++
++/** Realtime listener query: everything written after the saved server cursor. */
++function _syncSinceQuery(collectionName, sinceKey) {
++  const { query, where, orderBy, Timestamp } = window._fbImports;
++  return query(
++    fbCol(collectionName),
++    where(SYNC_SERVER_FIELD, ">", sinceKey ? _tsFromKey(sinceKey) : Timestamp.now()),
++    orderBy(SYNC_SERVER_FIELD),
++  );
++}
++
++/** Legacy listener query (no server timestamps available in the Firebase imports). */
++function _legacySinceQuery(collectionName, sinceIso) {
+   const { query, where, orderBy, documentId } = window._fbImports;
+-  const since = cursor || new Date().toISOString();
+   return query(
+     fbCol(collectionName),
+-    where("_syncUpdatedAt", ">=", since),
++    where("_syncUpdatedAt", ">=", sinceIso || new Date().toISOString()),
+     orderBy("_syncUpdatedAt"),
+     orderBy(documentId()),
+   );
+ }
+ 
+-async function _getSyncCollectionChanges(collectionName, cursor, full = false) {
+-  const { query, where, orderBy, startAfter, limit, documentId, getDocs } =
+-    window._fbImports;
+-  if (
+-    typeof query !== "function" ||
+-    typeof orderBy !== "function" ||
+-    typeof startAfter !== "function" ||
+-    typeof limit !== "function" ||
+-    typeof documentId !== "function" ||
+-    typeof getDocs !== "function" ||
+-    (!full && typeof where !== "function")
+-  ) {
+-    throw new Error("Paged Firestore sync queries are unavailable");
+-  }
+-
+-  const docs = [];
+-  let lastDocument = null;
+-  let size = 0;
+-  while (true) {
+-    const constraints = full
+-      ? [orderBy(documentId())]
+-      : [
+-          where("_syncUpdatedAt", ">=", cursor),
+-          orderBy("_syncUpdatedAt"),
+-          orderBy(documentId()),
+-        ];
+-    if (lastDocument) constraints.push(startAfter(lastDocument));
+-    constraints.push(limit(500));
+-    const snapshot = await getDocs(query(fbCol(collectionName), ...constraints));
+-    docs.push(...snapshot.docs);
+-    size += snapshot.size;
+-    if (snapshot.size < 500) break;
+-    lastDocument = snapshot.docs[snapshot.docs.length - 1];
+-    if (!lastDocument)
+-      throw new Error("Firestore returned an empty full sync page");
+-  }
+-  return { docs, size };
+-}
+-
+ function _completeSyncQueueEntry(queueId, resume) {
+   return new Promise((resolve, reject) => {
+     const tx = db.transaction(["sync_queue", "sync_meta"], "readwrite");
+@@ -216,16 +420,6 @@
+   return "sync_resume:" + encodeURIComponent(env) + ":" + direction;
+ }
+ 
+-function _syncPullCheckpointKey(prefix, store, documentId) {
+-  return (
+-    prefix +
+-    ":record:" +
+-    encodeURIComponent(store) +
+-    ":" +
+-    encodeURIComponent(documentId)
+-  );
+-}
+-
+ async function _clearSyncResume(key, clearPullCheckpoints = false) {
+   if (!db.objectStoreNames.contains("sync_meta")) return;
+   if (clearPullCheckpoints) {
+@@ -418,6 +612,35 @@
+ 
+ window._readDeadLetters = _readDeadLetters;
+ 
++/** Put archived (dead-letter) changes back in the upload queue. Returns how many. */
++async function _retryDeadLetters() {
++  if (!db || !db.objectStoreNames.contains("sync_dead_letters")) return 0;
++  let requeued = 0;
++  await _withSyncLock(async () => {
++    for (const letter of await dbAll("sync_dead_letters")) {
++      await dbAdd("sync_queue", {
++        collection: letter.collection,
++        recordKey: letter.recordKey,
++        operation: letter.operation || "upsert",
++        payload: letter.payload || {},
++        status: "pending",
++        attempts: 0,
++        createdAt: Date.now(),
++      });
++      await dbDelete("sync_dead_letters", letter.id);
++      requeued++;
++    }
++  });
++  if (requeued) {
++    _pushFailCount = 0;
++    _lastSyncError = null;
++    scheduleSync(50);
++    updateSyncDot();
++  }
++  return requeued;
++}
++window._retryDeadLetters = _retryDeadLetters;
++
+ async function _clearDevelopmentSyncOutbox() {
+   const stores = ["sync_queue", "sync_dead_letters"].filter((store) =>
+     db && db.objectStoreNames.contains(store),
+@@ -845,7 +1068,6 @@
+   try {
+     await pullFromFirebase(true);
+     await forcePushToFirebase(true);
+-    await pullFromFirebase(true);
+     await _refreshAllViews();
+     setFbStatus("on");
+     toast("Online — sync complete", "ok");
+@@ -1027,6 +1249,31 @@
+   return window._fbImports.doc(fbDb, fbColName(name), id);
+ }
+ 
++/**
++ * Bulk rewrites (restore, deploy, clone) must reach every device through the
++ * normal incremental pull. So each written document is stamped as the newest
++ * version, and documents that should disappear become tombstones instead of
++ * being hard-deleted (a hard delete is invisible to a device that wasn't
++ * listening at that moment).
++ */
++function _authoritativeCopy(data, clientId, counter) {
++  const now = Date.now();
++  const copy = {
++    ...data,
++    _hlc: { wall: now, counter, clientId },
++    _syncClient: clientId,
++    _syncUpdatedAt: new Date(now).toISOString(),
++    _syncMutationId: _syncUuid(),
++  };
++  if (_hasServerCursor()) copy[SYNC_SERVER_FIELD] = window._fbImports.serverTimestamp();
++  else delete copy[SYNC_SERVER_FIELD];
++  return copy;
++}
++
++function _tombstoneFor(id, clientId, counter) {
++  return _authoritativeCopy({ fbId: id, _syncDeleted: true }, clientId, counter);
++}
++
+ async function cloneProductionDataToStaging() {
+   if (getFirebaseEnv() !== "staging") {
+     toast("This action is available only in Staging.", "err");
+@@ -1068,9 +1315,14 @@
+       const sourceIds = new Set(source.docs.map((snapshot) => snapshot.id));
+       let batch = writeBatch(fbDb);
+       let pending = 0;
++      const rewriteClient = "bulk-" + _syncUuid();
++      let rewriteCounter = 0;
+       for (const snapshot of target.docs) {
+-        if (!sourceIds.has(snapshot.id)) {
+-          batch.delete(doc(fbDb, targetName, snapshot.id));
++        if (!sourceIds.has(snapshot.id) && !snapshot.data()._syncDeleted) {
++          batch.set(
++            doc(fbDb, targetName, snapshot.id),
++            _tombstoneFor(snapshot.id, rewriteClient, rewriteCounter++),
++          );
+           pending++;
+           if (pending === 400) {
+             await batch.commit();
+@@ -1081,7 +1333,10 @@
+       }
+ 
+       for (const snapshot of source.docs) {
+-        batch.set(doc(fbDb, targetName, snapshot.id), snapshot.data());
++        batch.set(
++          doc(fbDb, targetName, snapshot.id),
++          _authoritativeCopy(snapshot.data(), rewriteClient, rewriteCounter++),
++        );
+         pending++;
+         if (pending === 400) {
+           await batch.commit();
+@@ -1153,9 +1408,14 @@
+       const sourceIds = new Set(source.docs.map((snapshot) => snapshot.id));
+       let batch = writeBatch(fbDb);
+       let pending = 0;
++      const rewriteClient = "bulk-" + _syncUuid();
++      let rewriteCounter = 0;
+       for (const snapshot of target.docs) {
+-        if (!sourceIds.has(snapshot.id)) {
+-          batch.delete(doc(fbDb, store, snapshot.id));
++        if (!sourceIds.has(snapshot.id) && !snapshot.data()._syncDeleted) {
++          batch.set(
++            doc(fbDb, store, snapshot.id),
++            _tombstoneFor(snapshot.id, rewriteClient, rewriteCounter++),
++          );
+           pending++;
+           if (pending === 400) {
+             await batch.commit();
+@@ -1166,7 +1426,10 @@
+       }
+ 
+       for (const snapshot of source.docs) {
+-        batch.set(doc(fbDb, store, snapshot.id), snapshot.data());
++        batch.set(
++          doc(fbDb, store, snapshot.id),
++          _authoritativeCopy(snapshot.data(), rewriteClient, rewriteCounter++),
++        );
+         pending++;
+         if (pending === 400) {
+           await batch.commit();
+@@ -1218,7 +1481,7 @@
+   _overlay.show("Preparing Production inventory...");
+   try {
+     await forcePushToFirebase(true);
+-    await pullFromFirebase(true, { full: true });
++    await pullFromFirebase(true);
+     if (getFirebaseEnv() !== "production" || !navigator.onLine) {
+       throw new Error("Production connection changed before the update began.");
+     }
+@@ -1456,10 +1719,9 @@
+     window._fbUnsubCustTxn = null;
+     window._fbUnsubBudget = null;
+ 
+-    // Repair local sale identities and clear stale tombstones before listeners
+-    // or queue drains can remove a sale that is still present locally.
+-    await deduplicateItems();
+-    await deduplicateSales();
++    // Startup-only repairs (duplicate items/sales, shoe sizes, missing sync
++    // timestamps). These used to run after every pull and scan every record.
++    await _reconcileInterruptedSync();
+ 
+     // ── Single, conflict-aware realtime listener layer ─────────────
+     // Every collection uses the same remote-merge rules. A remote snapshot
+@@ -1498,106 +1760,89 @@
+           old();
+         } catch (_) {}
+       }
+-      const cursorKey = "cursor:" + getFirebaseEnv() + ":" + store;
+-      const cursor = await _syncMetaGet(cursorKey);
++      const env = getFirebaseEnv();
++      const listenQuery = _hasServerCursor()
++        ? _syncSinceQuery(collectionName, await _getCursor(env, store, "server"))
++        : _legacySinceQuery(collectionName, await _getCursor(env, store, "client"));
+       const unsub = onSnapshot(
+-        _syncSinceQuery(collectionName, cursor && cursor.value),
++        listenQuery,
+         async (snap) => {
+           try {
+-            await _withSyncLock(async () => {
+-            let changed = false;
+-            const stockMovesToRecompute = [];
+-            for (const change of snap.docChanges()) {
+-              const isCloudClearSuppressed =
+-                change.type === "removed" &&
+-                _consumeCloudClearRemoval(store, change.doc.id);
+-              if (isCloudClearSuppressed) continue;
+-              if (
+-                change.type !== "removed" &&
+-                !window._cloudClearInProgress
+-              ) {
+-                _consumeCloudClearRemoval(store, change.doc.id);
+-              }
+-              const data = { ...change.doc.data(), fbId: change.doc.id };
+-              if (change.type === "removed") {
+-                const local = await _findLocalForRemote(
+-                  store,
+-                  data,
+-                  change.doc.id,
+-                );
+-                const pending = await _hasPendingSync(store, change.doc.id);
+-                const remoteSnapshot = {
+-                  ...data,
+-                  fbId: change.doc.id,
+-                  _syncDeleted: true,
+-                };
+-                const localIsAuthoritative =
+-                  !!local &&
+-                  _compareSyncVersion(local, remoteSnapshot) > 0;
+-                if (local && !pending && !localIsAuthoritative) {
+-                  _syncWriteContext++;
+-                  try {
+-                    await dbDelete(store, local.id);
+-                  } finally {
+-                    _syncWriteContext--;
++            await _withSyncLock(() =>
++              _withPullIndex(async () => {
++                let changed = false;
++                const stockMovesToRecompute = [];
++                for (const change of snap.docChanges()) {
++                  const isCloudClearSuppressed =
++                    change.type === "removed" &&
++                    _consumeCloudClearRemoval(store, change.doc.id);
++                  if (isCloudClearSuppressed) continue;
++                  if (change.type !== "removed" && !window._cloudClearInProgress) {
++                    _consumeCloudClearRemoval(store, change.doc.id);
++                  }
++                  const data = { ...change.doc.data(), fbId: change.doc.id };
++                  if (change.type === "removed") {
++                    // A document leaves this query only when it is physically
++                    // deleted (restore/deploy tools); normal deletes are tombstones.
++                    const local = await _findLocalByFbId(store, change.doc.id);
++                    const pending = await _hasPendingSync(store, change.doc.id);
++                    if (local && !pending) {
++                      await _localDelete(store, local.id);
++                      changed = true;
++                      const reference = _remoteStockQtyReference(
++                        store,
++                        { ...local, _syncDeleted: true },
++                        change.doc.id,
++                      );
++                      if (reference) stockMovesToRecompute.push(reference);
++                    }
++                  } else if (await _applyRemoteRecord(store, data, change.doc.id)) {
++                    changed = true;
++                    const reference = _remoteStockQtyReference(store, data, change.doc.id);
++                    if (reference) stockMovesToRecompute.push(reference);
+                   }
+-                  changed = true;
+-                  const reference = _remoteStockQtyReference(
+-                    store,
+-                    { ...data, _syncDeleted: true },
+-                    change.doc.id,
+-                  );
+-                  if (reference) stockMovesToRecompute.push(reference);
+                 }
+-              } else if (await _applyRemoteRecord(store, data, change.doc.id)) {
+-                changed = true;
+-                const reference = _remoteStockQtyReference(
+-                  store,
+-                  data,
+-                  change.doc.id,
+-                );
+-                if (reference) stockMovesToRecompute.push(reference);
+-              }
+-            }
+-            if (stockMovesToRecompute.length) {
+-              await _recomputeRemoteStockMoveQty(stockMovesToRecompute);
+-            }
+-            if (changed) {
+-              if (store === "business_days") {
+-                await refreshDayTab();
+-              }
+-              if (store === "items") {
+-                try {
+-                  await _deduplicateItemsUnlocked({
+-                    inferLegacyShoeSizeSets: false,
+-                  });
+-                } catch (error) {
+-                  console.warn("[SYNC] item duplicate repair failed:", error);
++                if (stockMovesToRecompute.length) {
++                  await _recomputeRemoteStockMoveQty(stockMovesToRecompute);
+                 }
+-              }
+-              if (store === "customer_txns") {
+-                const ids = new Set(
+-                  snap
+-                    .docChanges()
+-                    .map((c) => c.doc.data()?.customerId)
+-                    .filter(Boolean),
+-                );
+-                for (const id of ids) {
++                if (changed) {
++                  if (store === "items" || store === "shoe_sizes") {
++                    await _retryUnresolvedReferences();
++                  }
++                  if (store === "business_days") {
++                    await refreshDayTab();
++                  }
++                  if (store === "items") {
++                    try {
++                      await _deduplicateItemsUnlocked({ inferLegacyShoeSizeSets: false });
++                    } catch (error) {
++                      console.warn("[SYNC] item duplicate repair failed:", error);
++                    }
++                  }
++                  if (store === "customer_txns") {
++                    const ids = new Set(
++                      snap
++                        .docChanges()
++                        .map((c) => c.doc.data()?.customerId)
++                        .filter(Boolean),
++                    );
++                    for (const id of ids) {
++                      try {
++                        await _recalcBalance(id);
++                      } catch (_) {}
++                    }
++                  }
+                   try {
+-                    await _recalcBalance(id);
++                    await _refreshAllViews();
+                   } catch (_) {}
++                  setFbStatus("on");
++                  updateSyncDot();
+                 }
+-              }
+-              try {
+-                await _refreshAllViews();
+-              } catch (_) {}
+-              setFbStatus("on");
+-              updateSyncDot();
+-            }
+-            });
++              }),
++            );
+           } catch (e) {
+             console.error("[FB] " + store + " listener:", e.message);
+-            setFbStatus("error");
++            _lastSyncError = e.message || String(e);
+             updateSyncDot();
+           }
+         },
+@@ -1608,8 +1853,8 @@
+           window["_retry_" + store] = setTimeout(() => {
+             if (fbReady && fbDb) {
+               startRealtimeListener(store, collectionName, key);
+-              forcePushToFirebase(true)
+-                .then(() => pullFromFirebase(true))
++              pullFromFirebase(true)
++                .then(() => forcePushToFirebase(true))
+                 .catch((e) => {
+                   _lastSyncError = e.message || String(e);
+                   setFbStatus("error");
+@@ -1623,30 +1868,24 @@
+       else window[key] = unsub;
+     };
+ 
+-    for (const [store, collectionName, key] of realtimeStores) {
++    for (const [store, collectionName] of realtimeStores) {
+       await startRealtimeListener(store, collectionName, listenerRefs[store]);
+     }
+ 
+     setFbStatus("on");
+     toast("Firebase connected (" + getFirebaseEnvConfig().label + ")", "ok");
+-    await deduplicateItems();
+-    await deduplicateSales(); // repair/cancel stale sale deletes before push
+-    await pullFromFirebase(true);
+-    await forcePushToFirebase(true);
+-    await normalizeSyncIds();
+-    await forcePushToFirebase(true);
+-    await updateSyncDot();
+ 
+-    // Page visibility: when app comes back from background, pull fresh data
++    // Page visibility, heartbeat and fallback poll are set up before the
++    // first sync, so a failed sync no longer leaves them switched off.
+     document.removeEventListener("visibilitychange", _onVisibilityChange);
+     document.addEventListener("visibilitychange", _onVisibilityChange);
+-
+-    // Drain queued local changes; realtime listeners handle cloud -> local.
+     clearInterval(window._syncHeartbeat);
+     clearInterval(window._syncPollTimer);
++    // Uploads are scheduled on every local change; the heartbeat only
++    // catches anything a missed schedule left behind.
+     window._syncHeartbeat = setInterval(() => {
+       if (fbReady && fbDb && navigator.onLine) scheduleSync(0);
+-    }, 15000);
++    }, 60000);
+     window._syncPollTimer = setInterval(async () => {
+       if (!fbReady || !fbDb || !navigator.onLine) return;
+       try {
+@@ -1657,11 +1896,27 @@
+       }
+     }, 5 * 60 * 1000);
+   } catch (e) {
++    // Connection setup failed (SDK, config, listeners).
+     setFbStatus("error");
+     fbReady = false;
+     console.error("[FB] initFirebase error:", e);
+     toast("Firebase error: " + e.message, "err");
++    return;
+   }
++
++  // First sync after connecting. A failure here is a sync error, not a
++  // connection error: Firebase stays connected and retries automatically.
++  try {
++    await normalizeSyncIds(); // assigns IDs only where missing; never renames
++    await _backfillStableForeignIds();
++    await pullFromFirebase(true);
++    await forcePushToFirebase(true);
++  } catch (e) {
++    _lastSyncError = e.message || String(e);
++    setFbStatus("error");
++    console.error("[SYNC] initial sync failed:", e);
++  }
++  await updateSyncDot();
+ }
+ 
+ function waitForFbImports() {
+@@ -1841,45 +2096,61 @@
+   return "budget_" + (date || "x") + "_" + _fbSlug(budget && (budget.name || budget.title), "local");
+ }
+ 
++/**
++ * Give an item a cloud ID if it has none. An existing ID is never changed:
++ * renaming re-uploaded items under new IDs, and items without a code all
++ * collided on the same ID (e.g. "itm_x_std") and overwrote each other.
++ */
++async function _uniqueFbId(store, base) {
++  const taken = new Set(
++    (await dbAll(store)).map((record) => String(record.fbId || "")).filter(Boolean),
++  );
++  if (!taken.has(base)) return base;
++  const suffix = String(_syncUuid()).replace(/[^a-z0-9]/gi, "").slice(0, 8).toLowerCase();
++  return base + "_" + suffix;
++}
++
+ async function ensureItemFbId(item) {
+-  const stable = stableItemFbId(item);
+-  if (item.fbId === stable) return stable;
+-  const oldId = item.fbId;
+-  item.fbId = stable;
++  if (item.fbId) return item.fbId;
++  item.fbId = await _uniqueFbId("items", stableItemFbId(item));
+   await dbPut("items", item);
+-  if (oldId && oldId !== stable) await fbDeleteItem(oldId);
+   await _queueSync("items", item);
+-  return stable;
++  return item.fbId;
+ }
+ 
+ async function normalizeSyncIds() {
+   _syncWriteContext++;
+   try {
+-    const items = await dbAll("items");
+-    for (const item of items) {
+-      item.dedupKey = _itemNaturalKey(item);
+-      await ensureItemFbId(item);
++    for (const item of await dbAll("items")) {
++      const dedupKey = _itemNaturalKey(item);
++      if (item.dedupKey !== dedupKey) {
++        item.dedupKey = dedupKey;
++        await dbPut("items", item);
++      }
+     }
+-    const shoeSizes = await dbAll("shoe_sizes");
+-    for (const sz of shoeSizes) {
+-      const stable = stableShoeSizeFbId(sz);
+-      if (sz.fbId !== stable) {
+-        sz.fbId = stable;
++  } finally {
++    _syncWriteContext--;
++  }
++  for (const item of await dbAll("items")) {
++    if (!item.fbId) await ensureItemFbId(item);
++  }
++  _syncWriteContext++;
++  try {
++    for (const sz of await dbAll("shoe_sizes")) {
++      if (!sz.fbId) {
++        sz.fbId = await _uniqueFbId("shoe_sizes", stableShoeSizeFbId(sz));
+         await dbPut("shoe_sizes", sz);
+       }
+     }
+     await repairShoeSizeRecords();
+-    const bdays = await dbAll("business_days");
+-    for (const bd of bdays) {
+-      const stable = stableBusinessDayFbId(bd);
+-      if (bd.fbId !== stable) {
+-        bd.fbId = stable;
++    for (const bd of await dbAll("business_days")) {
++      if (!bd.fbId) {
++        bd.fbId = stableBusinessDayFbId(bd);
+         await dbPut("business_days", bd);
+       }
+     }
+     if (db.objectStoreNames.contains("wishlist")) {
+-      const wishes = await dbAll("wishlist");
+-      for (const w of wishes) {
++      for (const w of await dbAll("wishlist")) {
+         if (!w.fbId) {
+           w.fbId = stableWishFbId(w);
+           await dbPut("wishlist", w);
+@@ -2216,16 +2487,12 @@
+ async function fbSyncShoeSize(sizeRec) {
+   try {
+     if (!sizeRec || !sizeRec.codeSize) return;
+-    const stable = stableShoeSizeFbId(sizeRec);
+-    const oldId = sizeRec.fbId;
+-    if (sizeRec.fbId !== stable) {
+-      sizeRec.fbId = stable;
++    if (!sizeRec.fbId) {
++      sizeRec.fbId = await _uniqueFbId("shoe_sizes", stableShoeSizeFbId(sizeRec));
+       if (sizeRec.id) await dbPut("shoe_sizes", sizeRec);
+     }
+     if (!sizeRec._syncVersion || !sizeRec._syncMutationId)
+       await dbPut("shoe_sizes", sizeRec);
+-    if (oldId && oldId !== stable)
+-      await _queueSync("shoe_sizes", { fbId: oldId }, "delete");
+     await _queueSync("shoe_sizes", sizeRec);
+   } catch (e) {
+     _lastSyncError = e.message;
+@@ -2707,8 +2974,11 @@
+         .map((item) => item.fbId)
+         .filter(Boolean);
+ 
+-      const stable = stableItemFbId(winner);
+-      winner.fbId = stable;
++      // Keep the winner's existing cloud ID; only assign one if it has none.
++      if (!winner.fbId) {
++        const withId = ordered.find((item) => item.fbId);
++        winner.fbId = withId ? withId.fbId : stableItemFbId(winner);
++      }
+       await dbPut("items", winner);
+ 
+       for (const loser of ordered.slice(1)) {
+@@ -2809,21 +3079,7 @@
+ }
+ 
+ function _compareSyncVersion(a, b) {
+-  const aHlc =
+-    a &&
+-    (a._hlc || {
+-      wall: Number(a._syncVersion) || 0,
+-      counter: 0,
+-      clientId: a._syncClient || "",
+-    });
+-  const bHlc =
+-    b &&
+-    (b._hlc || {
+-      wall: Number(b._syncVersion) || 0,
+-      counter: 0,
+-      clientId: b._syncClient || "",
+-    });
+-  const hlcDelta = _hlcCompare(aHlc, bHlc);
++  const hlcDelta = _hlcCompare(_syncHlcOf(a), _syncHlcOf(b));
+   if (hlcDelta !== 0) return hlcDelta;
+   const at = _remoteTimestamp(a),
+     bt = _remoteTimestamp(b);
+@@ -2833,18 +3089,44 @@
+   return ac < bc ? -1 : ac > bc ? 1 : 0;
+ }
+ 
+-async function _writeSyncDocumentIfNewer(ref, payload, runTransaction) {
++/**
++ * Write several documents in one transaction. Each one is written only if it
++ * is newer than the cloud copy; otherwise the cloud copy is returned so it can
++ * be applied locally.
++ */
++async function _writeSyncDocumentsIfNewer(writes, runTransaction) {
+   return runTransaction(fbDb, async (transaction) => {
+-    const snapshot = await transaction.get(ref);
+-    const remoteRecord = snapshot.exists() ? snapshot.data() : null;
+-    if (remoteRecord && _compareSyncVersion(payload, remoteRecord) < 0) {
+-      return { uploaded: false, remoteRecord };
+-    }
+-    transaction.set(ref, payload);
+-    return { uploaded: true, remoteRecord: null };
++    const snapshots = await Promise.all(writes.map((w) => transaction.get(w.ref)));
++    return writes.map((write, i) => {
++      const remoteRecord = snapshots[i].exists() ? snapshots[i].data() : null;
++      if (remoteRecord && _compareSyncVersion(write.payload, remoteRecord) < 0) {
++        return { uploaded: false, remoteRecord };
++      }
++      transaction.set(write.ref, write.payload);
++      return { uploaded: true, remoteRecord: null };
++    });
+   });
+ }
+ 
++async function _writeSyncDocumentIfNewer(ref, payload, runTransaction) {
++  return (await _writeSyncDocumentsIfNewer([{ ref, payload }], runTransaction))[0];
++}
++
++/** Build the Firestore payload for a queue entry (without changing the entry). */
++async function _uploadPayloadFor(q) {
++  const queuedPayload = q.payload || {
++    fbId: q.recordKey,
++    _syncDeleted: q.operation === "delete",
++  };
++  if (q.operation !== "delete") {
++    await _attachStableForeignIds(q.collection, queuedPayload);
++    q.payload = queuedPayload;
++  }
++  const payload = sanitiseForFirestore(_restoreUnresolvedRefs({ ...queuedPayload }));
++  if (_hasServerCursor()) payload[SYNC_SERVER_FIELD] = window._fbImports.serverTimestamp();
++  return payload;
++}
++
+ function _syncValue(record) {
+   return JSON.stringify(
+     Object.keys(record || {})
+@@ -2877,122 +3159,105 @@
+   );
+ }
+ 
++async function _findLocalByFbId(store, fbId) {
++  if (!fbId) return undefined;
++  const index = await _indexFor(store);
++  if (index) return index.find("fbId", (r) => String(r.fbId || ""), String(fbId))[0];
++  return (await dbAll(store)).find((r) => String(r.fbId || "") === String(fbId));
++}
++
+ async function _findLocalForRemote(store, data, fbId) {
+-  const rows = await dbAll(store);
++  const index = await _indexFor(store);
++  const rows = index ? null : await dbAll(store);
++  const findBy = (name, keyFn, key) =>
++    index
++      ? index.find(name, keyFn, key)
++      : rows.filter((row) => key !== "" && key != null && keyFn(row) === key);
++
++  const docId = String(fbId || data.fbId || "");
++  // Deleted records keep only sync fields (no date, code, etc.), so they
++  // can only be matched by document ID. Sales tombstones used to never match.
++  if (data._syncDeleted) {
++    const matches = findBy("fbId", (r) => String(r.fbId || ""), docId);
++    return matches[0];
++  }
+   if (data.dedupKey) {
+-    const byNaturalKey = rows.find(
+-      (r) => String(r.dedupKey || "") === String(data.dedupKey),
+-    );
++    const byNaturalKey = findBy("dedupKey", (r) => String(r.dedupKey || ""), String(data.dedupKey))[0];
+     if (byNaturalKey) return byNaturalKey;
+   }
+-  if (data.fbId || fbId) {
+-    const byFb = rows.find(
+-      (r) =>
+-        String(r.fbId || "") === String(fbId || data.fbId || "") &&
+-        (store !== "sales" || _sameSaleTimestamp(r, data)),
++  if (docId) {
++    const byFb = findBy("fbId", (r) => String(r.fbId || ""), docId).find(
++      (r) => store !== "sales" || _sameSaleTimestamp(r, data),
+     );
+     if (byFb) return byFb;
+   }
+   if (store === "items" && data.code) {
+-    const code = String(data.code).trim().toLowerCase();
+-    const dataVariant = data.isShoe
+-      ? "shoe"
+-      : String(data.variant || data.size || "").trim().toLowerCase() || "std";
+-    return rows.find((r) => {
+-      if (String(r.code || "").trim().toLowerCase() !== code) return false;
+-      const rowVariant = r.isShoe
+-        ? "shoe"
+-        : String(r.variant || r.size || "").trim().toLowerCase() || "std";
+-      return rowVariant === dataVariant;
+-    });
++    const variantOf = (r) =>
++      r.isShoe ? "shoe" : String(r.variant || r.size || "").trim().toLowerCase() || "std";
++    const keyOf = (r) => String(r.code || "").trim().toLowerCase() + "|" + variantOf(r);
++    // Only adopt a local item that isn't in the cloud yet. An item that already
++    // has a different cloud ID is a separate document: it is stored separately
++    // and merged by the duplicate repair, which also marks the extra copy deleted
++    // in the cloud, so every device converges on the same item.
++    return findBy("codeVariant", keyOf, keyOf(data)).find((r) => !r.fbId || r.fbId === docId);
+   }
+   if (store === "shoe_sizes" && data.codeSize)
+-    return rows.find((r) => r.codeSize === data.codeSize);
++    return findBy("codeSize", (r) => r.codeSize || "", data.codeSize).find(
++      (r) => !r.fbId || r.fbId === docId,
++    );
+   if (store === "business_days") {
+     const date = data.businessDate || data.business_date;
+     if (date)
+-      return rows.find((r) => (r.businessDate || r.business_date) === date);
++      return findBy("businessDate", (r) => r.businessDate || r.business_date || "", date)[0];
+   }
+   if (store === "wishlist" && typeof stableWishFbId === "function") {
+     // Older wishlist documents may use a different Firestore id. Match them
+     // by the stable fields so the local record adopts that cloud identity.
+-    const stableWishId = stableWishFbId({ ...data, fbId: "" });
+-    return rows.find(
+-      (r) => stableWishFbId({ ...r, fbId: "" }) === stableWishId,
+-    );
++    const keyOf = (r) => stableWishFbId({ ...r, fbId: "" });
++    return findBy("wishStable", keyOf, keyOf(data))[0];
+   }
+   if (store === "customers" && data.customerId != null)
+-    return rows.find((r) => String(r.customerId) === String(data.customerId));
++    return findBy("customerId", (r) => String(r.customerId ?? ""), String(data.customerId))[0];
+   if (store === "customer_txns") {
+-    const same = (row) =>
+-      row.customerId === data.customerId &&
+-      row.type === data.type &&
+-      Number(row.amount || 0) === Number(data.amount || 0) &&
+-      Number(row.qty || 0) === Number(data.qty || 0) &&
+-      Number(row.unitPrice || 0) === Number(data.unitPrice || 0) &&
+-      Number(row.totalValue || 0) === Number(data.totalValue || 0) &&
+-      (row.itemName || "") === (data.itemName || "") &&
+-      (row.paymentMethod || "") === (data.paymentMethod || "") &&
+-      (row.note || "") === (data.note || "") &&
+-      row.date === data.date &&
+-      row.createdAt === data.createdAt;
+-    return rows.find(same);
++    const keyOf = (row) =>
++      JSON.stringify([
++        row.customerId ?? null,
++        row.type ?? null,
++        Number(row.amount || 0),
++        Number(row.qty || 0),
++        Number(row.unitPrice || 0),
++        Number(row.totalValue || 0),
++        row.itemName || "",
++        row.paymentMethod || "",
++        row.note || "",
++        row.date ?? null,
++        row.createdAt ?? null,
++      ]);
++    return findBy("txnSignature", keyOf, keyOf(data))[0];
+   }
+   return undefined;
+ }
+ 
+ async function _hasPendingSync(store, fbId) {
+-  if (!db.objectStoreNames.contains("sync_queue")) return false;
+-  const q = await dbAll("sync_queue");
+-  return q.some(
+-    (x) =>
+-      x.collection === store &&
+-      x.recordKey === String(fbId) &&
+-      x.status !== "done" &&
+-      x.operation !== "noop",
++  return (await _queueEntriesFor(store, fbId)).some(
++    (x) => x.status !== "done" && x.operation !== "noop",
+   );
+ }
+ 
+ async function _hasNewerPendingSync(store, fbId, remote) {
+-  if (!db.objectStoreNames.contains("sync_queue")) return false;
+-  const queue = await dbAll("sync_queue");
+-  return queue.some((entry) => {
+-    if (
+-      entry.collection !== store ||
+-      entry.recordKey !== String(fbId) ||
+-      entry.status === "done" ||
+-      entry.operation === "noop"
+-    )
+-      return false;
+-    const pendingPayload = entry.payload || {};
+-    const pendingHlc =
+-      pendingPayload._hlc || {
+-        wall: Number(pendingPayload._syncVersion) || 0,
+-        counter: 0,
+-        clientId: pendingPayload._syncClient || "",
+-      };
+-    const remoteHlc =
+-      remote._hlc || {
+-        wall: Number(remote._syncVersion) || 0,
+-        counter: 0,
+-        clientId: remote._syncClient || "",
+-      };
+-    return _hlcCompare(pendingHlc, remoteHlc) >= 0;
++  const remoteHlc = _syncHlcOf(remote);
++  return (await _queueEntriesFor(store, fbId)).some((entry) => {
++    if (entry.status === "done" || entry.operation === "noop") return false;
++    return _hlcCompare(_syncHlcOf(entry.payload || {}), remoteHlc) >= 0;
+   });
+ }
+ 
+ async function _acknowledgeMatchingQueue(store, fbId, remote) {
+-  if (!db.objectStoreNames.contains("sync_queue")) return;
+-  const queue = await dbAll("sync_queue");
+-  for (const entry of queue) {
+-    if (
+-      entry.collection !== store ||
+-      entry.recordKey !== String(fbId) ||
+-      entry.operation !== "upsert"
+-    )
+-      continue;
++  for (const entry of await _queueEntriesFor(store, fbId)) {
++    if (entry.operation !== "upsert") continue;
+     if (_syncValue(entry.payload || {}) === _syncValue(remote)) {
+       await dbDelete("sync_queue", entry.id);
++      _forgetQueueEntry(store, fbId, entry.id);
+     }
+   }
+ }
+@@ -3116,11 +3381,10 @@
+   localRows = null,
+ ) {
+   if (!db.objectStoreNames.contains(collection)) return undefined;
+-  const rows = localRows || (await dbAll(collection));
+   if (stableId) {
+-    const byStableId = rows.find(
+-      (record) => String(record.fbId || "") === String(stableId),
+-    );
++    const byStableId = localRows
++      ? localRows.find((record) => String(record.fbId || "") === String(stableId))
++      : await _findLocalByFbId(collection, stableId);
+     if (byStableId) return byStableId;
+   }
+   if (
+@@ -3148,9 +3412,11 @@
+     .trim()
+     .toLowerCase();
+   if (!code) return undefined;
+-  const items = (await dbAll("items")).filter(
+-    (item) => String(item.code || "").trim().toLowerCase() === code,
+-  );
++  const index = await _indexFor("items");
++  const codeOf = (item) => String(item.code || "").trim().toLowerCase();
++  const items = index
++    ? index.find("code", codeOf, code)
++    : (await dbAll("items")).filter((item) => codeOf(item) === code);
+   if (items.length === 1) return items[0];
+   if (size == null) return undefined;
+   const sizeValue = String(size).trim().toLowerCase();
+@@ -3162,39 +3428,34 @@
+   return matching.length === 1 ? matching[0] : undefined;
+ }
+ 
+-function _missingSyncReference(message) {
+-  const error = new Error(message);
+-  error.code = "SYNC_MISSING_REFERENCE";
+-  return error;
+-}
++async function _normalizeRemoteForeignKeys(store, remote, existing = null) {
++  const unresolved = [];
++  const leave = (field, fbField, value, fbValue, label) => {
++    if (existing && existing[field] != null && (!fbValue || existing[fbField] === fbValue)) {
++      // This device already links the record correctly: keep its link.
++      remote[field] = existing[field];
++      if (existing[fbField]) remote[fbField] = existing[fbField];
++      return;
++    }
++    remote[field] = null;
++    unresolved.push({ field, fbField, value: value ?? null, fbValue: fbValue || null, label });
++  };
+ 
+-async function _normalizeRemoteForeignKeys(store, remote) {
+   const itemField =
+     store === "wishlist"
+       ? "stockedItemId"
+       : ["sales", "shoe_sizes", "stock_moves"].includes(store)
+         ? "itemId"
+         : null;
+-  if (
+-    itemField &&
+-    (remote[itemField] != null ||
+-      (store === "wishlist" && remote.stockedItemFbId))
+-  ) {
+-    let item =
+-      store === "wishlist"
+-        ? await _resolveRemoteLocalRecord(
+-            "items",
+-            remote.stockedItemFbId,
+-            remote._syncClient,
+-            remote.stockedItemId,
+-          )
+-        : await _resolveRemoteLocalRecord(
+-            "items",
+-            remote.itemFbId,
+-            remote._syncClient,
+-            remote.itemId,
+-          );
+-    if (!item && !remote.itemFbId && store !== "stock_moves") {
++  const itemFbField = store === "wishlist" ? "stockedItemFbId" : "itemFbId";
++  if (itemField && (remote[itemField] != null || remote[itemFbField])) {
++    let item = await _resolveRemoteLocalRecord(
++      "items",
++      remote[itemFbField],
++      remote._syncClient,
++      remote[itemField],
++    );
++    if (!item && !remote[itemFbField] && store !== "stock_moves") {
+       item = await _findLegacyRemoteItem(
+         remote,
+         store === "shoe_sizes" ? remote.size : remote.itemSize || remote.size,
+@@ -3202,40 +3463,28 @@
+     }
+     if (item) {
+       remote[itemField] = item.id;
+-      if (store === "wishlist")
+-        remote.stockedItemFbId = item.fbId || remote.stockedItemFbId;
+-      else remote.itemFbId = item.fbId || remote.itemFbId;
++      remote[itemFbField] = item.fbId || remote[itemFbField];
+     } else {
+-      throw _missingSyncReference(
+-        "Cannot resolve " +
+-          store +
+-          " item reference " +
+-          String(remote[itemField] ?? remote.stockedItemFbId),
+-      );
++      leave(itemField, itemFbField, remote[itemField], remote[itemFbField], "item");
+     }
+   }
+ 
+-  if (store === "stock_moves" && remote.sizeId != null) {
++  if (store === "stock_moves" && (remote.sizeId != null || remote.sizeFbId)) {
+     const size = await _resolveRemoteLocalRecord(
+       "shoe_sizes",
+       remote.sizeFbId,
+       remote._syncClient,
+       remote.sizeId,
+     );
+-    if (!size) {
+-      throw _missingSyncReference(
+-        "Cannot resolve stock-move shoe-size reference " +
+-          String(remote.sizeId),
+-      );
++    if (size) {
++      remote.sizeId = size.id;
++      remote.sizeFbId = size.fbId;
++    } else {
++      leave("sizeId", "sizeFbId", remote.sizeId, remote.sizeFbId, "shoe size");
+     }
+-    remote.sizeId = size.id;
+-    remote.sizeFbId = size.fbId;
+   }
+ 
+-  if (
+-    store === "purchase_budgets" &&
+-    Array.isArray(remote.purchaseHistory)
+-  ) {
++  if (store === "purchase_budgets" && Array.isArray(remote.purchaseHistory)) {
+     for (const purchase of remote.purchaseHistory) {
+       if (!purchase || (purchase.itemId == null && !purchase.itemFbId)) continue;
+       let item = await _resolveRemoteLocalRecord(
+@@ -3244,44 +3493,82 @@
+         remote._syncClient,
+         purchase.itemId,
+       );
+-      if (!item && !purchase.itemFbId)
+-        item = await _findLegacyRemoteItem(purchase);
+-      purchase.itemId = item ? item.id : null;
+-      if (item) purchase.itemFbId = item.fbId;
++      if (!item && !purchase.itemFbId) item = await _findLegacyRemoteItem(purchase);
++      if (item) {
++        purchase.itemId = item.id;
++        purchase.itemFbId = item.fbId;
++      } else if (purchase.itemId != null) {
++        // Keep the original value for upload; it isn't a local ID here.
++        purchase._unresolvedItemId = purchase.itemId;
++        purchase.itemId = null;
++      }
+     }
+   }
++  return unresolved;
++}
++
++/** Put back the original reference values before a record is uploaded. */
++function _restoreUnresolvedRefs(payload) {
++  if (!payload) return payload;
++  const refs = Array.isArray(payload._unresolvedRefs) ? payload._unresolvedRefs : [];
++  for (const ref of refs) {
++    if (payload[ref.field] == null && ref.value != null) payload[ref.field] = ref.value;
++    if (!payload[ref.fbField] && ref.fbValue) payload[ref.fbField] = ref.fbValue;
++  }
++  delete payload._unresolvedRefs;
++  if (Array.isArray(payload.purchaseHistory)) {
++    payload.purchaseHistory = payload.purchaseHistory.map((purchase) => {
++      if (!purchase || purchase._unresolvedItemId === undefined) return purchase;
++      const copy = { ...purchase };
++      if (copy.itemId == null) copy.itemId = copy._unresolvedItemId;
++      delete copy._unresolvedItemId;
++      return copy;
++    });
++  }
++  return payload;
+ }
+ 
+ async function _applyRemoteRecord(store, data, fbId) {
+   const remote = { ...data, fbId };
+   const sourceId = remote.id;
+   delete remote.id;
+-  const remoteHlc =
+-    remote._hlc ||
+-    (remote._syncVersion != null
+-      ? {
+-          wall: Number(remote._syncVersion) || 0,
+-          counter: 0,
+-          clientId: remote._syncClient || "",
+-        }
+-      : null);
+-  if (remoteHlc) {
++  // Server cursor timestamps are cloud-only bookkeeping.
++  delete remote[SYNC_SERVER_FIELD];
++  if (remote._hlc) {
+     if (typeof _observeHlc !== "function") {
+       throw new Error("Remote sync clock observer is unavailable");
+     }
+-    _observeHlc(remoteHlc);
++    _observeHlc(remote._hlc);
+   }
+-  await _normalizeRemoteForeignKeys(store, remote);
+-  if (!remote.dedupKey) remote.dedupKey = _syncNaturalKey(store, remote);
+   _syncClock = Math.max(_syncClock, Number(remote._syncVersion) || 0);
+-  const existing = await _findLocalForRemote(store, remote, fbId);
++
++  // Deletions first: a tombstone needs no reference translation.
++  if (remote._syncDeleted) {
++    const existing = await _findLocalForRemote(store, remote, fbId);
++    if (!existing) return false;
++    if (_compareSyncVersion(remote, existing) < 0) return false;
++    if (await _hasNewerPendingSync(store, String(fbId), remote)) return false;
++    await _localDelete(store, existing.id);
++    return true;
++  }
++
++  // Look the record up by its cloud ID before translating references, so a
++  // record this device already has is never blocked by a reference problem.
++  let existing = await _findLocalByFbId(store, fbId);
++  if (existing && store === "sales" && !_sameSaleTimestamp(existing, remote)) existing = undefined;
++  if (existing) existing = (await dbGet(store, existing.id)) || existing;
++  if (existing && _compareSyncVersion(remote, existing) < 0) return false;
++
++  const unresolved = await _normalizeRemoteForeignKeys(store, remote, existing);
++  if (unresolved.length) remote._unresolvedRefs = unresolved;
++  if (!remote.dedupKey) remote.dedupKey = _syncNaturalKey(store, remote);
++
++  if (!existing) {
++    existing = await _findLocalForRemote(store, remote, fbId);
++    if (existing) existing = (await dbGet(store, existing.id)) || existing;
++  }
+   if (existing && (store === "items" || store === "shoe_sizes")) {
+-    await _rememberRemoteIdMapping(
+-      store,
+-      sourceId,
+-      remote._syncClient,
+-      existing,
+-    );
++    await _rememberRemoteIdMapping(store, sourceId, remote._syncClient, existing);
+   }
+   if (existing && _syncValue(existing) === _syncValue(remote)) {
+     await _acknowledgeMatchingQueue(store, fbId, remote);
+@@ -3294,75 +3581,155 @@
+     (await _hasNewerPendingSync(store, String(fbId), remote))
+   )
+     return false;
+-  if (remote._syncDeleted) {
+-    if (existing) {
+-      _syncWriteContext++;
+-      try {
+-        await dbDelete(store, existing.id);
+-      } finally {
+-        _syncWriteContext--;
+-      }
+-      return true;
+-    }
+-    return false;
+-  }
+   if (existing) {
+     remote.id = existing.id;
+-    _syncWriteContext++;
+-    try {
+-      await dbPut(store, remote);
+-    } finally {
+-      _syncWriteContext--;
+-    }
++    await _localPut(store, remote);
+     if (store === "items" || store === "shoe_sizes") {
+       await _rememberRemoteIdMapping(store, sourceId, remote._syncClient, remote);
+     }
+     return true;
+   }
+   try {
+-    _syncWriteContext++;
+-    let localId;
+-    try {
+-      localId = await dbAdd(store, remote);
+-    } finally {
+-      _syncWriteContext--;
+-    }
++    const localId = await _localAdd(store, remote);
+     if (store === "items" || store === "shoe_sizes") {
+-      await _rememberRemoteIdMapping(
+-        store,
+-        sourceId,
+-        remote._syncClient,
+-        { ...remote, id: localId },
+-      );
++      await _rememberRemoteIdMapping(store, sourceId, remote._syncClient, {
++        ...remote,
++        id: localId,
++      });
+     }
+     return true;
+   } catch (e) {
+     // Unique indexes can race with another snapshot. Re-read and update the match.
++    _indexDrop(store);
+     const again = await _findLocalForRemote(store, remote, fbId);
+-    if (again) {
++    if (again && _compareSyncVersion(remote, again) >= 0) {
+       remote.id = again.id;
+-      if (_compareSyncVersion(remote, again) >= 0) {
+-        remote.id = again.id;
++      await _localPut(store, remote);
++      if (store === "items" || store === "shoe_sizes") {
++        await _rememberRemoteIdMapping(store, sourceId, remote._syncClient, remote);
++      }
++      return true;
++    }
++    return false;
++  }
++}
++
++/**
++ * Records whose parent item/size hadn't arrived yet are linked once it does.
++ * Runs only after items or shoe sizes changed, and only over records still
++ * marked as unresolved.
++ */
++async function _retryUnresolvedReferences() {
++  let fixed = 0;
++  for (const store of SYNC_REF_STORES) {
++    if (!db.objectStoreNames.contains(store)) continue;
++    const index = await _indexFor(store);
++    const rows = index
++      ? index.find("unresolved", (r) => (r._unresolvedRefs && r._unresolvedRefs.length ? "y" : ""), "y")
++      : (await dbAll(store)).filter((r) => r._unresolvedRefs && r._unresolvedRefs.length);
++    for (const row of rows.slice()) {
++      const candidate = (await dbGet(store, row.id)) || row;
++      const probe = { ...candidate };
++      for (const ref of probe._unresolvedRefs || []) {
++        if (probe[ref.field] == null) probe[ref.field] = ref.value;
++        if (!probe[ref.fbField] && ref.fbValue) probe[ref.fbField] = ref.fbValue;
++      }
++      delete probe._unresolvedRefs;
++      const stillUnresolved = await _normalizeRemoteForeignKeys(store, probe, null);
++      if (stillUnresolved.length === (candidate._unresolvedRefs || []).length) continue;
++      if (stillUnresolved.length) probe._unresolvedRefs = stillUnresolved;
++      probe.id = candidate.id;
++      await _localPut(store, probe);
++      fixed++;
++    }
++  }
++  if (fixed) console.log("[SYNC] linked " + fixed + " record(s) to items that arrived later");
++  return fixed;
++}
++
++/** Records on this device whose item/size link couldn't be resolved. */
++async function _readUnresolvedReferences() {
++  const out = [];
++  for (const store of SYNC_REF_STORES) {
++    if (!db || !db.objectStoreNames.contains(store)) continue;
++    for (const row of await dbAll(store)) {
++      if (row._unresolvedRefs && row._unresolvedRefs.length)
++        out.push({ store, id: row.id, fbId: row.fbId, refs: row._unresolvedRefs });
++    }
++  }
++  return out;
++}
++window._readUnresolvedReferences = _readUnresolvedReferences;
++
++/**
++ * One-time repair for records created on this device before stable
++ * references existed: add `itemFbId` / `sizeFbId` / `stockedItemFbId` from
++ * this device's own local IDs and upload them, so other devices can link them.
++ * Only records this device created are touched (local IDs mean nothing
++ * elsewhere), and the local item must agree on code/name when the record has them.
++ */
++async function _backfillStableForeignIds() {
++  if (getFirebaseEnv() === "development") return 0;
++  const flagKey = "migration:stable-refs:v1:" + getFirebaseEnv();
++  if (await _syncMetaGet(flagKey)) return 0;
++  const me = String(_syncClient());
++  const norm = (v) => String(v || "").trim().toLowerCase();
++  let fixed = 0;
++  await _withSyncLock(async () => {
++    const items = new Map((await dbAll("items")).map((i) => [String(i.id), i]));
++    const sizes = db.objectStoreNames.contains("shoe_sizes")
++      ? new Map((await dbAll("shoe_sizes")).map((z) => [String(z.id), z]))
++      : new Map();
++    const plan = [
++      ["sales", "itemId", "itemFbId"],
++      ["shoe_sizes", "itemId", "itemFbId"],
++      ["stock_moves", "itemId", "itemFbId"],
++      ["wishlist", "stockedItemId", "stockedItemFbId"],
++    ];
++    for (const [store, field, fbField] of plan) {
++      if (!db.objectStoreNames.contains(store)) continue;
++      for (const record of await dbAll(store)) {
++        if (record._syncDeleted) continue;
++        if (record._syncClient && String(record._syncClient) !== me) continue;
++        let changed = false;
++        if (record[field] != null && !record[fbField]) {
++          const item = items.get(String(record[field]));
++          const codeOk =
++            !record.itemCode || !item || norm(record.itemCode) === norm(item.code);
++          const nameOk =
++            !record.itemName || !item || !item.name || norm(record.itemName) === norm(item.name);
++          if (item && item.fbId && codeOk && nameOk) {
++            record[fbField] = item.fbId;
++            changed = true;
++          }
++        }
++        if (store === "stock_moves" && record.sizeId != null && !record.sizeFbId) {
++          const size = sizes.get(String(record.sizeId));
++          if (size && size.fbId) {
++            record.sizeFbId = size.fbId;
++            changed = true;
++          }
++        }
++        if (!changed) continue;
+         _syncWriteContext++;
+         try {
+-          await dbPut(store, remote);
++          await dbPut(store, record);
+         } finally {
+           _syncWriteContext--;
+         }
+-        if (store === "items" || store === "shoe_sizes") {
+-          await _rememberRemoteIdMapping(
+-            store,
+-            sourceId,
+-            remote._syncClient,
+-            remote,
+-          );
+-        }
+-        return true;
++        await _queueSyncUnlocked(store, { ...record, _syncMutationId: _syncUuid() });
++        fixed++;
+       }
+     }
+-    return false;
++    await _syncMetaPut({ key: flagKey, at: Date.now(), fixed });
++  });
++  if (fixed) {
++    console.log("[SYNC] added stable item references to " + fixed + " record(s)");
++    scheduleSync(50);
+   }
++  return fixed;
+ }
++window._backfillStableForeignIds = _backfillStableForeignIds;
+ 
+ async function _acquireSyncLease() {
+   if (!db.objectStoreNames.contains("sync_meta")) return true;
+@@ -3520,16 +3887,8 @@
+           ":" +
+           (entry.operation || "upsert");
+         const previous = newestByRecord.get(key);
+-        const prevVersion = previous?.payload?._hlc || {
+-          wall: Number(previous?.payload?._syncVersion || 0),
+-          counter: 0,
+-          clientId: previous?.payload?._syncClient || "",
+-        };
+-        const nextVersion = entry.payload?._hlc || {
+-          wall: Number(entry.payload?._syncVersion || 0),
+-          counter: 0,
+-          clientId: entry.payload?._syncClient || "",
+-        };
++        const prevVersion = _syncHlcOf(previous?.payload || {});
++        const nextVersion = _syncHlcOf(entry.payload || {});
+         if (!previous || _hlcCompare(nextVersion, prevVersion) >= 0) {
+           newestByRecord.set(key, entry);
+         }
+@@ -3573,121 +3932,186 @@
+       if (queue.length)
+         _setSyncProgress("push", resumedDone, progressTotal);
+       let leaseLost = false;
+-      for (const q of queue) {
+-        try {
+-          if (!(await _acquireSyncLease())) {
+-            leaseLost = true;
+-            break;
++      let stopAll = false;
++      const scheduleRetry = (attempts) => {
++        clearTimeout(_syncRetryTimer);
++        const retryDelay = Math.min(
++          30000,
++          2000 * Math.pow(2, Math.min((attempts || 1) - 1, 4)),
++        );
++        _syncRetryAt = Date.now() + retryDelay;
++        _syncRetryTimer = setTimeout(() => {
++          _syncRetryTimer = null;
++          _syncRetryAt = 0;
++          if (navigator.onLine && fbReady && fbDb) scheduleSync(0);
++          else updateSyncDot();
++        }, retryDelay);
++      };
++      // One failing record is retried later on its own schedule; the rest of
++      // the queue keeps uploading. A network failure stops the run instead,
++      // so offline time doesn't use up every record's attempts.
++      const isRejection = (e) => {
++        const code = String((e && e.code) || "");
++        return /permission-denied|unauthenticated/.test(code);
++      };
++      // Failures are settled at the end of the run, so a record isn't blamed
++      // for a problem that affects every upload (e.g. security rules that
++      // reject a field): if nothing got through and every failure was a
++      // rejection, nothing is archived and no attempts are used up.
++      const deferredFailures = [];
++      const failEntry = async (q, e) => {
++        q.status = "pending";
++        delete q.processingAt;
++        if (_isNetworkError(e)) {
++          failed++;
++          q.lastError = e.message || String(e);
++          q.nextAttemptAt =
++            Date.now() +
++            Math.min(120000, 2000 * Math.pow(2, Math.min((q.attempts || 1) - 1, 6)));
++          _lastSyncError = q.lastError;
++          scheduleRetry(q.attempts);
++          await dbPut("sync_queue", q).catch(() => {});
++          stopAll = true;
++          return;
++        }
++        deferredFailures.push([q, e]);
++      };
++      const settleFailure = async (q, e) => {
++        failed++;
++        q.lastError = e.message || String(e);
++        q.nextAttemptAt =
++          Date.now() +
++          Math.min(120000, 2000 * Math.pow(2, Math.min((q.attempts || 1) - 1, 6)));
++        _lastSyncError = q.lastError;
++        scheduleRetry(q.attempts);
++        if ((q.attempts || 0) >= _syncDeadLetterLimit) {
++          q.status = "dead-letter";
++          try {
++            await _moveQueueEntryToDeadLetter(q, q.lastError);
++            archived++;
++          } catch (archiveError) {
++            q.status = "pending";
++            q.lastError +=
++              " (dead-letter archive failed: " +
++              (archiveError.message || String(archiveError)) +
++              ")";
++            await dbPut("sync_queue", q);
++            throw archiveError;
++          }
++          await dbDelete("sync_queue", q.id).catch(() => {});
++          _syncState = {
++            ..._syncState,
++            phase: "dead-letter",
++            failed: Math.max(0, failed - archived),
++            lastError: _lastSyncError,
++          };
++          _broadcastSyncStatus();
++          setFbStatus("error");
++          if (!silent) {
++            toast(
++              "Sync dead-letter: " +
++                (q.collection || "record") +
++                " failed after " +
++                (q.attempts || 0) +
++                " attempts",
++              "err",
++            );
++          }
++          return;
++        }
++        await dbPut("sync_queue", q).catch(() => {});
++      };
++      const settleFailures = async () => {
++        if (!deferredFailures.length) return;
++        const cloudWide =
++          processed === 0 && deferredFailures.every(([, e]) => isRejection(e));
++        if (cloudWide) {
++          failed += deferredFailures.length;
++          _lastSyncError =
++            "The cloud rejected every upload (" +
++            (deferredFailures[0][1].message || "permission denied") +
++            "). Check the Firestore security rules; changes stay queued.";
++          for (const [q] of deferredFailures) {
++            q.attempts = Math.max(0, (q.attempts || 1) - 1); // not this record's fault
++            q.lastError = _lastSyncError;
++            q.nextAttemptAt = Date.now() + 60000;
++            await dbPut("sync_queue", q).catch(() => {});
+           }
++          scheduleRetry(5);
++          return;
++        }
++        for (const [q, e] of deferredFailures) await settleFailure(q, e);
++      };
++      const completeEntry = async (q, outcome) => {
++        if (!outcome.uploaded) {
++          await _applyRemoteRecord(q.collection, outcome.remoteRecord, q.recordKey);
++        }
++        await _completeSyncQueueEntry(q.id, {
++          key: resumeKey,
++          done: resumedDone + processed + 1,
++          total: progressTotal,
++          updatedAt: Date.now(),
++        });
++        q.status = "done"; // removed from the queue; must not be reset below
++        processed++;
++        if (onProgress) onProgress(processed, queue.length);
++        else _setSyncProgress("push", resumedDone + processed, progressTotal);
++      };
++
++      for (let start = 0; start < queue.length && !stopAll; start += SYNC_PUSH_CHUNK) {
++        if (!(await _acquireSyncLease())) {
++          leaseLost = true;
++          break;
++        }
++        const chunk = queue.slice(start, start + SYNC_PUSH_CHUNK);
++        const writes = [];
++        for (const q of chunk) {
+           q.status = "processing";
+           q.processingAt = Date.now();
+           q.attempts = (q.attempts || 0) + 1;
+-          await dbPut("sync_queue", q);
+-          const ref = fbDoc(q.collection, q.recordKey);
+-          // Deletes are tombstones, not physical deletes. This preserves
+-          // delete metadata so an incremental pull cannot resurrect records.
+-          const queuedPayload = q.payload || {
+-              fbId: q.recordKey,
+-              _syncDeleted: q.operation === "delete",
+-            };
+-          if (q.operation !== "delete") {
+-            await _attachStableForeignIds(q.collection, queuedPayload);
+-            q.payload = queuedPayload;
++          try {
++            const payload = await _uploadPayloadFor(q);
+             await dbPut("sync_queue", q);
++            writes.push({ q, ref: fbDoc(q.collection, q.recordKey), payload });
++          } catch (e) {
++            await failEntry(q, e);
+           }
+-          const payload = sanitiseForFirestore(queuedPayload);
+-          const writeResult = await _writeSyncDocumentIfNewer(
+-            ref,
+-            payload,
+-            runTransaction,
+-          );
+-          if (!writeResult.uploaded) {
+-            await _applyRemoteRecord(
+-              q.collection,
+-              writeResult.remoteRecord,
+-              q.recordKey,
+-            );
++        }
++        if (!writes.length) continue;
++        let outcomes = null;
++        try {
++          outcomes = await _writeSyncDocumentsIfNewer(writes, runTransaction);
++        } catch (chunkError) {
++          if (_isNetworkError(chunkError) || writes.length === 1) {
++            for (const w of writes) await failEntry(w.q, chunkError);
++            continue;
+           }
+-          await _completeSyncQueueEntry(q.id, {
+-            key: resumeKey,
+-            done: resumedDone + processed + 1,
+-            total: progressTotal,
+-            updatedAt: Date.now(),
+-          });
+-          processed++;
+-          if (onProgress) onProgress(processed, queue.length);
+-          else
+-            _setSyncProgress(
+-              "push",
+-              resumedDone + processed,
+-              progressTotal,
+-            );
+-        } catch (e) {
+-          failed++;
+-          q.status = "pending";
+-          delete q.processingAt;
+-          q.lastError = e.message || String(e);
+-          q.nextAttemptAt =
+-            Date.now() +
+-            Math.min(
+-              120000,
+-              2000 * Math.pow(2, Math.min((q.attempts || 1) - 1, 6)),
+-            );
+-          if ((q.attempts || 0) >= _syncDeadLetterLimit) {
+-            q.status = "dead-letter";
++          // Find the record that was rejected: retry this chunk one at a time.
++          for (const w of writes) {
++            if (stopAll) break;
+             try {
+-              await _moveQueueEntryToDeadLetter(q, q.lastError);
+-              archived++;
+-            } catch (archiveError) {
+-              q.status = "pending";
+-              delete q.processingAt;
+-              q.lastError +=
+-                " (dead-letter archive failed: " +
+-                (archiveError.message || String(archiveError)) +
+-                ")";
+-              await dbPut("sync_queue", q);
+-              throw archiveError;
+-            }
+-            await dbDelete("sync_queue", q.id).catch(() => {});
+-            _lastSyncError = q.lastError;
+-            _syncState = {
+-              ..._syncState,
+-              phase: "dead-letter",
+-              failed: Math.max(0, failed - archived),
+-              lastError: _lastSyncError,
+-            };
+-            _broadcastSyncStatus();
+-            setFbStatus("error");
+-            if (!silent) {
+-              toast(
+-                "Sync dead-letter: " +
+-                  (q.collection || "record") +
+-                  " failed after " +
+-                  (q.attempts || 0) +
+-                  " attempts",
+-                "err",
+-              );
++              const [outcome] = await _writeSyncDocumentsIfNewer([w], runTransaction);
++              await completeEntry(w.q, outcome);
++            } catch (e) {
++              await failEntry(w.q, e);
+             }
+-            break;
+           }
++          continue;
++        }
++        for (let i = 0; i < writes.length; i++) {
++          try {
++            await completeEntry(writes[i].q, outcomes[i]);
++          } catch (e) {
++            await failEntry(writes[i].q, e);
++          }
++        }
++      }
++      await settleFailures();
++      for (const q of queue) {
++        if (q.status === "processing") {
++          q.status = "pending";
++          delete q.processingAt;
+           await dbPut("sync_queue", q).catch(() => {});
+-          _lastSyncError = q.lastError;
+-          // Keep retrying automatically. Previously a failed queue item was
+-          // left in `pending` with no guaranteed future drain, so the UI could
+-          // remain stuck on "Pending" indefinitely.
+-          clearTimeout(_syncRetryTimer);
+-          const retryDelay = Math.min(
+-            30000,
+-            2000 * Math.pow(2, Math.min((q.attempts || 1) - 1, 4)),
+-          );
+-          _syncRetryAt = Date.now() + retryDelay;
+-          _syncRetryTimer = setTimeout(() => {
+-            _syncRetryTimer = null;
+-            _syncRetryAt = 0;
+-            if (navigator.onLine && fbReady && fbDb) scheduleSync(0);
+-            else updateSyncDot();
+-          }, retryDelay);
+-          break; // preserve order; retry from the failed operation
+         }
+       }
+       if (leaseLost) return { processed, failed: 0, busy: true };
+@@ -3781,245 +4205,176 @@
+   }
+ }
+ 
++const SYNC_PULL_ORDER = [
++  "items",
++  "shoe_sizes",
++  "customers",
++  "sales",
++  "stock_moves",
++  "customer_txns",
++  "finances",
++  "business_days",
++  "purchase_budgets",
++  "wishlist",
++];
++let _legacyPullStateCleared = false;
++
++/**
++ * Pull changes from the cloud, collection by collection in reference order.
++ * Only records changed since each collection's cursor are read; a collection
++ * with no cursor yet (first sync, or after `options.full`) is read once in full.
++ * The cursor is saved after every page, so an interrupted pull resumes where
++ * it stopped instead of starting again.
++ */
+ async function pullFromFirebase(silent = false, options = {}) {
+   if (!fbReady || !fbDb) {
+     if (!silent) toast("Warning: Not connected to Firebase", "err");
+     return;
+   }
+-  const runPull = async () => {
+-    if (!silent) setFbStatus("syncing");
+-    _setSyncProgress("pull", 0, 0);
+-    const env = getFirebaseEnv();
+-    const resumeKey = _syncResumeKey(env, "pull");
+-    try {
+-      const stores = [
+-        "items",
+-        "shoe_sizes",
+-        "customers",
+-        "sales",
+-        "stock_moves",
+-        "customer_txns",
+-        "finances",
+-        "business_days",
+-        "purchase_budgets",
+-        "wishlist",
+-      ];
+-      let resume = await _syncMetaGet(resumeKey);
+-      const resumedPull = !!resume;
+-      let priorCursorExists = false;
+-      if (!options.full && !(resume && resume.full)) {
+-        for (const store of stores) {
+-          if (!db.objectStoreNames.contains(store)) continue;
+-          if (await _syncMetaGet("cursor:" + env + ":" + store)) {
+-            priorCursorExists = true;
+-            break;
+-          }
+-        }
+-      }
+-      const fullPull =
+-        !!options.full || !!(resume && resume.full) || !priorCursorExists;
+-      if (!resume || resume.full !== fullPull) {
+-        await _clearSyncResume(resumeKey, true);
+-        resume = {
+-          key: resumeKey,
+-          full: fullPull,
+-          startedAt: Date.now(),
+-        };
+-        await _syncMetaPut(resume);
+-      }
+-      let changed = 0;
+-      let completed = 0;
+-      let total = 0;
+-      const sizes = {};
+-      const snapshots = [];
+-      for (const store of stores) {
+-        if (!db.objectStoreNames.contains(store)) continue;
+-        if (options.assertLease) options.assertLease();
+-        const cursorKey = "cursor:" + env + ":" + store;
+-        const cursorRec = fullPull
+-          ? null
+-          : await _seedSyncCursorFromLocal(store, cursorKey);
+-        const cursor = cursorRec && cursorRec.value;
+-        let incremental = !!cursor;
+-        const snap = await _getSyncCollectionChanges(
+-          store,
+-          cursor,
+-          fullPull || !incremental,
+-        );
+-        if (options.assertLease) options.assertLease();
+-        sizes[store] = snap.size;
+-        total += snap.size;
+-        snapshots.push([store, snap, cursorKey, incremental]);
+-      }
+-      const checkpointPrefix = resumeKey + ":record:";
+-      const checkpoints = new Map(
+-        (await dbAll("sync_meta"))
+-          .filter((record) => record.key.startsWith(checkpointPrefix))
+-          .map((record) => [record.key, record.signature]),
+-      );
+-      for (const [store, snap] of snapshots) {
+-        for (const document of snap.docs) {
+-          const remote = { ...document.data(), fbId: document.id };
+-          const key = _syncPullCheckpointKey(
+-            checkpointPrefix,
+-            store,
+-            document.id,
+-          );
+-          if (checkpoints.get(key) === _syncValue(remote)) completed++;
++  const runPull = () =>
++    _withPullIndex(async () => {
++      if (!silent) setFbStatus("syncing");
++      _setSyncProgress("pull", 0, 0);
++      const env = getFirebaseEnv();
++      const useServer = _hasServerCursor();
++      try {
++        if (!_legacyPullStateCleared) {
++          // Per-record checkpoints from the old pull: thousands of rows, never needed again.
++          await _clearSyncResume(_syncResumeKey(env, "pull"), true);
++          _legacyPullStateCleared = true;
+         }
+-      }
+-      resume.total = total;
+-      resume.updatedAt = Date.now();
+-      await _syncMetaPut(resume);
+-      _setSyncProgress("pull", completed, total);
+-      const deferredRecords = [];
+-      const cursorCandidates = [];
+-      for (const [store, snap, cursorKey, incremental] of snapshots) {
+-        let maxCursor = "";
+-        const stockMovesToRecompute = [];
+-        for (const d of snap.docs) {
++        if (options.full) await _clearCursors(env);
++        const { getDocs } = window._fbImports;
++        let changed = 0;
++        let done = 0;
++        const sizes = {};
++        const changedStores = new Set();
++
++        for (const store of SYNC_PULL_ORDER) {
++          if (!db.objectStoreNames.contains(store)) continue;
+           if (options.assertLease) options.assertLease();
+-          const data = { ...d.data(), fbId: d.id };
+-          const dataTimestamp = _syncTimestampValue(data);
+-          if (dataTimestamp && dataTimestamp > maxCursor)
+-            maxCursor = dataTimestamp;
+-          const checkpointKey = _syncPullCheckpointKey(
+-            checkpointPrefix,
+-            store,
+-            d.id,
+-          );
+-          const signature = _syncValue(data);
+-          if (checkpoints.get(checkpointKey) === signature) {
+-            if (resumedPull) {
+-              const reference = _remoteStockQtyReference(store, data, d.id);
+-              if (reference) stockMovesToRecompute.push(reference);
++          const serverCursor = await _getCursor(env, store, "server");
++          const clientCursor = await _getCursor(env, store, "client");
++          const passes = [];
++          if (serverCursor === null && clientCursor === null) {
++            passes.push({ kind: "full" });
++          } else {
++            if (useServer) passes.push({ kind: "server", since: serverCursor });
++            if (!useServer || SYNC_CLIENT_SAFETY_NET) {
++              const clientMs = clientCursor ? Date.parse(clientCursor) : 0;
++              passes.push({
++                kind: "client",
++                since: new Date(Math.max(0, clientMs - SYNC_CLIENT_OVERLAP_MS)).toISOString(),
++              });
+             }
+-            continue;
+           }
+-          const tombstone =
+-            (store === "sales" && _isDeletedSaleRemote(d.id, data)) ||
+-            (store === "finances" && _isDeletedFinanceRemote(d.id, data));
+-          if (!tombstone) {
+-            try {
+-              if (await _applyRemoteRecord(store, data, d.id)) {
+-                changed++;
+-                const reference = _remoteStockQtyReference(store, data, d.id);
+-                if (reference) stockMovesToRecompute.push(reference);
++          sizes[store] = 0;
++          const seen = new Set();
++          let maxServer = null;
++          // Before a full read, note the newest server time already in the
++          // collection. Anything written during the read is newer and is
++          // fetched by the next incremental pull. (Using the newest time seen
++          // *during* the read could skip a write that landed on a page
++          // already read.)
++          let fullReadStart = null;
++          if (passes[0].kind === "full" && useServer) {
++            const { query, orderBy, limit } = window._fbImports;
++            const latest = await getDocs(
++              query(fbCol(store), orderBy(SYNC_SERVER_FIELD, "desc"), limit(1)),
++            );
++            fullReadStart = latest.docs.length
++              ? _tsKey(latest.docs[0].data()[SYNC_SERVER_FIELD])
++              : null;
++          }
++          let maxClient = clientCursor;
++
++          for (const pass of passes) {
++            let after = null;
++            for (;;) {
++              if (options.assertLease) options.assertLease();
++              const snapshot = await getDocs(_changesQuery(store, pass.kind, pass.since, after));
++              const stockMovesToRecompute = [];
++              for (const d of snapshot.docs) {
++                const raw = d.data();
++                const serverKey = _tsKey(raw[SYNC_SERVER_FIELD]);
++                if (serverKey && (!maxServer || serverKey > maxServer)) maxServer = serverKey;
++                // A device with a fast clock must not push the client cursor into the future.
++                const clientStamp =
++                  raw._syncUpdatedAt && raw._syncUpdatedAt <= new Date().toISOString()
++                    ? raw._syncUpdatedAt
++                    : null;
++                if (clientStamp && (!maxClient || clientStamp > maxClient)) maxClient = clientStamp;
++                if (seen.has(d.id)) continue; // already applied in an earlier pass
++                seen.add(d.id);
++                sizes[store]++;
++                const data = { ...raw, fbId: d.id };
++                const deletedHere =
++                  (store === "sales" && _isDeletedSaleRemote(d.id, data)) ||
++                  (store === "finances" && _isDeletedFinanceRemote(d.id, data));
++                if (deletedHere) {
++                  const local = await _findLocalForRemote(store, data, d.id);
++                  if (local) {
++                    await _localDelete(store, local.id);
++                    changed++;
++                    changedStores.add(store);
++                  }
++                } else if (await _applyRemoteRecord(store, data, d.id)) {
++                  changed++;
++                  changedStores.add(store);
++                  const reference = _remoteStockQtyReference(store, data, d.id);
++                  if (reference) stockMovesToRecompute.push(reference);
++                }
++                done++;
+               }
+-            } catch (error) {
+-              if (error.code !== "SYNC_MISSING_REFERENCE") throw error;
+-              deferredRecords.push({
+-                store,
+-                data,
+-                documentId: d.id,
+-                checkpointKey,
+-                signature,
+-                error,
+-              });
+-              continue;
+-            }
+-          } else {
+-            const tombstoneExisting = await _findLocalForRemote(store, data, d.id);
+-            if (tombstoneExisting) {
+-              _syncWriteContext++;
+-              try {
+-                await dbDelete(store, tombstoneExisting.id);
+-              } finally {
+-                _syncWriteContext--;
++              if (stockMovesToRecompute.length) {
++                await _recomputeRemoteStockMoveQty(stockMovesToRecompute);
+               }
+-              changed++;
++              // Save progress after each page of an incremental pass.
++              if (pass.kind === "server" && maxServer) await _setCursor(env, store, "server", maxServer);
++              if (pass.kind === "client" && maxClient) await _setCursor(env, store, "client", maxClient);
++              _setSyncProgress("pull", done, done);
++              if (snapshot.size < SYNC_PULL_PAGE) break;
++              after = snapshot.docs[snapshot.docs.length - 1];
+             }
+           }
+-          await _syncMetaPut({
+-            key: checkpointKey,
+-            signature,
+-            updatedAt: Date.now(),
+-          });
+-          checkpoints.set(checkpointKey, signature);
+-          completed++;
+-          _setSyncProgress("pull", completed, total);
+-        }
+-        if (stockMovesToRecompute.length) {
+-          await _recomputeRemoteStockMoveQty(stockMovesToRecompute);
+-        }
+-        if (maxCursor) {
+-          cursorCandidates.push({ key: cursorKey, value: maxCursor });
+-        } else if (!incremental) {
+-          cursorCandidates.push({
+-            key: cursorKey,
+-            value: new Date().toISOString(),
+-          });
++          if (passes[0].kind === "full") {
++            // Everything currently in the collection has been read. From now
++            // on only records written after this point are fetched.
++            await _setCursor(env, store, "server", fullReadStart || _tsKey({ seconds: 0, nanoseconds: 0 }));
++            await _setCursor(env, store, "client", maxClient || new Date().toISOString());
++          }
+         }
+-      }
+ 
+-      let pendingRecords = deferredRecords;
+-      while (pendingRecords.length) {
+-        const retryRecords = [];
+-        let resolved = 0;
+-        for (const record of pendingRecords) {
+-          if (options.assertLease) options.assertLease();
+-          try {
+-            if (
+-              await _applyRemoteRecord(
+-                record.store,
+-                record.data,
+-                record.documentId,
+-              )
+-            )
+-              changed++;
+-            const reference = _remoteStockQtyReference(
+-              record.store,
+-              record.data,
+-              record.documentId,
+-            );
+-            if (reference)
+-              await _recomputeRemoteStockMoveQty([reference]);
+-            await _syncMetaPut({
+-              key: record.checkpointKey,
+-              signature: record.signature,
+-              updatedAt: Date.now(),
+-            });
+-            checkpoints.set(record.checkpointKey, record.signature);
+-            completed++;
+-            resolved++;
+-            _setSyncProgress("pull", completed, total);
+-          } catch (error) {
+-            if (error.code !== "SYNC_MISSING_REFERENCE") throw error;
+-            record.error = error;
+-            retryRecords.push(record);
+-          }
++        if (changedStores.has("items") || changedStores.has("shoe_sizes")) {
++          await _retryUnresolvedReferences();
+         }
+-        if (retryRecords.length && !resolved) throw retryRecords[0].error;
+-        pendingRecords = retryRecords;
++        if (changedStores.has("items")) {
++          _indexDrop("items");
++          await _deduplicateItemsUnlocked({ inferLegacyShoeSizeSets: false });
++        }
++        if (changed) await refreshUI({ sync: false });
++        setFbStatus("on");
++        updateSyncDot();
++        _setSyncProgress("pull", done, done);
++        _scheduleClearSyncProgress();
++        if (!silent) toast(`Pulled ${changed} cloud change(s) ✓`, "ok");
++        return { changed, sizes };
++      } catch (e) {
++        _lastSyncError = e.message;
++        _pushFailCount = Math.max(1, _pushFailCount);
++        _syncState = {
++          ..._syncState,
++          phase: "error",
++          failed: _pushFailCount,
++          lastError: _lastSyncError,
++        };
++        _broadcastSyncStatus();
++        setFbStatus("error");
++        _clearSyncProgress(true);
++        if (!silent) toast("Pull failed: " + e.message, "err");
++        throw e;
+       }
+-      for (const cursor of cursorCandidates)
+-        await _commitCollectionCursor(cursor.key, cursor.value);
+-      await _deduplicateItemsUnlocked();
+-      await refreshUI({ sync: false });
+-      await _reconcileInterruptedSyncUnlocked();
+-      await _clearSyncResume(resumeKey, true);
+-      setFbStatus("on");
+-      updateSyncDot();
+-      _setSyncProgress("pull", total, total);
+-      _scheduleClearSyncProgress();
+-      if (!silent) toast(`Pulled ${changed} cloud change(s) ✓`, "ok");
+-      return { changed, sizes };
+-    } catch (e) {
+-      _lastSyncError = e.message;
+-      _pushFailCount = Math.max(1, _pushFailCount);
+-      _syncState = {
+-        ..._syncState,
+-        phase: "error",
+-        failed: _pushFailCount,
+-        lastError: _lastSyncError,
+-      };
+-      _broadcastSyncStatus();
+-      setFbStatus("error");
+-      _clearSyncProgress(true);
+-      if (!silent) toast("Pull failed: " + e.message, "err");
+-      throw e;
+-    }
+-  };
++    });
+   return options.lockHeld ? runPull() : _withSyncLock(runPull);
+ }
+ 
+@@ -4353,7 +4708,7 @@
+         "Replace ALL Production Firebase data with this backup?\n\n" +
+           total +
+           " records will be restored. Cloud records created after the backup " +
+-          "that are not in the file will be deleted.",
++          "that are not in the file will be marked deleted on every device.",
+       )
+     )
+       return;
+@@ -4380,13 +4735,23 @@
+         for (const store of _SYNCABLE_STORES) {
+           const records = backup.collections[store];
+           const keepIds = new Set(records.map((record) => record.id));
++          const rewriteClient = "restore-" + _syncUuid();
++          let rewriteCounter = 0;
+           const operations = [];
+           for (const document of existingByStore[store].docs) {
+-            if (!keepIds.has(document.id))
+-              operations.push({ type: "delete", id: document.id });
++            if (!keepIds.has(document.id) && !document.data()._syncDeleted)
++              operations.push({
++                type: "set",
++                id: document.id,
++                data: _tombstoneFor(document.id, rewriteClient, rewriteCounter++),
++              });
+           }
+           for (const record of records)
+-            operations.push({ type: "set", id: record.id, data: record.data });
++            operations.push({
++              type: "set",
++              id: record.id,
++              data: _authoritativeCopy(record.data, rewriteClient, rewriteCounter++),
++            });
+ 
+           let batch = writeBatch(fbDb);
+           let pending = 0;

@@ -22,9 +22,11 @@ function mountInventoryPage() {
     page.classList.remove("active");
     page.classList.add("inv-module");
   });
+  const stockActions = stockPage.querySelector(".inventory-floating-actions");
   stockSlot.appendChild(stockPage);
   wishSlot.appendChild(wishPage);
   addSlot.appendChild(addPage);
+  if (stockActions) document.body.appendChild(stockActions);
   _inventoryMounted = true;
 }
 
@@ -37,6 +39,19 @@ function showInventoryTab(tab) {
       ? "stock-control"
       : "stock";
   mountInventoryPage();
+  if (_activeInventoryTab === "stock") {
+    activeTypeFilter = "all";
+    document
+      .querySelectorAll("#inventory-stock-slot [data-stocklist-search]")
+      .forEach((search) => {
+        search.value = "";
+      });
+    document
+      .querySelectorAll("#inventory-stock-slot [data-stocklist-search-clear]")
+      .forEach((button) => {
+        button.style.display = "none";
+      });
+  }
   const selectedTab =
     _activeInventoryTab === "add" ? "stock" : _activeInventoryTab;
   ["stock", "stock-control", "wishlist", "add"].forEach((name) => {

@@ -4,7 +4,7 @@
 
 Offline-first inventory & point-of-sale PWA for Mandela General Stores (a small retail shop). Tracks stock, records sales, manages daily business-day reconciliation, and syncs to Firebase Firestore. Runs entirely in the browser — no server, no build step.
 
-**Tech stack:** Vanilla JS (ES2020), HTML5, CSS3, IndexedDB v19, Firebase Firestore v10 (modular), Service Worker (Cache API), GitHub Pages hosting.
+**Tech stack:** Vanilla JS (ES2020), HTML5, CSS3, IndexedDB v14, Firebase Firestore v10 (modular), Service Worker (Cache API), GitHub Pages hosting.
 
 ## Architecture
 
@@ -13,7 +13,6 @@ Offline-first inventory & point-of-sale PWA for Mandela General Stores (a small 
 |------|---------|
 | `index.html` | Shared SPA shell, navigation, and component mount points |
 | `app.js` | Shared application logic and services |
-| `stock-reconciliation.js` | Shared local/cloud stock and stock-ledger report logic |
 | `app.css` | Shared application styles |
 | `Inventory/inventory.html` | Inventory pages and inventory-specific sheets, loaded by the shell |
 | `Inventory/navigation.js` | Inventory page and tab navigation |
@@ -23,10 +22,11 @@ Offline-first inventory & point-of-sale PWA for Mandela General Stores (a small 
 | `Sales/sales.html` | Sales pages and sales-specific sheets, loaded by the shell |
 | `Sales/sales.js` | Sale entry, sales history, exports, and sale record editing |
 | `Sales/sales.css` | Sales tab, history, and sale-sheet styles |
+| `Sync_Core_plugin/src/sync-engine.js` | Always-on Firebase sync engine, loaded before `app.js` |
 | `sw.js` | Service worker — offline caching, background sync |
 | `manifest.json` | PWA manifest (name: "Mandela General Stores") |
 
-### IndexedDB v19 — application stores and sync metadata (`DB_NAME = 'InventoryApp'`)
+### IndexedDB v14 — application stores and sync metadata (`DB_NAME = 'InventoryApp'`)
 
 | Store | Purpose |
 |-------|---------|
@@ -40,9 +40,6 @@ Offline-first inventory & point-of-sale PWA for Mandela General Stores (a small 
 | `photos` | Compressed item/wishlist photos (key: `"item_12"` / `"wish_3"`) |
 | `sync_queue` | Durable, idempotent Firebase outbox |
 | `sync_meta` | Lamport clock, cross-tab lease, and incremental pull cursors |
-| `sync_dead_letters` | Failed operations retained for diagnosis |
-| `sync_sessions` | Bounded local synchronization run/stage history |
-| `sync_events` | Bounded, redacted activity log with run/stage correlation |
 
 Development uses a separate DB: `InventoryApp_dev`. Switch via Settings → Firebase Environment.
 
@@ -54,21 +51,19 @@ Development uses a separate DB: `InventoryApp_dev`. Switch via Settings → Fire
 - `types` and `photos` are **not** synced to Firestore.
 - Local CRUD writes atomically update IndexedDB and the durable `sync_queue`; retries use deterministic document IDs and tombstones. Startup identity normalization never queues uploads.
 - Records carry `_syncVersion`, `_syncClient`, `_syncUpdatedAt`, and `_syncMutationId` for conflict-safe merges and idempotent replay.
-- Normal synchronization uses `runNormalSync()` to coalesce same-tab triggers and hold `navigator.locks` plus a renewable IndexedDB lease across push/pull, validation, cursor commit and cleanup. Startup, local-change, online/visibility recovery, listener retry, service-worker and manual sync triggers use this coordinator; `forcePushToFirebase()` / `pullFromFirebase()` remain lower-level helpers.
-- Coordinated pulls apply remote deletion markers in a separate stage and defer cursor writes until the run validates successfully. Cursor writes remain separate IndexedDB transactions; full entity/business-invariant validation is not yet implemented.
-- Pulls use `_syncUpdatedAt` cursors when available and fall back to a full pull when an incremental query fails; legacy documents missing `_syncUpdatedAt` can be excluded by a successful incremental query.
-- Dead-letter archival atomically stores a failed operation before removing its outbox entry. Error categories and jittered retries are shown in Sync Management alongside live first-sync, queue, failure, session, and event data.
-- First Sync records local device initialization, probes server reads for every supported collection, verifies each persisted page before advancing its cursor, and reports relationship/stock-ledger checks; outbox, pull, and manual full-sync also record their implemented stage attempts. Sync Management shows the current/last stage and completed-stage count plus local-only device health. New queued payloads carry a sync schema version, unsupported future payloads are rejected, and normal sync checks the local IndexedDB version. Pull pages and retry delays adapt to browser network quality; superseded queued writes are retained for review. There is still no remote device/init registry, manual conflict-resolution workflow, or consistent multi-collection snapshot boundary.
-- Each successful pull also reads full Firestore snapshots for `items`, `shoe_sizes`, and `stock_moves` and stores a bounded read-only stock comparison in the session history. This adds reads on every pull and does not repair inventory; photos remain local-only by decision.
-- Sync history is local to each browser and bounded; no remote device registry, periodic cross-device reconciliation, tombstone garbage collection, or Firebase Storage attachment sync is configured.
+- Cross-tab coordination uses `navigator.locks` plus an IndexedDB lease/BroadcastChannel; `forcePushToFirebase()` / `pullFromFirebase()` remain available.
+- Pulls use Firestore-server-assigned `_serverSyncAt` cursors; older installations perform a one-time baseline pull to migrate from client-time cursors.
 - Settings exposes `restoreLocalFromCloud()` (destructive local replacement) and `syncRebuildOutbox()` (explicit non-destructive queue recovery for legacy data).
 - `_localWriting` flag prevents echo-back from `onSnapshot` listeners.
 
 ### PWA / Service Worker
-- **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-v20260903a-robust-sync`).
+- `APP_VERSION` in `app.js` and `version.json` is the user-facing release number; keep them identical and increment each production release (currently `1.2`, then `1.3`, `1.4`, etc.).
+- `DEV_SEED_DATA_VERSION` and `version.json.seedDataVersion` version Development seed fixtures separately. The Development database auto-rebuilds seed data whenever `APP_VERSION` or `DEV_SEED_DATA_VERSION` changes.
+- **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-2026.12.17.18`); this cache version is separate from the user-facing release number.
 - App files: network-first with cache fallback.
 - Firebase CDN: separate `FIREBASE_CACHE` cache, network-first.
-- Background sync tag: `firebase-sync`.
+- Background sync tags: `firebase-sync-production` and `firebase-sync-staging`.
+- Background uploads are best-effort because browsers control when service workers run; cloud pulls and realtime updates happen while the app is open.
 
 ## Key Concepts
 
@@ -153,9 +148,9 @@ For footwear: delegates to `saveShoeItems(baseCode, baseName, type)` (line ~1004
 - **Deploy:** `git push origin main` → GitHub Pages auto-deploys to `onchari.github.io/malimali/`.
 - **After every deploy:** bump `CACHE_NAME` in `sw.js` (e.g. `mandela-v<date>-<tag>`).
 - **No build step** — edit files directly; changes are live immediately in the browser.
-- The shell loads `Inventory/inventory.html`, mounts its templates, then loads three inventory classic scripts before `app.js`; modules reuse shared helpers and state.
-- **Schema changes:** increment `DB_VER` (currently `19`) and add a migration branch in `initDB()`'s `onupgradeneeded` handler.
-- **Environments:** localhost auto-uses `development` env (separate DB + `dev_` Firestore prefix). Production is auto-detected from hostname.
+- The shell loads `Inventory/inventory.html`, mounts its templates, then loads three inventory classic scripts, the sync core plugin, and `app.js` in order. The plugin owns Firebase sync orchestration; `app.js` retains schema and atomic local outbox writes.
+- **Schema changes:** increment `DB_VER` (currently `11`) and add a migration branch in `initDB()`'s `onupgradeneeded` handler.
+- **Environments:** localhost/private-network addresses default to `development` (`InventoryApp_dev`, cloud sync disabled). Settings can explicitly switch local testing to `staging` (`InventoryApp_staging`, `stage_` Firestore collections); Production selection and Production clone/deploy actions are blocked locally. The `/staging/` deployment also uses `InventoryApp_staging` and `stage_` collections.
 - **`window.xxx` exports** are at the bottom of `app.js` (~line 9165+) — required for `onclick=` handlers in `index.html`.
 
 ## Known Patterns
