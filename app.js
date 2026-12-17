@@ -12230,8 +12230,153 @@ function openPluginManager() {
   }, 0);
 }
 
+function _formatSyncHistoryTime(value) {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : "—";
+}
+
+function _formatSyncHistoryDuration(log) {
+  const started = Date.parse(log.startedAt);
+  const ended = log.finishedAt ? Date.parse(log.finishedAt) : Date.now();
+  if (!Number.isFinite(started) || !Number.isFinite(ended)) return "—";
+  const seconds = Math.max(0, Math.floor((ended - started) / 1000));
+  return seconds < 60
+    ? `${seconds}s`
+    : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+async function renderSyncHistory() {
+  const body = document.getElementById("sync-history-rows");
+  const summary = document.getElementById("sync-history-summary");
+  if (!body || !summary) return;
+
+  try {
+    const logs = (await dbAll("sync_meta"))
+      .filter((entry) => String(entry.key || "").startsWith("sync-log:"))
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+      .slice(0, 500);
+    body.replaceChildren();
+    const statusCounts = logs.reduce((counts, log) => {
+      const status = log.status || "unknown";
+      counts[status] = (counts[status] || 0) + 1;
+      return counts;
+    }, {});
+    summary.textContent = logs.length
+      ? `Showing ${logs.length} recent attempts on this device` +
+        Object.entries(statusCounts)
+          .map(([status, count]) => ` · ${status.replace("_", " ")}: ${count}`)
+          .join("")
+      : "No sync attempts have been logged on this device yet.";
+
+    if (!logs.length) {
+      const row = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.colSpan = 9;
+      cell.textContent = "Sync attempts will appear here.";
+      row.appendChild(cell);
+      body.appendChild(row);
+      return;
+    }
+
+    for (const log of logs) {
+      const row = document.createElement("tr");
+      const addCell = (value, className = "") => {
+        const cell = document.createElement("td");
+        if (className) cell.className = className;
+        cell.textContent = value;
+        row.appendChild(cell);
+        return cell;
+      };
+      addCell(_formatSyncHistoryTime(log.startedAt));
+      addCell(_formatSyncHistoryTime(log.finishedAt));
+
+      const deviceCell = addCell("");
+      deviceCell.className = "sync-history-device";
+      const deviceName = document.createElement("strong");
+      deviceName.textContent = log.deviceName || "This device";
+      const deviceId = document.createElement("small");
+      deviceId.textContent = log.deviceId || "Device ID unavailable";
+      deviceCell.append(deviceName, deviceId);
+
+      addCell(
+        log.direction === "pull"
+          ? "Download"
+          : log.direction === "push"
+            ? "Upload"
+            : log.direction || "Unknown",
+      );
+      const synced = Object.entries(log.collectionCounts || {})
+        .filter(([, count]) => Number(count) > 0)
+        .map(([collection, count]) => `${collection} (${count})`)
+        .join(", ");
+      addCell(
+        synced ||
+          (log.collections && log.collections.length
+            ? log.collections.join(", ")
+            : "No records changed"),
+      );
+      const recordSummary =
+        log.direction === "pull"
+          ? `${Number(log.recordsProcessed) || 0} applied / ${Number(log.recordsTotal) || 0} read`
+          : `${Number(log.recordsProcessed) || 0} uploaded / ${Number(log.recordsTotal) || 0} queued`;
+      addCell(
+        recordSummary +
+          (log.recordsFailed ? ` · ${log.recordsFailed} failed` : ""),
+      );
+
+      let status = log.status || "unknown";
+      const age = Date.now() - Date.parse(log.startedAt);
+      if (
+        status === "in_progress" &&
+        Number.isFinite(age) &&
+        age > 15 * 60 * 1000
+      )
+        status = "interrupted";
+      const statusCell = addCell("");
+      const badge = document.createElement("span");
+      badge.className = "sync-history-status";
+      badge.dataset.status = status;
+      badge.textContent = status.replace("_", " ");
+      statusCell.appendChild(badge);
+
+      addCell(_formatSyncHistoryDuration(log));
+      const errorCell = addCell(log.error || "", "sync-history-error");
+      if (log.error) errorCell.title = log.error;
+      body.appendChild(row);
+    }
+  } catch (error) {
+    console.error("[SYNC] Could not load sync history:", error);
+    summary.textContent = "Sync history could not be loaded.";
+    toast("Could not load sync history: " + error.message, "err");
+  }
+}
+
+async function clearSyncHistory() {
+  if (!confirm("Clear sync history stored on this device?")) return;
+  try {
+    const logs = (await dbAll("sync_meta")).filter((entry) =>
+      String(entry.key || "").startsWith("sync-log:"),
+    );
+    for (const log of logs) await dbDelete("sync_meta", log.key);
+    await renderSyncHistory();
+    toast("Sync history cleared on this device.", "ok");
+  } catch (error) {
+    console.error("[SYNC] Could not clear sync history:", error);
+    toast("Could not clear sync history: " + error.message, "err");
+  }
+}
+
+let _syncHistoryRefreshTimer = null;
+document.addEventListener("malimali:sync-log", () => {
+  if (_activeSettingsTab !== "sync-logs") return;
+  clearTimeout(_syncHistoryRefreshTimer);
+  _syncHistoryRefreshTimer = setTimeout(() => {
+    renderSyncHistory();
+  }, 150);
+});
+
 let _activeSettingsTab = "general";
-const SETTINGS_TABS = ["general", "stock", "plugins"];
+const SETTINGS_TABS = ["general", "stock", "plugins", "sync-logs"];
 
 function showSettingsTab(tab) {
   _activeSettingsTab = SETTINGS_TABS.includes(tab) ? tab : "general";
@@ -12249,6 +12394,7 @@ function showSettingsTab(tab) {
     renderBundledPluginManager();
     updateSyncDot();
   }
+  if (_activeSettingsTab === "sync-logs") renderSyncHistory();
 }
 
 function handleSettingsTabKey(event) {
@@ -12271,6 +12417,8 @@ function handleSettingsTabKey(event) {
 
 window.showSettingsTab = showSettingsTab;
 window.handleSettingsTabKey = handleSettingsTabKey;
+window.renderSyncHistory = renderSyncHistory;
+window.clearSyncHistory = clearSyncHistory;
 window.initializeBundledPlugins = initializeBundledPlugins;
 window.renderBundledPluginManager = renderBundledPluginManager;
 window.toggleBundledPlugin = toggleBundledPlugin;

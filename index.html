@@ -84,6 +84,10 @@
         serverTimestamp,
         query,
         where,
+        orderBy,
+        startAfter,
+        limit,
+        documentId,
         runTransaction,
         Timestamp,
       } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -103,6 +107,10 @@
         serverTimestamp,
         query,
         where,
+        orderBy,
+        startAfter,
+        limit,
+        documentId,
         runTransaction,
         Timestamp,
       };
@@ -1259,6 +1267,17 @@
         >
           Sync &amp; Plugins
         </button>
+        <button
+          type="button"
+          id="settings-tab-sync-logs"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-sync-logs"
+          tabindex="-1"
+          onclick="showSettingsTab('sync-logs')"
+        >
+          Sync Logs
+        </button>
       </div>
       <div
         id="settings-panel-general"
@@ -2178,6 +2197,62 @@
             activity here.
           </p>
         </section>
+      </div>
+      <div
+        id="settings-panel-sync-logs"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-sync-logs"
+        hidden
+      >
+        <div class="sync-history-header">
+          <div>
+            <h2>Sync History</h2>
+            <p class="settings-hint">
+              Recent downloads and uploads from this device. The latest 500
+              sync attempts are kept locally.
+            </p>
+          </div>
+          <div class="sync-history-actions">
+            <button
+              type="button"
+              class="settings-btn settings-btn--ghost"
+              onclick="renderSyncHistory()"
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              class="settings-btn settings-btn--danger-text"
+              onclick="clearSyncHistory()"
+            >
+              Clear history
+            </button>
+          </div>
+        </div>
+        <p id="sync-history-summary" class="sync-history-summary" aria-live="polite">
+          Loading sync history…
+        </p>
+        <div class="sync-history-table-wrap">
+          <table class="sync-history-table">
+            <thead>
+              <tr>
+                <th scope="col">Started</th>
+                <th scope="col">Finished</th>
+                <th scope="col">Device</th>
+                <th scope="col">Direction</th>
+                <th scope="col">What synced</th>
+                <th scope="col">Records</th>
+                <th scope="col">Status</th>
+                <th scope="col">Duration</th>
+                <th scope="col">Error</th>
+              </tr>
+            </thead>
+            <tbody id="sync-history-rows">
+              <tr><td colspan="9">Loading sync history…</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
     <!-- /page-settings -->
@@ -3326,7 +3401,7 @@
 
     <script>
       (async function loadInventoryAndApp() {
-        const response = await fetch("Inventory/inventory.html?v=20261217.01");
+        const response = await fetch("Inventory/inventory.html?v=20261217.03");
         if (!response.ok) {
           throw new Error(
             "Inventory markup request failed: " + response.status,
@@ -3352,7 +3427,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261217.01",
+          "Inventory/stocklist.html?v=20261217.03",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -3368,7 +3443,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261217.01");
+        const salesResponse = await fetch("Sales/sales.html?v=20261217.03");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -3445,8 +3520,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261217.01"
-                : path + "?v=20261217.01";
+                ? "app.js?v=20261217.04"
+                : path + "?v=20261217.04";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

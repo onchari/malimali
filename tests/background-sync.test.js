@@ -296,10 +296,25 @@ test("writes a Firestore document and surfaces rejected uploads", async () => {
   );
   assert.match(requests[0].url, /[?&]key=test-key$/);
   assert.equal(requests[0].options.method, "GET");
-  assert.equal(requests[1].options.method, "PATCH");
-  assert.match(requests[1].url, /currentDocument\.exists=false/);
+  assert.equal(requests[1].options.method, "POST");
+  assert.match(requests[1].url, /documents:commit\?key=test-key$/);
   assert.deepEqual(JSON.parse(requests[1].options.body), {
-    fields: { fbId: { stringValue: "itm_12_std" } },
+    writes: [
+      {
+        update: {
+          name: "projects/test-project/databases/(default)/documents/stage_items/itm_12_std",
+          fields: { fbId: { stringValue: "itm_12_std" } },
+        },
+        updateMask: { fieldPaths: ["fbId"] },
+        updateTransforms: [
+          {
+            fieldPath: "_serverSyncAt",
+            setToServerValue: "REQUEST_TIME",
+          },
+        ],
+        currentDocument: { exists: false },
+      },
+    ],
   });
 
   const rejected = createBackgroundSyncContext(async (_url, options) =>
@@ -350,12 +365,12 @@ test("background writes use update-time preconditions and preserve newer remote 
     },
   );
   assert.equal(result.uploaded, true);
-  assert.match(
-    requests[1].url,
-    /currentDocument\.updateTime=2026-12-17T10%3A00%3A00Z/,
+  assert.deepEqual(
+    JSON.parse(requests[1].options.body).writes[0].currentDocument,
+    { updateTime: "2026-12-17T10:00:00Z" },
   );
 
-  let patchCount = 0;
+  let writeCount = 0;
   let readCount = 0;
   const racingContext = createBackgroundSyncContext(
     async (_url, options) => {
@@ -370,7 +385,7 @@ test("background writes use update-time preconditions and preserve newer remote 
               : firestoreSyncDocument(6, "device-c", "2026-12-17T10:02:00Z"),
         };
       }
-      patchCount++;
+      writeCount++;
       return {
         ok: false,
         status: 400,
@@ -393,7 +408,7 @@ test("background writes use update-time preconditions and preserve newer remote 
   );
   assert.equal(racedResult.uploaded, false);
   assert.equal(readCount, 2);
-  assert.equal(patchCount, 1);
+  assert.equal(writeCount, 1);
 });
 
 test("background sync drains the environment outbox and retains failed writes", async () => {
@@ -618,7 +633,7 @@ test("background queue compaction uses HLC before local creation time", async ()
   await context.syncBackgroundOutbox("production");
 
   assert.equal(
-    uploadedPayload.fields.qty.integerValue,
+    uploadedPayload.writes[0].update.fields.qty.integerValue,
     "2",
     "the HLC-newer mutation must win even when it has an older createdAt",
   );

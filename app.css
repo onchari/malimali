@@ -1062,7 +1062,7 @@
 }
 .add-price-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 .add-price-grid .add-input {
@@ -8305,6 +8305,103 @@ body[data-firebase-env="development"] #dev-regression-link {
 }
 #page-settings .settings-tab-panel[hidden] {
   display: none !important;
+}
+#settings-panel-sync-logs h2 {
+  margin: 0 0 5px;
+  font-size: 19px;
+}
+.sync-history-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+.sync-history-header .settings-hint {
+  margin-top: 0;
+}
+.sync-history-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+.sync-history-summary {
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sync-history-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.sync-history-table {
+  width: 100%;
+  min-width: 1050px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.sync-history-table th,
+.sync-history-table td {
+  padding: 10px 11px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.sync-history-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface2);
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+.sync-history-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.sync-history-device {
+  display: grid;
+  gap: 2px;
+}
+.sync-history-device small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.sync-history-status {
+  display: inline-flex;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--surface2);
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.sync-history-status[data-status="passed"] {
+  background: #e8f7ed;
+  color: #16763a;
+}
+.sync-history-status[data-status="partial"],
+.sync-history-status[data-status="blocked"] {
+  background: #fff4dc;
+  color: #8a5a00;
+}
+.sync-history-status[data-status="failed"],
+.sync-history-status[data-status="interrupted"] {
+  background: #ffeded;
+  color: #b42318;
+}
+.sync-history-error {
+  max-width: 260px;
+  color: #b42318;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .sync-history-header {
+    display: block;
+  }
+  .sync-history-actions {
+    margin-bottom: 12px;
+  }
 }
 #settings-panel-stock > .sec-label:first-child,
 #settings-panel-plugins > .sec-label:first-child {

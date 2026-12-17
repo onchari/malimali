@@ -52,14 +52,14 @@ Development uses a separate DB: `InventoryApp_dev`. Switch via Settings → Fire
 - Local CRUD writes atomically update IndexedDB and the durable `sync_queue`; retries use deterministic document IDs and tombstones. Startup identity normalization never queues uploads.
 - Records carry `_syncVersion`, `_syncClient`, `_syncUpdatedAt`, and `_syncMutationId` for conflict-safe merges and idempotent replay.
 - Cross-tab coordination uses `navigator.locks` plus an IndexedDB lease/BroadcastChannel; `forcePushToFirebase()` / `pullFromFirebase()` remain available.
-- Pulls use `_syncUpdatedAt` cursors when available and safely fall back to a full pull for older collections.
+- Pulls use Firestore-server-assigned `_serverSyncAt` cursors; older installations perform a one-time baseline pull to migrate from client-time cursors.
 - Settings exposes `restoreLocalFromCloud()` (destructive local replacement) and `syncRebuildOutbox()` (explicit non-destructive queue recovery for legacy data).
 - `_localWriting` flag prevents echo-back from `onSnapshot` listeners.
 
 ### PWA / Service Worker
 - `APP_VERSION` in `app.js` and `version.json` is the user-facing release number; keep them identical and increment each production release (currently `1.2`, then `1.3`, `1.4`, etc.).
 - `DEV_SEED_DATA_VERSION` and `version.json.seedDataVersion` version Development seed fixtures separately. The Development database auto-rebuilds seed data whenever `APP_VERSION` or `DEV_SEED_DATA_VERSION` changes.
-- **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-2026.12.17.14`); this cache version is separate from the user-facing release number.
+- **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-2026.12.17.18`); this cache version is separate from the user-facing release number.
 - App files: network-first with cache fallback.
 - Firebase CDN: separate `FIREBASE_CACHE` cache, network-first.
 - Background sync tags: `firebase-sync-production` and `firebase-sync-staging`.

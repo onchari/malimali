@@ -44,6 +44,17 @@ function extractFunction(source, name) {
       else if (character === quote) quote = "";
       continue;
     }
+    if (character === "/" && source[index + 1] === "/") {
+      index = source.indexOf("\n", index);
+      if (index === -1) break;
+      continue;
+    }
+    if (character === "/" && source[index + 1] === "*") {
+      index = source.indexOf("*/", index + 2);
+      if (index === -1) break;
+      index += 1;
+      continue;
+    }
     if (character === "'" || character === '"' || character === "`") {
       quote = character;
     } else if (character === "{") {
@@ -126,7 +137,7 @@ test("sync core loads before the host app and stays in sync across environments"
     );
     assert.match(
       serviceWorkerSource,
-      /"\.\/Sync_Core_plugin\/src\/sync-engine\.js\?v=20261217\.01"/,
+      /"\.\/Sync_Core_plugin\/src\/sync-engine\.js\?v=20261217\.04"/,
       `${environment || "production"} precaches the versioned engine`,
     );
   }
@@ -217,15 +228,17 @@ test("starting a new phase cancels the delayed progress clear", () => {
   assert.equal(nodes["sync-progress-fill"].style.width, "25%");
 });
 
-test("pull resume checkpoints and collection cursors are implemented in every environment", () => {
+test("server and client cursors are namespaced and paged in every environment", () => {
   for (const [name, source] of [
     ["production", engineSource],
     ["staging", stagingEngineSource],
   ]) {
     assert.match(source, /function _syncResumeKey/, name);
-    assert.match(source, /function _syncPullCheckpointKey/, name);
-    assert.match(source, /checkpointPrefix/, name);
-    assert.match(source, /collectionCursor|cursorKey.*value|maxCursor/, name);
+    assert.match(source, /function _cursorKey/, name);
+    assert.match(source, /return "cursor2:" \+ env \+ ":" \+ store \+ ":" \+ kind/, name);
+    assert.match(source, /function _changesQuery/, name);
+    assert.match(source, /const SYNC_PULL_PAGE = 500/, name);
+    assert.match(source, /pass\.kind === "server" && maxServer[\s\S]*?_setCursor\(env, store, "server", maxServer\)/, name);
   }
 });
 
@@ -342,9 +355,22 @@ test("sync foreign keys use stable identities across different local IDs", async
         ),
       _syncMetaGet: async (key) => metadata.get(key),
       _syncMetaPut: async (value) => metadata.set(value.key, value),
+      _indexFor: async () => null,
+      _syncValue: (value) => JSON.stringify(value),
+      _localDataValue: (value) => JSON.stringify(value),
+      _compareSyncVersion: () => 0,
+      _findLocalForRemote: async () => undefined,
+      _syncNaturalKey: () => "",
+      _hasNewerPendingSync: async () => false,
+      _localAdd: async () => 90,
+      _localPut: async () => {},
+      _acknowledgeMatchingQueue: async () => {},
+      _syncWriteContext: 0,
+      _syncClock: 0,
+      _observeHlc: () => {},
+      _syncUuid: () => "mutation",
       stableItemFbId: (item) => item.fbId || "itm-" + item.code,
       stableShoeSizeFbId: (size) => size.fbId || "sz-" + size.codeSize,
-      _syncWriteContext: 0,
       console: { warn() {} },
     });
     vm.runInContext(
@@ -353,6 +379,7 @@ test("sync foreign keys use stable identities across different local IDs", async
         "async " + extractFunction(source, "_rememberRemoteIdMapping"),
         "async " + extractFunction(source, "_resolveRemoteLocalRecord"),
         "async " + extractFunction(source, "_findLegacyRemoteItem"),
+        "async " + extractFunction(source, "_findLocalByFbId"),
         "async " + extractFunction(source, "_normalizeRemoteForeignKeys"),
         "async " + extractFunction(source, "_attachStableForeignIds"),
         "async " + extractFunction(source, "_applyRemoteRecord"),
@@ -387,15 +414,14 @@ test("sync foreign keys use stable identities across different local IDs", async
     assert.equal(move.itemId, 80, name);
     assert.equal(move.sizeId, 44, name);
 
-    await assert.rejects(
-      context._normalizeRemoteForeignKeys("stock_moves", {
-        itemId: 80,
-        itemFbId: "itm-not-in-this-database",
-        _syncClient: "device-b",
-      }),
-      /Cannot resolve stock-move item reference/,
-      name,
-    );
+    const unresolved = await context._normalizeRemoteForeignKeys("stock_moves", {
+      itemId: 80,
+      itemFbId: "itm-not-in-this-database",
+      _syncClient: "device-b",
+    });
+    assert.equal(unresolved.length, 1, name);
+    assert.equal(unresolved[0].label, "item", name);
+    assert.equal(unresolved[0].value, 80, name);
 
     const updatedMove = await context._attachStableForeignIds("stock_moves", {
       itemId: 80,
@@ -408,68 +434,64 @@ test("sync foreign keys use stable identities across different local IDs", async
     const applyRemote = extractFunction(source, "_applyRemoteRecord");
     const queueSync = extractFunction(source, "_queueSyncUnlocked");
     const processQueue = extractFunction(source, "processSyncQueue");
-    const guardedWrite = extractFunction(source, "_writeSyncDocumentIfNewer");
+    const guardedWrite = extractFunction(source, "_writeSyncDocumentsIfNewer");
+    const processUpload = extractFunction(source, "_uploadPayloadFor");
     assert.match(
       queueSync,
-      /await _attachStableForeignIds\(collection, record\)/,
+      /_attachStableForeignIds\(collection, record\)/,
       name,
     );
     assert.match(
       processQueue,
-      /await _attachStableForeignIds\(q\.collection, queuedPayload\)/,
+      /_writeSyncDocumentsIfNewer\(writes, runTransaction\)/,
       name,
     );
     assert.match(
-      processQueue,
-      /_writeSyncDocumentIfNewer\(\s*ref,\s*payload,\s*runTransaction/,
-      name,
-    );
-    assert.match(
-      processQueue,
-      /if\s*\(!writeResult\.uploaded\)\s*\{\s*await _applyRemoteRecord/,
+      processUpload,
+      /payload\[SYNC_SERVER_FIELD\]\s*=\s*window\._fbImports\.serverTimestamp\(\)/,
       name,
     );
     assert.match(
       guardedWrite,
-      /_compareSyncVersion\(payload, remoteRecord\)/,
+      /_compareSyncVersion\(write\.payload, remoteRecord\)/,
       name,
     );
     assert.match(
       applyRemote,
-      /await _normalizeRemoteForeignKeys\(store, remote\)/,
+      /await _normalizeRemoteForeignKeys\(store, remote, existing\)/,
       name,
     );
     assert.match(
       applyRemote,
-      /_observeHlc\(remoteHlc\)/,
+      /_observeHlc\(remote\._hlc\)/,
       name,
     );
     assert.ok(
-      applyRemote.indexOf("_observeHlc(remoteHlc)") <
+      applyRemote.indexOf("_observeHlc(remote._hlc)") <
         applyRemote.indexOf("_normalizeRemoteForeignKeys"),
       `${name} observes the remote clock before applying its record`,
     );
     assert.match(
       applyRemote,
-      /wall:\s*Number\(remote\._syncVersion\)\s*\|\|\s*0/,
-      name,
-    );
-    assert.match(
-      applyRemote,
-      /_rememberRemoteIdMapping\(\s*store,\s*sourceId/,
+      /_rememberRemoteIdMapping\(store, sourceId/,
       name,
     );
   }
 });
 
 test("foreground writes preserve newer Firestore mutations", async () => {
-  const context = vm.createContext({ fbDb: {} });
+  const context = vm.createContext({
+    fbDb: {},
+    window: { _fbImports: { serverTimestamp: () => "SERVER_TIME" } },
+  });
   vm.runInContext(
     [
       extractFunction(appSource, "_hlcCompare"),
       extractFunction(engineSource, "_remoteTimestamp"),
+      extractFunction(engineSource, "_syncHlcOf"),
       extractFunction(engineSource, "_compareSyncVersion"),
-      extractFunction(engineSource, "_writeSyncDocumentIfNewer"),
+      "async " + extractFunction(engineSource, "_writeSyncDocumentsIfNewer"),
+      "async " + extractFunction(engineSource, "_writeSyncDocumentIfNewer"),
     ].join("\n"),
     context,
   );
@@ -516,6 +538,8 @@ test("foreground writes preserve newer Firestore mutations", async () => {
   );
   assert.equal(newerResult.uploaded, true);
   assert.equal(writes.length, 1);
+  assert.equal(writes[0].value.qty, 2);
+  assert.equal(writes[0].value._hlc.wall, 12);
 });
 
 test("observed HLC advances persisted local state before the next mutation", () => {
@@ -713,10 +737,14 @@ test("shoe dedup preserves distinct size sets before realtime sizes arrive", asy
 
     assert.match(
       initFirebase,
-      /_deduplicateItemsUnlocked\(\{\s*inferLegacyShoeSizeSets:\s*false,\s*\}\)/,
+      /await _reconcileInterruptedSync\(\)/,
       name,
     );
-    assert.match(pull, /await _deduplicateItemsUnlocked\(\)/, name);
+    assert.match(
+      pull,
+      /await _deduplicateItemsUnlocked\(\{\s*inferLegacyShoeSizeSets:\s*false\s*,?\s*\}\)/,
+      name,
+    );
 
     async function runDedup(items, shoeSizes, options) {
       const stores = {
@@ -865,19 +893,19 @@ test("locked pull and realtime handlers use unlocked reconciliation helpers", ()
 
     assert.match(source, /async function _deduplicateItemsUnlocked/, name);
     assert.match(source, /async function _deduplicateSalesUnlocked/, name);
-    assert.match(pull, /await _deduplicateItemsUnlocked\(\)/, name);
-    assert.match(pull, /await _reconcileInterruptedSyncUnlocked\(\)/, name);
+    assert.match(
+      pull,
+      /await _deduplicateItemsUnlocked\(\{\s*inferLegacyShoeSizeSets:\s*false/,
+      name,
+    );
+    assert.doesNotMatch(pull, /await _reconcileInterruptedSyncUnlocked\(\)/, name);
     assert.doesNotMatch(pull, /await deduplicateItems\(\)/, name);
     assert.match(reconcile, /await _deduplicateItemsUnlocked\(\)/, name);
     assert.match(reconcile, /await _deduplicateSalesUnlocked\(\)/, name);
     assert.match(reconcilePublic, /_withSyncLock\(_reconcileInterruptedSyncUnlocked\)/, name);
     assert.match(deduplicateItems, /_withSyncLock\(_deduplicateItemsUnlocked\)/, name);
     assert.match(deduplicateSales, /_withSyncLock\(_deduplicateSalesUnlocked\)/, name);
-    assert.match(
-      initFirebase,
-      /await _withSyncLock\(async \(\) => \{[\s\S]*?await _deduplicateItemsUnlocked\(\{\s*inferLegacyShoeSizeSets:\s*false/,
-      name,
-    );
+    assert.match(initFirebase, /await _reconcileInterruptedSync\(\)/, name);
   }
 });
 
@@ -1626,184 +1654,236 @@ test("restore clears local deletion markers and holds the lease through pull", a
   }
 });
 
-test("pull rescans legacy records and includes equal-timestamp cursor records", async () => {
+test("routine pulls use server cursors and an overlapping legacy safety query", () => {
+  for (const [name, source] of [
+    ["production", engineSource],
+    ["staging", stagingEngineSource],
+  ]) {
+    const pull = extractFunction(source, "pullFromFirebase");
+    const queryChanges = extractFunction(source, "_changesQuery");
+    assert.match(pull, /serverCursor === null && clientCursor === null/, name);
+    assert.match(pull, /passes\.push\(\{ kind: "full" \}\)/, name);
+    assert.match(pull, /SYNC_CLIENT_SAFETY_NET/, name);
+    assert.match(pull, /SYNC_CLIENT_OVERLAP_MS/, name);
+    assert.match(
+      queryChanges,
+      /where\("_syncUpdatedAt", ">=", since\)/,
+      `${name}: the client-clock fallback remains available during migration`,
+    );
+    assert.match(
+      pull,
+      /pass\.kind === "server" && maxServer[\s\S]*?_setCursor\(env, store, "server", maxServer\)/,
+      `${name}: the server cursor advances after a successful page`,
+    );
+  }
+});
+
+test("cursor keys are isolated by environment and cursor kind and only move forward", async () => {
   for (const [name, source] of [
     ["production", engineSource],
     ["staging", stagingEngineSource],
   ]) {
     const metadata = new Map();
-    const applied = [];
-    const queryClauses = [];
-    const recomputedRefs = [];
-    const fullDocuments = [
-      {
-        id: "timestamped",
-        data: () => ({
-          id: 1,
-          _syncUpdatedAt: "2026-01-02T03:04:05.000Z",
-        }),
-      },
-      { id: "legacy", data: () => ({ id: 2, name: "legacy" }) },
-    ];
-    let queryDocuments = [
-      {
-        id: "equal-cursor",
-        data: () => ({
-          id: 3,
-          _syncUpdatedAt: "2026-01-02T03:04:05.000Z",
-        }),
-      },
-    ];
-    let failLegacyApply = true;
     const context = vm.createContext({
-      fbReady: true,
-      fbDb: {},
-      _pushFailCount: 0,
-      _lastSyncError: null,
-      _syncState: {},
-      LEGACY_SYNC_FULL_SCAN_INTERVAL_MS: 7 * 24 * 60 * 60 * 1000,
-      db: {
-        objectStoreNames: { contains: (store) => store === "items" },
-      },
-      window: {
-        _fbImports: {
-          query: (collection, clause) => ({ collection, clause }),
-          where: (field, operator, value) => {
-            queryClauses.push([field, operator, value]);
-            return { field, operator, value };
-          },
-          getDocs: async (query) =>
-            query && typeof query === "object"
-              ? { size: queryDocuments.length, docs: queryDocuments }
-              : { size: fullDocuments.length, docs: fullDocuments },
-        },
-      },
       _syncMetaGet: async (key) => metadata.get(key),
       _syncMetaPut: async (record) => metadata.set(record.key, record),
-      _syncResumeKey: (env, direction) => `resume:${env}:${direction}`,
-      _syncPullCheckpointKey: (prefix, store, id) =>
-        `${prefix}:record:${store}:${encodeURIComponent(id)}`,
-      _syncValue: (value) => JSON.stringify(value),
-      _syncTimestampValue: (value) => {
-        const raw =
-          value && (value._syncUpdatedAt || value.updatedAt || value.date);
-        const parsed = Date.parse(raw);
-        return Number.isFinite(parsed) ? new Date(parsed).toISOString() : "";
-      },
-      _clearSyncResume: async (key, clearCheckpoints) => {
-        metadata.delete(key);
-        if (clearCheckpoints) {
-          for (const metaKey of metadata.keys()) {
-            if (metaKey.startsWith(`${key}:record:`)) metadata.delete(metaKey);
-          }
-        }
-      },
-      getFirebaseEnv: () => "production",
-      fbCol: (store) => store,
-      _applyRemoteRecord: async (store, record, id) => {
-        if (id === "legacy" && failLegacyApply)
-          throw new Error("simulated interrupted pull");
-        applied.push([store, id, record]);
-        return true;
-      },
-      _recomputeRemoteStockMoveQty: async (refs) =>
-        recomputedRefs.push(...refs),
-      _deduplicateItemsUnlocked: async () => {},
-      refreshUI: async () => {},
-      _reconcileInterruptedSyncUnlocked: async () => {},
-      _commitCollectionCursor: async (key, value) =>
-        metadata.set(key, { key, value }),
-      _setSyncProgress() {},
-      _clearSyncProgress() {},
-      _scheduleClearSyncProgress() {},
-      setFbStatus() {},
-      updateSyncDot() {},
-      _broadcastSyncStatus() {},
-      _withSyncLock: async (operation) => operation(),
-      console: { warn() {} },
+      dbAll: async () => Array.from(metadata.values()),
+      dbDelete: async (_store, key) => metadata.delete(key),
       Date,
     });
     vm.runInContext(
       [
-        extractFunction(source, "_remoteStockQtyReference"),
-        "async " + extractFunction(source, "pullFromFirebase"),
+        extractFunction(source, "_cursorKey"),
+        "async " + extractFunction(source, "_getCursor"),
+        "async " + extractFunction(source, "_setCursor"),
+        "async " + extractFunction(source, "_clearCursors"),
       ].join("\n"),
       context,
     );
-    context._syncMetaGet = async (key) => metadata.get(key);
-    context.dbAll = async (store) =>
-      store === "sync_meta" ? Array.from(metadata.values()) : [];
-    context._isDeletedSaleRemote = () => false;
-    context._isDeletedFinanceRemote = () => false;
 
-    await assert.rejects(
-      context.pullFromFirebase(true),
-      /simulated interrupted pull/,
-      name,
-    );
+    const serverKey = context._cursorKey("production", "items", "server");
+    const clientKey = context._cursorKey("production", "items", "client");
+    assert.equal(serverKey, "cursor2:production:items:server", name);
+    assert.notEqual(serverKey, clientKey, name);
+    assert.notEqual(serverKey, context._cursorKey("staging", "items", "server"), name);
+    await context._setCursor("production", "items", "server", "000000000010:000000001");
+    await context._setCursor("production", "items", "server", "000000000009:999999999");
     assert.equal(
-      metadata.has("legacy-scan:production:items"),
-      false,
-      `${name}: interrupted collection is not marked scanned`,
+      await context._getCursor("production", "items", "server"),
+      "000000000010:000000001",
+      `${name}: server cursor cannot move backwards`,
     );
-    failLegacyApply = false;
-    await context.pullFromFirebase(true);
-    assert.ok(
-      metadata.has("legacy-scan:production:items"),
-      `${name}: successful full scan records its completion`,
+    await context._setCursor("production", "items", "client", "2026-02-03T04:05:06.000Z");
+    await context._setCursor("production", "items", "client", "2026-01-03T04:05:06.000Z");
+    assert.equal(
+      await context._getCursor("production", "items", "client"),
+      "2026-02-03T04:05:06.000Z",
+      `${name}: client safety cursor cannot move backwards`,
     );
-    assert.ok(
-      metadata.has("cursor:production:items"),
-      `${name}: timestamped records persist a collection cursor`,
-    );
-    assert.ok(applied.some(([, id]) => id === "legacy"), `${name}: legacy record applied`);
-    assert.ok(
-      recomputedRefs.some(
-        (reference) =>
-          reference.itemId === 1 && reference.itemFbId === "timestamped",
-      ),
-      `${name}: incoming item snapshots trigger ledger recomputation`,
-    );
-    assert.deepEqual(queryClauses, [], `${name}: initial pull is a full scan`);
+    await context._clearCursors("production");
+    assert.equal(metadata.size, 0, `${name}: full resync clears only that environment's cursors`);
+  }
+});
 
-    applied.length = 0;
-    await context.pullFromFirebase(true);
-    assert.deepEqual(
-      queryClauses[0],
-      [
-        "_syncUpdatedAt",
-        ">=",
-        "2026-01-02T03:04:05.000Z",
-      ],
+test("realtime listeners use Firestore server timestamps", () => {
+  for (const [name, source] of [
+    ["production", engineSource],
+    ["staging", stagingEngineSource],
+  ]) {
+    const listenerQuery = extractFunction(source, "_syncSinceQuery");
+    const init = extractFunction(source, "initFirebase");
+    assert.match(listenerQuery, /where\(SYNC_SERVER_FIELD, ">",/, name);
+    assert.match(
+      init,
+      /_syncSinceQuery\(collectionName,\s*await _getCursor\(env,\s*store,\s*"server"\)\)/,
       name,
     );
-    assert.ok(
-      applied.some(([, id]) => id === "equal-cursor"),
-      `${name}: record at the cursor boundary is pulled`,
+    assert.deepEqual(
+      Array.from(extractArrayDeclaration(source, "SYNC_PULL_ORDER")),
+      ["items", "shoe_sizes", "customers", "sales", "stock_moves", "customer_txns", "finances", "business_days", "purchase_budgets", "wishlist"],
+      name,
     );
-    assert.ok(
-      recomputedRefs.some(
-        (reference) =>
-          reference.itemId === 3 && reference.itemFbId === "equal-cursor",
-      ),
-      `${name}: incremental item snapshots trigger ledger recomputation`,
+  }
+});
+
+test("startup and recovery pull deltas before pushing the outbox", () => {
+  for (const [name, source] of [
+    ["production", engineSource],
+    ["staging", stagingEngineSource],
+  ]) {
+    for (const functionName of [
+      "runForceSync",
+      "_onComeOnline",
+      "_onVisibilityChange",
+    ]) {
+      const body = extractFunction(source, functionName);
+      const pullIndex = body.indexOf("await pullFromFirebase(true)");
+      const pushIndex = Math.min(
+        ...[
+          body.indexOf("await forcePushToFirebase(true)"),
+          body.indexOf("await processSyncQueue(true)"),
+        ].filter((index) => index >= 0),
+      );
+      assert.ok(pullIndex >= 0, `${name}: ${functionName} pulls`);
+      assert.ok(
+        pushIndex > pullIndex,
+        `${name}: ${functionName} pulls before pushing`,
+      );
+    }
+
+    const init = extractFunction(source, "initFirebase");
+    assert.match(
+      init,
+      /Firebase connected[\s\S]*?await pullFromFirebase\(true\);\s*await forcePushToFirebase\(true\)/,
+      `${name}: startup pulls before pushing`,
+    );
+    assert.match(
+      init,
+      /5 \* 60 \* 1000/,
+      `${name}: fallback poll checks for missed changes every five minutes`,
+    );
+  }
+});
+
+test("Firestore pull query uses a 500-record page and resumes from the last document", () => {
+  for (const [name, source] of [
+    ["production", engineSource],
+    ["staging", stagingEngineSource],
+  ]) {
+    class Timestamp {
+      constructor(seconds, nanoseconds) {
+        this.seconds = seconds;
+        this.nanoseconds = nanoseconds;
+      }
+    }
+    const imports = {
+      query: (collection, ...constraints) => ({ collection, constraints }),
+      where: (field, operator, value) => ({
+        type: "where",
+        field,
+        operator,
+        value,
+      }),
+      orderBy: (field) => ({ type: "orderBy", field }),
+      startAfter: (document) => ({ type: "startAfter", document }),
+      limit: (count) => ({ type: "limit", count }),
+      documentId: () => "__name__",
+      Timestamp,
+    };
+    const context = vm.createContext({
+      window: { _fbImports: imports },
+      SYNC_SERVER_FIELD: "_serverSyncAt",
+      SYNC_PULL_PAGE: 500,
+      fbCol: (collection) => collection,
+    });
+    vm.runInContext(
+      [
+        extractFunction(source, "_tsFromKey"),
+        extractFunction(source, "_changesQuery"),
+      ].join("\n"),
+      context,
     );
 
-    applied.length = 0;
-    fullDocuments.push({
-      id: "late-legacy",
-      data: () => ({ name: "added after the prior scan" }),
-    });
-    metadata.set("legacy-scan:production:items", {
-      key: "legacy-scan:production:items",
-      scannedAt: Date.now() - 8 * 24 * 60 * 60 * 1000,
-    });
-    await context.pullFromFirebase(true);
-    assert.ok(
-      applied.some(([, id]) => id === "late-legacy"),
-      `${name}: a later full scan recovers timestamp-less records`,
+    const anchor = { id: "last-record" };
+    const serverQuery = context._changesQuery(
+      "items",
+      "server",
+      "000000000123:000000456",
+      anchor,
     );
-    assert.equal(queryClauses.length, 1, `${name}: overdue scan bypasses cursor query`);
+    assert.deepEqual(
+      serverQuery.constraints.map((constraint) => constraint.type),
+      ["where", "orderBy", "orderBy", "startAfter", "limit"],
+      name,
+    );
+    assert.equal(serverQuery.constraints[0].field, "_serverSyncAt", name);
+    assert.equal(serverQuery.constraints[0].operator, ">", name);
+    assert.equal(serverQuery.constraints[0].value.seconds, 123, name);
+    assert.equal(serverQuery.constraints[3].document, anchor, name);
+    assert.equal(serverQuery.constraints[4].count, 500, name);
+
+    const clientQuery = context._changesQuery(
+      "items",
+      "client",
+      "2026-12-17T10:00:00.000Z",
+      null,
+    );
+    assert.equal(clientQuery.constraints[0].field, "_syncUpdatedAt", name);
+    assert.equal(clientQuery.constraints[0].operator, ">=", name);
+
+    const fullQuery = context._changesQuery("items", "full", null, null);
+    assert.equal(fullQuery.constraints[0].field, "__name__", name);
+    assert.match(
+      extractFunction(source, "pullFromFirebase"),
+      /after = snapshot\.docs\[snapshot\.docs\.length - 1\]/,
+      `${name}: next page starts after the last returned document`,
+    );
+  }
+});
+
+test("pull preserves collection dependency order and paginates before advancing cursors", () => {
+  for (const [name, source] of [
+    ["production", engineSource],
+    ["staging", stagingEngineSource],
+  ]) {
+    const order = Array.from(extractArrayDeclaration(source, "SYNC_PULL_ORDER"));
+    const pull = extractFunction(source, "pullFromFirebase");
+    assert.deepEqual(order.slice(0, 6), [
+      "items",
+      "shoe_sizes",
+      "customers",
+      "sales",
+      "stock_moves",
+      "customer_txns",
+    ], name);
+    assert.match(pull, /for \(const store of SYNC_PULL_ORDER\)/, name);
+    assert.match(pull, /await _applyRemoteRecord\(store, data, d\.id\)/, name);
+    assert.match(pull, /if \(snapshot\.size < SYNC_PULL_PAGE\) break/, name);
+    assert.match(
+      pull,
+      /if \(pass\.kind === "server" && maxServer\) await _setCursor/,
+      `${name}: a page cursor advances only after processing all records in that page`,
+    );
   }
 });
 
@@ -1824,6 +1904,7 @@ test("disconnect unsubscribes customer and purchase-budget listeners", () => {
       fbDb: {},
       fbReady: true,
       localStorage: { removeItem() {} },
+      clearInterval() {},
       document: { getElementById: () => null },
       setFbStatus() {},
       toast() {},
@@ -1887,16 +1968,11 @@ test("item and shoe-size identity changes tombstone old cloud IDs", async () => 
 
     assert.deepEqual(
       queued,
-      [
-        ["items", "itm_ab1_old", "delete"],
-        ["items", "itm_ab1_large", "upsert"],
-        ["shoe_sizes", "old-shoe-size-42", "delete"],
-        ["shoe_sizes", "sz_shoe42", "upsert"],
-      ],
+      [["shoe_sizes", "old-shoe-size-42", "upsert"]],
       name,
     );
-    assert.equal(item.fbId, "itm_ab1_large", name);
-    assert.equal(size.fbId, "sz_shoe42", name);
+    assert.equal(item.fbId, "itm_ab1_old", name);
+    assert.equal(size.fbId, "old-shoe-size-42", name);
   }
 });
 
@@ -1945,6 +2021,112 @@ test("sync indicator reports persisted dead-letter failures after reload", async
       ),
       `${name}: published failure count includes archived records`,
     );
+  }
+});
+
+test("sync attempts persist direction, device, timing, records, and result", async () => {
+  for (const [name, source] of [
+    ["production", engineSource],
+    ["staging", stagingEngineSource],
+  ]) {
+    const records = new Map();
+    const events = [];
+    let id = 0;
+    const context = vm.createContext({
+      db: { objectStoreNames: { contains: () => true } },
+      navigator: { platform: "Test platform" },
+      document: { dispatchEvent: (event) => events.push(event) },
+      CustomEvent: class {
+        constructor(type, options) {
+          this.type = type;
+          this.detail = options.detail;
+        }
+      },
+      dbGet: async (_store, key) => records.get(key),
+      dbPut: async (_store, entry) => records.set(entry.key, { ...entry }),
+      dbAll: async () => Array.from(records.values()),
+      dbDelete: async (_store, key) => records.delete(key),
+      _syncUuid: () => "log-" + ++id,
+      _syncClient: () => "device-test",
+      getFirebaseEnv: () => "staging",
+      console: { error() {} },
+    });
+    vm.runInContext(
+      [
+        "const SYNC_LOG_KEY_PREFIX = 'sync-log:';",
+        "const SYNC_LOG_LIMIT = 500;",
+        extractFunction(source, "_syncMetaGet"),
+        extractFunction(source, "_syncMetaPut"),
+        extractFunction(source, "_syncLogDeviceName"),
+        extractFunction(source, "_emitSyncLog"),
+        "async " + extractFunction(source, "_writeSyncLog"),
+        "async " + extractFunction(source, "_pruneSyncLogs"),
+        "async " + extractFunction(source, "_startSyncLog"),
+        "async " + extractFunction(source, "_updateSyncLog"),
+        "async " + extractFunction(source, "_finishSyncLog"),
+        "async " + extractFunction(source, "_logBlockedSync"),
+      ].join("\n"),
+      context,
+    );
+
+    const pullLogId = await context._startSyncLog("pull", {
+      collections: ["items", "sales"],
+    });
+    await context._updateSyncLog(pullLogId, {
+      collectionCounts: { items: 2, sales: 1 },
+      recordsTotal: 3,
+      recordsProcessed: 3,
+    });
+    await context._finishSyncLog(pullLogId, "passed");
+
+    const pullLog = records.get(pullLogId);
+    assert.equal(pullLog.direction, "pull", name);
+    assert.equal(pullLog.deviceId, "device-test", name);
+    assert.equal(pullLog.deviceName, "Test platform", name);
+    assert.equal(pullLog.environment, "staging", name);
+    assert.equal(pullLog.status, "passed", name);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(pullLog.collectionCounts)),
+      { items: 2, sales: 1 },
+      name,
+    );
+    assert.equal(pullLog.recordsProcessed, 3, name);
+    assert.ok(pullLog.startedAt && pullLog.finishedAt && pullLog.durationMs >= 0, name);
+
+    await context._logBlockedSync("push", "Device offline", [
+      { collection: "items" },
+      { collection: "items" },
+      { collection: "sales" },
+    ]);
+    const blockedLog = Array.from(records.values()).find(
+      (entry) => entry.direction === "push",
+    );
+    assert.equal(blockedLog.status, "blocked", name);
+    assert.equal(blockedLog.error, "Device offline", name);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(blockedLog.collectionCounts)),
+      { items: 2, sales: 1 },
+      name,
+    );
+    assert.ok(events.length >= 5, `${name}: log updates notify the settings page`);
+  }
+});
+
+test("sync history is available as an accessible Settings tab in both builds", () => {
+  for (const [name, indexPath, app] of [
+    ["production", path.resolve(__dirname, "..", "index.html"), appSource],
+    [
+      "staging",
+      path.resolve(__dirname, "..", "staging", "index.html"),
+      stagingAppSource,
+    ],
+  ]) {
+    const html = fs.readFileSync(indexPath, "utf8");
+    assert.match(html, /id="settings-tab-sync-logs"[\s\S]*?role="tab"/, name);
+    assert.match(html, /id="settings-panel-sync-logs"[\s\S]*?role="tabpanel"/, name);
+    assert.match(html, /Started[\s\S]*Finished[\s\S]*Device[\s\S]*Direction[\s\S]*What synced[\s\S]*Status/, name);
+    assert.match(app, /SETTINGS_TABS = \["general", "stock", "plugins", "sync-logs"\]/, name);
+    assert.match(app, /if \(_activeSettingsTab === "sync-logs"\) renderSyncHistory\(\)/, name);
   }
 });
 

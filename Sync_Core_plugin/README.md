@@ -14,6 +14,32 @@ enabled.
 - Cloud restore, duplicate reconciliation, and sync administration actions
   currently grouped with the engine.
 
+Routine pulls and realtime listeners are filtered by each collection's
+`_serverSyncAt` cursor; foreground Firestore transactions and background REST
+writes assign that field using Firestore server time. A secondary
+`_syncUpdatedAt` cursor with a 10-minute overlap catches older clients that
+do not write the server field. Changes are read in pages of 500 and
+collections are processed in reference order. Startup,
+reconnect, visibility recovery, and manual sync pull before draining the local
+outbox; a five-minute poll catches missed realtime notifications. They do not
+periodically scan complete collections. When a cursor is missing, a fully
+synced local collection is read once to establish a baseline; explicit cloud
+restore also performs a full read.
+
+Settings → Sync Logs shows the latest 500 local pull and push attempts, with
+device ID/name, environment, timestamps, duration, per-collection counts,
+result, and any error. History stays in the device's IndexedDB and is not
+uploaded to Firestore.
+
+The client uses Hybrid Logical Clocks and per-record versions to compare
+concurrent writes. Server cursors prevent device clock skew from ordering
+incremental pulls, but old clients can still write records without
+`_serverSyncAt` until server-enforced version gates are added. Cross-device
+tombstone retention, atomic multi-record pull transactions, user-resolvable
+conflict queues, server-enforced authentication/version gates, and
+reconciliation against cloud checksums require additional backend/schema or
+UX support and are not provided by this client-only change.
+
 The host retains IndexedDB schema management and the transaction-level local
 write adapters. Business writes and their outbox records must remain atomic in
 the same IndexedDB transaction. The engine consumes those host-provided

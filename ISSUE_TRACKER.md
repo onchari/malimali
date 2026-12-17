@@ -32,15 +32,21 @@ Risks that depend on intended behavior or external configuration are labeled.
 ## Sync bugs and risks
 
 Static review of the sync engine, host IndexedDB/outbox integration, service
-worker, and reset/restore flows. Production and Staging engine copies were
-checked for parity. Focused sync/background-sync/ledger tests passed (82/82);
-these tests do not cover the edge cases below.
+worker, and reset/restore flows. Production and Staging engine copies are kept
+in parity. Focused incremental-sync and background-sync tests cover routine
+delta pulls, ordering, paging, and retries; they do not cover the guarantees
+below.
 
 Order is a suggested sequence; dependencies take precedence. Findings are
 static unless explicitly noted.
 
 | ID | Priority | Order | Depends on | Status | Finding | Areas |
 |---|---|---:|---|---|---|---|
+| SYNC-001 | High | 1 | — | Open | New foreground/background writes use Firestore server-assigned `_serverSyncAt` cursors. Upgrade clients perform a one-time baseline pull; older clients can still write records without the field, so enforce a minimum client version or server-side timestamping before claiming complete compatibility. | `Sync_Core_plugin/src/sync-engine.js`; `sw.js` background writes; Firebase rules/configuration |
+| SYNC-002 | High | 2 | — | Open | Concurrent writes use HLC/version comparison, but conflicts are not recorded in a review queue; `business_days` conflicts are not flagged for the user. | `Sync_Core_plugin/src/sync-engine.js` `_applyRemoteRecord`, business-day merge |
+| SYNC-003 | High | 3 | — | Open | Pulled records are applied one at a time, not as an all-or-nothing IndexedDB batch. Resume checkpoints make retries idempotent, but a failed pull can leave a partially applied batch visible. | `Sync_Core_plugin/src/sync-engine.js` `pullFromFirebase`, host IndexedDB adapters |
+| SYNC-004 | Medium | 4 | — | Open | There is no cloud-enforced app/data version compatibility gate. A stale client can write legacy records that timestamp-filtered sync cannot discover. | `app.js` `APP_VERSION`; Firebase metadata/rules |
+| SYNC-005 | Medium | 5 | — | Open | No per-device acknowledgement registry or cloud checksum/count reconciliation exists. Tombstones are retained without a safe all-devices-synced purge protocol. | `sync_meta`, Firestore sync metadata, tombstone handling |
 
 ## Improvements
 
