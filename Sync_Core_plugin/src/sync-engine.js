@@ -354,6 +354,9 @@ async function _startSyncLog(direction, details = {}) {
     ...details,
     key: SYNC_LOG_KEY_PREFIX + _syncUuid(),
     direction,
+    syncType:
+      details.syncType ||
+      (direction === "pull" ? "incremental_pull" : "upload"),
     deviceId: _syncClient(),
     deviceName: _syncLogDeviceName(),
     environment: getFirebaseEnv(),
@@ -405,13 +408,15 @@ async function _finishSyncLog(key, status, changes = {}) {
   }
 }
 
-async function _logBlockedSync(direction, error, records = []) {
+async function _logBlockedSync(direction, error, records = [], syncType = null) {
   const collectionCounts = {};
   for (const record of records) {
     const collection = record.collection || "unknown";
     collectionCounts[collection] = (collectionCounts[collection] || 0) + 1;
   }
   const logId = await _startSyncLog(direction, {
+    syncType:
+      syncType || (direction === "pull" ? "incremental_pull" : "upload"),
     collections: Object.keys(collectionCounts),
     collectionCounts,
     recordsTotal: records.length,
@@ -1302,6 +1307,36 @@ const FIREBASE_CONFIG = {
   measurementId: "G-W184ZWRGJH",
 };
 
+function isLocalHost() {
+  const host = location.hostname.toLowerCase();
+  if (
+    host === "" ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "::1" ||
+    host === "[::1]" ||
+    host.endsWith(".local")
+  ) {
+    return true;
+  }
+  const octets = host.split(".").map(Number);
+  if (
+    octets.length !== 4 ||
+    octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
+  ) {
+    return false;
+  }
+  const [first, second] = octets;
+  return (
+    first === 0 ||
+    first === 10 ||
+    first === 127 ||
+    (first === 169 && second === 254) ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168)
+  );
+}
+
 const FIREBASE_ENVIRONMENTS = Object.freeze({
   production: Object.freeze({
     label: "Production",
@@ -1325,8 +1360,7 @@ const FIREBASE_ENVIRONMENTS = Object.freeze({
 
 function getFirebaseEnv() {
   const host = location.hostname;
-  const isLocal =
-    host === "localhost" || host === "127.0.0.1" || host === "";
+  const isLocal = isLocalHost();
   const pathname = location.pathname.replace(/\/+/g, "/");
   if (!isLocal) {
     if (host.includes("staging") || host.includes("stage")) return "staging";
@@ -1334,9 +1368,9 @@ function getFirebaseEnv() {
   }
   if (isLocal) {
     const stored = localStorage.getItem(KEY_FIREBASE_ENV);
-    if (stored === "staging") localStorage.removeItem(KEY_FIREBASE_ENV);
-    if (stored && stored !== "staging" && FIREBASE_ENVIRONMENTS[stored])
-      return stored;
+    if (stored === "staging") return "staging";
+    if (stored && stored !== "development")
+      localStorage.removeItem(KEY_FIREBASE_ENV);
     return "development";
   }
   const stored = localStorage.getItem(KEY_FIREBASE_ENV);
@@ -1388,6 +1422,10 @@ function _tombstoneFor(id, clientId, counter) {
 }
 
 async function cloneProductionDataToStaging() {
+  if (isLocalHost()) {
+    toast("Local Staging cannot read Production data.", "err");
+    return;
+  }
   if (getFirebaseEnv() !== "staging") {
     toast("This action is available only in Staging.", "err");
     return;
@@ -1474,6 +1512,10 @@ async function cloneProductionDataToStaging() {
 }
 
 async function deployStagingDataToProduction() {
+  if (isLocalHost()) {
+    toast("Local Staging cannot deploy data to Production.", "err");
+    return;
+  }
   if (getFirebaseEnv() !== "staging") {
     toast("Database deployment is available only from Staging.", "err");
     return;
@@ -1653,10 +1695,7 @@ function updateFirebaseEnvUI() {
   if (seedAppVersionEl) seedAppVersionEl.textContent = APP_VERSION;
   const isDev = env === "development";
   const isStaging = env === "staging";
-  const isLocal =
-    location.hostname === "localhost" ||
-    location.hostname === "127.0.0.1" ||
-    location.hostname === "";
+  const isLocal = isLocalHost();
   const productionItemsWrap = document.getElementById(
     "production-items-untracked-wrap",
   );
@@ -1689,6 +1728,7 @@ function updateFirebaseEnvUI() {
   const productionButton = document.getElementById("fb-env-prod");
   if (productionButton) {
     productionButton.classList.toggle("active", env === "production");
+    productionButton.style.display = isLocal ? "none" : "";
   }
   const stageButton = document.getElementById("fb-env-stage");
   if (stageButton) {
@@ -1712,17 +1752,17 @@ function updateFirebaseEnvUI() {
   const diagnostics = document.getElementById("fb-diagnostics-wrap");
   if (diagnostics) diagnostics.style.display = isDev ? "none" : "";
   const stagingClone = document.getElementById("staging-clone-wrap");
-  if (stagingClone) stagingClone.style.display = isStaging ? "" : "none";
+  if (stagingClone)
+    stagingClone.style.display = isStaging && !isLocal ? "" : "none";
 }
 
 async function setFirebaseEnvironment(env) {
   if (!FIREBASE_ENVIRONMENTS[env]) return;
-  const isLocal =
-    location.hostname === "localhost" ||
-    location.hostname === "127.0.0.1" ||
-    location.hostname === "";
-  if (isLocal && env === "staging") {
-    toast("Staging is hosted only and is not available locally.", "err");
+  if (isLocalHost() && env === "production") {
+    toast(
+      "Production is unavailable locally. Choose Staging to test sync.",
+      "err",
+    );
     return;
   }
   if (getFirebaseEnv() === env) {
@@ -1744,7 +1784,8 @@ async function setFirebaseEnvironment(env) {
     msg =
       "Switch to Staging?\n\n" +
       "This moves to the separate staging database and uses stage_-prefixed collections " +
-      "in the Mandela Firebase project. It will not write to production collections. The app will reload.";
+      "in the Mandela Firebase project. Changes sync with shared Staging data, not Production. " +
+      "Use test data. The app will reload.";
   } else {
     msg =
       "Switch to Production?\n\n" +
@@ -1880,12 +1921,22 @@ async function initFirebase() {
       const unsub = onSnapshot(
         listenQuery,
         async (snap) => {
+          let logId = null;
+          let recordsProcessed = 0;
           try {
+            const changes = snap.docChanges();
+            if (!changes.length) return;
+            logId = await _startSyncLog("pull", {
+              syncType: "realtime",
+              collections: [store],
+              collectionCounts: { [store]: changes.length },
+              recordsTotal: changes.length,
+            });
             await _withSyncLock(() =>
               _withPullIndex(async () => {
                 let changed = false;
                 const stockMovesToRecompute = [];
-                for (const change of snap.docChanges()) {
+                for (const change of changes) {
                   const isCloudClearSuppressed =
                     change.type === "removed" &&
                     _consumeCloudClearRemoval(store, change.doc.id);
@@ -1902,6 +1953,7 @@ async function initFirebase() {
                     if (local && !pending) {
                       await _localDelete(store, local.id);
                       changed = true;
+                      recordsProcessed++;
                       const reference = _remoteStockQtyReference(
                         store,
                         { ...local, _syncDeleted: true },
@@ -1911,6 +1963,7 @@ async function initFirebase() {
                     }
                   } else if (await _applyRemoteRecord(store, data, change.doc.id)) {
                     changed = true;
+                    recordsProcessed++;
                     const reference = _remoteStockQtyReference(store, data, change.doc.id);
                     if (reference) stockMovesToRecompute.push(reference);
                   }
@@ -1934,8 +1987,7 @@ async function initFirebase() {
                   }
                   if (store === "customer_txns") {
                     const ids = new Set(
-                      snap
-                        .docChanges()
+                      changes
                         .map((c) => c.doc.data()?.customerId)
                         .filter(Boolean),
                     );
@@ -1953,7 +2005,15 @@ async function initFirebase() {
                 }
               }),
             );
+            await _finishSyncLog(logId, "passed", {
+              recordsProcessed,
+            });
           } catch (e) {
+            await _finishSyncLog(logId, "failed", {
+              recordsProcessed,
+              recordsFailed: 1,
+              error: e.message || String(e),
+            });
             console.error("[FB] " + store + " listener:", e.message);
             _lastSyncError = e.message || String(e);
             updateSyncDot();
@@ -4050,6 +4110,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
       }
       if (queue.length) {
         syncLogId = await _startSyncLog("push", {
+          syncType: "upload",
           collections: Object.keys(collectionCounts),
           collectionCounts: { ...collectionCounts },
           recordsTotal: queue.length,
@@ -4410,8 +4471,13 @@ let _legacyPullStateCleared = false;
  * it stopped instead of starting again.
  */
 async function pullFromFirebase(silent = false, options = {}) {
+  const syncType = options.full ? "full_pull" : "incremental_pull";
   if (!fbReady || !fbDb) {
-    const logId = await _startSyncLog("pull", { collections: SYNC_PULL_ORDER });
+    const logId = await _startSyncLog("pull", {
+      syncType,
+      full: Boolean(options.full),
+      collections: SYNC_PULL_ORDER,
+    });
     await _finishSyncLog(logId, "blocked", {
       error: "Firebase is not connected",
     });
@@ -4420,7 +4486,11 @@ async function pullFromFirebase(silent = false, options = {}) {
   }
   const runPull = () =>
     _withPullIndex(async () => {
-      const logId = await _startSyncLog("pull", { collections: SYNC_PULL_ORDER });
+      const logId = await _startSyncLog("pull", {
+        syncType,
+        full: Boolean(options.full),
+        collections: SYNC_PULL_ORDER,
+      });
       if (!silent) setFbStatus("syncing");
       _setSyncProgress("pull", 0, 0);
       const env = getFirebaseEnv();

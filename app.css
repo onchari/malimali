@@ -8337,7 +8337,7 @@ body[data-firebase-env="development"] #dev-regression-link {
 }
 .sync-history-table {
   width: 100%;
-  min-width: 1050px;
+  min-width: 1150px;
   border-collapse: collapse;
   font-size: 12px;
 }

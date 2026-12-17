@@ -1658,9 +1658,9 @@
       <div class="sec-label" style="margin-top: 16px">Cloud sync</div>
       <p class="settings-hint">
         Production syncs to the live cloud database. Staging uses a separate
-        local database and stage_-prefixed Firestore collections in the same
-        Development runs on its own local database only - cloud sync is
-        disabled.
+        local database and stage_-prefixed Firestore collections. On localhost
+        or a local network address, select Staging to test sync with shared
+        Staging data; Production is unavailable. Development stays local-only.
       </p>
 
       <div class="card settings-card" id="firebase-setup-card">
@@ -2209,8 +2209,8 @@
           <div>
             <h2>Sync History</h2>
             <p class="settings-hint">
-              Recent downloads and uploads from this device. The latest 500
-              sync attempts are kept locally.
+              Incremental and full downloads, realtime updates, and foreground
+              or background uploads. The latest 500 attempts are kept locally.
             </p>
           </div>
           <div class="sync-history-actions">
@@ -2241,6 +2241,7 @@
                 <th scope="col">Finished</th>
                 <th scope="col">Device</th>
                 <th scope="col">Direction</th>
+                <th scope="col">Sync type</th>
                 <th scope="col">What synced</th>
                 <th scope="col">Records</th>
                 <th scope="col">Status</th>
@@ -2249,7 +2250,7 @@
               </tr>
             </thead>
             <tbody id="sync-history-rows">
-              <tr><td colspan="9">Loading sync history…</td></tr>
+              <tr><td colspan="10">Loading sync history…</td></tr>
             </tbody>
           </table>
         </div>

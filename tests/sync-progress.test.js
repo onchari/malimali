@@ -137,7 +137,7 @@ test("sync core loads before the host app and stays in sync across environments"
     );
     assert.match(
       serviceWorkerSource,
-      /"\.\/Sync_Core_plugin\/src\/sync-engine\.js\?v=20261217\.04"/,
+      /"\.\/Sync_Core_plugin\/src\/sync-engine\.js\?v=20261217\.05"/,
       `${environment || "production"} precaches the versioned engine`,
     );
   }
@@ -2070,6 +2070,7 @@ test("sync attempts persist direction, device, timing, records, and result", asy
     );
 
     const pullLogId = await context._startSyncLog("pull", {
+      syncType: "full_pull",
       collections: ["items", "sales"],
     });
     await context._updateSyncLog(pullLogId, {
@@ -2081,6 +2082,7 @@ test("sync attempts persist direction, device, timing, records, and result", asy
 
     const pullLog = records.get(pullLogId);
     assert.equal(pullLog.direction, "pull", name);
+    assert.equal(pullLog.syncType, "full_pull", name);
     assert.equal(pullLog.deviceId, "device-test", name);
     assert.equal(pullLog.deviceName, "Test platform", name);
     assert.equal(pullLog.environment, "staging", name);
@@ -2102,6 +2104,7 @@ test("sync attempts persist direction, device, timing, records, and result", asy
       (entry) => entry.direction === "push",
     );
     assert.equal(blockedLog.status, "blocked", name);
+    assert.equal(blockedLog.syncType, "upload", name);
     assert.equal(blockedLog.error, "Device offline", name);
     assert.deepEqual(
       JSON.parse(JSON.stringify(blockedLog.collectionCounts)),
@@ -2124,9 +2127,56 @@ test("sync history is available as an accessible Settings tab in both builds", (
     const html = fs.readFileSync(indexPath, "utf8");
     assert.match(html, /id="settings-tab-sync-logs"[\s\S]*?role="tab"/, name);
     assert.match(html, /id="settings-panel-sync-logs"[\s\S]*?role="tabpanel"/, name);
-    assert.match(html, /Started[\s\S]*Finished[\s\S]*Device[\s\S]*Direction[\s\S]*What synced[\s\S]*Status/, name);
+    assert.match(html, /Started[\s\S]*Finished[\s\S]*Device[\s\S]*Direction[\s\S]*Sync type[\s\S]*What synced[\s\S]*Status/, name);
     assert.match(app, /SETTINGS_TABS = \["general", "stock", "plugins", "sync-logs"\]/, name);
     assert.match(app, /if \(_activeSettingsTab === "sync-logs"\) renderSyncHistory\(\)/, name);
+  }
+});
+
+test("sync history labels incremental, full, realtime, and background attempts", () => {
+  for (const [name, source] of [
+    ["production", appSource],
+    ["staging", stagingAppSource],
+  ]) {
+    const context = vm.createContext({});
+    vm.runInContext(extractFunction(source, "_formatSyncHistoryType"), context);
+    assert.equal(
+      context._formatSyncHistoryType({
+        direction: "pull",
+        syncType: "incremental_pull",
+      }),
+      "Incremental download",
+      name,
+    );
+    assert.equal(
+      context._formatSyncHistoryType({
+        direction: "pull",
+        syncType: "full_pull",
+      }),
+      "Full download",
+      name,
+    );
+    assert.equal(
+      context._formatSyncHistoryType({
+        direction: "pull",
+        syncType: "realtime",
+      }),
+      "Realtime update",
+      name,
+    );
+    assert.equal(
+      context._formatSyncHistoryType({
+        direction: "push",
+        syncType: "background_upload",
+      }),
+      "Background upload",
+      name,
+    );
+    assert.equal(
+      context._formatSyncHistoryType({ direction: "pull" }),
+      "Incremental download",
+      `${name}: legacy log`,
+    );
   }
 });
 
@@ -2330,5 +2380,144 @@ test("Development disables and clears the cloud sync outbox", async () => {
     await context._queueSyncUnlocked("items", { fbId: "itm-dev" });
     await context._queueSync("items", { fbId: "itm-dev" });
     assert.equal(lockCalls, 0, `${name}: Development never queues cloud work`);
+  }
+});
+
+test("local apps can select Staging but cannot access Production", async () => {
+  for (const [name, source] of [
+    ["production", engineSource],
+    ["staging", stagingEngineSource],
+  ]) {
+    let storedEnvironment = null;
+    let reloads = 0;
+    const toasts = [];
+    const confirmations = [];
+    const elements = new Map();
+    const element = () => ({
+      style: {},
+      textContent: "",
+      classList: {
+        active: false,
+        toggle(_name, active) {
+          this.active = active;
+        },
+      },
+    });
+    for (const id of [
+      "dev-seed-data-version",
+      "dev-seed-app-version",
+      "production-items-untracked-wrap",
+      "fb-env-name",
+      "fb-env-project",
+      "fb-env-prefix",
+      "fb-env-autosync",
+      "fb-env-prod",
+      "fb-env-stage",
+      "fb-env-dev",
+      "dev-tools-card",
+      "dev-tools-dbname",
+      "fb-sync-actions-wrap",
+      "fb-diagnostics-wrap",
+      "staging-clone-wrap",
+    ]) {
+      elements.set(id, element());
+    }
+
+    const context = vm.createContext({
+      APP_VERSION: "1.2",
+      DB_NAME: "InventoryApp_dev",
+      DEV_SEED_DATA_VERSION: "1",
+      FIREBASE_ENVIRONMENTS: {
+        production: { label: "Production", projectId: "mandela-generals" },
+        staging: { label: "Staging", projectId: "mandela-generals" },
+        development: { label: "Development" },
+      },
+      KEY_FIREBASE_ENV: "mg_firebase_env",
+      currentUser: null,
+      document: {
+        body: { dataset: {} },
+        getElementById: (id) => elements.get(id) || null,
+      },
+      location: {
+        hostname: "127.0.0.1",
+        pathname: "/staging/index.html",
+        reload() {
+          reloads += 1;
+        },
+      },
+      localStorage: {
+        getItem: () => storedEnvironment,
+        setItem: (_key, value) => {
+          storedEnvironment = value;
+        },
+        removeItem: () => {
+          storedEnvironment = null;
+        },
+      },
+      toast: (...args) => toasts.push(args),
+      confirm: (message) => {
+        confirmations.push(message);
+        return true;
+      },
+    });
+
+    vm.runInContext(
+      [
+        extractFunction(source, "isLocalHost"),
+        extractFunction(source, "getFirebaseEnv"),
+        "async " + extractFunction(source, "setFirebaseEnvironment"),
+        extractFunction(source, "updateFirebaseEnvUI"),
+        "async " + extractFunction(source, "cloneProductionDataToStaging"),
+        "async " + extractFunction(source, "deployStagingDataToProduction"),
+      ].join("\n"),
+      context,
+    );
+
+    assert.equal(context.isLocalHost(), true, name);
+    assert.equal(context.getFirebaseEnv(), "development", name);
+    storedEnvironment = "production";
+    assert.equal(context.getFirebaseEnv(), "development", name);
+    assert.equal(storedEnvironment, null, name);
+
+    await context.setFirebaseEnvironment("production");
+    assert.equal(storedEnvironment, null, name);
+    assert.equal(reloads, 0, name);
+    assert.match(
+      toasts[toasts.length - 1][0],
+      /Production is unavailable locally/,
+      name,
+    );
+
+    storedEnvironment = "development";
+    await context.setFirebaseEnvironment("staging");
+    assert.equal(storedEnvironment, "staging", name);
+    assert.equal(reloads, 1, name);
+    assert.match(
+      confirmations[confirmations.length - 1],
+      /Changes sync with shared Staging data/,
+      name,
+    );
+
+    context.DB_NAME = "InventoryApp_staging";
+    context.updateFirebaseEnvUI();
+    assert.equal(elements.get("fb-env-prod").style.display, "none", name);
+    assert.equal(elements.get("fb-env-stage").classList.active, true, name);
+    assert.equal(elements.get("fb-sync-actions-wrap").style.display, "", name);
+    assert.equal(elements.get("staging-clone-wrap").style.display, "none", name);
+
+    const promptsBeforeBlockedActions = confirmations.length;
+    await context.cloneProductionDataToStaging();
+    await context.deployStagingDataToProduction();
+    assert.equal(confirmations.length, promptsBeforeBlockedActions, name);
+    assert.match(
+      toasts[toasts.length - 1][0],
+      /cannot deploy data to Production/,
+      name,
+    );
+
+    context.location.hostname = "192.168.1.20";
+    assert.equal(context.isLocalHost(), true, `${name}: local network`);
+    context.location.hostname = "example.com";
+    assert.equal(context.isLocalHost(), false, `${name}: public host`);
   }
 });
