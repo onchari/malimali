@@ -21,6 +21,10 @@ test("template updates publish staging and its scoped root fallback", () => {
     workflow,
     /cp -R source\/dreams-pos-main\/\. site\/staging\//,
   );
+  assert.ok(
+    workflow.indexOf("cp -R source/dreams-pos-main/. site/staging/") <
+      workflow.indexOf("cp source/staging/index.html site/staging/index.html"),
+  );
   assert.match(workflow, /rm -rf site\/staging\/dreams-pos-main/);
   assert.match(
     workflow,
