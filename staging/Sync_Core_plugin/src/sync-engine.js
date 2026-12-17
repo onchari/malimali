@@ -310,7 +310,26 @@ const SYNC_LOG_KEY_PREFIX = "sync-log:";
 const SYNC_LOG_LIMIT = 500;
 
 function _syncLogDeviceName() {
-  return navigator.userAgentData?.platform || navigator.platform || "This device";
+  const rawPlatform =
+    navigator.userAgentData?.platform || navigator.platform || "Device";
+  const platform = String(rawPlatform)
+    .replace(/^Win(?:32|64)?$/i, "Windows")
+    .replace(/^MacIntel$/i, "macOS")
+    .replace(/[\s_]+/g, "_");
+  const userAgent = String(navigator.userAgent || "");
+  const browser = /Edg(?:e|A|iOS)?\//.test(userAgent)
+    ? "Edge"
+    : /OPR\//.test(userAgent)
+      ? "Opera"
+      : /(?:Firefox|FxiOS)\//.test(userAgent)
+        ? "Firefox"
+        : /(?:Chrome|CriOS)\//.test(userAgent)
+          ? "Chrome"
+          : /Safari\//.test(userAgent)
+            ? "Safari"
+            : "Browser";
+  const deviceId = String(_syncClient() || "device").slice(0, 8);
+  return `${platform}_${deviceId}_${browser}`;
 }
 
 function _emitSyncLog(entry) {
@@ -369,6 +388,7 @@ async function _startSyncLog(direction, details = {}) {
     recordsTotal: Number(details.recordsTotal) || 0,
     recordsProcessed: 0,
     recordsFailed: 0,
+    failureDetails: details.failureDetails || [],
     error: null,
   };
   if (!(await _writeSyncLog(entry))) return null;
@@ -1754,6 +1774,10 @@ function updateFirebaseEnvUI() {
   const stagingClone = document.getElementById("staging-clone-wrap");
   if (stagingClone)
     stagingClone.style.display = isStaging && !isLocal ? "" : "none";
+  const stagingSeed = document.getElementById("staging-seed-wrap");
+  if (stagingSeed)
+    stagingSeed.style.display =
+      isStaging && currentUser?.role === "super" ? "" : "none";
 }
 
 async function setFirebaseEnvironment(env) {
@@ -2013,6 +2037,13 @@ async function initFirebase() {
               recordsProcessed,
               recordsFailed: 1,
               error: e.message || String(e),
+              failureDetails: [
+                {
+                  collection: store,
+                  operation: "realtime update",
+                  error: e.message || String(e),
+                },
+              ],
             });
             console.error("[FB] " + store + " listener:", e.message);
             _lastSyncError = e.message || String(e);
@@ -4017,6 +4048,21 @@ async function processSyncQueue(silent = false, onProgress = null) {
     let processed = 0;
     let syncLogId = null;
     let collectionCounts = {};
+    const failureDetails = [];
+    let failureDetailsOmitted = 0;
+    const noteFailure = (entry, error) => {
+      const detail = {
+        collection: String(entry.collection || "sync queue"),
+        operation: String(entry.operation || "process"),
+        recordKey: entry.recordKey ? String(entry.recordKey).slice(0, 160) : "",
+        error: String((error && error.message) || error || "Unknown error").slice(
+          0,
+          500,
+        ),
+      };
+      if (failureDetails.length < 25) failureDetails.push(detail);
+      else failureDetailsOmitted++;
+    };
     try {
       setFbStatus("syncing");
       const { runTransaction } = await waitForFbImports();
@@ -4173,6 +4219,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
       // rejection, nothing is archived and no attempts are used up.
       const deferredFailures = [];
       const failEntry = async (q, e) => {
+        noteFailure(q, e);
         q.status = "pending";
         delete q.processingAt;
         if (_isNetworkError(e)) {
@@ -4338,6 +4385,8 @@ async function processSyncQueue(silent = false, onProgress = null) {
           recordsProcessed: processed,
           recordsFailed: failed,
           error: "Sync lease was lost before the upload finished",
+          failureDetails,
+          failureDetailsOmitted,
         });
         return { processed, failed: 0, busy: true };
       }
@@ -4392,16 +4441,22 @@ async function processSyncQueue(silent = false, onProgress = null) {
           recordsProcessed: processed,
           recordsFailed: failed,
           error: failed ? _lastSyncError : null,
+          failureDetails,
+          failureDetailsOmitted,
         },
       );
       return { processed, failed };
     } catch (e) {
+      if (!failureDetails.length)
+        noteFailure({ collection: "sync queue", operation: "process" }, e);
       await _finishSyncLog(syncLogId, "failed", {
         collectionCounts: { ...collectionCounts },
         recordsTotal: queue.length,
         recordsProcessed: processed,
         recordsFailed: Math.max(1, failed),
         error: e.message || String(e),
+        failureDetails,
+        failureDetailsOmitted,
       });
       _lastSyncError = e.message || String(e);
       _pushFailCount = Math.max(1, _pushFailCount);
@@ -4497,6 +4552,7 @@ async function pullFromFirebase(silent = false, options = {}) {
       const useServer = _hasServerCursor();
       let changed = 0;
       let done = 0;
+      let activeCollection = "cloud pull";
       const sizes = {};
       try {
         if (!_legacyPullStateCleared) {
@@ -4509,6 +4565,7 @@ async function pullFromFirebase(silent = false, options = {}) {
         const changedStores = new Set();
 
         for (const store of SYNC_PULL_ORDER) {
+          activeCollection = store;
           if (!db.objectStoreNames.contains(store)) continue;
           if (options.assertLease) options.assertLease();
           const serverCursor = await _getCursor(env, store, "server");
@@ -4641,6 +4698,13 @@ async function pullFromFirebase(silent = false, options = {}) {
           recordsProcessed: changed,
           recordsFailed: 1,
           error: e.message || String(e),
+          failureDetails: [
+            {
+              collection: activeCollection,
+              operation: "download",
+              error: e.message || String(e),
+            },
+          ],
         });
         _lastSyncError = e.message;
         _pushFailCount = Math.max(1, _pushFailCount);

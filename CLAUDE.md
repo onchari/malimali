@@ -58,7 +58,8 @@ Development uses a separate DB: `InventoryApp_dev`. Switch via Settings → Fire
 
 ### PWA / Service Worker
 - `APP_VERSION` in `app.js` and `version.json` is the user-facing release number; keep them identical and increment each production release (currently `1.2`, then `1.3`, `1.4`, etc.).
-- `DEV_SEED_DATA_VERSION` and `version.json.seedDataVersion` version Development seed fixtures separately. The Development database auto-rebuilds seed data whenever `APP_VERSION` or `DEV_SEED_DATA_VERSION` changes.
+- `DEV_SEED_DATA_VERSION` and `version.json.seedDataVersion` version the Development sample fixtures. Development auto-rebuilds when `APP_VERSION` or `DEV_SEED_DATA_VERSION` changes; Staging can use the same fixtures through its explicit reset tool.
+- Settings offers a super-user-only reset to rebuild this device's `InventoryApp_staging` database with the same sample fixtures. It requires typing `SEED`, clears only local Staging data/outbox and history, does not delete Staging cloud data, and queues seed writes to the Staging collections only.
 - **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-2026.12.17.18`); this cache version is separate from the user-facing release number.
 - App files: network-first with cache fallback.
 - Firebase CDN: separate `FIREBASE_CACHE` cache, network-first.
