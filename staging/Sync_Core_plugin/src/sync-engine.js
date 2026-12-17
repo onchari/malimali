@@ -306,6 +306,119 @@ function _syncMetaPut(value) {
   return dbPut("sync_meta", value);
 }
 
+const SYNC_LOG_KEY_PREFIX = "sync-log:";
+const SYNC_LOG_LIMIT = 500;
+
+function _syncLogDeviceName() {
+  return navigator.userAgentData?.platform || navigator.platform || "This device";
+}
+
+function _emitSyncLog(entry) {
+  if (
+    typeof document === "undefined" ||
+    typeof document.dispatchEvent !== "function" ||
+    typeof CustomEvent !== "function"
+  )
+    return;
+  document.dispatchEvent(new CustomEvent("malimali:sync-log", { detail: entry }));
+}
+
+async function _writeSyncLog(entry) {
+  try {
+    await _syncMetaPut(entry);
+    _emitSyncLog(entry);
+    return true;
+  } catch (error) {
+    console.error("[SYNC] Could not save sync history:", error);
+    return false;
+  }
+}
+
+async function _pruneSyncLogs() {
+  try {
+    const logs = (await dbAll("sync_meta"))
+      .filter((entry) => String(entry.key || "").startsWith(SYNC_LOG_KEY_PREFIX))
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+    for (const entry of logs.slice(SYNC_LOG_LIMIT)) {
+      await dbDelete("sync_meta", entry.key);
+    }
+  } catch (error) {
+    console.error("[SYNC] Could not prune sync history:", error);
+  }
+}
+
+async function _startSyncLog(direction, details = {}) {
+  if (!db || !db.objectStoreNames.contains("sync_meta")) return null;
+  const startedAt = new Date().toISOString();
+  const entry = {
+    ...details,
+    key: SYNC_LOG_KEY_PREFIX + _syncUuid(),
+    direction,
+    deviceId: _syncClient(),
+    deviceName: _syncLogDeviceName(),
+    environment: getFirebaseEnv(),
+    status: "in_progress",
+    startedAt,
+    updatedAt: startedAt,
+    finishedAt: null,
+    collections: details.collections || [],
+    collectionCounts: details.collectionCounts || {},
+    recordsTotal: Number(details.recordsTotal) || 0,
+    recordsProcessed: 0,
+    recordsFailed: 0,
+    error: null,
+  };
+  if (!(await _writeSyncLog(entry))) return null;
+  await _pruneSyncLogs();
+  return entry.key;
+}
+
+async function _updateSyncLog(key, changes = {}) {
+  if (!key) return;
+  try {
+    const current = await _syncMetaGet(key);
+    if (!current) return;
+    await _writeSyncLog({
+      ...current,
+      ...changes,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error("[SYNC] Could not update sync history:", error);
+  }
+}
+
+async function _finishSyncLog(key, status, changes = {}) {
+  if (!key) return;
+  try {
+    const current = await _syncMetaGet(key);
+    if (!current) return;
+    const finishedAt = new Date().toISOString();
+    await _updateSyncLog(key, {
+      ...changes,
+      status,
+      finishedAt,
+      durationMs: Math.max(0, Date.parse(finishedAt) - Date.parse(current.startedAt)),
+    });
+  } catch (error) {
+    console.error("[SYNC] Could not finish sync history:", error);
+  }
+}
+
+async function _logBlockedSync(direction, error, records = []) {
+  const collectionCounts = {};
+  for (const record of records) {
+    const collection = record.collection || "unknown";
+    collectionCounts[collection] = (collectionCounts[collection] || 0) + 1;
+  }
+  const logId = await _startSyncLog(direction, {
+    collections: Object.keys(collectionCounts),
+    collectionCounts,
+    recordsTotal: records.length,
+  });
+  await _finishSyncLog(logId, "blocked", { error });
+}
+
 function _syncTimestampValue(record) {
   const raw =
     record &&
@@ -3806,16 +3919,44 @@ async function _withSyncLease(operation) {
 }
 
 async function processSyncQueue(silent = false, onProgress = null) {
-  if (!fbReady || !fbDb || !navigator.onLine)
+  if (!fbReady || !fbDb || !navigator.onLine) {
+    const queued =
+      typeof db !== "undefined" &&
+      db &&
+      db.objectStoreNames.contains("sync_queue")
+        ? await dbAll("sync_queue")
+        : [];
+    if (queued.length) {
+      await _logBlockedSync(
+        "push",
+        navigator.onLine
+          ? "Firebase is not connected"
+          : "Device is offline; changes remain queued",
+        queued,
+      );
+    }
     return { processed: 0, failed: 0 };
+  }
   return _withSyncLock(async () => {
     if (_syncProcessing) return { processed: 0, failed: 0 };
-    if (!(await _acquireSyncLease()))
+    if (!(await _acquireSyncLease())) {
+      const queued = await dbAll("sync_queue");
+      if (queued.length) {
+        await _logBlockedSync(
+          "push",
+          "Another device tab is processing the sync queue",
+          queued,
+        );
+      }
       return { processed: 0, failed: 0, busy: true };
+    }
     _syncProcessing = true;
     let queue = [];
     let failed = 0;
     let archived = 0;
+    let processed = 0;
+    let syncLogId = null;
+    let collectionCounts = {};
     try {
       setFbStatus("syncing");
       const { runTransaction } = await waitForFbImports();
@@ -3902,6 +4043,18 @@ async function processSyncQueue(silent = false, onProgress = null) {
         }
       }
       queue = queue.filter((entry) => latestQueueIds.has(entry.id));
+      collectionCounts = {};
+      for (const entry of queue) {
+        const collection = entry.collection || "unknown";
+        collectionCounts[collection] = (collectionCounts[collection] || 0) + 1;
+      }
+      if (queue.length) {
+        syncLogId = await _startSyncLog("push", {
+          collections: Object.keys(collectionCounts),
+          collectionCounts: { ...collectionCounts },
+          recordsTotal: queue.length,
+        });
+      }
       const resumeKey = _syncResumeKey(getFirebaseEnv(), "push");
       const resume = await _syncMetaGet(resumeKey);
       const resumedDone = queue.length
@@ -3919,7 +4072,6 @@ async function processSyncQueue(silent = false, onProgress = null) {
           updatedAt: Date.now(),
         });
       }
-      let processed = 0;
       _syncState = {
         ..._syncState,
         phase: "push",
@@ -4054,6 +4206,11 @@ async function processSyncQueue(silent = false, onProgress = null) {
         });
         q.status = "done"; // removed from the queue; must not be reset below
         processed++;
+        await _updateSyncLog(syncLogId, {
+          collectionCounts: { ...collectionCounts },
+          recordsProcessed: processed,
+          recordsFailed: failed,
+        });
         if (onProgress) onProgress(processed, queue.length);
         else _setSyncProgress("push", resumedDone + processed, progressTotal);
       };
@@ -4114,7 +4271,15 @@ async function processSyncQueue(silent = false, onProgress = null) {
           await dbPut("sync_queue", q).catch(() => {});
         }
       }
-      if (leaseLost) return { processed, failed: 0, busy: true };
+      if (leaseLost) {
+        await _finishSyncLog(syncLogId, "blocked", {
+          collectionCounts: { ...collectionCounts },
+          recordsProcessed: processed,
+          recordsFailed: failed,
+          error: "Sync lease was lost before the upload finished",
+        });
+        return { processed, failed: 0, busy: true };
+      }
       _pushFailCount = Math.max(0, failed - archived);
       _syncState = {
         ..._syncState,
@@ -4157,8 +4322,26 @@ async function processSyncQueue(silent = false, onProgress = null) {
             : "Already synchronized ✓",
           "ok",
         );
+      await _finishSyncLog(
+        syncLogId,
+        failed ? (processed ? "partial" : "failed") : "passed",
+        {
+          collectionCounts: { ...collectionCounts },
+          recordsTotal: queue.length,
+          recordsProcessed: processed,
+          recordsFailed: failed,
+          error: failed ? _lastSyncError : null,
+        },
+      );
       return { processed, failed };
     } catch (e) {
+      await _finishSyncLog(syncLogId, "failed", {
+        collectionCounts: { ...collectionCounts },
+        recordsTotal: queue.length,
+        recordsProcessed: processed,
+        recordsFailed: Math.max(1, failed),
+        error: e.message || String(e),
+      });
       _lastSyncError = e.message || String(e);
       _pushFailCount = Math.max(1, _pushFailCount);
       _syncState = {
@@ -4228,15 +4411,23 @@ let _legacyPullStateCleared = false;
  */
 async function pullFromFirebase(silent = false, options = {}) {
   if (!fbReady || !fbDb) {
+    const logId = await _startSyncLog("pull", { collections: SYNC_PULL_ORDER });
+    await _finishSyncLog(logId, "blocked", {
+      error: "Firebase is not connected",
+    });
     if (!silent) toast("Warning: Not connected to Firebase", "err");
     return;
   }
   const runPull = () =>
     _withPullIndex(async () => {
+      const logId = await _startSyncLog("pull", { collections: SYNC_PULL_ORDER });
       if (!silent) setFbStatus("syncing");
       _setSyncProgress("pull", 0, 0);
       const env = getFirebaseEnv();
       const useServer = _hasServerCursor();
+      let changed = 0;
+      let done = 0;
+      const sizes = {};
       try {
         if (!_legacyPullStateCleared) {
           // Per-record checkpoints from the old pull: thousands of rows, never needed again.
@@ -4245,9 +4436,6 @@ async function pullFromFirebase(silent = false, options = {}) {
         }
         if (options.full) await _clearCursors(env);
         const { getDocs } = window._fbImports;
-        let changed = 0;
-        let done = 0;
-        const sizes = {};
         const changedStores = new Set();
 
         for (const store of SYNC_PULL_ORDER) {
@@ -4333,6 +4521,13 @@ async function pullFromFirebase(silent = false, options = {}) {
               if (pass.kind === "server" && maxServer) await _setCursor(env, store, "server", maxServer);
               if (pass.kind === "client" && maxClient) await _setCursor(env, store, "client", maxClient);
               _setSyncProgress("pull", done, done);
+              await _updateSyncLog(logId, {
+                collection: store,
+                collections: Object.keys(sizes),
+                collectionCounts: { ...sizes },
+                recordsTotal: done,
+                recordsProcessed: changed,
+              });
               if (snapshot.size < SYNC_PULL_PAGE) break;
               after = snapshot.docs[snapshot.docs.length - 1];
             }
@@ -4361,8 +4556,22 @@ async function pullFromFirebase(silent = false, options = {}) {
         _setSyncProgress("pull", done, done);
         _scheduleClearSyncProgress();
         if (!silent) toast(`Pulled ${changed} cloud change(s) ✓`, "ok");
+        await _finishSyncLog(logId, "passed", {
+          collections: Object.keys(sizes),
+          collectionCounts: { ...sizes },
+          recordsTotal: done,
+          recordsProcessed: changed,
+        });
         return { changed, sizes };
       } catch (e) {
+        await _finishSyncLog(logId, "failed", {
+          collections: Object.keys(sizes),
+          collectionCounts: { ...sizes },
+          recordsTotal: done,
+          recordsProcessed: changed,
+          recordsFailed: 1,
+          error: e.message || String(e),
+        });
         _lastSyncError = e.message;
         _pushFailCount = Math.max(1, _pushFailCount);
         _syncState = {
