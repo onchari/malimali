@@ -163,7 +163,7 @@
           </label>
           <label class="add-field">
             <span class="add-label">Quantity to sell <span class="add-required">*</span></span>
-            <input class="add-input" id="quick-sell-qty" type="number" min="0" max="999999" step="1" inputmode="numeric" value="0" required />
+            <input class="add-input" id="quick-sell-qty" type="number" min="1" max="999999" step="1" inputmode="numeric" value="1" required />
           </label>
           <label class="add-field quick-sell-stock-field" id="quick-sell-stock-field" hidden>
             <span class="add-label">Stock quantity <span class="add-hint" id="quick-sell-stock-hint">(starts at 0)</span></span>
@@ -374,10 +374,10 @@
             <input
               id="sm-qty"
               type="number"
-              min="0"
+              min="1"
               max="999999"
               step="1"
-              value="0"
+              value="1"
               placeholder="Qty to sell"
               inputmode="numeric"
               aria-label="Quantity to sell"

@@ -782,6 +782,67 @@
 }
 
 /* Detail sheet inline restock */
+.detail-photo-hero {
+  height: 168px !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(39, 125, 83, 0.12), transparent 44%),
+    var(--surface2) !important;
+}
+.detail-photo-hero #sh-photo-pan {
+  position: absolute !important;
+  left: 50% !important;
+  top: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: 112px !important;
+  height: 112px !important;
+  transform: translate(-50%, -50%);
+  border: 3px solid rgba(255, 255, 255, 0.92);
+  border-radius: 50%;
+  box-shadow: 0 8px 22px rgba(27, 59, 43, 0.18);
+  background: var(--surface);
+}
+.detail-photo-hero #sh-photo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.detail-photo-hero #sh-photo-fallback {
+  width: 112px !important;
+  height: 112px !important;
+  border: 3px solid rgba(255, 255, 255, 0.92);
+  border-radius: 50%;
+  box-shadow: 0 8px 22px rgba(27, 59, 43, 0.18);
+  font-size: 48px !important;
+  margin: 0 auto;
+}
+.detail-photo-hero #sh-code,
+.detail-photo-hero #sh-name,
+.detail-photo-hero #sh-incomplete-badge {
+  display: none;
+}
+.detail-photo-hero #sh-photo-btn,
+.detail-photo-hero #sh-type-badge,
+.detail-photo-hero #sh-out-badge {
+  z-index: 4;
+}
+@media (max-width: 520px) {
+  .detail-photo-hero {
+    height: 148px !important;
+  }
+  .detail-photo-hero #sh-photo-pan,
+  .detail-photo-hero #sh-photo-fallback {
+    width: 96px !important;
+    height: 96px !important;
+  }
+  .detail-photo-hero #sh-photo-fallback {
+    font-size: 42px !important;
+  }
+}
 .detail-restock-panel {
   margin: 0 12px 10px;
   padding: 12px;
@@ -6591,8 +6652,7 @@ body::after {
     flex-shrink: 1;
   }
 }
-body[data-firebase-env="development"]::before,
-body[data-firebase-env="staging2"]::before {
+body[data-firebase-env="development"]::before {
   position: fixed;
   top: 0;
   left: 0;
@@ -6609,11 +6669,6 @@ body[data-firebase-env="development"]::before {
   content: "DEVELOPMENT";
   background: #f59e0b;
   color: #78350f;
-}
-body[data-firebase-env="staging2"]::before {
-  content: "STAGING 2 · ISOLATED FIRESTORE";
-  background: #7c3aed;
-  color: #fff;
 }
 body[data-firebase-env="development"] #dev-regression-link {
   display: block;

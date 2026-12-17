@@ -2,6 +2,11 @@
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
 const APP_VERSION = "1.3";
+const DEV_SEED_DATA_VERSION = "1.0";
+const DEV_SEED_STATE_KEY = "dev_seed_state";
+function _devSeedReleaseId() {
+  return "seed:" + APP_VERSION + ":" + DEV_SEED_DATA_VERSION;
+}
 
 // ===================================================================
 // APPLICATION RELEASE
@@ -34,9 +39,7 @@ function initDB() {
       ? "InventoryApp_dev"
       : env === "staging"
         ? "InventoryApp_staging"
-        : env === "staging2"
-          ? "InventoryApp_staging2"
-          : "InventoryApp";
+        : "InventoryApp";
   const req = indexedDB.open(DB_NAME, DB_VER);
 
   req.onupgradeneeded = (e) => {
@@ -312,6 +315,24 @@ function initDB() {
         }
         await initPhotoStore();
         _appDbReady = true;
+        try {
+          await _reconcileInterruptedSync();
+        } catch (reconcileError) {
+          console.warn(
+            "[SYNC] interrupted sync reconciliation failed:",
+            reconcileError.message,
+          );
+        }
+        if (getFirebaseEnv() === "development") {
+          try {
+            await _ensureDevSeedDataCurrent();
+          } catch (seedError) {
+            console.warn(
+              "[DEV SEED] automatic seed update failed:",
+              seedError.message,
+            );
+          }
+        }
         try {
           await backfillWishlistSyncOutbox();
         } catch (syncBackfillError) {
@@ -2591,16 +2612,181 @@ function itemMatchesTrackingFilter(item, filterName) {
 async function getShoeSizes(itemCode) {
   if (!itemCode) return [];
   const all = await dbAll("shoe_sizes");
+  const normalizedCode = String(itemCode).trim().toLowerCase();
   return all
-    .filter((s) => s.itemCode === itemCode)
-    .sort((a, b) => a.size - b.size);
+    .filter(
+      (s) =>
+        String(s.itemCode || "")
+          .trim()
+          .toLowerCase() === normalizedCode,
+    )
+    .sort((a, b) => Number(a.size) - Number(b.size));
 }
+
+function normalizeShoeSizeValue(value) {
+  const raw = String(value == null ? "" : value).trim();
+  if (!raw) return "";
+  const numeric = Number(raw);
+  return Number.isFinite(numeric) ? String(numeric) : raw.toLowerCase();
+}
+
+function findShoeSizeRecord(sizes, size) {
+  const target = normalizeShoeSizeValue(size);
+  return (sizes || []).find(
+    (record) =>
+      normalizeShoeSizeValue(record.size) === target ||
+      normalizeShoeSizeValue(
+        String(record.codeSize || "").replace(/^[^_]*_/, ""),
+      ) === target,
+  );
+}
+
+async function ensureShoeSizeRecord(item, size) {
+  if (!item || !item.isShoe) return null;
+  const normalizedSize = normalizeShoeSizeValue(size);
+  if (!normalizedSize) return null;
+  const sizes = await getShoeSizes(item.code);
+  const existing = findShoeSizeRecord(sizes, normalizedSize);
+  if (existing) {
+    const normalized = {
+      ...existing,
+      itemId: item.id,
+      itemCode: item.code,
+      size: Number.isFinite(Number(normalizedSize))
+        ? Number(normalizedSize)
+        : normalizedSize,
+      codeSize: item.code + "_" + normalizedSize,
+    };
+    if (
+      String(existing.itemId) !== String(normalized.itemId) ||
+      String(existing.itemCode) !== String(normalized.itemCode) ||
+      normalizeShoeSizeValue(existing.size) !== normalizedSize ||
+      existing.codeSize !== normalized.codeSize
+    ) {
+      await dbPut("shoe_sizes", normalized);
+      if (typeof fbSyncShoeSize === "function") fbSyncShoeSize(normalized);
+    }
+    return normalized;
+  }
+
+  const record = {
+    itemId: item.id,
+    itemCode: item.code,
+    size: Number.isFinite(Number(normalizedSize))
+      ? Number(normalizedSize)
+      : normalizedSize,
+    codeSize: item.code + "_" + normalizedSize,
+    buyPrice: Number(item.buyPrice || item.buy || 0),
+    sellPrice: Number(item.sellPrice || item.sell || 0),
+    profit:
+      Number(item.sellPrice || item.sell || 0) -
+      Number(item.buyPrice || item.buy || 0),
+    qty: 0,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  record.id = await dbAdd("shoe_sizes", record);
+  if (typeof fbSyncShoeSize === "function") fbSyncShoeSize(record);
+  return record;
+}
+
+async function repairShoeSizeRecords() {
+  const items = await dbAll("items");
+  const sizes = await dbAll("shoe_sizes");
+  const sales = await dbAll("sales");
+  let repaired = 0;
+
+  const grouped = new Map();
+  for (const size of sizes) {
+    const code = String(size.itemCode || "").trim().toLowerCase();
+    if (!code) continue;
+    const key = code + ":" + normalizeShoeSizeValue(size.size);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(size);
+  }
+
+  for (const duplicates of grouped.values()) {
+    if (duplicates.length < 2) continue;
+    const winner = duplicates[0];
+    const qty = duplicates.reduce(
+      (total, record) => total + Number(record.qty || 0),
+      0,
+    );
+    winner.qty = qty;
+    await dbPut("shoe_sizes", winner);
+    for (const loser of duplicates.slice(1))
+      await dbDelete("shoe_sizes", loser.id);
+    repaired++;
+  }
+
+  for (const item of items) {
+    if (!item.isShoe) continue;
+    const code = String(item.code || "").trim();
+    if (!code) continue;
+    const current = await getShoeSizes(code);
+    const derived = new Set();
+
+    for (const sale of sales) {
+      if (
+        String(sale.itemCode || "").trim().toLowerCase() === code.toLowerCase() &&
+        (sale.itemSize || sale.size)
+      ) {
+        derived.add(normalizeShoeSizeValue(sale.itemSize || sale.size));
+      }
+    }
+
+    for (const field of [item.variant, item.size, item.sizeSet]) {
+      if (field == null) continue;
+      String(field)
+        .split(/[,;]/)
+        .forEach((value) => {
+          const normalized = normalizeShoeSizeValue(value);
+          if (normalized) derived.add(normalized);
+        });
+    }
+    if (Array.isArray(item.sizes)) {
+      item.sizes.forEach((size) =>
+        derived.add(normalizeShoeSizeValue(size.size || size)),
+      );
+    }
+    const range = String(item.name || "").match(/(\d{1,3})\s*[-–]\s*(\d{1,3})/);
+    if (range) {
+      let low = Number(range[1]);
+      let high = Number(range[2]);
+      if (low <= high && high - low <= 40) {
+        for (let size = low; size <= high; size++) derived.add(String(size));
+      }
+    }
+
+    if (!current.length) {
+      for (const size of derived) await ensureShoeSizeRecord(item, size);
+    } else {
+      for (const size of current) {
+        const normalized = {
+          ...size,
+          itemId: item.id,
+          itemCode: item.code,
+          size: normalizeShoeSizeValue(size.size),
+          codeSize: item.code + "_" + normalizeShoeSizeValue(size.size),
+        };
+        normalized.size = Number(normalized.size) || normalized.size;
+        await dbPut("shoe_sizes", normalized);
+      }
+    }
+  }
+  return repaired;
+}
+window.repairShoeSizeRecords = repairShoeSizeRecords;
 
 async function enrichShoeItems(items) {
   const allSz = await dbAll("shoe_sizes");
   items.forEach((item) => {
     if (item.isShoe) {
-      const sizes = allSz.filter((s) => s.itemCode === item.code);
+      const code = String(item.code || "").trim().toLowerCase();
+      const sizes = allSz.filter(
+        (s) =>
+          String(s.itemCode || "").trim().toLowerCase() === code,
+      );
       item.qty = sizes.reduce((t, s) => t + (s.qty || 0), 0);
     }
   });
@@ -4658,6 +4844,33 @@ function setTrackingFilter(name) {
 function setTypeFilter(name) {
   activeTypeFilter = name;
   renderList();
+  requestAnimationFrame(() => {
+    document
+      .querySelectorAll('[data-category-filter-scroll]')
+      .forEach((scroller) => {
+        const button = Array.from(
+          scroller.querySelectorAll("[data-type-filter]"),
+        ).find(
+          (chip) => chip.dataset.typeFilter === name,
+        );
+        if (!button) return;
+        const scrollerRect = scroller.getBoundingClientRect();
+        const buttonRect = button.getBoundingClientRect();
+        if (
+          buttonRect.left < scrollerRect.left ||
+          buttonRect.right > scrollerRect.right
+        ) {
+          scroller.scrollTo({
+            left:
+              scroller.scrollLeft +
+              buttonRect.left -
+              scrollerRect.left -
+              (scrollerRect.width - buttonRect.width) / 2,
+            behavior: "smooth",
+          });
+        }
+      });
+  });
 }
 
 async function renderCategorySettings() {
@@ -7675,7 +7888,9 @@ async function saveItem(addNew = false) {
       const size = parseInt(parts[1]);
       const item = await dbGet("items", itemId);
       const allSz = await getShoeSizes(item ? item.code : "");
-      const sizeRec = allSz.find((s) => s.size === size);
+      const sizeRec =
+        findShoeSizeRecord(allSz, size) ||
+        (item ? await ensureShoeSizeRecord(item, size) : null);
       if (!sizeRec) {
         toast("Size record not found", "err");
         return;
@@ -7752,7 +7967,9 @@ async function saveItem(addNew = false) {
       const size = parseInt(parts[1]);
       const item = await dbGet("items", itemId);
       const allSz = await getShoeSizes(item ? item.code : "");
-      const sizeRec = allSz.find((s) => s.size === size);
+      const sizeRec =
+        findShoeSizeRecord(allSz, size) ||
+        (item ? await ensureShoeSizeRecord(item, size) : null);
       if (!sizeRec) {
         toast("Size record not found", "err");
         return;
@@ -9923,7 +10140,9 @@ async function openShoeSizeCard(itemCode, size) {
   }
 
   const allSz = await getShoeSizes(itemCode);
-  const sizeRec = allSz.find((s) => s.size === size);
+  const sizeRec =
+    findShoeSizeRecord(allSz, size) ||
+    (await ensureShoeSizeRecord(item, size));
   if (!sizeRec) {
     toast("Size record not found", "err");
     return;
@@ -10506,7 +10725,9 @@ async function editItem() {
         return;
       }
       const sizes = await getShoeSizes(item.code);
-      const sizeRec = sizes.find((s) => s.size === size);
+      const sizeRec =
+        findShoeSizeRecord(sizes, size) ||
+        (await ensureShoeSizeRecord(item, size));
       if (!sizeRec) {
         toast("Size record not found", "err");
         return;
@@ -12281,6 +12502,27 @@ const DEV_SEED_STANDARD_ITEMS = [
     sell: 200,
     qty: 33,
   },
+  {
+    type: "General",
+    code: "GE-RO-001",
+    name: "Record Only - External Service",
+    notes: "Record-only item used to test sales without inventory",
+    buy: 500,
+    sell: 900,
+    qty: 0,
+    isRecord: true,
+  },
+  {
+    type: "Clothes",
+    code: "CL-VAR-001",
+    name: "Test Variant - XXL",
+    notes: "Variant fixture for stock grouping and large quantity limits",
+    buy: 950,
+    sell: 1800,
+    qty: 999999,
+    variant: "XXL",
+    hasVariants: true,
+  },
 ];
 
 const DEV_SEED_SHOE_ITEMS = [
@@ -12424,11 +12666,13 @@ async function seedDevDatabase(options = {}) {
       code: s.code,
       name: s.name,
       notes: s.notes || "",
-      variant: "",
+      variant: s.variant || "",
       buyPrice: s.buy,
       sellPrice: s.sell,
       profit,
-      qty: s.qty,
+      qty: s.isRecord ? 0 : s.qty,
+      isRecord: s.isRecord === true,
+      hasVariants: s.hasVariants === true,
       createdAt: now.toISOString(),
     });
     soldItems.push({
@@ -12439,6 +12683,31 @@ async function seedDevDatabase(options = {}) {
       buyPrice: s.buy,
       sellPrice: s.sell,
       size: "",
+    });
+  }
+
+  // ── Performance and boundary fixtures ─────────────────────
+  for (let index = 1; index <= 300; index += 1) {
+    const quantity =
+      index % 20 === 0 ? 999999 : index % 11 === 0 ? 0 : (index * 7) % 120;
+    const buy = 50 + ((index * 13) % 1800);
+    const sell = buy + 50 + ((index * 29) % 900);
+    const code = "PERF-" + String(index).padStart(4, "0");
+    await dbAdd("items", {
+      type: index % 9 === 0 ? "Electronics" : "General",
+      code,
+      name: "Performance Fixture " + index,
+      notes: "Generated seed item for filtering, sorting, and large-list tests",
+      variant: index % 7 === 0 ? "Large" : index % 5 === 0 ? "Small" : "",
+      hasVariants: index % 7 === 0 || index % 5 === 0,
+      buyPrice: buy,
+      sellPrice: sell,
+      profit: sell - buy,
+      qty: quantity,
+      isRecord: index % 37 === 0,
+      incomplete: index % 101 === 0,
+      missingFields: index % 101 === 0 ? ["sellPrice"] : [],
+      createdAt: new Date(now.getTime() - index * 60000).toISOString(),
     });
   }
 
@@ -13147,6 +13416,67 @@ async function seedDevDatabase(options = {}) {
   }
 }
 
+async function _ensureDevSeedDataCurrent() {
+  if (getFirebaseEnv() !== "development" || !DB_NAME.endsWith("_dev")) return;
+  if (!db.objectStoreNames.contains("sync_meta")) return;
+
+  const releaseId = _devSeedReleaseId();
+  const state = await dbGet("sync_meta", DEV_SEED_STATE_KEY);
+  if (state && state.releaseId === releaseId) return;
+
+  const preservedSales = await dbAll(STORES.SALES);
+  const preservedBusinessDays = await dbAll(STORES.BDAYS);
+
+  await DB.clearAll([
+    STORES.ITEMS,
+    STORES.SIZES,
+    STORES.FINANCES,
+    STORES.TYPES,
+    STORES.WISHLIST,
+    STORES.PURCHASE_BUDGETS,
+    "customers",
+    "customer_txns",
+    "stock_moves",
+    "photos",
+    "sync_queue",
+    "sync_dead_letters",
+    "sync_audit",
+  ]);
+
+  await loadTypes();
+  await seedDevDatabase({ preserveSales: true });
+
+  if (preservedSales.length) {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("sales", "readwrite");
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+      preservedSales.forEach((sale) => tx.objectStore("sales").put(sale));
+    });
+  }
+  if (preservedBusinessDays.length) {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("business_days", "readwrite");
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+      preservedBusinessDays.forEach((day) =>
+        tx.objectStore("business_days").put(day),
+      );
+    });
+  }
+
+  await runStockLedgerMigrationCutover();
+  await dbPut("sync_meta", {
+    key: DEV_SEED_STATE_KEY,
+    releaseId,
+    appVersion: APP_VERSION,
+    seedDataVersion: DEV_SEED_DATA_VERSION,
+    updatedAt: new Date().toISOString(),
+  });
+  console.log("[DEV SEED] Auto-updated seed data:", releaseId);
+}
+window.ensureDevSeedDataCurrent = _ensureDevSeedDataCurrent;
+
 // ── Rebuild the Development database with fresh sample data ─────────
 // Hard-guarded: refuses to run unless the app is actually in the
 // Development environment AND the currently-open database is the
@@ -13230,6 +13560,13 @@ async function rebuildDevDatabaseWithSeed() {
     }
     await runStockLedgerMigrationCutover();
     await loadActiveDay();
+    await dbPut("sync_meta", {
+      key: DEV_SEED_STATE_KEY,
+      releaseId: _devSeedReleaseId(),
+      appVersion: APP_VERSION,
+      seedDataVersion: DEV_SEED_DATA_VERSION,
+      updatedAt: new Date().toISOString(),
+    });
 
     allItems = await dbAll("items");
     await enrichShoeItems(allItems);
@@ -13674,6 +14011,34 @@ function _syncMetaPut(value) {
   return dbPut("sync_meta", value);
 }
 
+function _syncTimestampValue(record) {
+  const raw =
+    record &&
+    (record._syncUpdatedAt ||
+      record.updatedAt ||
+      record.createdAt ||
+      record.date);
+  if (!raw) return "";
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : "";
+}
+
+async function _commitCollectionCursor(cursorKey, candidate) {
+  if (!cursorKey || !candidate) return;
+  const existing = await _syncMetaGet(cursorKey);
+  const existingValue = existing && existing.value;
+  const existingTime = existingValue ? Date.parse(existingValue) : 0;
+  const candidateTime = Date.parse(candidate);
+  if (
+    Number.isFinite(candidateTime) &&
+    Number.isFinite(existingTime) &&
+    candidateTime < existingTime
+  ) {
+    return;
+  }
+  await _syncMetaPut({ key: cursorKey, value: candidate });
+}
+
 function _completeSyncQueueEntry(queueId, resume) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(["sync_queue", "sync_meta"], "readwrite");
@@ -13711,6 +14076,51 @@ async function _clearSyncResume(key, clearPullCheckpoints = false) {
   }
   await dbDelete("sync_meta", key);
 }
+
+async function _reconcileInterruptedSync() {
+  if (!db || !db.objectStoreNames.contains("sync_queue")) return;
+  let resetProcessing = 0;
+  if (db.objectStoreNames.contains("sync_queue")) {
+    const staleBefore = Date.now() - 30 * 1000;
+    for (const entry of await dbAll("sync_queue")) {
+      if (
+        entry.status === "processing" &&
+        (entry.processingAt || entry.createdAt || 0) < staleBefore
+      ) {
+        entry.status = "pending";
+        delete entry.processingAt;
+        await dbPut("sync_queue", entry);
+        resetProcessing++;
+      }
+    }
+  }
+
+  _syncWriteContext++;
+  try {
+    for (const store of _SYNCABLE_STORES) {
+      if (!db.objectStoreNames.contains(store)) continue;
+      for (const record of await dbAll(store)) {
+        if (!record._syncUpdatedAt) {
+          record._syncUpdatedAt =
+            _syncTimestampValue(record) ||
+            record.updatedAt ||
+            record.createdAt ||
+            record.date ||
+            new Date().toISOString();
+          await dbPut(store, record);
+        }
+      }
+    }
+  } finally {
+    _syncWriteContext--;
+  }
+
+  await deduplicateItems();
+  await deduplicateSales();
+  await repairShoeSizeRecords();
+  return { resetProcessing };
+}
+window.reconcileInterruptedSync = _reconcileInterruptedSync;
 
 function _setSyncProgress(mode, done, total) {
   clearTimeout(_syncProgressClearTimer);
@@ -14379,12 +14789,6 @@ const FIREBASE_ENVIRONMENTS = Object.freeze({
     collectionPrefix: "stage_",
     appName: "mandela-stage",
   }),
-  staging2: Object.freeze({
-    label: "Staging 2",
-    projectId: "mandela-generals",
-    collectionPrefix: "stage2_",
-    appName: "mandela-stage2",
-  }),
   development: Object.freeze({
     label: "Development",
     projectId: "mandela-generals",
@@ -14398,7 +14802,6 @@ function getFirebaseEnv() {
   const isLocal =
     host === "localhost" || host === "127.0.0.1" || host === "";
   const pathname = location.pathname.replace(/\/+/g, "/");
-  if (isStaging2Deployment()) return "staging2";
   if (!isLocal) {
     if (host.includes("staging") || host.includes("stage")) return "staging";
     if (pathname.includes("/staging/")) return "staging";
@@ -14413,14 +14816,6 @@ function getFirebaseEnv() {
   const stored = localStorage.getItem(KEY_FIREBASE_ENV);
   if (stored && FIREBASE_ENVIRONMENTS[stored]) return stored;
   return "production";
-}
-
-function isStaging2Deployment() {
-  const pathname = location.pathname.replace(/\/+/g, "/");
-  return (
-    location.hostname.toLowerCase().includes("staging2") ||
-    pathname.split("/").includes("staging2")
-  );
 }
 
 function getFirebaseEnvConfig() {
@@ -14685,10 +15080,12 @@ async function setAllProductionItemsUntracked() {
 function updateFirebaseEnvUI() {
   const env = getFirebaseEnv();
   const cfg = FIREBASE_ENVIRONMENTS[env];
+  const seedVersionEl = document.getElementById("dev-seed-data-version");
+  if (seedVersionEl) seedVersionEl.textContent = DEV_SEED_DATA_VERSION;
+  const seedAppVersionEl = document.getElementById("dev-seed-app-version");
+  if (seedAppVersionEl) seedAppVersionEl.textContent = APP_VERSION;
   const isDev = env === "development";
   const isStaging = env === "staging";
-  const isStaging2 = env === "staging2";
-  const staging2Deployment = isStaging2Deployment();
   const isLocal =
     location.hostname === "localhost" ||
     location.hostname === "127.0.0.1" ||
@@ -14714,11 +15111,9 @@ function updateFirebaseEnvUI() {
   if (prefixEl)
     prefixEl.textContent = isDev
       ? "Collections: none (cloud sync disabled)"
-      : isStaging2
-        ? "Collections: stage2_items, stage2_sales,... (separate from Staging)"
-        : isStaging
-          ? "Collections: stage_items, stage_sales,..."
-          : "Collections: items, sales,...";
+      : isStaging
+        ? "Collections: stage_items, stage_sales,..."
+        : "Collections: items, sales,...";
   const autosyncEl = document.getElementById("fb-env-autosync");
   if (autosyncEl)
     autosyncEl.textContent = isDev
@@ -14726,24 +15121,14 @@ function updateFirebaseEnvUI() {
       : "On every change (when online)";
   const productionButton = document.getElementById("fb-env-prod");
   if (productionButton) {
-    productionButton.style.display = staging2Deployment ? "none" : "";
     productionButton.classList.toggle("active", env === "production");
   }
   const stageButton = document.getElementById("fb-env-stage");
   if (stageButton) {
-    stageButton.style.display =
-      isLocal || staging2Deployment ? "none" : "";
     stageButton.classList.toggle("active", isStaging);
-  }
-  const stage2Button = document.getElementById("fb-env-stage2");
-  if (stage2Button) {
-    stage2Button.style.display =
-      isLocal && !staging2Deployment ? "none" : "";
-    stage2Button.classList.toggle("active", isStaging2);
   }
   const developmentButton = document.getElementById("fb-env-dev");
   if (developmentButton) {
-    developmentButton.style.display = staging2Deployment ? "none" : "";
     developmentButton.classList.toggle("active", isDev);
   }
 
@@ -14765,13 +15150,6 @@ function updateFirebaseEnvUI() {
 
 async function setFirebaseEnvironment(env) {
   if (!FIREBASE_ENVIRONMENTS[env]) return;
-  if (isStaging2Deployment() && env !== "staging2") {
-    toast(
-      "The Staging 2 deployment is locked to its isolated collection namespace.",
-      "err",
-    );
-    return;
-  }
   const isLocal =
     location.hostname === "localhost" ||
     location.hostname === "127.0.0.1" ||
@@ -14800,11 +15178,6 @@ async function setFirebaseEnvironment(env) {
       "Switch to Staging?\n\n" +
       "This moves to the separate staging database and uses stage_-prefixed collections " +
       "in the Mandela Firebase project. It will not write to production collections. The app will reload.";
-  } else if (env === "staging2") {
-    msg =
-      "Switch to Staging 2?\n\n" +
-      "This uses a separate local database and stage2_-prefixed collections in the same Firestore database as Staging. " +
-      "It will not write to Production or Staging collections. The app will reload.";
   } else {
     msg =
       "Switch to Production?\n\n" +
@@ -14929,6 +15302,7 @@ async function initFirebase() {
         fbCol(collectionName),
         async (snap) => {
           try {
+            await _withSyncLock(async () => {
             let changed = false;
             for (const change of snap.docChanges()) {
               const data = { ...change.doc.data(), fbId: change.doc.id };
@@ -14938,7 +15312,16 @@ async function initFirebase() {
                   data,
                   change.doc.id,
                 );
-                if (local && !(await _hasPendingSync(store, change.doc.id))) {
+                const pending = await _hasPendingSync(store, change.doc.id);
+                const remoteSnapshot = {
+                  ...data,
+                  fbId: change.doc.id,
+                  _syncDeleted: true,
+                };
+                const localIsAuthoritative =
+                  !!local &&
+                  _compareSyncVersion(local, remoteSnapshot) > 0;
+                if (local && !pending && !localIsAuthoritative) {
                   _syncWriteContext++;
                   try {
                     await dbDelete(store, local.id);
@@ -14952,13 +15335,6 @@ async function initFirebase() {
               }
             }
             if (changed) {
-              if (store === "items") {
-                try {
-                  await deduplicateItems();
-                } catch (error) {
-                  console.warn("[SYNC] item duplicate repair failed:", error);
-                }
-              }
               if (store === "items") {
                 try {
                   await deduplicateItems();
@@ -14985,6 +15361,7 @@ async function initFirebase() {
               setFbStatus("on");
               updateSyncDot();
             }
+            });
           } catch (e) {
             console.error("[FB] " + store + " listener:", e.message);
             setFbStatus("error");
@@ -15235,6 +15612,7 @@ async function normalizeSyncIds() {
         await dbPut("shoe_sizes", sz);
       }
     }
+    await repairShoeSizeRecords();
     const bdays = await dbAll("business_days");
     for (const bd of bdays) {
       const stable = stableBusinessDayFbId(bd);
@@ -16250,7 +16628,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
       const allQueue = await dbAll("sync_queue");
       // A tab can be closed after marking an entry processing but before the
       // Firestore write completes. Recover those abandoned entries on retry.
-      const staleBefore = Date.now() - 2 * 60 * 1000;
+      const staleBefore = Date.now() - 30 * 1000;
       for (const entry of allQueue) {
         if (
           entry.status === "processing" &&
@@ -16267,6 +16645,42 @@ async function processSyncQueue(silent = false, onProgress = null) {
             (!q.nextAttemptAt || q.nextAttemptAt <= Date.now()),
         )
         .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      // One logical mutation per collection/document: the newest operation
+      // supersedes older upserts/deletes for the same Firestore document.
+      const logicalNewest = new Map();
+      for (const entry of queue) {
+        const key =
+          String(entry.collection || "") +
+          ":" +
+          String(entry.recordKey || "");
+        const previous = logicalNewest.get(key);
+        if (!previous) {
+          logicalNewest.set(key, entry);
+          continue;
+        }
+        const previousVersion =
+          previous.payload?._hlc ||
+          previous.payload?._syncVersion ||
+          previous.createdAt ||
+          0;
+        const nextVersion =
+          entry.payload?._hlc ||
+          entry.payload?._syncVersion ||
+          entry.createdAt ||
+          0;
+        let newer =
+          typeof previousVersion === "object" || typeof nextVersion === "object"
+            ? _hlcCompare(nextVersion, previousVersion) >= 0
+            : Number(nextVersion) >= Number(previousVersion);
+        if (newer) logicalNewest.set(key, entry);
+      }
+      const logicalIds = new Set(
+        Array.from(logicalNewest.values()).map((entry) => entry.id),
+      );
+      for (const entry of queue) {
+        if (!logicalIds.has(entry.id)) await dbDelete("sync_queue", entry.id);
+      }
+      queue = queue.filter((entry) => logicalIds.has(entry.id));
       // If a record was edited several times while offline, only its newest
       // mutation needs to reach Firestore. Older pending mutations are
       // superseded and would only waste writes.
@@ -16556,6 +16970,25 @@ async function pullFromFirebase(silent = false, options = {}) {
               snap = await window._fbImports.getDocs(
                 query(fbCol(store), where("_syncUpdatedAt", ">", cursor)),
               );
+              const missingTimestamp = snap.docs.some(
+                (document) =>
+                  !_syncTimestampValue(document.data()),
+              );
+              if (missingTimestamp) {
+                console.warn(
+                  "[SYNC] legacy record without sync timestamp; using full pull for " +
+                    store,
+                );
+                incremental = false;
+                snap = await window._fbImports.getDocs(fbCol(store));
+                await _clearSyncResume(resumeKey, true);
+                resume = {
+                  key: resumeKey,
+                  full: true,
+                  startedAt: Date.now(),
+                };
+                await _syncMetaPut(resume);
+              }
             } catch (incrementalError) {
               // Older documents may not have metadata or the project may not
               // have the composite index yet. A full pull is the safe fallback.
@@ -16615,8 +17048,9 @@ async function pullFromFirebase(silent = false, options = {}) {
         let maxCursor = "";
         for (const d of snap.docs) {
           const data = { ...d.data(), fbId: d.id };
-          if (data._syncUpdatedAt && data._syncUpdatedAt > maxCursor)
-            maxCursor = data._syncUpdatedAt;
+          const dataTimestamp = _syncTimestampValue(data);
+          if (dataTimestamp && dataTimestamp > maxCursor)
+            maxCursor = dataTimestamp;
           const checkpointKey = _syncPullCheckpointKey(
             checkpointPrefix,
             store,
@@ -16624,12 +17058,22 @@ async function pullFromFirebase(silent = false, options = {}) {
           );
           const signature = _syncValue(data);
           if (checkpoints.get(checkpointKey) === signature) continue;
-          if (
-            !(store === "sales" && _isDeletedSaleRemote(d.id, data)) &&
-            !(store === "finances" && _isDeletedFinanceRemote(d.id, data)) &&
-            (await _applyRemoteRecord(store, data, d.id))
-          ) {
-            changed++;
+          const tombstone =
+            (store === "sales" && _isDeletedSaleRemote(d.id, data)) ||
+            (store === "finances" && _isDeletedFinanceRemote(d.id, data));
+          if (!tombstone) {
+            if (await _applyRemoteRecord(store, data, d.id)) changed++;
+          } else {
+            const tombstoneExisting = await _findLocalForRemote(store, data, d.id);
+            if (tombstoneExisting) {
+              _syncWriteContext++;
+              try {
+                await dbDelete(store, tombstoneExisting.id);
+              } finally {
+                _syncWriteContext--;
+              }
+              changed++;
+            }
           }
           await _syncMetaPut({
             key: checkpointKey,
@@ -16642,7 +17086,7 @@ async function pullFromFirebase(silent = false, options = {}) {
         }
         if (maxCursor) {
           const collectionCursor = { key: cursorKey, value: maxCursor };
-          await _syncMetaPut(collectionCursor);
+          await _commitCollectionCursor(cursorKey, maxCursor);
           newCursors.push(collectionCursor);
         }
       }
@@ -22366,6 +22810,11 @@ let _syncRunning = false;
 function scheduleSync(delay = 1200) {
   if (!navigator.onLine || !fbReady || !fbDb) return;
   clearTimeout(_autoSyncTimer);
+  if (_syncRetryTimer) {
+    clearTimeout(_syncRetryTimer);
+    _syncRetryTimer = null;
+    _syncRetryAt = 0;
+  }
   _autoSyncTimer = setTimeout(async () => {
     if (_syncRunning) return;
     _syncRunning = true;
@@ -24681,9 +25130,12 @@ window.updateShoeCollectiveSummary = updateShoeCollectiveSummary;
 async function upsertShoeSize(record, opts) {
   const addQty = !!(opts && opts.addQty);
   const all = await dbAll("shoe_sizes");
-  const existing = all.find(
-    (s) => s.itemCode === record.itemCode && s.size === record.size,
+  const codeMatches = all.filter(
+    (s) =>
+      String(s.itemCode || "").trim().toLowerCase() ===
+      String(record.itemCode || "").trim().toLowerCase(),
   );
+  const existing = findShoeSizeRecord(codeMatches, record.size);
   if (existing) {
     const incomingQty = record.qty || 0;
     const updated = {
@@ -24925,7 +25377,9 @@ async function openShoeSizeRestock(itemId, size) {
     return;
   }
   const sizes = await getShoeSizes(item.code);
-  const sizeRec = sizes.find((s) => s.size === size);
+  const sizeRec =
+    findShoeSizeRecord(sizes, size) ||
+    (await ensureShoeSizeRecord(item, size));
   if (!sizeRec) {
     toast("Size record not found", "err");
     return;
@@ -24965,7 +25419,9 @@ async function openShoeSizeEdit(itemId, size) {
     return;
   }
   const sizes = await getShoeSizes(item.code);
-  const sizeRec = sizes.find((s) => s.size === size);
+  const sizeRec =
+    findShoeSizeRecord(sizes, size) ||
+    (await ensureShoeSizeRecord(item, size));
   if (!sizeRec) {
     toast("Size record not found", "err");
     return;

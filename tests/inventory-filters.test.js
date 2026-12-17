@@ -35,7 +35,6 @@ function extractFunction(source, name) {
 
 for (const appPath of [
   path.join(root, "app.js"),
-  path.join(root, "staging2", "app.js"),
 ]) {
   test(`tracking filter classifies inventory items in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
@@ -69,7 +68,6 @@ for (const appPath of [
 
   test(`inventory filter controls render in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
-    const isStaging2 = path.relative(root, appPath).startsWith("staging2");
     const container = {
       innerHTML: "",
       querySelectorAll: () => [],
@@ -82,28 +80,22 @@ for (const appPath of [
       escapeHtml: (value) => String(value),
       isCategoryActive: () => true,
       itemMatchesTypeFilter: () => true,
-      types: isStaging2 ? [] : [{ name: "General", emoji: "📦" }],
+      types: [{ name: "General", emoji: "📦" }],
       _sortTypes: () => 0,
     });
     vm.runInContext(extractFunction(source, "renderTypeChips"), context);
     context.renderTypeChips();
 
-    if (isStaging2) {
-      assert.match(container.innerHTML, /Filter stock by tracking mode/);
-      assert.match(container.innerHTML, /Record Only/);
-      assert.match(container.innerHTML, /Track Stock/);
-    } else {
-      assert.match(container.innerHTML, /Filter stock by category/);
-      assert.match(container.innerHTML, /data-category-scroll="-1"/);
-      assert.match(container.innerHTML, /data-category-scroll="1"/);
-      assert.match(container.innerHTML, /<span aria-hidden="true">&gt;<\/span>/);
-      assert.match(
-        container.innerHTML,
-        /data-type-filter="General"[^>]*>General<\/button>/,
-      );
-      assert.doesNotMatch(container.innerHTML, /⚠️|📦/);
-      assert.doesNotMatch(container.innerHTML, /Filter stock by tracking mode/);
-    }
+    assert.match(container.innerHTML, /Filter stock by category/);
+    assert.match(container.innerHTML, /data-category-scroll="-1"/);
+    assert.match(container.innerHTML, /data-category-scroll="1"/);
+    assert.match(container.innerHTML, /<span aria-hidden="true">&gt;<\/span>/);
+    assert.match(
+      container.innerHTML,
+      /data-type-filter="General"[^>]*>General<\/button>/,
+    );
+    assert.doesNotMatch(container.innerHTML, /⚠️|📦/);
+    assert.doesNotMatch(container.innerHTML, /Filter stock by tracking mode/);
   });
 }
 
@@ -180,6 +172,13 @@ test("category scroll arrows move in the selected direction", () => {
   button.disabled = true;
   context.handleCategoryScrollClick(event);
   assert.equal(scrollCalls.length, 2);
+});
+
+test("selected category chips are brought fully into the category rail", () => {
+  const source = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  assert.match(source, /chip\.dataset\.typeFilter === name/);
+  assert.match(source, /scrollTo\(/);
+  assert.match(source, /behavior:\s*"smooth"/);
 });
 
 test("inventory list renders every filtered item without pagination", async () => {

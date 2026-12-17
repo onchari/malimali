@@ -169,14 +169,35 @@ test("pull resume checkpoints and collection cursors are implemented in every en
       "staging",
       fs.readFileSync(path.resolve(__dirname, "..", "staging", "app.js"), "utf8"),
     ],
-    [
-      "staging2",
-      fs.readFileSync(path.resolve(__dirname, "..", "staging2", "app.js"), "utf8"),
-    ],
   ]) {
     assert.match(source, /function _syncResumeKey/, name);
     assert.match(source, /function _syncPullCheckpointKey/, name);
     assert.match(source, /checkpointPrefix/, name);
     assert.match(source, /collectionCursor|cursorKey.*value|maxCursor/, name);
   }
+});
+
+test("interrupted sync reconciliation, realtime locking, and atomic acknowledgement are present", () => {
+  for (const [name, source] of [
+    ["production", appSource],
+    [
+      "staging",
+      fs.readFileSync(path.resolve(__dirname, "..", "staging", "app.js"), "utf8"),
+    ],
+  ]) {
+    assert.match(source, /async function _reconcileInterruptedSync/, name);
+    assert.match(source, /resetProcessing/, name);
+    assert.match(source, /await _reconcileInterruptedSync\(\)/, name);
+    assert.match(source, /await _withSyncLock\(async \(\) =>/, name);
+  }
+
+  const swSource = fs.readFileSync(
+    path.resolve(__dirname, "..", "sw.js"),
+    "utf8",
+  );
+  assert.match(swSource, /function renewBackgroundSyncLease/);
+  assert.match(swSource, /function completeBackgroundSyncEntry/);
+  assert.match(swSource, /compareBackgroundHlc/);
+  assert.match(swSource, /staleBefore/);
+  assert.match(swSource, /leaseRenewTimer/);
 });

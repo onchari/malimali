@@ -8,10 +8,6 @@ const appSource = fs.readFileSync(
   path.join(__dirname, "..", "app.js"),
   "utf8",
 );
-const staging2AppSource = fs.readFileSync(
-  path.join(__dirname, "..", "staging2", "app.js"),
-  "utf8",
-);
 
 function extractFunction(source, name) {
   const declaration = new RegExp(`function\\s+${name}\\s*\\(`);
@@ -117,12 +113,12 @@ test("product notes reject more than 20 words or 150 characters", () => {
 });
 
 test("development seed items include valid item descriptions", () => {
-  for (const source of [appSource, staging2AppSource]) {
+  for (const source of [appSource]) {
     const standard = extractSeedArray(source, "DEV_SEED_STANDARD_ITEMS");
     const shoes = extractSeedArray(source, "DEV_SEED_SHOE_ITEMS");
     const items = [...standard, ...shoes];
 
-    assert.equal(standard.length, 28);
+    assert.equal(standard.length, 30);
     assert.equal(shoes.length, 4);
     for (const item of items) {
       assert.ok(item.notes, `${item.code} should have a description`);
@@ -135,6 +131,41 @@ test("development seed items include valid item descriptions", () => {
         `${item.code} description has too many words`,
       );
     }
+  }
+});
+
+test("development seed data is release-versioned and auto-updates", () => {
+  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.0"/);
+  assert.match(appSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
+  assert.match(appSource, /async function _ensureDevSeedDataCurrent\(\)/);
+  assert.match(appSource, /preservedSales/);
+  assert.match(appSource, /preservedBusinessDays/);
+  assert.match(appSource, /await _ensureDevSeedDataCurrent\(\)/);
+  assert.match(appSource, /GE-RO-001/);
+  assert.match(appSource, /CL-VAR-001/);
+  assert.match(appSource, /index <= 300/);
+});
+
+test("shoe size matching treats numeric strings and numbers as the same size", () => {
+  const stagingSource = fs.readFileSync(
+    path.join(__dirname, "..", "staging", "app.js"),
+    "utf8",
+  );
+  for (const source of [appSource, stagingSource]) {
+    const context = vm.createContext({});
+    vm.runInContext(
+      [
+        extractFunction(source, "normalizeShoeSizeValue"),
+        extractFunction(source, "findShoeSizeRecord"),
+      ].join("\n"),
+      context,
+    );
+    const match = context.findShoeSizeRecord(
+      [{ itemCode: "SH-1", size: "42", codeSize: "SH-1_42", qty: 3 }],
+      42,
+    );
+    assert.ok(match);
+    assert.equal(context.normalizeShoeSizeValue("042"), "42");
   }
 });
 
@@ -151,7 +182,6 @@ test("item deletion closes the detail sheet and awaits inventory refresh", () =>
   for (const [name, source] of [
     ["production", appSource],
     ["staging", stagingSource],
-    ["staging2", staging2AppSource],
     ["inventory script", inventorySource],
   ]) {
     assert.match(source, /sheet\.classList\.remove\("active"\)/, name);
@@ -166,7 +196,6 @@ test("CRUD sheets and sales refreshes use null-safe closes and awaited refreshes
   const salesSources = [
     fs.readFileSync(path.join(__dirname, "..", "Sales", "sales.js"), "utf8"),
     fs.readFileSync(path.join(__dirname, "..", "staging", "Sales", "sales.js"), "utf8"),
-    fs.readFileSync(path.join(__dirname, "..", "staging2", "Sales", "sales.js"), "utf8"),
   ];
   for (const source of salesSources) {
     assert.match(source, /async function refreshSalesAfterSave/);
@@ -176,7 +205,6 @@ test("CRUD sheets and sales refreshes use null-safe closes and awaited refreshes
   const appSources = [
     appSource,
     fs.readFileSync(path.join(__dirname, "..", "staging", "app.js"), "utf8"),
-    fs.readFileSync(path.join(__dirname, "..", "staging2", "app.js"), "utf8"),
   ];
   for (const source of appSources) {
     assert.match(source, /await renderWishlistPage\(\)/);

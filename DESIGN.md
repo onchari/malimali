@@ -183,7 +183,7 @@ The app uses IndexedDB as the primary transactional store because browser storag
 - Cache app files
 - Use network-first strategy with cache fallback
 - Cache Firebase CDN separately
-- Drain the durable Firebase upload queue with environment-specific Background Sync tags (`firebase-sync-production`, `firebase-sync-staging`, and `firebase-sync-staging2`).
+- Drain the durable Firebase upload queue with environment-specific Background Sync tags (`firebase-sync-production` and `firebase-sync-staging`).
 - Treat background execution as best-effort; browser support and scheduling vary, and cloud downloads/realtime updates require the app to be open.
 
 ### Cache strategy
@@ -502,8 +502,6 @@ This ensures existing local data is upgraded safely without data loss.
 ### Environments
 The app supports multiple database and Firestore contexts:
 - Localhost auto-uses development environment
-- The `/staging2/` deployment uses its own IndexedDB database and
-  `stage2_`-prefixed collections in the same Firestore database as Staging
 - Production is detected via hostname
 
 ### Development behavior

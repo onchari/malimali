@@ -1,8 +1,6 @@
 <template id="stocklist-template">
-  <div class="stocklist-component card dreams-template-stocklist" data-stocklist>
-    <div class="card-body">
-      <div class="chips" data-stocklist-chips></div>
-
+  <div class="stocklist-component" data-stocklist>
+    <div class="inventory-search-filter-row">
       <div class="inventory-search-row">
         <div class="search-wrap">
           <span class="s-icon" aria-hidden="true"
@@ -11,8 +9,8 @@
           <input
             class="search-input"
             data-stocklist-search
-            placeholder="Search items…"
-            aria-label="Search items by name, code, type or size"
+            placeholder="Search…"
+            aria-label="Search by name, code, type, or size"
             autocomplete="off"
             spellcheck="false"
             oninput="onInventorySearch(this.value, this)"
@@ -42,7 +40,9 @@
         >Search by name, code, type, size</div>
       </div>
 
-      <div data-stocklist-items></div>
+      <div class="chips" data-stocklist-chips></div>
     </div>
+
+    <div data-stocklist-items></div>
   </div>
 </template>

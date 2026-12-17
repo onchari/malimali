@@ -10,14 +10,6 @@ const salesSource = fs.readFileSync(
   path.join(root, "Sales", "sales.js"),
   "utf8",
 );
-const stage2AppSource = fs.readFileSync(
-  path.join(root, "staging2", "app.js"),
-  "utf8",
-);
-const stage2SalesSource = fs.readFileSync(
-  path.join(root, "staging2", "Sales", "sales.js"),
-  "utf8",
-);
 const salesHtml = fs.readFileSync(
   path.join(root, "Sales", "sales.html"),
   "utf8",
@@ -85,7 +77,6 @@ function createContext(functionSources, globals = {}) {
 for (const [environment, source] of [
   ["production", appSource],
   ["Staging", fs.readFileSync(path.join(root, "staging", "app.js"), "utf8")],
-  ["Staging 2", stage2AppSource],
 ]) {
   test(`item natural keys keep different footwear sizes separate in ${environment}`, () => {
     const context = createContext([
@@ -140,7 +131,6 @@ test("split tenders are allocated across cart lines without losing cents", () =>
 
 for (const [environment, source] of [
   ["production", salesSource],
-  ["Staging 2", stage2SalesSource],
 ]) {
   test(`prepaid ledger tenders validate available and previously applied balances in ${environment}`, async () => {
     let toastMessage = "";
@@ -251,7 +241,7 @@ test("Onchari can edit any sale and resolve its business day", () => {
     { businessDate: "2026-12-14", status: "CLOSED" },
     { businessDate: "2026-12-15", status: "OPEN" },
   ];
-  for (const source of [salesSource, stage2SalesSource]) {
+  for (const source of [salesSource]) {
     const context = createContext([
       extractFunction(source, "_historySaleDate"),
       extractFunction(source, "_isOnchari"),
@@ -321,7 +311,7 @@ test("editing a previous-day sale refreshes its stored sales totals", async () =
       profit: 30,
     },
   ];
-  for (const source of [salesSource, stage2SalesSource]) {
+  for (const source of [salesSource]) {
     const context = createContext(
       [
         extractFunction(appSource, "_businessDaySalesTotals"),
@@ -361,7 +351,7 @@ test("editing a previous-day sale refreshes its stored sales totals", async () =
 });
 
 test("previous-day sale edits persist day totals with the sale atomically", async () => {
-  for (const source of [appSource, stage2AppSource]) {
+  for (const source of [appSource]) {
     const transactionStores = [];
     const writes = [];
     let syncId = 0;
@@ -704,6 +694,27 @@ test("quick sale without inventory writes only the sale and its sync record", as
   assert.equal(result.sale.id, 1);
 });
 
+test("sale quantity fields default to one", () => {
+  for (const htmlPath of [
+    path.join(root, "Sales", "sales.html"),
+    path.join(root, "staging", "Sales", "sales.html"),
+  ]) {
+    const html = fs.readFileSync(htmlPath, "utf8");
+    assert.match(
+      html,
+      /id="quick-sell-qty"[^>]*min="1"[^>]*value="1"/,
+    );
+    assert.match(html, /id="sm-qty"[^>]*min="1"[^>]*value="1"/);
+  }
+
+  for (const source of [
+    salesSource,
+    fs.readFileSync(path.join(root, "staging", "Sales", "sales.js"), "utf8"),
+  ]) {
+    assert.match(source, /setValue\("quick-sell-qty", "1"\)/);
+  }
+});
+
 test("quick sale validates required inventory fields and explicit unknown cost", () => {
   const context = createContext([
     extractFunction(salesSource, "_quickSellValidationError"),
@@ -950,7 +961,6 @@ test("regular sale validates the current day and reports lock errors", async () 
 
 for (const [environment, source] of [
   ["production", salesSource],
-  ["Staging 2", stage2SalesSource],
 ]) {
   test(`tracked-item sale deducts stock and persists cash revenue in ${environment}`, async () => {
     const item = {

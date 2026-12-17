@@ -52,7 +52,9 @@ async function saveItem(addNew = false) {
       const size = parseInt(parts[1]);
       const item = await dbGet("items", itemId);
       const allSz = await getShoeSizes(item ? item.code : "");
-      const sizeRec = allSz.find((s) => s.size === size);
+      const sizeRec =
+        findShoeSizeRecord(allSz, size) ||
+        (item ? await ensureShoeSizeRecord(item, size) : null);
       if (!sizeRec) {
         toast("Size record not found", "err");
         return;
@@ -129,7 +131,9 @@ async function saveItem(addNew = false) {
       const size = parseInt(parts[1]);
       const item = await dbGet("items", itemId);
       const allSz = await getShoeSizes(item ? item.code : "");
-      const sizeRec = allSz.find((s) => s.size === size);
+      const sizeRec =
+        findShoeSizeRecord(allSz, size) ||
+        (item ? await ensureShoeSizeRecord(item, size) : null);
       if (!sizeRec) {
         toast("Size record not found", "err");
         return;
@@ -2007,7 +2011,9 @@ async function openShoeSizeCard(itemCode, size) {
   }
 
   const allSz = await getShoeSizes(itemCode);
-  const sizeRec = allSz.find((s) => s.size === size);
+  const sizeRec =
+    findShoeSizeRecord(allSz, size) ||
+    (await ensureShoeSizeRecord(item, size));
   if (!sizeRec) {
     toast("Size record not found", "err");
     return;
@@ -2565,7 +2571,9 @@ async function editItem() {
         return;
       }
       const sizes = await getShoeSizes(item.code);
-      const sizeRec = sizes.find((s) => s.size === size);
+      const sizeRec =
+        findShoeSizeRecord(sizes, size) ||
+        (await ensureShoeSizeRecord(item, size));
       if (!sizeRec) {
         toast("Size record not found", "err");
         return;
@@ -2849,9 +2857,12 @@ window.updateShoeCollectiveSummary = updateShoeCollectiveSummary;
 async function upsertShoeSize(record, opts) {
   const addQty = !!(opts && opts.addQty);
   const all = await dbAll("shoe_sizes");
-  const existing = all.find(
-    (s) => s.itemCode === record.itemCode && s.size === record.size,
+  const codeMatches = all.filter(
+    (s) =>
+      String(s.itemCode || "").trim().toLowerCase() ===
+      String(record.itemCode || "").trim().toLowerCase(),
   );
+  const existing = findShoeSizeRecord(codeMatches, record.size);
   if (existing) {
     const incomingQty = record.qty || 0;
     const updated = {
@@ -3064,7 +3075,9 @@ async function openShoeSizeRestock(itemId, size) {
     return;
   }
   const sizes = await getShoeSizes(item.code);
-  const sizeRec = sizes.find((s) => s.size === size);
+  const sizeRec =
+    findShoeSizeRecord(sizes, size) ||
+    (await ensureShoeSizeRecord(item, size));
   if (!sizeRec) {
     toast("Size record not found", "err");
     return;
@@ -3104,7 +3117,9 @@ async function openShoeSizeEdit(itemId, size) {
     return;
   }
   const sizes = await getShoeSizes(item.code);
-  const sizeRec = sizes.find((s) => s.size === size);
+  const sizeRec =
+    findShoeSizeRecord(sizes, size) ||
+    (await ensureShoeSizeRecord(item, size));
   if (!sizeRec) {
     toast("Size record not found", "err");
     return;

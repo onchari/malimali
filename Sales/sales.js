@@ -518,7 +518,7 @@ function openQuickSell(item, typedName, sizeRec = null, availableQty = null) {
   setValue("quick-sell-size-id", sizeRec ? sizeRec.id : "");
   setValue("quick-sell-name", item ? item.name : typedName || "");
   setValue("quick-sell-payment", "cash");
-  setValue("quick-sell-qty", "0");
+  setValue("quick-sell-qty", "1");
   const startingStockQty = item
     ? availableQty ?? sizeRec?.qty ?? item.qty ?? 0
     : 0;
@@ -1024,7 +1024,7 @@ async function updateSellModal() {
     const qtyEl = document.getElementById("sm-qty");
     const rawQty = qtyEl?.value ?? "";
     let qty = Number(rawQty);
-    if (rawQty === "" || !Number.isFinite(qty) || qty < 0) qty = 0;
+    if (rawQty === "" || !Number.isFinite(qty) || qty < 1) qty = 1;
     if (qty > maxStock) {
       qty = maxStock;
       if (qtyEl) qtyEl.value = String(qty);
@@ -1101,7 +1101,8 @@ async function updateSellModal() {
 function adjSellQty(d) {
   const inp = document.getElementById("sm-qty");
   if (!inp) return;
-  let v = (parseInt(inp.value) || 0) + d;
+  let v = (parseInt(inp.value) || 1) + d;
+  v = Math.max(1, v);
   const parsedMax = parseInt(inp.max, 10);
   const max = Number.isFinite(parsedMax) ? Math.max(0, parsedMax) : 999999;
   if (v > max) {
@@ -1162,7 +1163,7 @@ async function confirmSaleUnlocked() {
     const qtyEl = document.getElementById("sm-qty");
     const actualEl = document.getElementById("sm-actual");
     const buyEl = document.getElementById("sm-buy");
-    const qty = Number(qtyEl?.value || "0");
+    const qty = Number(qtyEl?.value || "1");
     const actualInput = actualEl?.value.trim() || "";
     const buyInput = buyEl?.value.trim() || "";
     const actualRaw = actualInput === "" ? NaN : Number(actualInput);

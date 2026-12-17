@@ -117,7 +117,6 @@ function loadLedgerModel(source) {
 
 for (const appPath of [
   path.join(root, "app.js"),
-  path.join(root, "staging2", "app.js"),
 ]) {
   test(`Ledger dates show weekday and full date in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
@@ -134,9 +133,8 @@ for (const appPath of [
 
   test(`Finances mounts the hidden cash flow form below the date financial summary in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
-    const isStaging2 = path.relative(root, appPath).startsWith("staging2");
     const html = fs.readFileSync(
-      path.join(root, isStaging2 ? "staging2" : "", "index.html"),
+      path.join(root, "index.html"),
       "utf8",
     );
     const makeNode = (children) => {

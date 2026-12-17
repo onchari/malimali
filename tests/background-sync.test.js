@@ -12,10 +12,6 @@ const appSource = fs.readFileSync(
   path.resolve(__dirname, "..", "app.js"),
   "utf8",
 );
-const staging2AppSource = fs.readFileSync(
-  path.resolve(__dirname, "..", "staging2", "app.js"),
-  "utf8",
-);
 
 function extractFunction(source, name) {
   const match = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`).exec(
@@ -136,10 +132,6 @@ function createOutboxContext(fetch, indexedDb) {
         database: "InventoryApp_staging",
         collectionPrefix: "stage_",
       },
-      staging2: {
-        database: "InventoryApp_staging2",
-        collectionPrefix: "stage2_",
-      },
     },
     fetch,
     indexedDB: indexedDb.indexedDB,
@@ -151,8 +143,10 @@ function createOutboxContext(fetch, indexedDb) {
       extractFunction(serviceWorkerSource, "readBackgroundSyncStore"),
       extractFunction(serviceWorkerSource, "writeBackgroundSyncEntry"),
       extractFunction(serviceWorkerSource, "deleteBackgroundSyncEntry"),
+      extractFunction(serviceWorkerSource, "completeBackgroundSyncEntry"),
       extractFunction(serviceWorkerSource, "acquireBackgroundSyncLease"),
       extractFunction(serviceWorkerSource, "releaseBackgroundSyncLease"),
+      extractFunction(serviceWorkerSource, "renewBackgroundSyncLease"),
       extractFunction(serviceWorkerSource, "firestoreRestValue"),
       extractFunction(serviceWorkerSource, "writeBackgroundSyncDocument"),
       extractFunction(serviceWorkerSource, "syncBackgroundOutbox"),
@@ -256,9 +250,9 @@ test("background sync drains the environment outbox and retains failed writes", 
     },
     successDb,
   );
-  await successContext.syncBackgroundOutbox("staging2");
+  await successContext.syncBackgroundOutbox("staging");
   assert.equal(successDb.queue.size, 0);
-  assert.match(requests[0], /documents\/stage2_items\/itm_12_std/);
+  assert.match(requests[0], /documents\/stage_items\/itm_12_std/);
   assert.equal(successDb.metadata.has("lease"), false);
 
   const failedDb = createIndexedDb([{ ...queueEntry }]);
@@ -272,7 +266,7 @@ test("background sync drains the environment outbox and retains failed writes", 
     failedDb,
   );
   await assert.rejects(
-    failedContext.syncBackgroundOutbox("staging2"),
+    failedContext.syncBackgroundOutbox("staging"),
     /Firestore background upload failed \(503\): Temporary failure/,
   );
   assert.equal(failedDb.queue.get(1).status, "pending");
@@ -281,7 +275,7 @@ test("background sync drains the environment outbox and retains failed writes", 
 });
 
 test("local sync signature ignores id and sync metadata only", () => {
-  for (const source of [appSource, staging2AppSource]) {
+  for (const source of [appSource]) {
     const context = vm.createContext({});
     vm.runInContext(extractFunction(source, "_localDataValue"), context);
     const before = {
@@ -323,7 +317,7 @@ test("local sync signature ignores id and sync metadata only", () => {
 });
 
 test("manual force push drains only the durable outbox", () => {
-  for (const source of [appSource, staging2AppSource]) {
+  for (const source of [appSource]) {
     const forcePush = extractFunction(source, "forcePushToFirebase");
     assert.doesNotMatch(forcePush, /deduplicateSales\(/);
     assert.match(forcePush, /processSyncQueue\(true\)/);

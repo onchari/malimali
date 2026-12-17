@@ -4,15 +4,9 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const CACHE_VERSION = "2026.12.17.02";
-const IS_STAGING2_DEPLOYMENT = self.location.pathname
-  .split("/")
-  .includes("staging2");
-const CACHE_PREFIX = IS_STAGING2_DEPLOYMENT ? "mgs-staging2-" : "mandela-";
-const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
-const FIREBASE_CACHE = IS_STAGING2_DEPLOYMENT
-  ? "firebase-sdk-staging2-v1"
-  : "firebase-sdk-v1";
+const CACHE_VERSION = "2026.12.17.10";
+const CACHE_NAME = `mandela-${CACHE_VERSION}`;
+const FIREBASE_CACHE = "firebase-sdk-v1";
 
 const APP_FILES = [
   "./",
@@ -192,10 +186,6 @@ const BACKGROUND_FIREBASE_CONFIG = {
 const BACKGROUND_SYNC_ENVIRONMENTS = {
   production: { database: "InventoryApp", collectionPrefix: "" },
   staging: { database: "InventoryApp_staging", collectionPrefix: "stage_" },
-  staging2: {
-    database: "InventoryApp_staging2",
-    collectionPrefix: "stage2_",
-  },
 };
 
 function openBackgroundSyncDatabase(name) {
@@ -243,6 +233,29 @@ function deleteBackgroundSyncEntry(database, id) {
   });
 }
 
+function completeBackgroundSyncEntry(database, id, resume) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(
+      ["sync_queue", "sync_meta"],
+      "readwrite",
+    );
+    transaction.objectStore("sync_queue").delete(id);
+    if (resume) {
+      transaction.objectStore("sync_meta").put({
+        key: resume.key,
+        done: resume.done,
+        total: resume.total,
+        updatedAt: Date.now(),
+      });
+    }
+    transaction.oncomplete = resolve;
+    transaction.onerror = () =>
+      reject(transaction.error || new Error("Unable to acknowledge sync"));
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Sync acknowledgement aborted"));
+  });
+}
+
 function acquireBackgroundSyncLease(database, owner) {
   return new Promise((resolve, reject) => {
     const transaction = database.transaction("sync_meta", "readwrite");
@@ -283,6 +296,51 @@ function releaseBackgroundSyncLease(database, owner) {
       reject(transaction.error || new Error("Unable to release sync lease"));
     transaction.onabort = () =>
       reject(transaction.error || new Error("Unable to release sync lease"));
+  });
+}
+
+function compareBackgroundHlc(left, right) {
+  const leftHlc =
+    left && typeof left === "object"
+      ? left
+      : { wall: Number(left) || 0, counter: 0, clientId: "" };
+  const rightHlc =
+    right && typeof right === "object"
+      ? right
+      : { wall: Number(right) || 0, counter: 0, clientId: "" };
+  const wallDelta =
+    (Number(leftHlc.wall) || 0) - (Number(rightHlc.wall) || 0);
+  if (wallDelta !== 0) return wallDelta;
+  const counterDelta =
+    (Number(leftHlc.counter) || 0) - (Number(rightHlc.counter) || 0);
+  if (counterDelta !== 0) return counterDelta;
+  const leftClient = String(leftHlc.clientId || "");
+  const rightClient = String(rightHlc.clientId || "");
+  return leftClient === rightClient ? 0 : leftClient < rightClient ? -1 : 1;
+}
+
+function renewBackgroundSyncLease(database, owner) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("sync_meta", "readwrite");
+    const store = transaction.objectStore("sync_meta");
+    const request = store.get("lease");
+    request.onsuccess = () => {
+      const lease = request.result;
+      if (!lease || lease.owner !== owner) {
+        resolve(false);
+        return;
+      }
+      store.put({
+        key: "lease",
+        owner,
+        until: Date.now() + 120000,
+      });
+    };
+    request.onerror = () =>
+      reject(request.error || new Error("Unable to renew sync lease"));
+    transaction.oncomplete = () => resolve(true);
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Unable to renew sync lease"));
   });
 }
 
@@ -353,6 +411,7 @@ async function syncBackgroundOutbox(environment) {
   if (!config) throw new Error("Unknown background sync environment");
   const database = await openBackgroundSyncDatabase(config.database);
   let leaseOwner = null;
+  let leaseRenewTimer = null;
   try {
     if (
       !database.objectStoreNames.contains("sync_queue") ||
@@ -368,15 +427,73 @@ async function syncBackgroundOutbox(environment) {
     if (!(await acquireBackgroundSyncLease(database, leaseOwner)))
       throw new Error("Another sync process is already running");
 
-    const entries = (await readBackgroundSyncStore(database, "sync_queue"))
+    const allEntries = await readBackgroundSyncStore(database, "sync_queue");
+    const staleBefore = Date.now() - 30000;
+    for (const entry of allEntries) {
+      if (
+        entry.status === "processing" &&
+        (entry.processingAt || entry.createdAt || 0) < staleBefore
+      ) {
+        entry.status = "pending";
+        delete entry.processingAt;
+        await writeBackgroundSyncEntry(database, entry);
+      }
+    }
+    const queuedEntries = (await readBackgroundSyncStore(database, "sync_queue"))
       .filter(
         (entry) =>
           entry.status !== "done" && entry.status !== "dead-letter",
       )
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    const newestByRecord = new Map();
+    for (const entry of queuedEntries) {
+      const key =
+        String(entry.collection || "") +
+        ":" +
+        String(entry.recordKey || "");
+      const previous = newestByRecord.get(key);
+      if (!previous) {
+        newestByRecord.set(key, entry);
+      } else {
+        const previousVersion =
+          previous.payload?._syncVersion ||
+          previous.payload?._hlc ||
+          previous.createdAt ||
+          0;
+        const nextVersion =
+          entry.payload?._syncVersion ||
+          entry.payload?._hlc ||
+          entry.createdAt ||
+          0;
+        if (
+          typeof nextVersion === "object" ||
+          typeof previousVersion === "object"
+            ? compareBackgroundHlc(nextVersion, previousVersion) >= 0
+            : Number(nextVersion) >= Number(previousVersion)
+        )
+          newestByRecord.set(key, entry);
+      }
+    }
+    const entries = Array.from(newestByRecord.values()).sort(
+      (a, b) => (a.createdAt || 0) - (b.createdAt || 0),
+    );
+    const retainedIds = new Set(entries.map((entry) => entry.id));
+    for (const entry of queuedEntries) {
+      if (!retainedIds.has(entry.id))
+        await deleteBackgroundSyncEntry(database, entry.id);
+    }
 
+    if (typeof setInterval === "function") {
+      leaseRenewTimer = setInterval(() => {
+        renewBackgroundSyncLease(database, leaseOwner).catch(() => {});
+      }, 60000);
+    }
+
+    let processed = 0;
     for (const entry of entries) {
       if (!(await acquireBackgroundSyncLease(database, leaseOwner)))
+        throw new Error("Background sync lease was lost");
+      if (!(await renewBackgroundSyncLease(database, leaseOwner)))
         throw new Error("Background sync lease was lost");
       entry.status = "processing";
       entry.processingAt = Date.now();
@@ -393,7 +510,15 @@ async function syncBackgroundOutbox(environment) {
           entry.recordKey,
           payload,
         );
-        await deleteBackgroundSyncEntry(database, entry.id);
+        await completeBackgroundSyncEntry(database, entry.id, {
+          key:
+            "sync_resume:" +
+            encodeURIComponent(environment) +
+            ":push",
+          done: processed + 1,
+          total: entries.length,
+        });
+        processed++;
       } catch (error) {
         entry.status = "pending";
         entry.lastError = error.message || String(error);
@@ -415,6 +540,8 @@ async function syncBackgroundOutbox(environment) {
     )
       await backgroundSync.register("firebase-sync-" + environment);
   } finally {
+    if (leaseRenewTimer && typeof clearInterval === "function")
+      clearInterval(leaseRenewTimer);
     if (leaseOwner) await releaseBackgroundSyncLease(database, leaseOwner);
     database.close();
   }
