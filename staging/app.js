@@ -12245,6 +12245,35 @@ function _formatSyncHistoryDuration(log) {
     : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
+function _formatSyncHistoryAge(value) {
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return "—";
+  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (seconds < 60) return "Just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+function _formatSyncHistoryType(log) {
+  const labels = {
+    incremental_pull: "Incremental download",
+    full_pull: "Full download",
+    realtime: "Realtime update",
+    upload: "Queued upload",
+    background_upload: "Background upload",
+  };
+  if (labels[log.syncType]) return labels[log.syncType];
+  return log.direction === "pull"
+    ? "Incremental download"
+    : log.direction === "push"
+      ? "Queued upload"
+      : "Unknown";
+}
+
 async function renderSyncHistory() {
   const body = document.getElementById("sync-history-rows");
   const summary = document.getElementById("sync-history-summary");
@@ -12261,18 +12290,43 @@ async function renderSyncHistory() {
       counts[status] = (counts[status] || 0) + 1;
       return counts;
     }, {});
-    summary.textContent = logs.length
-      ? `Showing ${logs.length} recent attempts on this device` +
-        Object.entries(statusCounts)
-          .map(([status, count]) => ` · ${status.replace("_", " ")}: ${count}`)
-          .join("")
-      : "No sync attempts have been logged on this device yet.";
+    const needsAttention = ["partial", "blocked", "failed", "interrupted"]
+      .reduce((count, status) => count + (statusCounts[status] || 0), 0);
+    const recordsProcessed = logs.reduce(
+      (count, log) => count + (Number(log.recordsProcessed) || 0),
+      0,
+    );
+    const metrics = [
+      ["Attempts", logs.length, "recent on this device"],
+      ["Successful", statusCounts.passed || 0, "completed syncs"],
+      ["Needs attention", needsAttention, "issues to review"],
+      ["Records processed", recordsProcessed, "across these attempts"],
+    ];
+    summary.replaceChildren();
+    for (const [label, value, note] of metrics) {
+      const card = document.createElement("div");
+      card.className = "sync-history-stat";
+      if (label === "Needs attention") card.dataset.tone = "attention";
+
+      const title = document.createElement("span");
+      title.className = "sync-history-stat-label";
+      title.textContent = label;
+      const count = document.createElement("strong");
+      count.className = "sync-history-stat-value";
+      count.textContent = fmtN(value);
+      const detail = document.createElement("small");
+      detail.className = "sync-history-stat-note";
+      detail.textContent = note;
+      card.append(title, count, detail);
+      summary.appendChild(card);
+    }
 
     if (!logs.length) {
       const row = document.createElement("tr");
       const cell = document.createElement("td");
-      cell.colSpan = 9;
-      cell.textContent = "Sync attempts will appear here.";
+      cell.colSpan = 7;
+      cell.className = "sync-history-empty";
+      cell.textContent = "Sync attempts will appear here after your first sync.";
       row.appendChild(cell);
       body.appendChild(row);
       return;
@@ -12280,31 +12334,82 @@ async function renderSyncHistory() {
 
     for (const log of logs) {
       const row = document.createElement("tr");
-      const addCell = (value, className = "") => {
+      const addCell = (value, className = "", label = "") => {
         const cell = document.createElement("td");
         if (className) cell.className = className;
+        if (label) cell.dataset.label = label;
         cell.textContent = value;
         row.appendChild(cell);
         return cell;
       };
-      addCell(_formatSyncHistoryTime(log.startedAt));
-      addCell(_formatSyncHistoryTime(log.finishedAt));
 
-      const deviceCell = addCell("");
-      deviceCell.className = "sync-history-device";
+      const timeCell = addCell("", "sync-history-time", "Time");
+      for (const entryData of [
+        {
+          label: "Started",
+          value: log.startedAt
+            ? _formatSyncHistoryTime(log.startedAt)
+            : "Not recorded",
+          dateTime: log.startedAt,
+        },
+        {
+          label: "Finished",
+          value: log.finishedAt
+            ? _formatSyncHistoryTime(log.finishedAt)
+            : log.status === "in_progress"
+              ? "In progress"
+              : "Not recorded",
+          dateTime: log.finishedAt,
+        },
+        {
+          label: "Duration",
+          value: _formatSyncHistoryDuration(log),
+        },
+        {
+          label: "How long ago",
+          value: _formatSyncHistoryAge(log.finishedAt || log.startedAt),
+        },
+      ]) {
+        const entry = document.createElement("div");
+        entry.className = "sync-history-time-entry";
+        const caption = document.createElement("span");
+        caption.className = "sync-history-time-label";
+        caption.textContent = entryData.label;
+        const value = document.createElement(
+          entryData.dateTime ? "time" : "span",
+        );
+        value.className = "sync-history-time-value";
+        value.textContent = entryData.value;
+        if (entryData.dateTime) {
+          const parsed = new Date(entryData.dateTime);
+          if (Number.isFinite(parsed.getTime()))
+            value.dateTime = parsed.toISOString();
+        }
+        entry.append(caption, value);
+        timeCell.appendChild(entry);
+      }
+
+      const deviceCell = addCell("", "sync-history-device", "Device");
       const deviceName = document.createElement("strong");
       deviceName.textContent = log.deviceName || "This device";
       const deviceId = document.createElement("small");
       deviceId.textContent = log.deviceId || "Device ID unavailable";
       deviceCell.append(deviceName, deviceId);
 
-      addCell(
+      const activityCell = addCell("", "sync-history-activity", "Activity");
+      const direction = document.createElement("span");
+      direction.className = "sync-history-direction";
+      direction.dataset.direction = log.direction || "unknown";
+      direction.textContent =
         log.direction === "pull"
           ? "Download"
           : log.direction === "push"
             ? "Upload"
-            : log.direction || "Unknown",
-      );
+            : log.direction || "Unknown";
+      const syncType = document.createElement("small");
+      syncType.textContent = _formatSyncHistoryType(log);
+      activityCell.append(direction, syncType);
+
       const synced = Object.entries(log.collectionCounts || {})
         .filter(([, count]) => Number(count) > 0)
         .map(([collection, count]) => `${collection} (${count})`)
@@ -12314,15 +12419,27 @@ async function renderSyncHistory() {
           (log.collections && log.collections.length
             ? log.collections.join(", ")
             : "No records changed"),
+        "sync-history-changed",
+        "Data changed",
       );
-      const recordSummary =
+      const recordCell = addCell("", "sync-history-records", "Records");
+      const recordCount = document.createElement("strong");
+      recordCount.textContent =
         log.direction === "pull"
-          ? `${Number(log.recordsProcessed) || 0} applied / ${Number(log.recordsTotal) || 0} read`
-          : `${Number(log.recordsProcessed) || 0} uploaded / ${Number(log.recordsTotal) || 0} queued`;
-      addCell(
-        recordSummary +
-          (log.recordsFailed ? ` · ${log.recordsFailed} failed` : ""),
-      );
+          ? `${Number(log.recordsProcessed) || 0} applied`
+          : `${Number(log.recordsProcessed) || 0} uploaded`;
+      const recordDetail = document.createElement("small");
+      recordDetail.textContent =
+        log.direction === "pull"
+          ? `${Number(log.recordsTotal) || 0} read`
+          : `${Number(log.recordsTotal) || 0} queued`;
+      recordCell.append(recordCount, recordDetail);
+      if (log.recordsFailed) {
+        const failed = document.createElement("small");
+        failed.className = "sync-history-records-failed";
+        failed.textContent = `${log.recordsFailed} failed`;
+        recordCell.appendChild(failed);
+      }
 
       let status = log.status || "unknown";
       const age = Date.now() - Date.parse(log.startedAt);
@@ -12332,16 +12449,91 @@ async function renderSyncHistory() {
         age > 15 * 60 * 1000
       )
         status = "interrupted";
-      const statusCell = addCell("");
+      const statusCell = addCell("", "sync-history-result", "Result");
       const badge = document.createElement("span");
       badge.className = "sync-history-status";
       badge.dataset.status = status;
-      badge.textContent = status.replace("_", " ");
-      statusCell.appendChild(badge);
+      badge.textContent = status.replace(/[_-]+/g, " ");
+      const expandable =
+        ["partial", "failed", "blocked", "interrupted"].includes(status) ||
+        Boolean(log.error) ||
+        Number(log.recordsFailed) > 0;
+      if (expandable) {
+        const details = document.createElement("details");
+        details.className = "sync-history-failure";
+        const toggle = document.createElement("summary");
+        toggle.append(badge);
+        const action = document.createElement("span");
+        action.className = "sync-history-failure-action";
+        action.textContent = "Details";
+        toggle.appendChild(action);
+        details.appendChild(toggle);
 
-      addCell(_formatSyncHistoryDuration(log));
-      const errorCell = addCell(log.error || "", "sync-history-error");
-      if (log.error) errorCell.title = log.error;
+        const content = document.createElement("div");
+        content.className = "sync-history-failure-content";
+        if (log.error) {
+          const error = document.createElement("p");
+          error.className = "sync-history-failure-message";
+          error.textContent = log.error;
+          content.appendChild(error);
+        }
+        if (Number(log.recordsFailed) > 0) {
+          const count = document.createElement("p");
+          count.className = "sync-history-failure-count";
+          count.textContent = `${Number(log.recordsFailed)} record(s) failed`;
+          content.appendChild(count);
+        }
+
+        const failures = Array.isArray(log.failureDetails)
+          ? log.failureDetails.filter(
+              (detail) => detail && typeof detail === "object",
+            )
+          : [];
+        if (failures.length) {
+          const list = document.createElement("ul");
+          list.className = "sync-history-failure-list";
+          for (const failure of failures) {
+            const item = document.createElement("li");
+            const descriptor = [
+              failure.collection,
+              failure.operation,
+              failure.recordKey,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            if (descriptor) {
+              const label = document.createElement("strong");
+              label.textContent = descriptor;
+              item.appendChild(label);
+            }
+            if (failure.error) {
+              const message = document.createElement("p");
+              message.textContent = failure.error;
+              item.appendChild(message);
+            }
+            list.appendChild(item);
+          }
+          content.appendChild(list);
+        }
+        if (Number(log.failureDetailsOmitted) > 0) {
+          const omitted = document.createElement("p");
+          omitted.className = "sync-history-failure-count";
+          omitted.textContent = `${Number(log.failureDetailsOmitted)} additional failure(s) not shown`;
+          content.appendChild(omitted);
+        }
+        if (!content.childElementCount) {
+          const unavailable = document.createElement("p");
+          unavailable.className = "sync-history-failure-message";
+          unavailable.textContent =
+            "No detailed failure information was recorded for this attempt.";
+          content.appendChild(unavailable);
+        }
+        details.appendChild(content);
+        statusCell.appendChild(details);
+      } else {
+        statusCell.appendChild(badge);
+      }
+
       body.appendChild(row);
     }
   } catch (error) {
@@ -12514,9 +12706,8 @@ window.resetAndRebuildDB = resetAndRebuildDB;
 
 // ═══════════════════════════════════════════════════════════════════
 // DEVELOPMENT SEED DATA
-// Realistic dummy items/sales/wishlist/finance records used ONLY to
-// populate the Development environment's own database. Never runs
-// against production - see the guards in rebuildDevDatabaseWithSeed().
+// Realistic dummy items/sales/wishlist/finance records used only by the
+// isolated Development database or an explicit Staging seed reset.
 // ═══════════════════════════════════════════════════════════════════
 const DEV_SEED_STANDARD_ITEMS = [
   // Clothes
@@ -13863,6 +14054,96 @@ async function rebuildDevDatabaseWithSeed() {
   }
 }
 window.rebuildDevDatabaseWithSeed = rebuildDevDatabaseWithSeed;
+
+async function rebuildStagingDatabaseWithSeed() {
+  if (
+    getFirebaseEnv() !== "staging" ||
+    DB_NAME !== "InventoryApp_staging" ||
+    currentUser?.role !== "super"
+  ) {
+    toast(
+      "Error: Sample data can only be loaded into this device's Staging database by a super user",
+      "err",
+    );
+    return;
+  }
+
+  const input = prompt(
+    "RESET LOCAL STAGING DATABASE\n\n" +
+      "This permanently replaces the local Staging database on this device " +
+      "with the Development sample dataset. Unsent local Staging changes " +
+      "will be removed.\n\n" +
+      "Staging cloud data is not deleted. The sample changes may sync to " +
+      "Staging only; Production is blocked.\n\n" +
+      "Type SEED to confirm:",
+  );
+  if (input !== "SEED") {
+    toast("Staging seed reset cancelled", "");
+    return;
+  }
+
+  try {
+    toast("Rebuilding local Staging data...", "");
+    await _withSyncLock(() =>
+      _withSyncLease(async () => {
+        await DB.clearAll([
+          STORES.ITEMS,
+          STORES.SALES,
+          STORES.SIZES,
+          STORES.FINANCES,
+          STORES.BDAYS,
+          STORES.TYPES,
+          STORES.WISHLIST,
+          STORES.PURCHASE_BUDGETS,
+          "customers",
+          "customer_txns",
+          "stock_moves",
+          "photos",
+          "sync_queue",
+          "sync_dead_letters",
+          "sync_audit",
+          "deleted_sales",
+          "deleted_finances",
+        ]);
+        for (const entry of await dbAll("sync_meta")) {
+          if (String(entry.key || "").startsWith("sync-log:"))
+            await dbDelete("sync_meta", entry.key);
+        }
+
+        allItems = [];
+        activeDay = null;
+        types = [];
+        _selectedWishlistIds.clear();
+        _activeWishlistView = "main";
+        clearAllPhotoCache();
+        _clearAllDayReconKeys();
+
+        await loadTypes();
+        await seedDevDatabase();
+        await runStockLedgerMigrationCutover();
+        await loadActiveDay();
+      }),
+    );
+
+    allItems = await dbAll("items");
+    await enrichShoeItems(allItems);
+    await renderList();
+    await renderDashboard();
+    updateHeader();
+    await updateLowStockBadge();
+    await renderWishlistPage();
+    await renderPurchaseBudget();
+    await renderDaySessionsList();
+    renderDayState();
+    await renderSyncHistory();
+    updateSyncDot();
+    toast("Local Staging database rebuilt with sample data.", "ok");
+  } catch (error) {
+    toast("Error: Staging seed reset failed: " + error.message, "err");
+    console.error("[STAGING SEED]", error);
+  }
+}
+window.rebuildStagingDatabaseWithSeed = rebuildStagingDatabaseWithSeed;
 
 async function resetAllData() {
   if (getFirebaseEnv() === "development") {
@@ -15694,6 +15975,7 @@ if (
       checkPublishedAppVersion();
       navigator.serviceWorker.addEventListener("message", (e) => {
         if (e.data && e.data.type === "BACKGROUND_SYNC") {
+          if (_activeSettingsTab === "sync-logs") renderSyncHistory();
           if (fbReady && fbDb && navigator.onLine)
             forcePushToFirebase(true)
               .then(() => pullFromFirebase(true))
@@ -15704,6 +15986,7 @@ if (
                 updateSyncDot();
               });
         } else if (e.data && e.data.type === "BACKGROUND_SYNC_FAILED") {
+          if (_activeSettingsTab === "sync-logs") renderSyncHistory();
           _lastSyncError = e.data.error || "Background sync failed";
           setFbStatus("error");
           console.error("[SYNC] background sync failed:", _lastSyncError);
