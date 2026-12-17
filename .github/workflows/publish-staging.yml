@@ -15,6 +15,7 @@ on:
       - Sales/**
       - staging/index.html
       - staging/manifest.json
+      - staging/sw.js
       - 404.html
       - dreams-pos-main/**
       - .github/workflows/publish-staging.yml
@@ -49,6 +50,7 @@ jobs:
         run: |
           cp source/staging/index.html site/staging/index.html
           cp source/staging/manifest.json site/staging/manifest.json
+          cp source/staging/sw.js site/staging/sw.js
           cp source/app.js site/staging/app.js
           cp source/stock-reconciliation.js site/staging/stock-reconciliation.js
           cp source/app.css site/staging/app.css

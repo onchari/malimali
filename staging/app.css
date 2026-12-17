@@ -6652,7 +6652,9 @@ body::after {
     flex-shrink: 1;
   }
 }
-body[data-firebase-env="development"]::before {
+body[data-firebase-env="development"]::before,
+body[data-firebase-env="staging"]::before,
+body[data-local-host="true"]::before {
   position: fixed;
   top: 0;
   left: 0;
@@ -6667,6 +6669,16 @@ body[data-firebase-env="development"]::before {
 }
 body[data-firebase-env="development"]::before {
   content: "DEVELOPMENT";
+  background: #f59e0b;
+  color: #78350f;
+}
+body[data-firebase-env="staging"]::before {
+  content: "STAGING";
+  background: #3b82f6;
+  color: #fff;
+}
+body[data-local-host="true"]::before {
+  content: "LOCALHOST";
   background: #f59e0b;
   color: #78350f;
 }

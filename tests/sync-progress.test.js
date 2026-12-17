@@ -2568,6 +2568,7 @@ test("local apps can select Staging but cannot access Production", async () => {
     context.DB_NAME = "InventoryApp_staging";
     context.currentUser = { role: "super" };
     context.updateFirebaseEnvUI();
+    assert.equal(context.document.body.dataset.localHost, "true", name);
     assert.equal(elements.get("fb-env-prod").style.display, "none", name);
     assert.equal(elements.get("fb-env-stage").classList.active, true, name);
     assert.equal(elements.get("fb-sync-actions-wrap").style.display, "", name);
@@ -2588,6 +2589,33 @@ test("local apps can select Staging but cannot access Production", async () => {
     assert.equal(context.isLocalHost(), true, `${name}: local network`);
     context.location.hostname = "example.com";
     assert.equal(context.isLocalHost(), false, `${name}: public host`);
+    context.updateFirebaseEnvUI();
+    assert.equal(context.document.body.dataset.firebaseEnv, "staging", name);
+    assert.equal(context.document.body.dataset.localHost, "false", name);
+    context.location.pathname = "/";
+    storedEnvironment = "production";
+    context.updateFirebaseEnvUI();
+    assert.equal(context.document.body.dataset.firebaseEnv, "production", name);
+    assert.equal(context.document.body.dataset.localHost, "false", name);
+  }
+});
+
+test("only local and Staging environments show environment banners", () => {
+  const styles = [
+    fs.readFileSync(path.resolve(__dirname, "..", "app.css"), "utf8"),
+    fs.readFileSync(path.resolve(__dirname, "..", "staging", "app.css"), "utf8"),
+  ];
+
+  for (const css of styles) {
+    assert.match(
+      css,
+      /body\[data-local-host="true"\]::before\s*\{[^}]*content:\s*"LOCALHOST"/s,
+    );
+    assert.match(
+      css,
+      /body\[data-firebase-env="staging"\]::before\s*\{[^}]*content:\s*"STAGING"/s,
+    );
+    assert.doesNotMatch(css, /body\[data-firebase-env="production"\]::before/);
   }
 });
 

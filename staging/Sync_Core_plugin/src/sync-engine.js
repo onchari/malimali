@@ -1726,6 +1726,7 @@ function updateFirebaseEnvUI() {
         : "none";
   }
   document.body.dataset.firebaseEnv = env;
+  document.body.dataset.localHost = String(isLocal);
   const nameEl = document.getElementById("fb-env-name");
   if (nameEl) nameEl.textContent = cfg.label;
   const projectEl = document.getElementById("fb-env-project");

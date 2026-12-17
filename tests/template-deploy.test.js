@@ -10,6 +10,8 @@ const workflow = fs.readFileSync(
 
 test("template updates publish staging and its scoped root fallback", () => {
   assert.match(workflow, /- dreams-pos-main\/\*\*/);
+  assert.match(workflow, /- staging\/sw\.js/);
+  assert.match(workflow, /cp source\/staging\/sw\.js site\/staging\/sw\.js/);
   assert.match(
     workflow,
     /cp -R source\/dreams-pos-main\/\. site\/staging\//,
