@@ -4,8 +4,14 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const appSource = fs.readFileSync(
-  path.resolve(__dirname, "..", "app.js"),
+const syncEngineSource = fs.readFileSync(
+  path.resolve(
+    __dirname,
+    "..",
+    "Sync_Core_plugin",
+    "src",
+    "sync-engine.js",
+  ),
   "utf8",
 );
 
@@ -43,8 +49,8 @@ function createValidator(stores) {
   });
   vm.runInContext(
     [
-      extractFunction(appSource, "_decodeProductionBackupValue"),
-      extractFunction(appSource, "validateProductionJsonBackup"),
+      extractFunction(syncEngineSource, "_decodeProductionBackupValue"),
+      extractFunction(syncEngineSource, "validateProductionJsonBackup"),
     ].join("\n"),
     context,
   );

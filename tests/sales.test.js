@@ -6,6 +6,14 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const engineSource = fs.readFileSync(
+  path.join(root, "Sync_Core_plugin", "src", "sync-engine.js"),
+  "utf8",
+);
+const stagingEngineSource = fs.readFileSync(
+  path.join(root, "staging", "Sync_Core_plugin", "src", "sync-engine.js"),
+  "utf8",
+);
 const salesSource = fs.readFileSync(
   path.join(root, "Sales", "sales.js"),
   "utf8",
@@ -75,8 +83,8 @@ function createContext(functionSources, globals = {}) {
 }
 
 for (const [environment, source] of [
-  ["production", appSource],
-  ["Staging", fs.readFileSync(path.join(root, "staging", "app.js"), "utf8")],
+  ["production", engineSource],
+  ["Staging", stagingEngineSource],
 ]) {
   test(`item natural keys keep different footwear sizes separate in ${environment}`, () => {
     const context = createContext([
@@ -387,12 +395,16 @@ test("previous-day sale edits persist day totals with the sale atomically", asyn
       },
     };
     const context = createContext(
-      [extractFunction(source, "persistSaleEditAtomically")],
+      [
+        extractFunction(engineSource, "stableSaleFbId"),
+        extractFunction(source, "persistSaleEditAtomically"),
+      ],
       {
         db,
         _dbReady: () => true,
         _appDbReady: true,
         _syncClock: 0,
+        _syncOutboxEnabled: () => true,
         _syncClient: () => "test-client",
         _syncUuid: () => `test-mutation-${++syncId}`,
         _prepareSyncRecord(collection, record) {
@@ -647,6 +659,7 @@ test("quick sale without inventory writes only the sale and its sync record", as
       _dbReady: () => true,
       _appDbReady: true,
       _syncClock: 0,
+      _syncOutboxEnabled: () => true,
       _syncClient: () => "test-client",
       _syncUuid: () => "test-mutation",
       _prepareSyncRecord(_store, record) {

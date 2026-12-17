@@ -1,0 +1,56 @@
+# Sync Core Plugin
+
+The Sync Core Plugin contains the app's always-on Firebase sync engine. It is
+loaded as a classic script before `app.js` in both Production and Staging. It
+must remain available regardless of whether the optional sync UI plugin is
+enabled.
+
+## Responsibilities
+
+- Firebase initialization, environment-aware collection names, and realtime
+  listeners.
+- Durable outbox processing, leases, retries, dead-letter handling, push/pull,
+  recovery, and sync status.
+- Cloud restore, duplicate reconciliation, and sync administration actions
+  currently grouped with the engine.
+
+The host retains IndexedDB schema management and the transaction-level local
+write adapters. Business writes and their outbox records must remain atomic in
+the same IndexedDB transaction. The engine consumes those host-provided
+adapters, DB helpers, UI feedback helpers, and Firebase imports.
+
+## Relationship IDs
+
+IndexedDB auto-increment IDs are local to each device and must not be used as
+cross-device foreign keys. Outbound sales, shoe sizes, stock moves, and stocked
+wishlist/purchase-history references carry stable item document IDs
+(`itemFbId`, or `stockedItemFbId` for wishlist records); stock moves also carry
+`sizeFbId`. Pulls translate those stable IDs back to the receiving device's
+local IDs. Legacy records can use source client/ID mappings; ambiguous
+stock-move references fail visibly rather than being attached to a possibly
+unrelated local item.
+
+## Conflict-safe writes
+
+Foreground outbox writes compare the queued HLC/version with the current
+Firestore document inside a transaction. If the cloud version wins, the
+incoming record is reconciled locally instead of overwriting it. Background
+uploads perform the same comparison and condition the REST write on the
+document's `updateTime`; a concurrent change is re-read before retrying.
+Incoming HLCs (or legacy sync versions when no HLC exists) advance the
+persisted device clock before the record is applied, so the next local
+mutation sorts after every observed remote mutation.
+
+## Loading and compatibility
+
+`src/sync-engine.js` is a dependency-free browser classic script. Load it after
+the feature scripts but before `app.js`. The existing global functions and
+state variables are preserved to avoid changing inventory, sales, settings,
+and service-worker integrations.
+
+`Sync_UI_plugin` remains a separate optional presentation layer. Do not make
+the core engine conditional on the UI plugin's enabled state.
+
+Production and Staging must use matching engine files. The service worker
+pre-caches both the versioned and unversioned engine URLs; bump its cache
+version whenever the app is deployed.

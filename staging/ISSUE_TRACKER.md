@@ -1,7 +1,7 @@
 # Issue Tracker
 
 Static code-review findings for the current Dashboard, Inventory, Sales,
-Operations, Settings, and shared application services, reviewed on 2026-10-14.
+Operations, Settings, and shared application services, reviewed on 2026-12-17.
 This tracker lists unresolved findings and improvements only; completed entries
 have been removed. Some findings still require runtime or configuration verification.
 
@@ -28,6 +28,19 @@ Risks that depend on intended behavior or external configuration are labeled.
 | CORE-002 | Settings / PWA Sync | Medium (verify) | 4 | PWA-I001 | Implemented | The service worker now drains the durable upload queue directly when Background Sync is available, while retaining changes on failure. Browser scheduling remains best-effort; pulls and realtime updates require the app to be open. | `sw.js` `sync` handler; `app.js` queue registration |
 | OPS-002 | Operations / Diagnostics | Medium (verify) | 6 | OPS-I002 | Open | The standalone ledger reconciliation may double-count footwear opening stock: migration can create a parent-item opening movement as well as per-size movements, while the diagnostic sums all movements by item and compares them with size totals. This can report false positive variance. Also confirm behavior for ordinary stock histories before treating the output as drift. | `app.js` `runStockLedgerMigrationCutover`; `reconcile.js` `computeDrift` |
 | INV-003 | Inventory | Medium (verify) | 7 | — | Open | Inventory views mix raw `qty` fields with ledger-derived quantity helpers. This can display inconsistent stock after migrations, edits, or partial restocks; static review did not reproduce a specific mismatch. | `Inventory/inventory-items.js` `renderList`, `openSheet`, stock monitor; `app.js` quantity helpers |
+
+## Sync bugs and risks
+
+Static review of the sync engine, host IndexedDB/outbox integration, service
+worker, and reset/restore flows. Production and Staging engine copies were
+checked for parity. Focused sync/background-sync/ledger tests passed (82/82);
+these tests do not cover the edge cases below.
+
+Order is a suggested sequence; dependencies take precedence. Findings are
+static unless explicitly noted.
+
+| ID | Priority | Order | Depends on | Status | Finding | Areas |
+|---|---|---:|---|---|---|---|
 
 ## Improvements
 

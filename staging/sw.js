@@ -4,8 +4,9 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const CACHE_VERSION = "2026.12.17.10";
-const CACHE_NAME = `mandela-${CACHE_VERSION}`;
+const CACHE_VERSION = "2026.12.17.15";
+const CACHE_PREFIX = "mandela-";
+const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
 
 const APP_FILES = [
@@ -14,6 +15,8 @@ const APP_FILES = [
   "./app.css",
   "./app.js",
   "./app.js?v=20261217.01",
+  "./Sync_Core_plugin/src/sync-engine.js",
+  "./Sync_Core_plugin/src/sync-engine.js?v=20261217.01",
   "./Inventory/inventory.html",
   "./Inventory/inventory.html?v=20261217.01",
   "./Inventory/stocklist.html?v=20261217.01",
@@ -221,6 +224,28 @@ function writeBackgroundSyncEntry(database, entry) {
   });
 }
 
+function writeBackgroundSyncMeta(database, value) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("sync_meta", "readwrite");
+    transaction.objectStore("sync_meta").put(value);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () =>
+      reject(transaction.error || new Error("Unable to update sync metadata"));
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Sync metadata transaction aborted"));
+  });
+}
+
+function deleteBackgroundSyncMeta(database, key) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("sync_meta", "readwrite");
+    transaction.objectStore("sync_meta").delete(key);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () =>
+      reject(transaction.error || new Error("Unable to clear sync metadata"));
+  });
+}
+
 function deleteBackgroundSyncEntry(database, id) {
   return new Promise((resolve, reject) => {
     const transaction = database.transaction("sync_queue", "readwrite");
@@ -370,6 +395,131 @@ function firestoreRestValue(value) {
   throw new Error("Unsupported value in background sync payload");
 }
 
+function backgroundFirestoreNumber(fields, name) {
+  const field = fields[name];
+  if (!field) return 0;
+  let value;
+  if (Object.prototype.hasOwnProperty.call(field, "integerValue")) {
+    value = Number(field.integerValue);
+  } else if (Object.prototype.hasOwnProperty.call(field, "doubleValue")) {
+    value = Number(field.doubleValue);
+  } else {
+    throw new Error("Invalid Firestore sync number: " + name);
+  }
+  if (!Number.isFinite(value))
+    throw new Error("Invalid Firestore sync number: " + name);
+  return value;
+}
+
+function backgroundFirestoreString(fields, name) {
+  const field = fields[name];
+  if (!field) return "";
+  if (typeof field.stringValue === "string") return field.stringValue;
+  if (typeof field.timestampValue === "string") return field.timestampValue;
+  throw new Error("Invalid Firestore sync string: " + name);
+}
+
+function backgroundSyncMetadata(document) {
+  const fields = document && document.fields;
+  if (!fields || typeof fields !== "object")
+    throw new Error("Firestore document has invalid fields");
+  const metadata = {
+    _syncVersion: backgroundFirestoreNumber(fields, "_syncVersion"),
+    _syncClient: backgroundFirestoreString(fields, "_syncClient"),
+    _syncUpdatedAt: backgroundFirestoreString(fields, "_syncUpdatedAt"),
+    updatedAt: backgroundFirestoreString(fields, "updatedAt"),
+    createdAt: backgroundFirestoreString(fields, "createdAt"),
+    date: backgroundFirestoreString(fields, "date"),
+  };
+  const hlc = fields._hlc;
+  if (hlc) {
+    if (!hlc.mapValue || !hlc.mapValue.fields)
+      throw new Error("Firestore document has invalid sync clock");
+    const hlcFields = hlc.mapValue.fields;
+    metadata._hlc = {
+      wall: backgroundFirestoreNumber(hlcFields, "wall"),
+      counter: backgroundFirestoreNumber(hlcFields, "counter"),
+      clientId: backgroundFirestoreString(hlcFields, "clientId"),
+    };
+  }
+  return metadata;
+}
+
+function compareBackgroundSyncVersion(left, right) {
+  const leftHlc =
+    left._hlc || {
+      wall: Number(left._syncVersion) || 0,
+      counter: 0,
+      clientId: left._syncClient || "",
+    };
+  const rightHlc =
+    right._hlc || {
+      wall: Number(right._syncVersion) || 0,
+      counter: 0,
+      clientId: right._syncClient || "",
+    };
+  const hlcDelta = compareBackgroundHlc(leftHlc, rightHlc);
+  if (hlcDelta !== 0) return hlcDelta;
+  const leftDate = Date.parse(
+    left._syncUpdatedAt || left.updatedAt || left.createdAt || left.date || "",
+  );
+  const rightDate = Date.parse(
+    right._syncUpdatedAt ||
+      right.updatedAt ||
+      right.createdAt ||
+      right.date ||
+      "",
+  );
+  const dateDelta =
+    (Number.isFinite(leftDate) ? leftDate : 0) -
+    (Number.isFinite(rightDate) ? rightDate : 0);
+  if (dateDelta !== 0) return dateDelta;
+  const leftClient = String(left._syncClient || "");
+  const rightClient = String(right._syncClient || "");
+  return leftClient === rightClient ? 0 : leftClient < rightClient ? -1 : 1;
+}
+
+function attachBackgroundForeignIds(collection, payload, items, shoeSizes) {
+  const itemIdField =
+    collection === "wishlist"
+      ? "stockedItemId"
+      : ["sales", "shoe_sizes", "stock_moves"].includes(collection)
+        ? "itemId"
+        : null;
+  if (itemIdField && payload[itemIdField] != null) {
+    const item = items.find(
+      (record) => String(record.id) === String(payload[itemIdField]),
+    );
+    if (item && item.fbId) {
+      if (collection === "wishlist") payload.stockedItemFbId = item.fbId;
+      else payload.itemFbId = item.fbId;
+      if (collection === "stock_moves" && !payload.itemCode)
+        payload.itemCode = item.code || "";
+    }
+  }
+  if (collection === "stock_moves" && payload.sizeId != null) {
+    const size = shoeSizes.find(
+      (record) => String(record.id) === String(payload.sizeId),
+    );
+    if (size && size.fbId) payload.sizeFbId = size.fbId;
+  }
+  if (
+    collection === "purchase_budgets" &&
+    Array.isArray(payload.purchaseHistory)
+  ) {
+    for (const purchase of payload.purchaseHistory) {
+      if (!purchase || purchase.itemId == null) continue;
+      const item = items.find(
+        (record) => String(record.id) === String(purchase.itemId),
+      );
+      if (!item || !item.fbId) continue;
+      purchase.itemFbId = item.fbId;
+      if (!purchase.itemCode) purchase.itemCode = item.code || "";
+    }
+  }
+  return payload;
+}
+
 async function writeBackgroundSyncDocument(collectionName, documentId, data) {
   const documentPath =
     "https://firestore.googleapis.com/v1/projects/" +
@@ -378,11 +528,40 @@ async function writeBackgroundSyncDocument(collectionName, documentId, data) {
     encodeURIComponent(collectionName) +
     "/" +
     encodeURIComponent(documentId);
-  const response = await fetch(
-    documentPath +
-      "?key=" +
-      encodeURIComponent(BACKGROUND_FIREBASE_CONFIG.apiKey),
-    {
+  const apiKey =
+    "?key=" + encodeURIComponent(BACKGROUND_FIREBASE_CONFIG.apiKey);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const readResponse = await fetch(documentPath + apiKey, {
+      method: "GET",
+    });
+    let remoteDocument = null;
+    if (readResponse.status !== 404) {
+      if (!readResponse.ok) {
+        const detail = await readResponse.text();
+        throw new Error(
+          "Firestore background read failed (" +
+            readResponse.status +
+            "): " +
+            (detail || readResponse.statusText),
+        );
+      }
+      remoteDocument = await readResponse.json();
+      if (!remoteDocument || !remoteDocument.updateTime) {
+        throw new Error(
+          "Firestore background read returned no document update time",
+        );
+      }
+      const remoteMetadata = backgroundSyncMetadata(remoteDocument);
+      if (compareBackgroundSyncVersion(data, remoteMetadata) < 0) {
+        return { uploaded: false, remoteNewer: true };
+      }
+    }
+
+    const precondition = remoteDocument
+      ? "&currentDocument.updateTime=" +
+        encodeURIComponent(remoteDocument.updateTime)
+      : "&currentDocument.exists=false";
+    const response = await fetch(documentPath + apiKey + precondition, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -393,10 +572,16 @@ async function writeBackgroundSyncDocument(collectionName, documentId, data) {
           ]),
         ),
       }),
-    },
-  );
-  if (!response.ok) {
+    });
+    if (response.ok) return { uploaded: true, remoteNewer: false };
+
     const detail = await response.text();
+    const concurrentWrite =
+      response.status === 409 ||
+      response.status === 412 ||
+      (response.status === 400 &&
+        /FAILED_PRECONDITION|ABORTED/i.test(detail));
+    if (concurrentWrite && attempt < 2) continue;
     throw new Error(
       "Firestore background upload failed (" +
         response.status +
@@ -404,6 +589,7 @@ async function writeBackgroundSyncDocument(collectionName, documentId, data) {
         (detail || response.statusText),
     );
   }
+  throw new Error("Firestore background upload exceeded its retry limit");
 }
 
 async function syncBackgroundOutbox(environment) {
@@ -426,6 +612,11 @@ async function syncBackgroundOutbox(environment) {
         : Date.now() + "-" + Math.random().toString(36).slice(2));
     if (!(await acquireBackgroundSyncLease(database, leaseOwner)))
       throw new Error("Another sync process is already running");
+
+    const resumeKey =
+      "sync_resume:" +
+      encodeURIComponent(environment) +
+      ":push";
 
     const allEntries = await readBackgroundSyncStore(database, "sync_queue");
     const staleBefore = Date.now() - 30000;
@@ -456,13 +647,13 @@ async function syncBackgroundOutbox(environment) {
         newestByRecord.set(key, entry);
       } else {
         const previousVersion =
-          previous.payload?._syncVersion ||
           previous.payload?._hlc ||
+          previous.payload?._syncVersion ||
           previous.createdAt ||
           0;
         const nextVersion =
-          entry.payload?._syncVersion ||
           entry.payload?._hlc ||
+          entry.payload?._syncVersion ||
           entry.createdAt ||
           0;
         if (
@@ -477,6 +668,34 @@ async function syncBackgroundOutbox(environment) {
     const entries = Array.from(newestByRecord.values()).sort(
       (a, b) => (a.createdAt || 0) - (b.createdAt || 0),
     );
+    const needsForeignKeys = entries.some(
+      (entry) =>
+        entry.operation !== "delete" &&
+        ["sales", "shoe_sizes", "stock_moves", "wishlist", "purchase_budgets"].includes(
+          entry.collection,
+        ),
+    );
+    const localItems =
+      needsForeignKeys && database.objectStoreNames.contains("items")
+        ? await readBackgroundSyncStore(database, "items")
+        : [];
+    const localShoeSizes =
+      needsForeignKeys && database.objectStoreNames.contains("shoe_sizes")
+        ? await readBackgroundSyncStore(database, "shoe_sizes")
+        : [];
+    const resumeStore = await readBackgroundSyncStore(database, "sync_meta");
+    const existingResume = resumeStore.find(
+      (record) => record.key === resumeKey,
+    );
+    const resumeDone = existingResume
+      ? Math.max(0, Number(existingResume.done) || 0)
+      : 0;
+    await writeBackgroundSyncMeta(database, {
+      key: resumeKey,
+      done: resumeDone,
+      total: Math.max(entries.length, resumeDone + entries.length),
+      updatedAt: Date.now(),
+    });
     const retainedIds = new Set(entries.map((entry) => entry.id));
     for (const entry of queuedEntries) {
       if (!retainedIds.has(entry.id))
@@ -502,9 +721,19 @@ async function syncBackgroundOutbox(environment) {
       try {
         const collectionName =
           config.collectionPrefix + entry.collection;
-        const payload =
+        let payload =
           entry.payload ||
           { fbId: entry.recordKey, _syncDeleted: entry.operation === "delete" };
+        if (entry.operation !== "delete") {
+          payload = attachBackgroundForeignIds(
+            entry.collection,
+            { ...payload },
+            localItems,
+            localShoeSizes,
+          );
+          entry.payload = payload;
+          await writeBackgroundSyncEntry(database, entry);
+        }
         await writeBackgroundSyncDocument(
           collectionName,
           entry.recordKey,
@@ -515,8 +744,8 @@ async function syncBackgroundOutbox(environment) {
             "sync_resume:" +
             encodeURIComponent(environment) +
             ":push",
-          done: processed + 1,
-          total: entries.length,
+          done: resumeDone + processed + 1,
+          total: Math.max(entries.length, resumeDone + entries.length),
         });
         processed++;
       } catch (error) {
@@ -529,6 +758,11 @@ async function syncBackgroundOutbox(environment) {
       }
     }
     const remaining = await readBackgroundSyncStore(database, "sync_queue");
+    const outstanding = remaining.some(
+      (entry) =>
+        entry.status !== "done" && entry.status !== "dead-letter",
+    );
+    if (!outstanding) await deleteBackgroundSyncMeta(database, resumeKey);
     const backgroundSync = self.registration && self.registration.sync;
     if (
       remaining.some(

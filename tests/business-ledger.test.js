@@ -2342,7 +2342,10 @@ for (const appPath of [
 }
 
 test("Production bulk conversion preserves stock and historical sale modes", async () => {
-  const source = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  const source = fs.readFileSync(
+    path.join(root, "Sync_Core_plugin", "src", "sync-engine.js"),
+    "utf8",
+  );
   const stores = {
     items: [
       { id: 1, isRecord: false, qty: 8, qtyCache: 8 },
@@ -2408,7 +2411,10 @@ test("Production bulk conversion preserves stock and historical sale modes", asy
 });
 
 test("Production bulk conversion cannot run from local Development", async () => {
-  const source = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  const source = fs.readFileSync(
+    path.join(root, "Sync_Core_plugin", "src", "sync-engine.js"),
+    "utf8",
+  );
   let pushCount = 0;
   const messages = [];
   const context = vm.createContext({

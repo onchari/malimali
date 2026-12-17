@@ -20,13 +20,16 @@ or remote code. Uninstalling this UI does not remove sync services or business d
 
 The app loads `src/sync-plugin.css`, imports `src/sync-plugin.js` after its main
 scripts, and mounts a quick panel plus a full work view in Settings → Sync &
-Plugins. Both views share the same live host events and existing sync actions;
-the plugin also renders a persistent status strip with connection and queue
-state. The app-wide status bar separates browser network state from Firebase
-connection state, shows progress only when a total is known, and opens the
-Sync & Plugins Settings tab when selected. The plugin's callbacks call the
-existing `runForceSync()` and `syncPushOnly()` functions. The existing sync
-engine remains the only owner of Firebase, IndexedDB, retries, and data transfer.
+Plugins. The always-on Firebase engine lives separately in
+`Sync_Core_plugin/src/sync-engine.js` and is loaded before `app.js`; this UI
+plugin can be disabled without disabling synchronization. Both views share the
+same live host events and existing sync actions; the plugin also renders a
+persistent status strip with connection and queue state. The app-wide status
+bar separates browser network state from Firebase connection state, shows
+progress only when a total is known, and opens the Sync & Plugins Settings tab
+when selected. The plugin's callbacks call the existing `runForceSync()` and
+`syncPushOnly()` functions. The core engine remains the only owner of Firebase,
+IndexedDB sync orchestration, retries, and data transfer.
 
 ## Example (ES modules)
 ```html
