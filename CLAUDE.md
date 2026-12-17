@@ -151,7 +151,7 @@ For footwear: delegates to `saveShoeItems(baseCode, baseName, type)` (line ~1004
 - **No build step** — edit files directly; changes are live immediately in the browser.
 - The shell loads `Inventory/inventory.html`, mounts its templates, then loads three inventory classic scripts, the sync core plugin, and `app.js` in order. The plugin owns Firebase sync orchestration; `app.js` retains schema and atomic local outbox writes.
 - **Schema changes:** increment `DB_VER` (currently `11`) and add a migration branch in `initDB()`'s `onupgradeneeded` handler.
-- **Environments:** localhost/private-network addresses default to `development` (`InventoryApp_dev`, cloud sync disabled). Settings can explicitly switch local testing to `staging` (`InventoryApp_staging`, `stage_` Firestore collections); Production selection and Production clone/deploy actions are blocked locally. The `/staging/` deployment also uses `InventoryApp_staging` and `stage_` collections.
+- **Environments:** localhost/private-network addresses default to `development` (`InventoryApp_dev`, cloud sync disabled). Settings can explicitly switch local testing to `staging` (`InventoryApp_staging`, `stage_` Firestore collections); Production selection and Production clone/deploy actions are blocked locally. Staging cloud sync is tested from the local app; there is no published `/staging/` app.
 - **`window.xxx` exports** are at the bottom of `app.js` (~line 9165+) — required for `onclick=` handlers in `index.html`.
 
 ## Known Patterns
