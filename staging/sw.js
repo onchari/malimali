@@ -4,7 +4,7 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const CACHE_VERSION = "2026.12.17.15";
+const CACHE_VERSION = "2026.12.17.17";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
@@ -14,25 +14,25 @@ const APP_FILES = [
   "./index.html",
   "./app.css",
   "./app.js",
-  "./app.js?v=20261217.01",
+  "./app.js?v=20261217.03",
   "./Sync_Core_plugin/src/sync-engine.js",
-  "./Sync_Core_plugin/src/sync-engine.js?v=20261217.01",
+  "./Sync_Core_plugin/src/sync-engine.js?v=20261217.03",
   "./Inventory/inventory.html",
-  "./Inventory/inventory.html?v=20261217.01",
-  "./Inventory/stocklist.html?v=20261217.01",
+  "./Inventory/inventory.html?v=20261217.03",
+  "./Inventory/stocklist.html?v=20261217.03",
   "./Inventory/inventory.css",
   "./Inventory/navigation.js",
-  "./Inventory/navigation.js?v=20261217.01",
+  "./Inventory/navigation.js?v=20261217.03",
   "./Inventory/inventory-items.js",
-  "./Inventory/inventory-items.js?v=20261217.01",
+  "./Inventory/inventory-items.js?v=20261217.03",
   "./Inventory/inventory-planning.js",
-  "./Inventory/inventory-planning.js?v=20261217.01",
+  "./Inventory/inventory-planning.js?v=20261217.03",
   "./Sales/sales.html",
   "./Sales/sales.css",
-  "./Sales/sales.css?v=20261217.01",
-  "./Sales/sales.html?v=20261217.01",
+  "./Sales/sales.css?v=20261217.03",
+  "./Sales/sales.html?v=20261217.03",
   "./Sales/sales.js",
-  "./Sales/sales.js?v=20261217.01",
+  "./Sales/sales.js?v=20261217.03",
   "./Sync_UI_plugin/src/sync-plugin.js",
   "./Sync_UI_plugin/src/sync-plugin.css",
   "./Sync_UI_plugin/assets/icons/authenticating.svg",
@@ -530,6 +530,18 @@ async function writeBackgroundSyncDocument(collectionName, documentId, data) {
     encodeURIComponent(documentId);
   const apiKey =
     "?key=" + encodeURIComponent(BACKGROUND_FIREBASE_CONFIG.apiKey);
+  const documentName =
+    "projects/" +
+    BACKGROUND_FIREBASE_CONFIG.projectId +
+    "/databases/(default)/documents/" +
+    collectionName +
+    "/" +
+    documentId;
+  const commitUrl =
+    "https://firestore.googleapis.com/v1/projects/" +
+    encodeURIComponent(BACKGROUND_FIREBASE_CONFIG.projectId) +
+    "/databases/(default)/documents:commit" +
+    apiKey;
   for (let attempt = 0; attempt < 3; attempt++) {
     const readResponse = await fetch(documentPath + apiKey, {
       method: "GET",
@@ -557,20 +569,34 @@ async function writeBackgroundSyncDocument(collectionName, documentId, data) {
       }
     }
 
-    const precondition = remoteDocument
-      ? "&currentDocument.updateTime=" +
-        encodeURIComponent(remoteDocument.updateTime)
-      : "&currentDocument.exists=false";
-    const response = await fetch(documentPath + apiKey + precondition, {
-      method: "PATCH",
+    const currentDocument = remoteDocument
+      ? { updateTime: remoteDocument.updateTime }
+      : { exists: false };
+    const response = await fetch(commitUrl, {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        fields: Object.fromEntries(
-          Object.entries(data).map(([key, value]) => [
-            key,
-            firestoreRestValue(value),
-          ]),
-        ),
+        writes: [
+          {
+            update: {
+              name: documentName,
+              fields: Object.fromEntries(
+                Object.entries(data).map(([key, value]) => [
+                  key,
+                  firestoreRestValue(value),
+                ]),
+              ),
+            },
+            updateMask: { fieldPaths: Object.keys(data) },
+            updateTransforms: [
+              {
+                fieldPath: "_serverSyncAt",
+                setToServerValue: "REQUEST_TIME",
+              },
+            ],
+            currentDocument,
+          },
+        ],
       }),
     });
     if (response.ok) return { uploaded: true, remoteNewer: false };
