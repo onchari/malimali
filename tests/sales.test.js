@@ -82,6 +82,41 @@ function createContext(functionSources, globals = {}) {
   return context;
 }
 
+for (const [environment, source] of [
+  ["production", appSource],
+  ["Staging", fs.readFileSync(path.join(root, "staging", "app.js"), "utf8")],
+  ["Staging 2", stage2AppSource],
+]) {
+  test(`item natural keys keep different footwear sizes separate in ${environment}`, () => {
+    const context = createContext([
+      extractFunction(source, "_fbSlug"),
+      extractFunction(source, "stableItemFbId"),
+      extractFunction(source, "_itemNaturalKey"),
+    ]);
+    const size42 = context._itemNaturalKey({
+      code: "ABC",
+      name: "Runner",
+      isShoe: true,
+      dedupKey: "shoe:abc:42",
+    });
+    const size43 = context._itemNaturalKey({
+      code: "ABC",
+      name: "Runner",
+      isShoe: true,
+      dedupKey: "shoe:abc:43",
+    });
+    assert.notEqual(size42, size43);
+    assert.equal(
+      context.stableItemFbId({
+        code: "ABC",
+        isShoe: true,
+        dedupKey: "shoe:abc:42",
+      }),
+      "itm_abc_shoe_abc42",
+    );
+  });
+}
+
 test("split tenders are allocated across cart lines without losing cents", () => {
   const context = createContext([
     extractFunction(salesSource, "_moneyCents"),

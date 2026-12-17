@@ -11,7 +11,7 @@ let db;
 // DB_NAME is resolved per-environment in initDB() - production, staging, and
 // development use separate local IndexedDB databases.
 let DB_NAME = "InventoryApp";
-const DB_VER = 19;
+const DB_VER = 20;
 
 const KEY_SESSION = "mg_session";
 const KEY_LAST_PAGE = "mg_last_page";
@@ -52,7 +52,7 @@ function initDB() {
         keyPath: "id",
         autoIncrement: true,
       });
-      s.createIndex("idx_code", "code", { unique: true });
+      s.createIndex("idx_code", "code", { unique: false });
       s.createIndex("idx_type", "type", { unique: false });
       s.createIndex("idx_fbid", "fbId", { unique: false });
       s.createIndex("idx_is_shoe", "isShoe", { unique: false });
@@ -226,6 +226,29 @@ function initDB() {
         sq.createIndex("idx_op", "opId", { unique: false });
       if (!sq.indexNames.contains("idx_next_attempt"))
         sq.createIndex("idx_next_attempt", "nextAttemptAt", { unique: false });
+    }
+
+    // ── v20: natural-key indexes and variant-safe item codes ─────
+    if (d.objectStoreNames.contains("items")) {
+      const items = req.transaction.objectStore("items");
+      if (items.indexNames.contains("idx_code"))
+        items.deleteIndex("idx_code");
+      if (!items.indexNames.contains("idx_code"))
+        items.createIndex("idx_code", "code", { unique: false });
+      if (!items.indexNames.contains("idx_dedup_key"))
+        items.createIndex("idx_dedup_key", "dedupKey", { unique: false });
+    }
+    for (const [storeName, indexName] of [
+      ["sales", "dedupKey"], ["finances", "dedupKey"],
+      ["business_days", "dedupKey"], ["wishlist", "dedupKey"],
+      ["purchase_budgets", "dedupKey"], ["customers", "dedupKey"],
+      ["customer_txns", "dedupKey"],
+    ]) {
+      if (d.objectStoreNames.contains(storeName)) {
+        const store = req.transaction.objectStore(storeName);
+        if (!store.indexNames.contains("idx_dedup_key"))
+          store.createIndex("idx_dedup_key", indexName, { unique: false });
+      }
     }
 
     // ── v12: customers & customer_txns ────────────────────────────
@@ -1869,20 +1892,43 @@ function _syncIdentity(store, record) {
   if (store === "wishlist" && typeof stableWishFbId === "function")
     return stableWishFbId(record);
   if (store === "purchase_budgets")
-    return "budget_" + (record.id || _syncUuid());
-  if (store === "customers" && record.customerId != null)
-    return "cust_" + record.customerId;
-  if (store === "sales") return "sale_" + _syncUuid();
-  if (store === "finances") return "fin_" + _syncUuid();
-  if (store === "customer_txns") return "ctxn_" + _syncUuid();
+    return stablePurchaseBudgetFbId(record);
+  if (store === "customers")
+    return stableCustomerFbId(record);
+  if (store === "sales") return stableSaleFbId(record);
+  if (store === "finances") return stableFinanceFbId(record);
+  if (store === "customer_txns") return stableCustomerTxnFbId(record);
   return record.id != null ? String(record.id) : "";
 }
 
 function _prepareSyncRecord(store, data) {
   if (!_SYNCABLE_STORES.includes(store) || !data) return data;
   if (!data.fbId) data.fbId = _syncIdentity(store, data);
+  data.dedupKey = _syncNaturalKey(store, data);
   if (!data._syncMutationId) data._syncMutationId = _syncUuid();
   return data;
+}
+
+function _syncNaturalKey(store, record) {
+  if (!record) return "";
+  if (store === "items") return _itemNaturalKey(record);
+  if (store === "shoe_sizes")
+    return String(record.codeSize || (record.itemCode || "") + "_" + (record.size || ""));
+  if (store === "business_days")
+    return "day:" + String(record.businessDate || record.business_date || "");
+  if (store === "sales")
+    return "sale:" + String(record.fbId || stableSaleFbId(record));
+  if (store === "finances")
+    return "fin:" + String(record.fbId || stableFinanceFbId(record));
+  if (store === "wishlist")
+    return "wish:" + String(record.fbId || stableWishFbId(record));
+  if (store === "purchase_budgets")
+    return "budget:" + String(record.fbId || stablePurchaseBudgetFbId(record));
+  if (store === "customers")
+    return "cust:" + String(record.customerId || record.fbId || stableCustomerFbId(record));
+  if (store === "customer_txns")
+    return "txn:" + String(record.fbId || stableCustomerTxnFbId(record));
+  return String(record.fbId || record.id || "");
 }
 
 function _queueRecord(store, record, operation, clock, now) {
@@ -5770,7 +5816,11 @@ async function deleteType(id) {
     for (const did of descIds) await dbDelete("types", did);
     await dbDelete("types", id);
     await loadTypes();
-    renderCategorySettings();
+    await renderCategorySettings();
+    await renderList();
+    await renderDashboard();
+    updateHeader();
+    toast("Category deleted", "ok");
   } catch (e) {
     console.error("[deleteType]", e);
     toast("Error: " + e.message, "err");
@@ -6808,7 +6858,9 @@ async function deleteSavedWishlistList(listId) {
     _activeWishlistView = "saved";
   }
   _selectedWishlistIds.clear();
-  renderWishlistPage();
+  await renderWishlistPage();
+  await renderStockMonitor();
+  await renderStockMonitorSummary();
   const movedSummary = [
     liveIds.length
       ? liveIds.length +
@@ -8442,6 +8494,7 @@ async function saveWishlistDetail() {
   scheduleSync();
   renderWishDetailItemInfo(wish);
   renderWishVendorSection(wish);
+  closeWishlistDetail();
   await renderWishlistPage();
   await renderStockMonitorSummary();
   toast("Saved", "ok");
@@ -8964,6 +9017,7 @@ async function saveItem() {
         updatedBy: currentUser ? currentUser.username : "system",
         fbId: original ? original.fbId : undefined,
       });
+      saved.dedupKey = _itemNaturalKey(saved);
       if (isIncompleteEdit) {
         const missingFields = [];
         if (!name) missingFields.push("name");
@@ -9024,6 +9078,23 @@ async function saveItem() {
       showPage("list");
     } else {
       // Pre-assign fbId so it's stored in IndexedDB immediately — prevents stale allItems
+      const existingItems = await dbAll("items");
+      const existingMatch = existingItems.find(
+        (existing) => _itemNaturalKey(existing) === _itemNaturalKey(item),
+      );
+      if (existingMatch) {
+        toast(
+          "Item already exists with this code" +
+            (item.variant ? " and variant" : ""),
+          "info",
+        );
+        clearForm();
+        allItems = await dbAll("items");
+        renderList();
+        showPage("list");
+        return;
+      }
+      item.dedupKey = _itemNaturalKey(item);
       item.fbId = stableItemFbId(item);
       const newId = await dbAdd("items", item);
       item.id = newId;
@@ -10615,6 +10686,10 @@ async function deleteWishlistItem(id, skipRender) {
   const wishId = Number(id);
   if (!Number.isInteger(wishId) || wishId < 1) return;
   const wish = await dbGet("wishlist", wishId);
+  if (!wish) {
+    toast("Wishlist item not found", "err");
+    return;
+  }
   moveWishlistItemsToGeneralList([wishId]);
   await removeWishPhoto(wishId);
   await cascadeDeleteRecord("wishlist", wishId, wish);
@@ -11249,6 +11324,8 @@ async function openSheet(id) {
 function closeSheet() {
   const sheet = document.getElementById("detail-sheet");
   if (sheet?.classList.contains("active")) {
+    sheet.classList.remove("active");
+    sheet.classList.remove("open");
     showPage(window._detailReturnPage || "inventory");
   } else if (sheet) {
     sheet.classList.remove("open");
@@ -11292,13 +11369,15 @@ async function deleteItem() {
     }
     await cascadeDeleteRecord("items", currentDetailId, toDelete);
     await removeItemPhoto(currentDetailId);
+    currentDetailId = null;
+    _selectedShoeSize = null;
     closeSheet();
     allItems = await dbAll("items");
-    renderList();
-    renderDashboard();
-    renderSummary();
+    await renderList();
+    await renderDashboard();
+    await renderSummary();
     updateHeader();
-    toast("Item deleted");
+    toast("Item deleted successfully", "ok");
   } catch (e) {
     console.error("[deleteItem]", e);
     toast("Error: " + e.message, "err");
@@ -14618,6 +14697,31 @@ function _syncMetaPut(value) {
   return dbPut("sync_meta", value);
 }
 
+function _syncResumeKey(env, direction) {
+  return "sync_resume:" + encodeURIComponent(env) + ":" + direction;
+}
+
+function _syncPullCheckpointKey(prefix, store, documentId) {
+  return (
+    prefix +
+    encodeURIComponent(store) +
+    ":" +
+    encodeURIComponent(documentId)
+  );
+}
+
+async function _clearSyncResume(key, clearPullCheckpoints = false) {
+  if (!db.objectStoreNames.contains("sync_meta")) return;
+  if (clearPullCheckpoints) {
+    for (const record of await dbAll("sync_meta")) {
+      if (record.key === key || record.key.startsWith(key + ":record:"))
+        await dbDelete("sync_meta", record.key);
+    }
+    return;
+  }
+  await dbDelete("sync_meta", key);
+}
+
 function _firstSyncKey() {
   const env = getFirebaseEnv();
   const businessId =
@@ -16742,20 +16846,22 @@ async function _executeNormalSync(options) {
               sequence: 4,
             },
             async () => {
+              const itemsRepaired = await deduplicateItems({ coordinated: true });
               const repaired = await deduplicateSales({ coordinated: true });
               return {
-                processedCount: repaired,
-                successCount: repaired,
+                processedCount: itemsRepaired + repaired,
+                successCount: itemsRepaired + repaired,
                 outcome:
-                  repaired > 0
-                    ? "Repaired " + repaired + " sale identity collision(s)"
-                    : "No local sale identity repairs were needed",
+                  itemsRepaired + repaired > 0
+                    ? "Repaired " + itemsRepaired + " duplicate item(s) and " + repaired + " sale identity collision(s)"
+                    : "No local item or sale identity repairs were needed",
               };
             },
           );
           try {
             await forcePushToFirebase(true, {
               coordinated: true,
+              itemsPrepared: true,
               salesPrepared: true,
             });
           } catch (error) {
@@ -16869,6 +16975,10 @@ async function _executeNormalSync(options) {
             async () => {
               for (const checkpoint of pullResult.checkpoints)
                 await _syncMetaPut(checkpoint);
+              await _clearSyncResume(
+                _syncResumeKey(getFirebaseEnv(), "pull"),
+                true,
+              );
               return {
                 processedCount: pullResult.checkpoints.length,
                 successCount: pullResult.checkpoints.length,
@@ -17707,6 +17817,7 @@ async function _initFirebase() {
 
     // Repair local sale identities and clear stale tombstones before listeners
     // or queue drains can remove a sale that is still present locally.
+    await deduplicateItems();
     await deduplicateSales();
 
     // ── Single, conflict-aware realtime listener layer ─────────────
@@ -17938,11 +18049,39 @@ function _fbSlug(s, fallback) {
 
 function stableItemFbId(item) {
   const code = _fbSlug(item && item.code, "x");
+  if (item && item.isShoe) {
+    const sizes =
+      item.dedupKey && String(item.dedupKey).startsWith("shoe:")
+        ? String(item.dedupKey).slice(5)
+        : String(item.sizeSet || item.variant || "shoe")
+            .split(",")
+            .map((size) => size.trim())
+            .filter(Boolean)
+            .sort()
+            .join("-");
+    return "itm_" + code + "_shoe_" + (_fbSlug(sizes, "shoe") || "shoe");
+  }
   const variant =
-    item && item.isShoe
-      ? "shoe"
-      : _fbSlug(item && (item.variant || item.size), "std");
+    _fbSlug(item && (item.variant || item.size), "std");
   return "itm_" + code + "_" + variant;
+}
+
+function _itemNaturalKey(item) {
+  if (!item) return "";
+  const code = String(item.code || "").trim().toLowerCase();
+  if (!code) return "";
+  if (item.isShoe) {
+    if (item.dedupKey) return String(item.dedupKey);
+    const sizes = String(item.sizeSet || item.shoeSizes || item.variant || "")
+      .split(",")
+      .map((size) => size.trim())
+      .filter(Boolean)
+      .sort();
+    return "shoe:" + code + ":" + (sizes.length ? sizes.join(",") : "no-size");
+  }
+  const variant =
+    String(item.variant || item.size || "").trim().toLowerCase() || "no-variant";
+  return "std:" + code + ":" + variant;
 }
 
 function stableWishFbId(wish) {
@@ -17985,6 +18124,35 @@ function stableSaleFbId(sale) {
   return "sale_" + ts + "_" + code + "_" + rev + "_" + lid;
 }
 
+function stableFinanceFbId(entry) {
+  if (entry && entry.fbId) return entry.fbId;
+  const ts = ((entry && (entry.createdAt || entry.date)) || "").replace(/[^0-9]/g, "").slice(0, 17) || "0";
+  const type = _fbSlug(entry && entry.type, "flow");
+  const amount = String(Math.round(Number(entry && entry.amount || 0) * 100));
+  const lid = entry && entry.id != null ? String(entry.id) : _syncUuid();
+  return "fin_" + ts + "_" + type + "_" + amount + "_" + _fbSlug(lid, "local");
+}
+function stableCustomerFbId(customer) {
+  if (customer && customer.fbId) return customer.fbId;
+  if (customer && customer.customerId != null)
+    return "cust_" + _fbSlug(customer.customerId, "x");
+  return "cust_" + _fbSlug(customer && (customer.phone || customer.name), "x");
+}
+function stableCustomerTxnFbId(txn) {
+  if (txn && txn.fbId) return txn.fbId;
+  const ts = ((txn && (txn.createdAt || txn.date)) || "").replace(/[^0-9]/g, "").slice(0, 17) || "0";
+  const customer = _fbSlug(txn && txn.customerId, "x");
+  const type = _fbSlug(txn && txn.type, "txn");
+  const amount = String(Math.round(Number(txn && txn.amount || 0) * 100));
+  const lid = txn && txn.id != null ? String(txn.id) : _syncUuid();
+  return "ctxn_" + ts + "_" + customer + "_" + type + "_" + amount + "_" + _fbSlug(lid, "local");
+}
+function stablePurchaseBudgetFbId(budget) {
+  if (budget && budget.fbId) return budget.fbId;
+  const date = String(budget && (budget.startDate || budget.createdAt) || "").replace(/[^0-9-]/g, "").slice(0, 10);
+  return "budget_" + (date || "x") + "_" + _fbSlug(budget && (budget.name || budget.title), "local");
+}
+
 async function ensureItemFbId(item) {
   const stable = stableItemFbId(item);
   if (item.fbId === stable) return stable;
@@ -18002,6 +18170,7 @@ async function normalizeSyncIds() {
   try {
     const items = await dbAll("items");
     for (const item of items) {
+      item.dedupKey = _itemNaturalKey(item);
       await ensureItemFbId(item);
     }
     const shoeSizes = await dbAll("shoe_sizes");
@@ -18073,6 +18242,11 @@ async function _queueSyncUnlocked(collection, record, operation = "upsert") {
     )
   )
     return;
+  if (operation === "upsert" && same.length) {
+    for (const pending of same) {
+      if (pending.status !== "done") await dbDelete("sync_queue", pending.id);
+    }
+  }
   const tx = db.transaction(["sync_queue", "sync_meta"], "readwrite");
   const metaReq = tx.objectStore("sync_meta").get("state");
   metaReq.onsuccess = () => {
@@ -18582,6 +18756,98 @@ async function deduplicateSales(options = {}) {
 }
 window.deduplicateSales = deduplicateSales;
 
+async function deduplicateItems(options = {}) {
+  const run = async () => {
+    const all = await dbAll("items");
+    const shoeSizes = db.objectStoreNames.contains("shoe_sizes")
+      ? await dbAll("shoe_sizes")
+      : [];
+    const groups = new Map();
+    for (const item of all) {
+      const code = String(item.code || "").trim().toLowerCase();
+      if (!code) continue;
+      let variant;
+      if (item.isShoe) {
+        const byItemId = shoeSizes.filter(
+          (size) => String(size.itemId) === String(item.id),
+        );
+        const matchedSizes = byItemId.length
+          ? byItemId
+          : shoeSizes.filter(
+              (size) =>
+                String(size.itemCode || "").trim().toLowerCase() === code,
+            );
+        const sizes = matchedSizes
+          .map((size) =>
+            String(size.codeSize || size.size || "")
+              .trim()
+              .toLowerCase(),
+          )
+          .filter(Boolean)
+          .sort();
+        variant =
+          "shoe:" + (sizes.length ? [...new Set(sizes)].join(",") : "no-size");
+      } else {
+        variant =
+          "std:" +
+          (String(item.variant || item.size || "").trim().toLowerCase() ||
+            "no-variant");
+      }
+      const key = code + "|" + variant;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    }
+
+    let repairs = 0;
+    for (const items of groups.values()) {
+      if (items.length < 2) continue;
+      const ordered = [...items].sort((left, right) => {
+        if (typeof _compareSyncVersion === "function") {
+          const delta = _compareSyncVersion(left, right);
+          if (delta !== 0) return delta > 0 ? -1 : 1;
+        }
+        return Number(right.updatedAt || right.createdAt || 0) -
+          Number(left.updatedAt || left.createdAt || 0);
+      });
+      const winner = ordered[0];
+      winner.fbId = stableItemFbId(winner);
+      await dbPut("items", winner);
+      for (const loser of ordered.slice(1)) {
+        for (const [store, key] of [
+          ["sales", "itemId"],
+          ["stock_moves", "itemId"],
+          ["shoe_sizes", "itemId"],
+          ["wishlist", "stockedItemId"],
+        ]) {
+          if (!db.objectStoreNames.contains(store)) continue;
+          for (const record of await dbAll(store)) {
+            if (String(record[key]) !== String(loser.id)) continue;
+            record[key] = winner.id;
+            await dbPut(store, record);
+          }
+        }
+        _syncWriteContext++;
+        try {
+          await dbDelete("items", loser.id);
+        } finally {
+          _syncWriteContext--;
+        }
+        if (loser.fbId && loser.fbId !== winner.fbId)
+          await _queueSyncUnlocked("items", { fbId: loser.fbId }, "delete");
+        repairs++;
+      }
+      await _queueSyncUnlocked("items", {
+        ...winner,
+        _syncMutationId: _syncUuid(),
+      });
+    }
+    if (repairs && !options.coordinated) scheduleSync(50);
+    return repairs;
+  };
+  return options.coordinated ? run() : _withSyncLock(run);
+}
+window.deduplicateItems = deduplicateItems;
+
 function _salesMatch(local, remote) {
   if (!local || !remote) return false;
   if (local.fbId && remote.fbId && local.fbId === remote.fbId) return true;
@@ -18713,6 +18979,12 @@ async function _findLocalForRemote(store, data, fbId, localCache = null) {
   const rows =
     (Array.isArray(localCache) ? localCache : localCache?.rows) ||
     (await dbAll(store));
+  if (data.dedupKey) {
+    const byNaturalKey = rows.find(
+      (r) => String(r.dedupKey || "") === String(data.dedupKey),
+    );
+    if (byNaturalKey) return byNaturalKey;
+  }
   if (data.fbId || fbId) {
     const remoteFbId = String(fbId || data.fbId || "");
     const cachedByFb =
@@ -18839,6 +19111,7 @@ async function _applyRemoteRecord(
   } else {
     delete remote.id;
   }
+  if (!remote.dedupKey) remote.dedupKey = _syncNaturalKey(store, remote);
   _syncClock = Math.max(_syncClock, Number(remote._syncVersion) || 0);
   const existing = await _findLocalForRemote(store, remote, fbId, localCache);
   if (existing && _syncValue(existing) === _syncValue(remote)) {
@@ -19863,6 +20136,7 @@ async function forcePushToFirebase(silent = false, options = {}) {
     if (!silent) toast("No internet connection — changes remain queued", "err");
     throw new Error("Offline; queued changes were not uploaded");
   }
+  if (!options.itemsPrepared) await deduplicateItems(options);
   if (!options.salesPrepared) await deduplicateSales(options);
   if (!silent) setFbStatus("syncing");
   // Local writes are queued at the point of change. Do not scan and requeue
@@ -19956,6 +20230,20 @@ async function pullFromFirebase(silent = false, options = {}) {
       const { getDocsFromServer, query, where } = window._fbImports || {};
       if (typeof getDocsFromServer !== "function")
         throw new Error("Firestore server download is unavailable");
+      const resumeKey = _syncResumeKey(env, "pull");
+      let resume = await _syncMetaGet(resumeKey);
+      const fullPull = !!options.full || !!(resume && resume.full);
+      if (!resume || resume.full !== fullPull) {
+        await _clearSyncResume(resumeKey, true);
+        resume = { key: resumeKey, full: fullPull, startedAt: Date.now() };
+        await _syncMetaPut(resume);
+      }
+      const checkpointPrefix = resumeKey + ":record:";
+      const checkpoints = new Map(
+        (await dbAll("sync_meta"))
+          .filter((record) => record.key.startsWith(checkpointPrefix))
+          .map((record) => [record.key, record.signature]),
+      );
       const pullStartedAt = new Date().toISOString();
       const firstSyncState =
         !options.full && env !== "development"
@@ -19971,7 +20259,7 @@ async function pullFromFirebase(silent = false, options = {}) {
       for (const store of stores) {
         if (!db.objectStoreNames.contains(store)) continue;
         const cursorKey = "cursor:" + env + ":" + store;
-        const cursorRec = options.full ? null : await _syncMetaGet(cursorKey);
+        const cursorRec = fullPull ? null : await _syncMetaGet(cursorKey);
         const cursor = (cursorRec && cursorRec.value) || bootstrapCursor;
         const developmentBootstrap =
           env === "development" && !options.full && !cursor;
@@ -20059,6 +20347,29 @@ async function pullFromFirebase(silent = false, options = {}) {
           const data = { ...d.data(), fbId: d.id };
           if (data._syncUpdatedAt && data._syncUpdatedAt > maxCursor)
             maxCursor = data._syncUpdatedAt;
+          const checkpointKey = _syncPullCheckpointKey(
+            checkpointPrefix,
+            store,
+            d.id,
+          );
+          const signature = _syncValue(data);
+          if (checkpoints.get(checkpointKey) === signature) {
+            collectionCompleted++;
+            completed++;
+            _setSyncProgress(
+              "pull",
+              completed,
+              total,
+              "Resuming " +
+                store.replace(/_/g, " ") +
+                ": " +
+                collectionCompleted +
+                " of " +
+                snap.size +
+                " records",
+            );
+            continue;
+          }
           if (options.coordinated && data._syncDeleted) {
             pendingDeletions.push({
               store,
@@ -20086,6 +20397,12 @@ async function pullFromFirebase(silent = false, options = {}) {
             changed++;
             collectionChanged++;
           }
+          await _syncMetaPut({
+            key: checkpointKey,
+            signature,
+            updatedAt: Date.now(),
+          });
+          checkpoints.set(checkpointKey, signature);
           completed++;
           collectionCompleted++;
           _setSyncProgress(
@@ -20126,6 +20443,16 @@ async function pullFromFirebase(silent = false, options = {}) {
                   : pullStartedAt
                 : nextCursor,
           });
+        if (nextCursor)
+          await _syncMetaPut({
+            key: cursorKey,
+            value:
+              developmentBootstrap || options.full
+                ? nextCursor > pullStartedAt
+                  ? nextCursor
+                  : pullStartedAt
+                : nextCursor,
+          });
       }
       await _finishSyncStage(syncSession, activeSyncStage, "completed", {
         processedCount: completed,
@@ -20141,7 +20468,13 @@ async function pullFromFirebase(silent = false, options = {}) {
       });
       let deleted = 0;
       for (const entry of pendingDeletions) {
-        if (
+        const signature = _syncValue(entry.data);
+        const checkpointKey = _syncPullCheckpointKey(
+          checkpointPrefix,
+          entry.store,
+          entry.id,
+        );
+        if (checkpoints.get(checkpointKey) !== signature && (
           await _applyRemoteRecord(
             entry.store,
             entry.data,
@@ -20149,10 +20482,16 @@ async function pullFromFirebase(silent = false, options = {}) {
             entry.localCache,
             entry.matchingQueue,
           )
-        ) {
+        )) {
           changed++;
           deleted++;
         }
+        await _syncMetaPut({
+          key: checkpointKey,
+          signature,
+          updatedAt: Date.now(),
+        });
+        checkpoints.set(checkpointKey, signature);
         completed++;
         _setSyncProgress(
           "pull",
@@ -20210,6 +20549,8 @@ async function pullFromFirebase(silent = false, options = {}) {
           sequence: 14,
         });
         for (const c of newCursors) await _syncMetaPut(c);
+        await _clearSyncResume(resumeKey, true);
+        await deduplicateItems({ coordinated: !!options.coordinated });
         await _finishSyncStage(syncSession, activeSyncStage, "completed", {
           processedCount: newCursors.length,
           successCount: newCursors.length,
@@ -26257,7 +26598,32 @@ async function saveShoeItems(baseCode, baseName, type) {
 
   const sorted = _shoeState.sortedSizes;
   const allItms = await dbAll("items");
-  let product = allItms.find((i) => i.code === baseCode);
+  const dedupKey =
+    "shoe:" +
+    String(baseCode || "").trim().toLowerCase() +
+    ":" +
+    sorted.map(String).join(",");
+  const existingShoeSizes = await dbAll("shoe_sizes");
+  let product = allItms.find((i) => {
+    if (!i.isShoe) return false;
+    if (i.dedupKey) return i.dedupKey === dedupKey;
+    const codeMatches =
+      String(i.code || "").trim().toLowerCase() ===
+      String(baseCode || "").trim().toLowerCase();
+    if (!codeMatches) return false;
+    const existingSizeSet = existingShoeSizes
+      .filter(
+        (size) =>
+          String(size.itemId) === String(i.id) ||
+          String(size.itemCode || "").trim().toLowerCase() ===
+            String(baseCode || "").trim().toLowerCase(),
+      )
+      .map((size) => String(size.size))
+      .filter(Boolean)
+      .sort()
+      .join(",");
+    return existingSizeSet === sorted.map(String).sort().join(",");
+  });
 
   if (!product) {
     const pid = await dbAdd("items", {
@@ -26266,6 +26632,8 @@ async function saveShoeItems(baseCode, baseName, type) {
       type,
       category: type,
       isShoe: true,
+      dedupKey,
+      sizeSet: sorted.map(String).join(","),
       buyPrice: _shoeState.perSizeMode ? 0 : sharedBuy,
       sellPrice: _shoeState.perSizeMode ? 0 : sharedSell,
       profit: _shoeState.perSizeMode ? 0 : sharedSell - sharedBuy,
@@ -26273,10 +26641,14 @@ async function saveShoeItems(baseCode, baseName, type) {
       createdAt: new Date().toISOString(),
     });
     product = await dbGet("items", pid);
-  } else if (!_shoeState.perSizeMode) {
-    product.buyPrice = sharedBuy;
-    product.sellPrice = sharedSell;
-    product.profit = sharedSell - sharedBuy;
+  } else {
+    product.dedupKey = dedupKey;
+    product.sizeSet = sorted.map(String).join(",");
+    if (!_shoeState.perSizeMode) {
+      product.buyPrice = sharedBuy;
+      product.sellPrice = sharedSell;
+      product.profit = sharedSell - sharedBuy;
+    }
     await dbPut("items", product);
   }
 

@@ -101,28 +101,26 @@ function showSaleSuccess(profit) {
   }
 }
 
-function refreshSalesAfterSave(refreshDaySessions = false) {
-  setTimeout(async () => {
-    try {
-      allItems = await dbAll("items");
-      await enrichShoeItems(allItems);
-      await renderList();
-      await renderDashboard();
-      await renderStockMonitor();
-      await refreshSalesViews();
-      if (refreshDaySessions) await renderDaySessionsList();
-      if (activeDay) updateDayLiveStats();
-      updateHeader();
-      updateLowStockBadge();
-      scheduleSync();
-    } catch (error) {
-      console.error("[refreshSalesAfterSave] sale saved but refresh failed", error);
-      toast(
-        "Sale saved, but some views could not refresh. Reload to see the latest data.",
-        "err",
-      );
-    }
-  }, 0);
+async function refreshSalesAfterSave(refreshDaySessions = false) {
+  try {
+    allItems = await dbAll("items");
+    await enrichShoeItems(allItems);
+    await renderList();
+    await renderDashboard();
+    await renderStockMonitor();
+    await refreshSalesViews();
+    if (refreshDaySessions) await renderDaySessionsList();
+    if (activeDay) updateDayLiveStats();
+    updateHeader();
+    updateLowStockBadge();
+    scheduleSync();
+  } catch (error) {
+    console.error("[refreshSalesAfterSave] sale saved but refresh failed", error);
+    toast(
+      "Sale saved, but some views could not refresh. Reload to see the latest data.",
+      "err",
+    );
+  }
 }
 
 // ===== MAKE A SALE =====
@@ -934,7 +932,7 @@ async function submitQuickSell() {
     showPage("history");
     toast("Sale saved", "ok");
     showSaleSuccess(result.sale.profit);
-    refreshSalesAfterSave();
+    await refreshSalesAfterSave();
   } catch (saveError) {
     console.error("[submitQuickSell]", saveError);
     showError("Sale was not saved. " + (saveError.message || "Please try again."));
@@ -1384,7 +1382,7 @@ async function confirmSaleUnlocked() {
     showPage("history");
     toast(fmt(revenue) + " - Sale saved", "ok");
     showSaleSuccess(profit);
-    refreshSalesAfterSave();
+    await refreshSalesAfterSave();
   } catch (err) {
     console.error("[confirmSale]", err);
     toast("Warning: Sale failed: " + (err.message || "Unknown error"), "err");
@@ -2328,7 +2326,8 @@ async function openSaleDetail(saleId) {
 window.openSaleDetail = openSaleDetail;
 
 function closeSaleDetailSheet() {
-  document.getElementById("sale-detail-sheet").classList.remove("open");
+  const sheet = document.getElementById("sale-detail-sheet");
+  if (sheet) sheet.classList.remove("open");
 }
 window.closeSaleDetailSheet = closeSaleDetailSheet;
 
@@ -2633,7 +2632,7 @@ async function _saveSaleEditUnlocked(id) {
     });
     closeSaleDetailSheet();
     toast("Sale updated", "ok");
-    refreshSalesAfterSave(!!updatedBusinessDay);
+    await refreshSalesAfterSave(!!updatedBusinessDay);
   } catch (error) {
     console.error("[_saveSaleEditUnlocked]", error);
     toast("Sale update failed: " + (error.message || "Unknown error"), "err");

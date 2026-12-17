@@ -137,3 +137,49 @@ test("development seed items include valid item descriptions", () => {
     }
   }
 });
+
+test("item deletion closes the detail sheet and awaits inventory refresh", () => {
+  const stagingSource = fs.readFileSync(
+    path.join(__dirname, "..", "staging", "app.js"),
+    "utf8",
+  );
+  const inventorySource = fs.readFileSync(
+    path.join(__dirname, "..", "Inventory", "inventory-items.js"),
+    "utf8",
+  );
+
+  for (const [name, source] of [
+    ["production", appSource],
+    ["staging", stagingSource],
+    ["staging2", staging2AppSource],
+    ["inventory script", inventorySource],
+  ]) {
+    assert.match(source, /sheet\.classList\.remove\("active"\)/, name);
+    assert.match(source, /await renderList\(\)/, name);
+    assert.match(source, /await renderDashboard\(\)/, name);
+    assert.match(source, /await renderSummary\(\)/, name);
+    assert.match(source, /Item deleted successfully/, name);
+  }
+});
+
+test("CRUD sheets and sales refreshes use null-safe closes and awaited refreshes", () => {
+  const salesSources = [
+    fs.readFileSync(path.join(__dirname, "..", "Sales", "sales.js"), "utf8"),
+    fs.readFileSync(path.join(__dirname, "..", "staging", "Sales", "sales.js"), "utf8"),
+    fs.readFileSync(path.join(__dirname, "..", "staging2", "Sales", "sales.js"), "utf8"),
+  ];
+  for (const source of salesSources) {
+    assert.match(source, /async function refreshSalesAfterSave/);
+    assert.match(source, /const sheet = document\.getElementById\("sale-detail-sheet"\)/);
+  }
+
+  const appSources = [
+    appSource,
+    fs.readFileSync(path.join(__dirname, "..", "staging", "app.js"), "utf8"),
+    fs.readFileSync(path.join(__dirname, "..", "staging2", "app.js"), "utf8"),
+  ];
+  for (const source of appSources) {
+    assert.match(source, /await renderWishlistPage\(\)/);
+    assert.match(source, /Item deleted successfully/);
+  }
+});

@@ -2496,6 +2496,8 @@ async function openSheet(id) {
 function closeSheet() {
   const sheet = document.getElementById("detail-sheet");
   if (sheet?.classList.contains("active")) {
+    sheet.classList.remove("active");
+    sheet.classList.remove("open");
     showPage(window._detailReturnPage || "inventory");
   } else if (sheet) {
     sheet.classList.remove("open");
@@ -2531,13 +2533,15 @@ async function deleteItem() {
     }
     await cascadeDeleteRecord("items", currentDetailId, toDelete);
     await removeItemPhoto(currentDetailId);
+    currentDetailId = null;
+    _selectedShoeSize = null;
     closeSheet();
     allItems = await dbAll("items");
-    renderList();
-    renderDashboard();
-    renderSummary();
+    await renderList();
+    await renderDashboard();
+    await renderSummary();
     updateHeader();
-    toast("Item deleted");
+    toast("Item deleted successfully", "ok");
   } catch (e) {
     console.error("[deleteItem]", e);
     toast("Error: " + e.message, "err");

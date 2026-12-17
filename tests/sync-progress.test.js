@@ -161,3 +161,22 @@ test("starting a new phase cancels the delayed progress clear", () => {
   assert.equal(context._syncProgressClearTimer, null);
   assert.equal(nodes["sync-progress-fill"].style.width, "25%");
 });
+
+test("pull resume checkpoints and collection cursors are implemented in every environment", () => {
+  for (const [name, source] of [
+    ["production", appSource],
+    [
+      "staging",
+      fs.readFileSync(path.resolve(__dirname, "..", "staging", "app.js"), "utf8"),
+    ],
+    [
+      "staging2",
+      fs.readFileSync(path.resolve(__dirname, "..", "staging2", "app.js"), "utf8"),
+    ],
+  ]) {
+    assert.match(source, /function _syncResumeKey/, name);
+    assert.match(source, /function _syncPullCheckpointKey/, name);
+    assert.match(source, /checkpointPrefix/, name);
+    assert.match(source, /collectionCursor|cursorKey.*value|maxCursor/, name);
+  }
+});
