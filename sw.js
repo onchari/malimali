@@ -834,6 +834,7 @@ async function syncBackgroundOutbox(environment) {
           total: Math.max(entries.length, resumeDone + entries.length),
         });
         processed++;
+        if (syncLog) syncLog.recordsProcessed = processed;
       } catch (error) {
         entry.status = "pending";
         entry.lastError = error.message || String(error);

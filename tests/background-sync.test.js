@@ -162,6 +162,8 @@ function createOutboxContext(fetch, indexedDb) {
       extractFunction(serviceWorkerSource, "deleteBackgroundSyncEntry"),
       extractFunction(serviceWorkerSource, "completeBackgroundSyncEntry"),
       extractFunction(serviceWorkerSource, "writeBackgroundSyncMeta"),
+      extractFunction(serviceWorkerSource, "saveBackgroundSyncLog"),
+      extractFunction(serviceWorkerSource, "pruneBackgroundSyncLogs"),
       extractFunction(serviceWorkerSource, "deleteBackgroundSyncMeta"),
       extractFunction(serviceWorkerSource, "acquireBackgroundSyncLease"),
       extractFunction(serviceWorkerSource, "releaseBackgroundSyncLease"),
@@ -442,6 +444,15 @@ test("background sync drains the environment outbox and retains failed writes", 
   assert.equal(successDb.queue.size, 0);
   assert.match(requests[0], /documents\/stage_items\/itm_12_std/);
   assert.equal(successDb.metadata.has("lease"), false);
+  const backgroundLog = Array.from(successDb.metadata.values()).find((entry) =>
+    String(entry.key || "").startsWith("sync-log:"),
+  );
+  assert.equal(backgroundLog.direction, "push");
+  assert.equal(backgroundLog.syncType, "background_upload");
+  assert.equal(backgroundLog.environment, "staging");
+  assert.equal(backgroundLog.recordsTotal, 1);
+  assert.equal(backgroundLog.recordsProcessed, 1);
+  assert.equal(backgroundLog.status, "passed");
 
   const staleDb = createIndexedDb([{ ...queueEntry }]);
   const staleRequests = [];
@@ -486,6 +497,12 @@ test("background sync drains the environment outbox and retains failed writes", 
   assert.equal(failedDb.queue.get(1).status, "pending");
   assert.match(failedDb.queue.get(1).lastError, /503/);
   assert.equal(failedDb.metadata.has("lease"), false);
+  const failedLog = Array.from(failedDb.metadata.values()).find((entry) =>
+    String(entry.key || "").startsWith("sync-log:"),
+  );
+  assert.equal(failedLog.syncType, "background_upload");
+  assert.equal(failedLog.status, "failed");
+  assert.equal(failedLog.recordsFailed, 1);
 });
 
 test("local sync signature ignores id and sync metadata only", () => {

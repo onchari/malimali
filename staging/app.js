@@ -15711,6 +15711,7 @@ if (
       checkPublishedAppVersion();
       navigator.serviceWorker.addEventListener("message", (e) => {
         if (e.data && e.data.type === "BACKGROUND_SYNC") {
+          if (_activeSettingsTab === "sync-logs") renderSyncHistory();
           if (fbReady && fbDb && navigator.onLine)
             forcePushToFirebase(true)
               .then(() => pullFromFirebase(true))
@@ -15721,6 +15722,7 @@ if (
                 updateSyncDot();
               });
         } else if (e.data && e.data.type === "BACKGROUND_SYNC_FAILED") {
+          if (_activeSettingsTab === "sync-logs") renderSyncHistory();
           _lastSyncError = e.data.error || "Background sync failed";
           setFbStatus("error");
           console.error("[SYNC] background sync failed:", _lastSyncError);
