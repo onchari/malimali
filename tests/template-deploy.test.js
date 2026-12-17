@@ -7,8 +7,13 @@ const workflow = fs.readFileSync(
   path.join(__dirname, "..", ".github", "workflows", "publish-staging.yml"),
   "utf8",
 );
+const stagingIndex = fs.readFileSync(
+  path.join(__dirname, "..", "staging", "index.html"),
+  "utf8",
+);
 
 test("template updates publish staging and its scoped root fallback", () => {
+  assert.match(stagingIndex, /__STAGING_BUILD_ID__/);
   assert.match(workflow, /- dreams-pos-main\/\*\*/);
   assert.match(workflow, /- staging\/sw\.js/);
   assert.match(workflow, /cp source\/staging\/sw\.js site\/staging\/sw\.js/);
