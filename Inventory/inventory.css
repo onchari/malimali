@@ -56,6 +56,52 @@
   font-size: 12px;
   white-space: nowrap;
 }
+#page-inventory [data-stocklist-items] > .item-card {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+#page-inventory [data-stocklist-items] > .item-card-compact {
+  padding: 2px 8px;
+}
+#page-inventory [data-stocklist-items] .item-top {
+  gap: 6px;
+}
+#page-inventory [data-stocklist-items] .item-icon {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+#page-inventory [data-stocklist-items] .item-card-compact .item-icon {
+  width: 18px;
+  height: 18px;
+  font-size: 11px;
+}
+#page-inventory [data-stocklist-items] .ic-code,
+#page-inventory [data-stocklist-items] .ic-name {
+  line-height: 12px;
+}
+#page-inventory [data-stocklist-items] .ic-row2 {
+  margin-top: 0;
+  line-height: 9px;
+}
+#page-inventory [data-stocklist-items] .ic-price {
+  font-size: 12px;
+  line-height: 12px;
+}
+#page-inventory [data-stocklist-items] .ic-buy {
+  margin-top: 0;
+  font-size: 9px;
+  line-height: 9px;
+}
+#page-inventory [data-stocklist-items] .item-tags {
+  margin-top: 2px;
+}
+#page-inventory [data-stocklist-items] .shoe-size-badge,
+#page-inventory [data-stocklist-items] .variant-badge {
+  min-width: 34px;
+  height: 34px;
+  font-size: 14px;
+}
 .inventory-duplicates-tab[hidden] {
   display: none;
 }
