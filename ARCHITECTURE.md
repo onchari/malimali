@@ -26,7 +26,7 @@ The scripts are classic scripts rather than ES modules. They share browser globa
 
 1. `index.html` loads the app shell and asynchronously fetches the inventory, sales, and stock-list fragments.
 2. The shell inserts the fragments into their mount points. It creates separate instances of the shared stock list for inventory browsing and sale search.
-3. It loads the feature scripts, then the always-on `Sync_Core_plugin` engine,
+3. It loads the feature scripts, then the always-on `plugins/sync-core` engine,
    then `app.js`; a load failure displays a boot error in the shell.
 4. `app.js` opens the environment-specific IndexedDB database, applies schema upgrades, migrates older records, initializes photos and sync metadata, and bootstraps the active business day and page data.
 5. The login screen authenticates against the locally configured user list. A successful login restores the last accessible page. Sessions are kept in `localStorage` and refreshed on use.
@@ -40,7 +40,7 @@ Top-level navigation is Dashboard, Inventory, Sell, Customers, Operations, and S
 | --- | --- |
 | [index.html](./index.html) | SPA shell, navigation, page mount points, and fragment/script boot sequence. |
 | [app.js](./app.js) | Shared state and helpers; IndexedDB schema and CRUD; authentication; page routing; dashboard; business-day and finance operations; customer workflows; atomic local sync persistence adapters and settings. |
-| [Sync_Core_plugin/src/sync-engine.js](./Sync_Core_plugin/src/sync-engine.js) | Always-on Firebase sync engine: connection, listeners, outbox processing, push/pull, recovery, and retry orchestration. |
+| [plugins/sync-core/src/sync-engine.js](./plugins/sync-core/src/sync-engine.js) | Always-on Firebase sync engine: connection, listeners, outbox processing, push/pull, recovery, and retry orchestration. |
 | [app.css](./app.css) | Shared layout, navigation, component, and responsive styles. |
 | [Inventory/inventory.html](./Inventory/inventory.html) | Inventory markup/templates, loaded into the shell. |
 | [Inventory/navigation.js](./Inventory/navigation.js) | Inventory page mounting and inventory sub-tab navigation. |

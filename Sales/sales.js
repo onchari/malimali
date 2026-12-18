@@ -21,10 +21,6 @@ function showSalesTab(tab) {
       console.error("[showSalesTab] stock list failed to render", error);
       toast("Inventory list could not be loaded: " + (error.message || "Unknown error"), "err");
     });
-    setTimeout(() => {
-      const el = document.getElementById("sell-search");
-      if (el) el.focus();
-    }, 150);
   } else {
     renderHistoryPage();
   }
@@ -137,6 +133,27 @@ async function _legacySearchSell() {
     const results = document.getElementById("sell-results");
     if (!q) {
       results.innerHTML = "";
+      return;
+    }
+    if (item.status === "merged") {
+      const all = await dbAll("items");
+      item =
+        all.find(
+          (entry) =>
+            entry.status !== "merged" &&
+            entry.status !== "deleted" &&
+            (String(entry.id) === String(item.mergedIntoId || "") ||
+              (!!item.mergedInto &&
+                String(entry.fbId || "") === String(item.mergedInto))),
+        ) || null;
+      if (!item) {
+        toast("This product was merged but its mother could not be found.", "err");
+        return;
+      }
+      itemId = item.id;
+    }
+    if (item.status === "deleted") {
+      toast("This product is deleted and cannot be sold.", "err");
       return;
     }
     const items = await dbAll("items");
@@ -352,7 +369,11 @@ async function _renderSellMatches(version) {
     if (query.length < 2) return;
     const loadedItems =
       Array.isArray(allItems) && allItems.length ? allItems : await dbAll("items");
-    const items = loadedItems.filter((item) => !item.archived);
+    const items = loadedItems.filter(
+      (item) =>
+        !item.archived &&
+        !["merged", "deleted"].includes(item.status),
+    );
     if (version !== _sellSearchVersion || input.value.trim() !== raw) return;
     const itemScores = new Map();
     const itemById = new Map(items.map((item) => [String(item.id), item]));
@@ -962,7 +983,7 @@ function _toggleSmBuyField(currentBuy) {
 
 async function openSellModal(itemId) {
   try {
-    const item = await dbGet("items", itemId);
+    let item = await dbGet("items", itemId);
     if (!item) {
       toast("Warning: Item not found", "err");
       return;
@@ -1148,6 +1169,12 @@ async function confirmSaleUnlocked() {
     const item = await dbGet("items", currentSellItemId);
     if (!item) {
       toast("Item not found", "err");
+      closeSellModal();
+      _overlay.hide();
+      return;
+    }
+    if (["merged", "deleted"].includes(item.status)) {
+      toast("This product is no longer active. Search for its current mother.", "err");
       closeSellModal();
       _overlay.hide();
       return;
@@ -1605,10 +1632,46 @@ function _histUnavailableLabel(count) {
   return `Unavailable for ${fmtN(count)} sale${count === 1 ? "" : "s"}`;
 }
 
+function _saleIsCancelled(sale) {
+  return !!sale && (sale.cancelled === true || sale.status === "cancelled");
+}
+
+function _resolveSaleReportItem(sale, items) {
+  const byId = new Map((items || []).map((item) => [String(item.id), item]));
+  let item = sale.itemId == null ? null : byId.get(String(sale.itemId));
+  if (!item && sale.itemCode) {
+    const code = String(sale.itemCode).toUpperCase().replace(/[^A-Z0-9]/g, "");
+    item = (items || []).find((candidate) => {
+      if (candidate.archived || ["merged", "deleted"].includes(candidate.status))
+        return false;
+      const codes = [
+        candidate.code,
+        ...(Array.isArray(candidate.aliases)
+          ? candidate.aliases.map((alias) =>
+              typeof alias === "string" ? "" : alias.code,
+            )
+          : []),
+      ]
+        .map((value) => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, ""))
+        .filter(Boolean);
+      return codes.includes(code);
+    });
+  }
+  const visited = new Set();
+  while (item?.status === "merged" && item.mergedIntoId != null) {
+    const id = String(item.id);
+    if (visited.has(id)) break;
+    visited.add(id);
+    const parent = byId.get(String(item.mergedIntoId));
+    if (!parent || ["merged", "deleted"].includes(parent.status)) break;
+    item = parent;
+  }
+  return item;
+}
+
 async function _renderHistoryPage(generation) {
   const today = todayDateStr();
-  // Ensure allItems is fresh for inventory status badges
-  if (!allItems.length) allItems = await dbAll("items");
+  allItems = await dbAll("items");
 
   const allSales = await dbAll("sales");
   if (generation !== _histRenderGeneration) return;
@@ -1635,6 +1698,9 @@ async function _renderHistoryPage(generation) {
   });
   Object.values(byDate).forEach((day) => {
     const totals = _histSalesTotals(day.sales);
+    day.transactionCount = day.sales.filter(
+      (sale) => !_saleIsCancelled(sale),
+    ).length;
     day.revenue = totals.sale;
     day.profit = totals.profit;
     day.cost = totals.buy;
@@ -1709,10 +1775,14 @@ async function _renderHistoryPage(generation) {
   const itemTotals = {};
   Object.values(byDate).forEach((day) =>
     day.sales.forEach((s) => {
-      const key = s.itemCode || s.itemName || "Item";
+      if (_saleIsCancelled(s)) return;
+      const reportItem = _resolveSaleReportItem(s, allItems);
+      const key = reportItem
+        ? "item:" + String(reportItem.id)
+        : s.itemCode || s.itemName || "Item";
       if (!itemTotals[key])
         itemTotals[key] = {
-          name: s.itemName || s.itemCode || "Item",
+          name: reportItem?.name || s.itemName || s.itemCode || "Item",
           qty: 0,
           profit: 0,
         };
@@ -1778,7 +1848,7 @@ async function _renderHistoryPage(generation) {
           : "";
       return `<tr class="hist-day-tr${rowCls}" onclick="expandHistDay('${safeId}')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();expandHistDay('${safeId}');}" style="cursor:pointer;">
       <td class="hdt-date">${label}${isBest ? " ★" : ""}</td>
-      <td class="hdt-num">${day.sales.length}</td>
+      <td class="hdt-num">${day.transactionCount ?? day.sales.length}</td>
       <td class="hdt-num">${fmtN(day.qty)}</td>
       <td class="hdt-num">${costTotal}</td>
       <td class="hdt-num">${_fmtNum(day.revenue)}</td>
@@ -1895,6 +1965,7 @@ window.sortHistTable = sortHistTable;
 function _histSalesTotals(sales) {
   return sales.reduce(
     (sum, sale) => {
+      if (_saleIsCancelled(sale)) return sum;
       const qty = _saleQuantity(sale);
       sum.transactions += 1;
       sum.qty += qty;
@@ -1985,6 +2056,7 @@ function _histTable(sales) {
 
   const detailRows = sorted
     .map((s, i) => {
+      const cancelled = _saleIsCancelled(s);
       const qty = _saleQuantity(s);
       const unitCost = _saleBuyPrice(s);
       const hasCost = unitCost != null;
@@ -1995,7 +2067,8 @@ function _histTable(sales) {
       const rawName =
         (s.itemName || s.itemCode || "Item") +
         (s.itemSize ? " · Sz " + s.itemSize : "") +
-        (qty > 1 ? " ×" + qty : "");
+        (qty > 1 ? " ×" + qty : "") +
+        (cancelled ? " · Cancelled" : "");
       const click = s.id ? `onclick="openSaleDetail(${s.id})"` : "";
       const profCls = !hasProfit ? "" : profit >= 0 ? "hp-pos" : "hp-neg";
       const inInv = allItems.some(
@@ -2008,13 +2081,13 @@ function _histTable(sales) {
         : '<span class="inv-circle inv-circle-missing" title="Not in inventory">✕</span>';
       // Row number: 1 = most recent (top), n = oldest (bottom)
       return (
-        `<tr class="hist-clickable-row" ${click}>` +
+        `<tr class="hist-clickable-row${cancelled ? " hist-cancelled-row" : ""}" ${click}>` +
         `<td class="hist-num">${i + 1}</td>` +
         `<td>${escapeHtml(rawName)}</td>` +
-        `<td>${hasCost ? _fmtNum(unitCost) : "N/A"}</td>` +
-        `<td>${hasCost ? _fmtNum(buy) : "N/A"}</td>` +
-        `<td>${_fmtNum(sell)}</td>` +
-        `<td class="${profCls}">${hasProfit ? _fmtNum(profit) : "N/A"}</td>` +
+        `<td>${cancelled ? "—" : hasCost ? _fmtNum(unitCost) : "N/A"}</td>` +
+        `<td>${cancelled ? "—" : hasCost ? _fmtNum(buy) : "N/A"}</td>` +
+        `<td>${cancelled ? "—" : _fmtNum(sell)}</td>` +
+        `<td class="${profCls}">${cancelled ? "—" : hasProfit ? _fmtNum(profit) : "N/A"}</td>` +
         `<td class="hist-td-chevron">${invBadge}</td>` +
         `</tr>`
       );
@@ -2292,33 +2365,40 @@ async function openSaleDetail(saleId) {
   const pmSel = document.getElementById("sds-edit-payment");
   if (pmSel) pmSel.value = sale.paymentMethod || "cash";
 
-  const canMutate = canMutateSale(sale);
-  const canEdit = _canEditSale(currentUser, canMutate);
+  const isCancelled = _saleIsCancelled(sale);
+  const canMutate = !isCancelled && canMutateSale(sale);
+  const canEdit = !isCancelled && _canEditSale(currentUser, canMutate);
   const editButton = document.getElementById("sds-edit-btn");
   const deleteButton = document.getElementById("sds-delete-btn");
   const addButton = document.getElementById("sds-add-btn");
   if (editButton) {
     editButton.style.display = "flex";
-    editButton.disabled = false;
-    editButton.style.opacity = "1";
-    editButton.style.cursor = "pointer";
+    editButton.disabled = !canEdit;
+    editButton.style.opacity = canEdit ? "1" : "0.5";
+    editButton.style.cursor = canEdit ? "pointer" : "not-allowed";
     editButton.title = canEdit
       ? "Edit this sale"
-      : "Only Onchari can edit sales outside the open business day";
+      : isCancelled
+        ? "Cancelled sales cannot be edited"
+        : "Only Onchari can edit sales outside the open business day";
   }
   if (deleteButton) {
     deleteButton.style.display = "flex";
-    deleteButton.disabled = false;
-    deleteButton.style.opacity = "1";
-    deleteButton.style.cursor = "pointer";
+    deleteButton.disabled = !canMutate;
+    deleteButton.style.opacity = canMutate ? "1" : "0.5";
+    deleteButton.style.cursor = canMutate ? "pointer" : "not-allowed";
     deleteButton.title = canMutate
       ? "Delete or void this sale"
-      : "Deletion is restricted until the business day is open and an authorized account is signed in";
+      : isCancelled
+        ? "This sale is already cancelled"
+        : "Deletion is restricted until the business day is open and an authorized account is signed in";
   }
   if (addButton) {
     addButton.style.display = "flex";
-    addButton.disabled = false;
-    addButton.title = linkedItem
+    addButton.disabled = isCancelled || !!linkedItem;
+    addButton.title = isCancelled
+      ? "Cancelled sales cannot be added to inventory"
+      : linkedItem
       ? "This sale is already linked to inventory"
       : "Add this sale to inventory";
   }
@@ -2455,6 +2535,10 @@ async function saveSaleEdit() {
       toast("Sale not found", "err");
       return;
     }
+    if (_saleIsCancelled(sale)) {
+      toast("Cancelled sales cannot be edited.", "err");
+      return;
+    }
     const lockId = sale.itemId == null ? "unlinked:" + id : sale.itemId;
     await withSaleLock(lockId, () => _saveSaleEditUnlocked(id));
   } catch (error) {
@@ -2521,7 +2605,12 @@ async function _saveSaleEditUnlocked(id) {
       ? await _getOnchariSaleBusinessDay(sale)
       : null;
 
-    const item = sale.itemId == null ? null : await dbGet("items", sale.itemId);
+    let item = sale.itemId == null ? null : await dbGet("items", sale.itemId);
+    if (item?.status === "merged") {
+      if (typeof window.resolveMergedInventoryItem !== "function")
+        throw new Error("The current mother for this sale is unavailable.");
+      item = await window.resolveMergedInventoryItem(item);
+    }
     const saleSize = sale.itemSize || sale.size;
     const size =
       item?.isShoe && saleSize

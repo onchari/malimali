@@ -30,6 +30,46 @@ function readProductNotes() {
   return notes;
 }
 
+async function _notifyDuplicateManagerItemSaved(item) {
+  const manager = window.DuplicateManager;
+  if (!manager?.active || typeof manager.onItemSaved !== "function") return;
+  try {
+    await manager.onItemSaved(item);
+  } catch (error) {
+    console.error("[Duplicate Manager] targeted item scan failed:", error);
+    toast("Item saved, but duplicate scanning failed: " + error.message, "err");
+  }
+}
+
+async function _confirmDuplicateManagerItemSave(item) {
+  const manager = window.DuplicateManager;
+  if (!manager?.active || typeof manager.checkItem !== "function") return true;
+  let matches;
+  try {
+    matches = await manager.checkItem(item);
+  } catch (error) {
+    console.error("[Duplicate Manager] pre-save check failed:", error);
+    toast("Could not check for duplicates. The product was not saved: " + error.message, "err");
+    return false;
+  }
+  if (!matches.length) return true;
+  const names = [
+    ...new Set(
+      matches.flatMap((group) =>
+        group.items
+          .filter((entry) => String(entry.id) !== String(group.candidateId))
+          .map((entry) => entry.name || entry.code)
+          .filter(Boolean),
+      ),
+    ),
+  ];
+  return confirm(
+    "Possible duplicate product found" +
+      (names.length ? ":\n" + names.join("\n") : "") +
+      "\n\nSave this product anyway?",
+  );
+}
+
 async function saveItem(addNew = false) {
   _overlay.show("Saving...");
   try {
@@ -492,6 +532,7 @@ async function saveItem(addNew = false) {
         updatedBy: currentUser ? currentUser.username : "system",
         fbId: original ? original.fbId : undefined,
       });
+      if (!(await _confirmDuplicateManagerItemSave(saved))) return;
       await dbPut("items", saved);
       if (!isRecord && qty !== previousQty) {
         await appendStockMove({
@@ -505,6 +546,7 @@ async function saveItem(addNew = false) {
       if (_addFormPhotoData) await setItemPhoto(saved.id, _addFormPhotoData);
       fbSyncItem(saved);
       await _backfillSalesForItem(saved); // keep itemId in sync with any code changes
+      await _notifyDuplicateManagerItemSaved(saved);
       clearForm();
       allItems = await dbAll("items");
       await enrichShoeItems(allItems);
@@ -520,6 +562,7 @@ async function saveItem(addNew = false) {
     } else {
       // Pre-assign fbId so it's stored in IndexedDB immediately — prevents stale allItems
       item.fbId = stableItemFbId(item);
+      if (!(await _confirmDuplicateManagerItemSave(item))) return;
       const newId = await dbAdd("items", item);
       item.id = newId;
       await appendStockMove({
@@ -550,6 +593,7 @@ async function saveItem(addNew = false) {
       fbSyncItem(item);
       // Link any existing sales with this code to the new item ID
       const _backfilled = await _backfillSalesForItem(item);
+      await _notifyDuplicateManagerItemSaved(item);
       clearForm();
       clearAddFormPhoto();
       resetInventoryListForNewItem();
@@ -3049,6 +3093,7 @@ async function saveShoeItems(baseCode, baseName, type) {
   await dbPut("items", product);
   await recordStockInvestment(product, stockCost, stockQty, "Shoe stock");
   await markWishlistStockedForItem(product);
+  await _notifyDuplicateManagerItemSaved(product);
   fbSyncItem(product);
 
   if (_addFormPhotoData && product?.id) {

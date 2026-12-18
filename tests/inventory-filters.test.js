@@ -272,6 +272,8 @@ test("duplicate comparison shows item details and sales-use icons", async () => 
   assert.match(markup, /Buy price/);
   assert.match(markup, /Sell price/);
   assert.match(markup, /Used in sales/);
+  assert.match(markup, /data-label="Variant \/ sizes"/);
+  assert.match(markup, /data-label="Buy price"/);
   assert.match(markup, /aria-label="Used in sales: 1 records"/);
   assert.match(markup, /aria-label="No sales found"/);
   assert.match(markup, /fa-circle-check/);
@@ -476,6 +478,7 @@ test("duplicate decision undo removes only the pair suppressions created by that
       saved[store] = value;
     },
     _syncUuid: () => "event-id",
+    _syncClient: () => "device-1",
     _duplicateGroupFingerprint: () => "group-fingerprint",
     currentUser: { username: "reviewer" },
   });
@@ -587,6 +590,39 @@ test("duplicate deletion checks block products referenced by sales and purchase 
       }),
     ),
     ["purchase_budgets"],
+  );
+});
+
+test("item edits preserve old identities as aliases and reject codes owned by another active item", async () => {
+  const source = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  const activeItems = [{ id: 2, code: "SKU-22", status: "active" }];
+  const context = vm.createContext({
+    window: {
+      DuplicateManagerCore: {
+        normalizer: {
+          normalizeCode: (value) =>
+            String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, ""),
+        },
+      },
+    },
+    dbAll: async () => activeItems,
+  });
+  vm.runInContext(
+    "async " + extractFunction(source, "_validateItemCodeOwnership"),
+    context,
+  );
+  const item = { id: 1, code: "NEW-11", name: "New name" };
+  await context._validateItemCodeOwnership(item, {
+    id: 1,
+    code: "OLD-11",
+    name: "Old name",
+  });
+  assert.equal(item.aliases[0].name, "Old name");
+  assert.equal(item.aliases[0].code, "OLD-11");
+  activeItems.push({ id: 3, code: "OLD-11", status: "active" });
+  await assert.rejects(
+    context._validateItemCodeOwnership({ id: 1, code: "SKU22", name: "Other" }),
+    /already belongs to another active product/,
   );
 });
 

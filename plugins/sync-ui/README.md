@@ -21,7 +21,7 @@ or remote code. Uninstalling this UI does not remove sync services or business d
 The app loads `src/sync-plugin.css`, imports `src/sync-plugin.js` after its main
 scripts, and mounts a quick panel plus a full work view in Settings → Sync &
 Plugins. The always-on Firebase engine lives separately in
-`Sync_Core_plugin/src/sync-engine.js` and is loaded before `app.js`; this UI
+`plugins/sync-core/src/sync-engine.js` and is loaded before `app.js`; this UI
 plugin can be disabled without disabling synchronization. Both views share the
 same live host events and existing sync actions; the plugin also renders a
 persistent status strip with connection and queue state. The app-wide status
@@ -33,9 +33,9 @@ IndexedDB sync orchestration, retries, and data transfer.
 
 ## Example (ES modules)
 ```html
-<link rel="stylesheet" href="./Sync_UI_plugin/src/sync-plugin.css">
+<link rel="stylesheet" href="./plugins/sync-ui/src/sync-plugin.css">
 <div id="sync-plugin-root"></div>
-<script type="module" src="./Sync_UI_plugin/example.js"></script>
+<script type="module" src="./plugins/sync-ui/example.js"></script>
 ```
 
 ```js
@@ -43,7 +43,7 @@ import { MaliMaliSyncPlugin } from "./src/sync-plugin.js";
 
 const syncUI = new MaliMaliSyncPlugin({
   mountTo: "#sync-plugin-root",
-  iconPath: "./Sync_UI_plugin/assets/icons/",
+  iconPath: "./plugins/sync-ui/assets/icons/",
   onSyncNow: () => syncService.syncNow(),
   onRetry: () => syncService.retryFailed(),
   onClose: () => closeSyncDrawer()

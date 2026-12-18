@@ -17,7 +17,7 @@ architecture; they do not automatically require new frameworks or tooling.
 - Keep code in its established area:
   - `app.js`: shared state, storage, business workflows, and atomic local sync
     persistence adapters.
-  - `Sync_Core_plugin/`: always-on Firebase sync orchestration, loaded before
+  - `plugins/sync-core/`: always-on Firebase sync orchestration, loaded before
     `app.js`.
   - `Inventory/`: inventory markup, navigation, item forms, planning, and styles.
   - `Sales/`: sales markup, sale flows, history, and styles.

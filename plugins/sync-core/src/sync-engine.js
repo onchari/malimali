@@ -560,7 +560,12 @@ async function _refreshAfterRemoteSync(store) {
   updateSyncDot();
 }
 
-function _broadcastRemoteSyncChange(store) {
+function _broadcastRemoteSyncChange(store, fbIds) {
+  if (Array.isArray(fbIds) && fbIds.length) {
+    const changed = {};
+    for (const fbId of fbIds) _appendChangedId(changed, store, fbId);
+    _dispatchSyncEvent("pulled", changed);
+  }
   if (
     typeof document !== "undefined" &&
     typeof document.dispatchEvent === "function" &&
@@ -586,6 +591,24 @@ function _broadcastRemoteSyncChange(store) {
   } catch (error) {
     console.warn("[SYNC] Could not notify other tabs about a remote update:", error);
   }
+}
+
+function _dispatchSyncEvent(type, changed) {
+  if (
+    typeof window === "undefined" ||
+    typeof window.dispatchEvent !== "function" ||
+    typeof CustomEvent !== "function"
+  )
+    return;
+  const detail = { type, changed: changed || {} };
+  window.dispatchEvent(new CustomEvent("mm:sync", { detail }));
+}
+
+function _appendChangedId(changed, store, fbId) {
+  if (!store || fbId == null) return;
+  if (!changed[store]) changed[store] = [];
+  const id = String(fbId);
+  if (!changed[store].includes(id)) changed[store].push(id);
 }
 
 function _broadcastSyncStatus() {
@@ -884,7 +907,15 @@ async function _reconcileInterruptedSyncUnlocked() {
     _syncWriteContext--;
   }
 
-  await _deduplicateSalesUnlocked();
+  const saleIdentityMigration = "sync:sale-id-repair:v1";
+  if (!(await _syncMetaGet(saleIdentityMigration))?.done) {
+    await _deduplicateSalesUnlocked();
+    await _syncMetaPut({
+      key: saleIdentityMigration,
+      done: true,
+      at: new Date().toISOString(),
+    });
+  }
   await repairShoeSizeRecords();
   return { resetProcessing };
 }
@@ -1283,6 +1314,33 @@ async function updateSyncDot() {
 }
 window.updateSyncDot = updateSyncDot;
 
+async function getSyncReport() {
+  const queue = typeof dbAll === "function" ? await dbAll("sync_queue") : [];
+  const report = {
+    busy:
+      _syncProcessing ||
+      _syncLeaseOwner !== null ||
+      ["sync", "push", "pull"].includes(_syncState.phase),
+    phase: _syncState.phase,
+    lastError: _lastSyncError,
+    lastSuccessAt: _syncState.lastSuccessAt || 0,
+    counts: {
+      pendingUploads: queue.filter(
+        (entry) => entry.status !== "done" && entry.status !== "dead-letter",
+      ).length,
+      failed: queue.filter((entry) => entry.status === "dead-letter").length,
+    },
+  };
+  if (
+    window.DuplicateManager?.active &&
+    typeof window.DuplicateManager.getSyncReport === "function"
+  ) {
+    report.duplicates = await window.DuplicateManager.getSyncReport();
+  }
+  return report;
+}
+window.getSyncReport = getSyncReport;
+
 /** Push only — upload local changes to cloud */
 async function syncPushOnly() {
   if (!navigator.onLine || !fbReady || !fbDb) {
@@ -1374,13 +1432,6 @@ async function runForceSync(silent = false) {
     toast("Syncing…", "");
   }
   try {
-    // Repair sale IDs and cancel stale local sale tombstones before draining
-    // the outbox, so an old delete cannot remove a sale that still exists.
-    const salesRepaired = await deduplicateSales();
-    if (salesRepaired > 0)
-      console.log(
-        "[SYNC] Repaired " + salesRepaired + " sale identity collision(s)",
-      );
     await pullFromFirebase(true);
     await forcePushToFirebase(true);
     _pushFailCount = 0;
@@ -1687,6 +1738,37 @@ function fbDoc(name, id) {
   if (!fbDb || !window._fbImports) throw new Error("Firebase not ready");
   return window._fbImports.doc(fbDb, fbColName(name), id);
 }
+
+async function claimDuplicateResolution(groupKey, resolution) {
+  if (getFirebaseEnv() === "development")
+    return { ...resolution, groupKey, localOnly: true };
+  if (!fbReady || !fbDb || !navigator.onLine)
+    throw new Error("Connect to Firebase before resolving duplicates.");
+  if (!groupKey || !resolution?.operationId)
+    throw new Error("A duplicate group and operation ID are required.");
+  const { runTransaction } = await waitForFbImports();
+  const reference = fbDoc("dup_resolutions", String(groupKey));
+  return runTransaction(fbDb, async (transaction) => {
+    const snapshot = await transaction.get(reference);
+    if (snapshot.exists()) {
+      const existing = snapshot.data();
+      if (existing.operationId === resolution.operationId) return existing;
+      throw new Error(
+        "Already resolved on another device by " +
+          (existing.user || "another user") +
+          ". Refresh the duplicate review.",
+      );
+    }
+    const record = {
+      ...resolution,
+      groupKey: String(groupKey),
+      at: new Date().toISOString(),
+    };
+    transaction.set(reference, record);
+    return record;
+  });
+}
+window.claimDuplicateResolution = claimDuplicateResolution;
 
 /**
  * Bulk rewrites (restore, deploy, clone) must reach every device through the
@@ -2173,6 +2255,12 @@ async function initFirebase() {
       ["purchase_budgets", "purchase_budgets", "purchase_budgets"],
       ["customers", "customers", "customers"],
       ["customer_txns", "customer_txns", "customer_txns"],
+      ["dup_settings", "dup_settings", "dup_settings"],
+      ["dup_exceptions", "dup_exceptions", "dup_exceptions"],
+      ["dup_groups", "dup_groups", "dup_groups"],
+      ["dup_decisions", "dup_decisions", "dup_decisions"],
+      ["dup_tasks", "dup_tasks", "dup_tasks"],
+      ["dup_audit", "dup_audit", "dup_audit"],
     ];
 
     const listenerRefs = {
@@ -2186,6 +2274,12 @@ async function initFirebase() {
       customers: "_fbUnsubCust",
       customer_txns: "_fbUnsubCustTxn",
       purchase_budgets: "_fbUnsubBudget",
+      dup_settings: "_fbUnsubDupSettings",
+      dup_exceptions: "_fbUnsubDupExceptions",
+      dup_groups: "_fbUnsubDupGroups",
+      dup_decisions: "_fbUnsubDupDecisions",
+      dup_tasks: "_fbUnsubDupTasks",
+      dup_audit: "_fbUnsubDupAudit",
     };
     let startupRepairsComplete = false;
 
@@ -2209,6 +2303,7 @@ async function initFirebase() {
             await _withSyncLock(() =>
               _withPullIndex(async () => {
                 let changed = false;
+                const changedFbIds = [];
                 const stockMovesToRecompute = [];
                 for (const change of snap.docChanges()) {
                   const isCloudClearSuppressed =
@@ -2227,6 +2322,7 @@ async function initFirebase() {
                     if (local && !pending) {
                       await _localDelete(store, local.id);
                       changed = true;
+                      changedFbIds.push(change.doc.id);
                       const reference = _remoteStockQtyReference(
                         store,
                         { ...local, _syncDeleted: true },
@@ -2236,6 +2332,7 @@ async function initFirebase() {
                     }
                   } else if (await _applyRemoteRecord(store, data, change.doc.id)) {
                     changed = true;
+                    changedFbIds.push(change.doc.id);
                     const reference = _remoteStockQtyReference(store, data, change.doc.id);
                     if (reference) stockMovesToRecompute.push(reference);
                   }
@@ -2266,7 +2363,7 @@ async function initFirebase() {
                   try {
                     await _refreshAllViews();
                   } catch (_) {}
-                  _broadcastRemoteSyncChange(store);
+                  _broadcastRemoteSyncChange(store, changedFbIds);
                   setFbStatus("on");
                   updateSyncDot();
                 }
@@ -3365,229 +3462,64 @@ async function deduplicateSales() {
 }
 window.deduplicateSales = deduplicateSales;
 
-/**
- * Merge duplicate local item records that share the same sync identity.
- * References are remapped so stock, sales and size records keep one canonical item.
- */
-async function _deduplicateItemsUnlocked({
-  inferLegacyShoeSizeSets = true,
-  preferredItemId = null,
-  onlyGroupForItemId = null,
-  onlyItemIds = null,
-} = {}) {
-    const all = await dbAll("items");
-    const activeItems = all.filter((item) => !item.archived);
-    const shoeSizes = db.objectStoreNames.contains("shoe_sizes")
-      ? await dbAll("shoe_sizes")
-      : [];
-    const itemsByCode = new Map();
-    for (const item of activeItems) {
-      const code = String(item.code || "").trim().toLowerCase();
-      if (!code) continue;
-      if (!itemsByCode.has(code)) itemsByCode.set(code, []);
-      itemsByCode.get(code).push(item);
-    }
-    const normalizeSizes = (value) =>
-      [...new Set(
-        String(value || "")
-          .split(/[,;]/)
-          .map((size) => size.trim().toLowerCase())
-          .filter(Boolean),
-      )].sort();
-    const groups = new Map();
-    for (const item of activeItems) {
-      const code = String(item.code || "").trim().toLowerCase();
-      if (!code) continue;
-      let variant = "";
-      if (item.isShoe) {
-        const dedupKey = String(item.dedupKey || "").trim().toLowerCase();
-        const dedupPrefix = "shoe:" + code + ":";
-        const dedupSizes = dedupKey.startsWith(dedupPrefix)
-          ? normalizeSizes(dedupKey.slice(dedupPrefix.length))
-          : [];
-        let sizes = normalizeSizes(item.sizeSet);
-        if (
-          !sizes.length &&
-          dedupSizes.length &&
-          !dedupSizes.includes("no-size")
-        ) {
-          sizes = dedupSizes;
-        }
-
-        if (!sizes.length && inferLegacyShoeSizeSets) {
-          let matchedSizes = shoeSizes.filter(
-            (size) => String(size.itemId) === String(item.id),
-          );
-          if (
-            !matchedSizes.length &&
-            (itemsByCode.get(code) || []).length === 1
-          ) {
-            matchedSizes = shoeSizes.filter(
-              (size) =>
-                String(size.itemCode || "").trim().toLowerCase() === code,
-            );
-          }
-          sizes = normalizeSizes(
-            matchedSizes.map((size) => size.codeSize || size.size).join(","),
-          );
-        }
-
-        variant = sizes.length
-          ? "shoe:" + sizes.join(",")
-          : "shoe:unknown:" + String(item.id);
-      } else {
-        variant =
-          "std:" +
-          (String(item.variant || item.size || "").trim().toLowerCase() ||
-            "no-variant");
-      }
-      const logicalKey = code + "|" + variant;
-      if (!groups.has(logicalKey)) groups.set(logicalKey, []);
-      groups.get(logicalKey).push(item);
-    }
-
-    let repairs = 0;
-    for (const items of groups.values()) {
-      if (items.length < 2) continue;
-      if (
-        onlyGroupForItemId != null &&
-        !items.some((item) => String(item.id) === String(onlyGroupForItemId))
-      )
-        continue;
-      const selectedItems = Array.isArray(onlyItemIds)
-        ? items.filter((item) =>
-            onlyItemIds.some((id) => String(id) === String(item.id)),
-          )
-        : items;
-      if (selectedItems.length < 2) continue;
-
-      const ordered = [...selectedItems].sort((left, right) => {
-        if (preferredItemId != null) {
-          const leftPreferred = String(left.id) === String(preferredItemId);
-          const rightPreferred = String(right.id) === String(preferredItemId);
-          if (leftPreferred !== rightPreferred) return leftPreferred ? -1 : 1;
-        }
-        if (typeof _compareSyncVersion === "function") {
-          const versionDelta = _compareSyncVersion(left, right);
-          if (versionDelta !== 0) return versionDelta > 0 ? -1 : 1;
-        }
-        return Number(right.updatedAt || right.createdAt || 0) -
-          Number(left.updatedAt || left.createdAt || 0);
-      });
-      const winner = ordered[0];
-      const loserIds = ordered.slice(1).map((item) => item.id);
-      const loserFbIds = ordered
-        .slice(1)
-        .map((item) => item.fbId)
-        .filter(Boolean);
-      const mergedQty = selectedItems.reduce(
-        (total, item) => total + Number(item.qty || 0),
-        0,
-      );
-
-      // Keep the winner's existing cloud ID; only assign one if it has none.
-      if (!winner.fbId) {
-        const withId = ordered.find((item) => item.fbId);
-        winner.fbId = withId ? withId.fbId : stableItemFbId(winner);
-      }
-      await dbPut("items", winner);
-
-      for (const loser of ordered.slice(1)) {
-        if (loser.id == null) continue;
-        for (const [store, key] of [
-          ["sales", "itemId"],
-          ["stock_moves", "itemId"],
-          ["shoe_sizes", "itemId"],
-          ["wishlist", "stockedItemId"],
-        ]) {
-          if (!db.objectStoreNames.contains(store)) continue;
-          for (const record of await dbAll(store)) {
-            if (String(record[key]) !== String(loser.id)) continue;
-            record[key] = winner.id;
-            if (
-              ["sales", "stock_moves", "shoe_sizes"].includes(store) &&
-              winner.fbId
-            )
-              record.itemFbId = winner.fbId;
-            if (
-              store === "wishlist" &&
-              winner.fbId &&
-              record.stockedItemId != null
-            )
-              record.stockedItemFbId = winner.fbId;
-            const updatedRecord = {
-              ...record,
-              _syncMutationId: _syncUuid(),
-            };
-            if (_SYNCABLE_STORES.includes(store)) {
-              await _queueSyncUnlocked(store, updatedRecord);
-            }
-            await dbPut(store, updatedRecord);
-          }
-        }
-
-        _syncWriteContext++;
-        try {
-          await dbDelete("items", loser.id);
-        } finally {
-          _syncWriteContext--;
-        }
-        if (loser.fbId && loser.fbId !== winner.fbId) {
-          await _queueSyncUnlocked("items", { fbId: loser.fbId }, "delete");
-        }
-        repairs++;
-      }
-
-      if (!winner.isShoe && !winner.isRecord) {
-        const stockMoves = db.objectStoreNames.contains("stock_moves")
-          ? await dbAll("stock_moves")
-          : [];
-        const hasLedgerMoves = stockMoves.some(
-          (move) => String(move.itemId) === String(winner.id),
-        );
-        if (hasLedgerMoves && typeof recomputeDerivedQtyForItem === "function") {
-          await recomputeDerivedQtyForItem(winner.id, null);
-          winner.qty = Number(await deriveQty(winner.id, null));
-          await dbPut("items", winner);
-        } else {
-          winner.qty = mergedQty;
-          if (winner.qtyCache != null) winner.qtyCache = mergedQty;
-          await dbPut("items", winner);
-        }
-      }
-
-      if (db.objectStoreNames.contains("sync_queue")) {
-        for (const entry of await dbAll("sync_queue")) {
-          if (entry.collection !== "items") continue;
-          if (
-            (entry.operation || "upsert") !== "delete" &&
-            loserFbIds.includes(String(entry.recordKey))
-          ) {
-            await dbDelete("sync_queue", entry.id);
-          }
-        }
-      }
-
-      await _queueSyncUnlocked("items", {
-        ...winner,
-        _syncMutationId: _syncUuid(),
-      });
-      requestFirebaseBackgroundSync().catch((error) => {
-        console.warn("[SYNC] background sync registration failed:", error);
-      });
-      scheduleSync(50);
-    }
-    return repairs;
-}
-async function deduplicateItems(options = {}) {
-  return _withSyncLock(() => _deduplicateItemsUnlocked(options));
-}
-window.deduplicateItems = deduplicateItems;
-
 function _salesMatch(local, remote) {
   if (!local || !remote) return false;
   if (local.fbId && remote.fbId && local.fbId === remote.fbId) return true;
   return _saleSignature(local) === _saleSignature(remote);
+}
+
+async function _repairQueuedSaleCollision(entry) {
+  if (
+    !entry ||
+    entry.collection !== "sales" ||
+    (entry.operation || "upsert") === "delete"
+  )
+    return false;
+  const recordId = entry.payload && entry.payload.id;
+  if (recordId == null) return false;
+  const allSales = await dbAll("sales");
+  const queuedSale = allSales.find(
+    (sale) =>
+      String(sale.id) === String(recordId) &&
+      String(sale.fbId || "") === String(entry.recordKey || ""),
+  );
+  if (!queuedSale) return false;
+  const conflicts = allSales.filter(
+    (sale) =>
+      String(sale.id) !== String(queuedSale.id) &&
+      String(sale.fbId || "") === String(entry.recordKey || "") &&
+      _saleSignature(sale) !== _saleSignature(queuedSale),
+  );
+  if (!conflicts.length) return false;
+
+  const knownIds = new Set(
+    allSales.map((sale) => String(sale.fbId || "")).filter(Boolean),
+  );
+  const newIdBase =
+    "sale_" +
+    _fbSlug(entry.recordKey, "legacy").slice(0, 40) +
+    "_" +
+    _fbSlug(_saleTimestampKey(queuedSale), "unknown") +
+    "_" +
+    _fbSlug(queuedSale.itemCode, "x").slice(0, 50) +
+    "_" +
+    String(Math.round(Number(queuedSale.revenue || 0) * 100)) +
+    "_" +
+    _fbSlug(queuedSale.id, "local");
+  let newFbId = newIdBase;
+  let suffix = 1;
+  while (knownIds.has(newFbId)) newFbId = newIdBase + "_" + suffix++;
+
+  queuedSale.fbId = newFbId;
+  queuedSale._syncMutationId = _syncUuid();
+  await dbPut("sales", queuedSale);
+  await dbDelete("sync_queue", entry.id);
+  console.warn(
+    "[SYNC] Assigned a unique cloud ID to a queued sale collision",
+    entry.recordKey,
+    newFbId,
+  );
+  return true;
 }
 
 async function _withSyncLock(fn) {
@@ -4565,6 +4497,7 @@ async function processSyncQueue(silent = false, onProgress = null) {
     let failed = 0;
     let archived = 0;
     let processed = 0;
+    const pushedChanges = {};
     let syncLogId = null;
     let collectionCounts = {};
     try {
@@ -4590,6 +4523,20 @@ async function processSyncQueue(silent = false, onProgress = null) {
             (!q.nextAttemptAt || q.nextAttemptAt <= Date.now()),
         )
         .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      let saleCollisionRepaired = false;
+      for (const entry of queue) {
+        if (await _repairQueuedSaleCollision(entry))
+          saleCollisionRepaired = true;
+      }
+      if (saleCollisionRepaired) {
+        queue = (await dbAll("sync_queue"))
+          .filter(
+            (q) =>
+              q.status !== "done" &&
+              (!q.nextAttemptAt || q.nextAttemptAt <= Date.now()),
+          )
+          .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      }
       // One logical mutation per collection/document: the newest operation
       // supersedes older upserts/deletes for the same Firestore document.
       const logicalNewest = new Map();
@@ -4817,6 +4764,8 @@ async function processSyncQueue(silent = false, onProgress = null) {
             q.recordKey,
           );
           if (changed) _broadcastRemoteSyncChange(q.collection);
+        } else {
+          _appendChangedId(pushedChanges, q.collection, q.recordKey);
         }
         await _completeSyncQueueEntry(q.id, {
           key: resumeKey,
@@ -4976,6 +4925,8 @@ async function processSyncQueue(silent = false, onProgress = null) {
       throw e;
     } finally {
       _syncProcessing = false;
+      if (Object.keys(pushedChanges).length)
+        _dispatchSyncEvent("pushed", pushedChanges);
       await _releaseSyncLease();
       updateSyncDot();
       if (!failed && queue.length) _scheduleClearSyncProgress();
@@ -5022,6 +4973,12 @@ const SYNC_PULL_ORDER = [
   "business_days",
   "purchase_budgets",
   "wishlist",
+  "dup_settings",
+  "dup_exceptions",
+  "dup_groups",
+  "dup_decisions",
+  "dup_tasks",
+  "dup_audit",
   "duplicate_reviews",
   "duplicate_review_events",
 ];
@@ -5068,6 +5025,7 @@ async function pullFromFirebase(silent = false, options = {}) {
         if (options.full) await _clearCursors(env);
         const { getDocs } = window._fbImports;
         const changedStores = new Set();
+        const changedIdsByStore = {};
 
         for (const store of SYNC_PULL_ORDER) {
           if (!db.objectStoreNames.contains(store)) continue;
@@ -5136,10 +5094,12 @@ async function pullFromFirebase(silent = false, options = {}) {
                     await _localDelete(store, local.id);
                     changed++;
                     changedStores.add(store);
+                    _appendChangedId(changedIdsByStore, store, d.id);
                   }
                 } else if (await _applyRemoteRecord(store, data, d.id)) {
                   changed++;
                   changedStores.add(store);
+                  _appendChangedId(changedIdsByStore, store, d.id);
                   const reference = _remoteStockQtyReference(store, data, d.id);
                   if (reference) stockMovesToRecompute.push(reference);
                 }
@@ -5182,6 +5142,8 @@ async function pullFromFirebase(silent = false, options = {}) {
           await refreshUI({ sync: false });
           _broadcastRemoteSyncChange("pull");
         }
+        if (Object.keys(changedIdsByStore).length)
+          _dispatchSyncEvent("pulled", changedIdsByStore);
         setFbStatus("on");
         updateSyncDot();
         _setSyncProgress("pull", done, done);

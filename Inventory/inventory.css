@@ -91,6 +91,39 @@
   margin: 0 auto;
   padding: 12px 14px 28px;
 }
+.inventory-duplicate-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: 10px;
+  background: var(--md-surface);
+}
+.inventory-duplicate-filters label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.inventory-duplicate-filters input,
+.inventory-duplicate-filters select {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--text);
+}
+.inventory-duplicate-summary {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
 .inventory-duplicate-page-heading {
   display: flex;
   align-items: flex-start;
@@ -121,11 +154,27 @@
 }
 .inventory-duplicate-group-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 6px 10px;
   margin-bottom: 6px;
+  font-size: 10px;
   font-weight: 800;
+}
+.inventory-duplicate-group-heading > span:first-child {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  font-size: 10px;
+}
+.inventory-duplicate-group-heading > span:last-child {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 10px;
 }
 .inventory-duplicate-select,
 .inventory-duplicate-select-all {
@@ -182,6 +231,7 @@
 .inventory-duplicate-item-title {
   flex: 0 1 36%;
   min-width: 0;
+  font-size: 10px;
   font-weight: 750;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -192,7 +242,7 @@
   min-width: 0;
   margin-top: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -221,7 +271,6 @@
 }
 .inventory-duplicate-comparison {
   margin-top: 8px;
-  overflow-x: auto;
   border: 1px solid var(--md-outline-variant);
   border-radius: 9px;
   background: #fff;
@@ -230,29 +279,64 @@
   display: none;
 }
 .inventory-duplicate-comparison table {
+  display: block;
   width: 100%;
-  min-width: 760px;
+  min-width: 0;
   border-collapse: collapse;
-  font-size: 11px;
+  font-size: 9px;
   text-align: left;
+  font-weight: 400;
 }
 .inventory-duplicate-comparison caption {
+  display: block;
   padding: 8px 10px;
   color: var(--text);
-  font-weight: 750;
+  font-size: 9px;
+  font-weight: 400;
   text-align: left;
+}
+.inventory-duplicate-comparison thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+.inventory-duplicate-comparison tbody {
+  display: block;
+}
+.inventory-duplicate-comparison tr {
+  display: block;
+  padding: 4px 8px;
+  border-top: 1px solid #e6ebef;
 }
 .inventory-duplicate-comparison th,
 .inventory-duplicate-comparison td {
-  padding: 7px 9px;
-  border-top: 1px solid #e6ebef;
-  white-space: nowrap;
+  padding: 3px 0;
+  border: 0;
+  font-size: 9px;
+  font-weight: 400;
+  white-space: normal;
 }
 .inventory-duplicate-comparison th {
   background: #f4f7f9;
   color: var(--muted);
-  font-size: 10px;
-  font-weight: 800;
+}
+.inventory-duplicate-comparison td {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.inventory-duplicate-comparison td::before {
+  flex: 0 0 38%;
+  color: var(--muted);
+  content: attr(data-label);
+  font-weight: 400;
+}
+.inventory-duplicate-comparison td strong {
+  font-weight: 400;
 }
 .inventory-duplicate-sales-indicator {
   color: #9aa4aa;
@@ -313,12 +397,14 @@
 .inventory-duplicate-status {
   display: inline-flex;
   align-items: center;
-  margin-left: 8px;
+  margin-left: 0;
   padding: 2px 7px;
   border-radius: 999px;
   background: #e8eff7;
   color: #355b80;
-  font-size: 10px;
+  font-size: 9px;
+  line-height: 1.2;
+  white-space: nowrap;
   font-weight: 750;
 }
 .inventory-duplicate-group-actions .duplicate-decision-button {
@@ -1237,6 +1323,8 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
 
 body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-section-tabs {
+  display: flex;
+  align-items: center;
   gap: 6px;
   margin: 0;
   padding: 8px 14px;
@@ -1254,6 +1342,7 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
 body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-section-tabs
   .ops-tab {
+  flex: 0 0 auto;
   min-height: 34px;
   padding: 5px 12px;
   border: 1px solid transparent;
@@ -1261,6 +1350,7 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
   background: transparent;
   color: #0b57d0;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))

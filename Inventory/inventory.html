@@ -13,7 +13,7 @@
           aria-selected="true"
           onclick="showInventoryTab('stock')"
         >
-          <i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Stock List
+          <i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> List
         </button>
         <button
           class="ops-tab"
@@ -23,7 +23,7 @@
           aria-selected="false"
           onclick="showInventoryTab('stock-control')"
         >
-          <i class="fa-solid fa-display" aria-hidden="true"></i> Stock Control
+          <i class="fa-solid fa-display" aria-hidden="true"></i> Control
         </button>
         <button
           class="ops-tab"
@@ -33,7 +33,7 @@
           aria-selected="false"
           onclick="showInventoryTab('wishlist')"
         >
-          <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Stock Wishlist
+          <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Wishlist
         </button>
         <button
           class="ops-tab inventory-duplicates-tab"
@@ -71,8 +71,56 @@
             <button type="button" class="inventory-duplicate-action" onclick="exportDuplicateReviewReport()">
               <i class="fa-solid fa-file-export" aria-hidden="true"></i> Export history
             </button>
+            <button type="button" id="duplicate-manager-scan-button" class="inventory-duplicate-action" onclick="runDuplicateManagerScan()">
+              <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Scan now
+            </button>
+          </div>
+          <div id="duplicate-manager-progress" class="duplicate-manager-progress" role="status" aria-live="polite"></div>
+          <details id="duplicate-manager-settings-panel" class="duplicate-manager-settings" ontoggle="loadDuplicateManagerSettings(this.open)">
+            <summary>Duplicate scan settings</summary>
+            <form onsubmit="saveDuplicateManagerSettings(event)">
+              <div class="duplicate-manager-settings-grid">
+                <label>Batch size<input id="duplicate-setting-batch-size" type="number" min="100" max="5000" step="100"></label>
+                <label>Scan interval (minutes)<input id="duplicate-setting-interval" type="number" min="5" max="240" step="5"></label>
+                <label>Low confidence<input id="duplicate-setting-low" type="number" min="0" max="100"></label>
+                <label>Medium confidence<input id="duplicate-setting-medium" type="number" min="0" max="100"></label>
+                <label>High confidence<input id="duplicate-setting-high" type="number" min="0" max="100"></label>
+                <label>Very high confidence<input id="duplicate-setting-very-high" type="number" min="0" max="100"></label>
+                <label>Code weight<input id="duplicate-setting-weight-code" type="number" min="0" max="100"></label>
+                <label>Name weight<input id="duplicate-setting-weight-name" type="number" min="0" max="100"></label>
+                <label>Price weight<input id="duplicate-setting-weight-price" type="number" min="0" max="100"></label>
+                <label>Variant weight<input id="duplicate-setting-weight-variant" type="number" min="0" max="100"></label>
+                <label>Type weight<input id="duplicate-setting-weight-type" type="number" min="0" max="100"></label>
+                <label>Notes weight<input id="duplicate-setting-weight-notes" type="number" min="0" max="100"></label>
+                <label class="duplicate-manager-settings-wide">Generic names (comma separated)<input id="duplicate-setting-generic-names" type="text"></label>
+                <label class="duplicate-manager-settings-wide">Abbreviations (word=canonical, comma separated)<input id="duplicate-setting-abbreviations" type="text"></label>
+                <label class="duplicate-manager-settings-wide">Synonyms (word=word, comma separated)<input id="duplicate-setting-synonyms" type="text" placeholder="kisu=knife"></label>
+                <label class="duplicate-manager-settings-wide">Colours (comma separated)<input id="duplicate-setting-colours" type="text"></label>
+              </div>
+              <label class="duplicate-manager-settings-checkbox"><input id="duplicate-setting-show-low" type="checkbox"> Show low-confidence matches</label>
+              <div class="duplicate-manager-settings-actions">
+                <button type="submit" class="inventory-duplicate-action">Save and rescan</button>
+                <button type="button" class="inventory-duplicate-back" onclick="restoreDuplicateManagerDefaults()">Restore defaults</button>
+              </div>
+            </form>
+          </details>
+          <div class="inventory-duplicate-filters" role="search" aria-label="Filter duplicate groups">
+            <label>Search name<input id="duplicate-filter-name" type="search" oninput="filterDuplicateReviewGroups()"></label>
+            <label>Code<input id="duplicate-filter-code" type="search" oninput="filterDuplicateReviewGroups()"></label>
+            <label>Status<select id="duplicate-filter-status" onchange="filterDuplicateReviewGroups()">
+              <option value="">All statuses</option>
+              <option value="check_mother">Check mother</option>
+              <option value="auto_selected">Auto-selected</option>
+            </select></label>
+            <label>Category<input id="duplicate-filter-category" type="search" oninput="filterDuplicateReviewGroups()"></label>
+            <label>Buy price from<input id="duplicate-filter-buy-min" type="number" min="0" oninput="filterDuplicateReviewGroups()"></label>
+            <label>to<input id="duplicate-filter-buy-max" type="number" min="0" oninput="filterDuplicateReviewGroups()"></label>
           </div>
           <div id="inventory-duplicates-list" aria-live="polite"></div>
+          <section class="inventory-unlinked-references">
+            <h3>Unlinked records</h3>
+            <div id="inventory-unlinked-list" aria-live="polite"></div>
+          </section>
           <section class="inventory-duplicate-history">
             <h3>Decision history</h3>
             <div id="inventory-duplicate-history-list" aria-live="polite"></div>

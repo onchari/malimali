@@ -151,7 +151,7 @@ the feature scripts but before `app.js`. The existing global functions and
 state variables are preserved. New globals: `_readUnresolvedReferences`,
 `_backfillStableForeignIds`, `_retryDeadLetters`.
 
-`Sync_UI_plugin` remains a separate optional presentation layer. Do not make
+`plugins/sync-ui` remains a separate optional presentation layer. Do not make
 the core engine conditional on the UI plugin's enabled state.
 
 Production and Staging must use matching engine files. The service worker

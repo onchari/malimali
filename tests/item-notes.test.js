@@ -148,12 +148,22 @@ test("development seed items include valid item descriptions", () => {
   }
 });
 
+test("development seed includes 100+ Duplicate Manager fixture items", () => {
+  assert.match(
+    appSource,
+    /Duplicate Manager fixtures \(120 products \+ 30 unlinked sales\)/,
+  );
+  assert.match(appSource, /for \(let pair = 1; pair <= 60; pair \+= 1\)/);
+  assert.match(appSource, /for \(let index = 1; index <= 30; index \+= 1\)/);
+  assert.match(appSource, /_unresolvedRefs/);
+});
+
 test("development seed data is release-versioned and auto-updates", () => {
-  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.1"/);
+  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.2"/);
   const releaseMetadata = JSON.parse(
     fs.readFileSync(path.join(root, "version.json"), "utf8"),
   );
-  assert.equal(releaseMetadata.seedDataVersion, "1.1");
+  assert.equal(releaseMetadata.seedDataVersion, "1.2");
   assert.match(appSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
   assert.match(appSource, /async function _ensureDevSeedDataCurrent\(\)/);
   assert.match(appSource, /preservedSales/);

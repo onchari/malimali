@@ -58,9 +58,10 @@
     />
     <!-- App styles -->
     <link rel="stylesheet" href="app.css" />
-    <link rel="stylesheet" href="Sync_UI_plugin/src/sync-plugin.css" />
+    <link rel="stylesheet" href="plugins/sync-ui/src/sync-plugin.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
     <link rel="stylesheet" href="Sales/sales.css?v=20261215.05" />
+    <link rel="stylesheet" href="plugins/duplicate-management/styles/duplicate-manager.css" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -644,6 +645,17 @@
       <span id="sync-status-pending" class="global-sync-pending" hidden></span>
       <span id="sync-status-last" class="global-sync-last" hidden></span>
       <i class="fa-solid fa-chevron-right global-sync-chevron" aria-hidden="true"></i>
+    </button>
+    <button
+      type="button"
+      id="duplicate-manager-chip"
+      class="duplicate-manager-chip"
+      onclick="openDuplicateManagerFromChip()"
+      hidden
+      aria-label="Open duplicate review"
+    >
+      <i class="fa-solid fa-clone" aria-hidden="true"></i>
+      <span id="duplicate-manager-chip-label">0 possible duplicates</span>
     </button>
 
     <!-- Sync plugin panel -->
@@ -3540,7 +3552,14 @@
           "Inventory/inventory-items.js",
           "Inventory/inventory-planning.js",
           "Sales/sales.js",
-          "Sync_Core_plugin/src/sync-engine.js",
+          "plugins/sync-core/src/sync-engine.js",
+          "plugins/duplicate-management/core/normalizer.js",
+          "plugins/duplicate-management/core/variants.js",
+          "plugins/duplicate-management/core/algorithms.js",
+          "plugins/duplicate-management/core/candidates.js",
+          "plugins/duplicate-management/core/scoring.js",
+          "plugins/duplicate-management/core/detector.js",
+          "plugins/duplicate-management/index.js",
           "app.js",
         ];
         for (const path of scripts) {

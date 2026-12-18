@@ -18,12 +18,12 @@ function readStagingOrRoot(relativePath) {
   );
 }
 const engineSource = fs.readFileSync(
-  path.resolve(__dirname, "..", "Sync_Core_plugin", "src", "sync-engine.js"),
+  path.resolve(__dirname, "..", "plugins", "sync-core", "src", "sync-engine.js"),
   "utf8",
 );
 const stagingAppSource = readStagingOrRoot("app.js");
 const stagingEngineSource = readStagingOrRoot(
-  path.join("Sync_Core_plugin", "src", "sync-engine.js"),
+  path.join("plugins", "sync-core", "src", "sync-engine.js"),
 );
 
 function extractFunction(source, name) {
@@ -124,7 +124,7 @@ test("sync core loads before the host app and stays in sync across environments"
       "utf8",
     );
     const engineLoad = indexSource.indexOf(
-      '"Sync_Core_plugin/src/sync-engine.js"',
+      '"plugins/sync-core/src/sync-engine.js"',
     );
     const appLoad = indexSource.indexOf('"app.js"', engineLoad);
 
@@ -135,7 +135,7 @@ test("sync core loads before the host app and stays in sync across environments"
     );
     assert.match(
       serviceWorkerSource,
-      /"\.\/Sync_Core_plugin\/src\/sync-engine\.js\?v=20261217\.04"/,
+      /"\.\/plugins\/sync-core\/src\/sync-engine\.js\?v=20261217\.04"/,
       `${environment || "production"} precaches the versioned engine`,
     );
   }
@@ -724,247 +724,17 @@ test("business-day realtime changes refresh the active day used by sale guards",
   }
 });
 
-test("shoe dedup preserves distinct size sets before realtime sizes arrive", async () => {
-  for (const [name, source] of [
-    ["production", engineSource],
-    ["staging", stagingEngineSource],
-  ]) {
-    const deduplicate = extractFunction(source, "_deduplicateItemsUnlocked");
-    const initFirebase = extractFunction(source, "initFirebase");
-    const pull = extractFunction(source, "pullFromFirebase");
-
-    assert.match(
-      initFirebase,
-      /await _reconcileInterruptedSync\(\)/,
-      name,
-    );
-    assert.doesNotMatch(pull, /_deduplicateItemsUnlocked/, name);
-
-    async function runDedup(items, shoeSizes, options) {
-      const stores = {
-        items,
-        shoe_sizes: shoeSizes,
-        sync_queue: [],
-      };
-      const context = vm.createContext({
-        db: {
-          objectStoreNames: {
-            contains: (store) =>
-              Object.prototype.hasOwnProperty.call(stores, store),
-          },
-        },
-        dbAll: async (store) => stores[store] || [],
-        dbPut: async (store, record) => {
-          const records = stores[store];
-          const index = records.findIndex((entry) => entry.id === record.id);
-          if (index < 0) records.push(record);
-          else records[index] = record;
-          return record.id;
-        },
-        dbDelete: async (store, id) => {
-          stores[store] = stores[store].filter((record) => record.id !== id);
-        },
-        stableItemFbId: (item) => "itm_" + item.code + "_" + item.sizeSet,
-        _compareSyncVersion: () => 0,
-        _SYNCABLE_STORES: [
-          "items",
-          "sales",
-          "shoe_sizes",
-          "stock_moves",
-          "finances",
-          "business_days",
-          "wishlist",
-          "purchase_budgets",
-          "customers",
-          "customer_txns",
-        ],
-        _queueSyncUnlocked: async () => {},
-        _syncUuid: () => "mutation",
-        requestFirebaseBackgroundSync: async () => {},
-        scheduleSync: () => {},
-        _syncWriteContext: 0,
-      });
-      vm.runInContext("async " + deduplicate, context);
-      const repairs = await context._deduplicateItemsUnlocked(options);
-      return { repairs, items: stores.items };
-    }
-
-    const distinctDeclaredSets = await runDedup(
-      [
-        {
-          id: 1,
-          code: "SHOE",
-          name: "Shared shoe name",
-          isShoe: true,
-          buyPrice: 100,
-          sellPrice: 200,
-          dedupKey: "shoe:shoe:38",
-          sizeSet: "38",
-        },
-        {
-          id: 2,
-          code: "SHOE",
-          name: "Shared shoe name",
-          isShoe: true,
-          buyPrice: 100,
-          sellPrice: 200,
-          dedupKey: "shoe:shoe:39",
-          sizeSet: "39",
-        },
-      ],
-      [],
-      { inferLegacyShoeSizeSets: false },
-    );
-    assert.equal(distinctDeclaredSets.repairs, 0, name);
-    assert.equal(distinctDeclaredSets.items.length, 2, name);
-
-    const sameDeclaredSet = await runDedup(
-      [
-        {
-          id: 1,
-          code: "SHOE",
-          isShoe: true,
-          dedupKey: "shoe:shoe:38,39",
-          sizeSet: "38,39",
-        },
-        {
-          id: 2,
-          code: "SHOE",
-          isShoe: true,
-          dedupKey: "shoe:shoe:39,38",
-          sizeSet: "39,38",
-        },
-      ],
-      [],
-      { inferLegacyShoeSizeSets: false },
-    );
-    assert.equal(sameDeclaredSet.repairs, 1, name);
-    assert.equal(sameDeclaredSet.items.length, 1, name);
-
-    const legacyPartialSets = await runDedup(
-      [
-        { id: 1, code: "SHOE", isShoe: true },
-        { id: 2, code: "SHOE", isShoe: true },
-      ],
-      [
-        { id: 1, itemId: 1, itemCode: "SHOE", size: 38 },
-        { id: 2, itemId: 2, itemCode: "SHOE", size: 38 },
-      ],
-      { inferLegacyShoeSizeSets: false },
-    );
-    assert.equal(legacyPartialSets.repairs, 0, name);
-    assert.equal(legacyPartialSets.items.length, 2, name);
-
-    const legacyDifferentSets = await runDedup(
-      [
-        { id: 1, code: "SHOE", isShoe: true },
-        { id: 2, code: "SHOE", isShoe: true },
-      ],
-      [
-        { id: 1, itemId: 1, itemCode: "SHOE", size: 38 },
-        { id: 2, itemId: 2, itemCode: "SHOE", size: 39 },
-      ],
-    );
-    assert.equal(legacyDifferentSets.repairs, 0, name);
-    assert.equal(legacyDifferentSets.items.length, 2, name);
-
-    const legacySameSets = await runDedup(
-      [
-        { id: 1, code: "SHOE", isShoe: true },
-        { id: 2, code: "SHOE", isShoe: true },
-      ],
-      [
-        { id: 1, itemId: 1, itemCode: "SHOE", size: 38 },
-        { id: 2, itemId: 1, itemCode: "SHOE", size: 39 },
-        { id: 3, itemId: 2, itemCode: "SHOE", size: 39 },
-        { id: 4, itemId: 2, itemCode: "SHOE", size: 38 },
-      ],
-    );
-    assert.equal(legacySameSets.repairs, 1, name);
-    assert.equal(legacySameSets.items.length, 1, name);
+test("sync core has no item merge routine and the Duplicate Manager owns reviewed merges", () => {
+  for (const source of [engineSource, stagingEngineSource]) {
+    assert.doesNotMatch(source, /_deduplicateItemsUnlocked|deduplicateItems\(/);
+    assert.match(source, /claimDuplicateResolution/);
   }
-});
-
-test("user-reviewed item merge keeps the selected primary and merges only checked records", async () => {
-  const deduplicate = extractFunction(engineSource, "_deduplicateItemsUnlocked");
-  const stores = {
-    items: [
-      { id: 2, code: "SKU-1", variant: "Blue", qty: 2, fbId: "item-2" },
-      { id: 3, code: "SKU-1", variant: "Blue", qty: 5, fbId: "item-3" },
-      {
-        id: 4,
-        code: "SKU-1",
-        variant: "Blue",
-        qty: 100,
-        fbId: "item-4",
-        archived: true,
-      },
-      { id: 5, code: "SKU-1", variant: "Blue", qty: 11, fbId: "item-5" },
-    ],
-    sales: [{ id: 10, itemId: 2, itemFbId: "item-2" }],
-    stock_moves: [],
-    shoe_sizes: [],
-    wishlist: [],
-    sync_queue: [],
-  };
-  const queued = [];
-  let mutationId = 0;
-  const context = vm.createContext({
-    db: {
-      objectStoreNames: {
-        contains: (store) =>
-          Object.prototype.hasOwnProperty.call(stores, store),
-      },
-    },
-    dbAll: async (store) => stores[store] || [],
-    dbPut: async (store, record) => {
-      const records = stores[store];
-      const index = records.findIndex((entry) => entry.id === record.id);
-      if (index < 0) records.push(record);
-      else records[index] = record;
-      return record.id;
-    },
-    dbDelete: async (store, id) => {
-      stores[store] = stores[store].filter((record) => record.id !== id);
-    },
-    stableItemFbId: (item) => "item-" + item.id,
-    _compareSyncVersion: () => 0,
-    _SYNCABLE_STORES: ["items", "sales", "stock_moves", "shoe_sizes", "wishlist"],
-    _queueSyncUnlocked: async (collection, record, operation) => {
-      queued.push({ collection, record, operation });
-    },
-    _syncUuid: () => "mutation-" + ++mutationId,
-    requestFirebaseBackgroundSync: async () => {},
-    scheduleSync: () => {},
-    _syncWriteContext: 0,
-  });
-  vm.runInContext("async " + deduplicate, context);
-
-  const repairs = await context._deduplicateItemsUnlocked({
-    preferredItemId: 3,
-    onlyGroupForItemId: 3,
-    onlyItemIds: [2, 3],
-  });
-
-  assert.equal(repairs, 1);
-  assert.deepEqual(
-    stores.items.map((item) => [item.id, item.qty]),
-    [
-      [3, 7],
-      [4, 100],
-      [5, 11],
-    ],
+  const pluginSource = fs.readFileSync(
+    path.join(root, "plugins", "duplicate-management", "index.js"),
+    "utf8",
   );
-  assert.equal(stores.sales[0].itemId, 3);
-  assert.equal(stores.sales[0].itemFbId, "item-3");
-  assert.ok(
-    queued.some(
-      (entry) =>
-        entry.collection === "items" &&
-        entry.operation === "delete" &&
-        entry.record.fbId === "item-2",
-    ),
-  );
+  assert.match(pluginSource, /async function mergeItems/);
+  assert.match(appSource, /window\.DuplicateManager\.mergeItems/);
 });
 
 test("locked pull and realtime handlers use unlocked reconciliation helpers", () => {
@@ -975,23 +745,15 @@ test("locked pull and realtime handlers use unlocked reconciliation helpers", ()
     const pull = extractFunction(source, "pullFromFirebase");
     const reconcile = extractFunction(source, "_reconcileInterruptedSyncUnlocked");
     const reconcilePublic = extractFunction(source, "_reconcileInterruptedSync");
-    const deduplicateItems = extractFunction(source, "deduplicateItems");
     const deduplicateSales = extractFunction(source, "deduplicateSales");
     const initFirebase = extractFunction(source, "initFirebase");
 
-    assert.match(source, /async function _deduplicateItemsUnlocked/, name);
+    assert.doesNotMatch(source, /_deduplicateItemsUnlocked|deduplicateItems\(/, name);
     assert.match(source, /async function _deduplicateSalesUnlocked/, name);
-    assert.doesNotMatch(pull, /_deduplicateItemsUnlocked/, name);
     assert.doesNotMatch(pull, /await _reconcileInterruptedSyncUnlocked\(\)/, name);
-    assert.doesNotMatch(pull, /await deduplicateItems\(\)/, name);
-    assert.doesNotMatch(reconcile, /_deduplicateItemsUnlocked/, name);
-    assert.match(reconcile, /await _deduplicateSalesUnlocked\(\)/, name);
+    assert.match(reconcile, /sync:sale-id-repair:v1/);
+    assert.match(reconcile, /_deduplicateSalesUnlocked\(\)/, name);
     assert.match(reconcilePublic, /_withSyncLock\(_reconcileInterruptedSyncUnlocked\)/, name);
-    assert.match(
-      deduplicateItems,
-      /_withSyncLock\(\(\) => _deduplicateItemsUnlocked\(options\)\)/,
-      name,
-    );
     assert.match(deduplicateSales, /_withSyncLock\(_deduplicateSalesUnlocked\)/, name);
     assert.match(initFirebase, /await _reconcileInterruptedSync\(\)/, name);
   }
@@ -1839,12 +1601,128 @@ test("realtime listeners use Firestore server timestamps", () => {
         "business_days",
         "purchase_budgets",
         "wishlist",
+        "dup_settings",
+        "dup_exceptions",
+        "dup_groups",
+        "dup_decisions",
+        "dup_tasks",
+        "dup_audit",
         "duplicate_reviews",
         "duplicate_review_events",
       ],
       name,
     );
   }
+});
+
+test("queued sale collisions receive a new cloud ID without altering either sale", async () => {
+  const sales = [
+    { id: 1, fbId: "sale-shared", date: "2026-12-17T10:00:00Z", itemCode: "A", revenue: 10 },
+    { id: 2, fbId: "sale-shared", date: "2026-12-17T10:05:00Z", itemCode: "B", revenue: 20 },
+  ];
+  const queue = [
+    {
+      id: 41,
+      collection: "sales",
+      recordKey: "sale-shared",
+      payload: { id: 2 },
+    },
+  ];
+  const context = vm.createContext({
+    dbAll: async (store) => (store === "sales" ? sales : queue),
+    dbPut: async (store, record) => {
+      const target = store === "sales" ? sales : queue;
+      const index = target.findIndex((entry) => entry.id === record.id);
+      if (index >= 0) target[index] = record;
+      else target.push(record);
+    },
+    dbDelete: async (store, id) => {
+      const target = store === "sync_queue" ? queue : sales;
+      const index = target.findIndex((entry) => entry.id === id);
+      if (index >= 0) target.splice(index, 1);
+    },
+    _saleSignature: (sale) => `${sale.date}|${sale.itemCode}|${sale.revenue}`,
+    _saleTimestampKey: (sale) => String(Date.parse(sale.date)),
+    _fbSlug: (value, fallback) =>
+      String(value || fallback).replace(/[^a-z0-9]+/gi, "_"),
+    _syncUuid: () => "mutation",
+    console: { warn() {} },
+  });
+  vm.runInContext(
+    "async " + extractFunction(engineSource, "_repairQueuedSaleCollision"),
+    context,
+  );
+
+  assert.equal(await context._repairQueuedSaleCollision(queue[0]), true);
+  assert.equal(sales[0].fbId, "sale-shared");
+  assert.notEqual(sales[1].fbId, "sale-shared");
+  assert.equal(queue.length, 0);
+  assert.equal(sales[1].date, "2026-12-17T10:05:00Z");
+  assert.equal(sales[1].revenue, 20);
+});
+
+test("sync report includes duplicate summaries only when the manager is active", async () => {
+  const context = vm.createContext({
+    _syncProcessing: false,
+    _syncLeaseOwner: null,
+    _syncState: { phase: "idle", lastSuccessAt: 123 },
+    _lastSyncError: null,
+    dbAll: async () => [
+      { status: "pending" },
+      { status: "dead-letter" },
+      { status: "done" },
+    ],
+    window: {
+      DuplicateManager: {
+        active: true,
+        getSyncReport: async () => ({ pending: 2, veryHigh: 1 }),
+      },
+    },
+  });
+  vm.runInContext(
+    "async " + extractFunction(engineSource, "getSyncReport"),
+    context,
+  );
+  const report = await context.getSyncReport();
+  assert.equal(report.busy, false);
+  assert.deepEqual({ ...report.counts }, { pendingUploads: 1, failed: 1 });
+  assert.deepEqual({ ...report.duplicates }, { pending: 2, veryHigh: 1 });
+
+  context._syncState.phase = "pull";
+  context.window.DuplicateManager.active = false;
+  const inactive = await context.getSyncReport();
+  assert.equal(inactive.busy, true);
+  assert.equal("duplicates" in inactive, false);
+});
+
+test("sync events publish per-collection Firebase IDs without duplicates", () => {
+  const events = [];
+  const context = vm.createContext({
+    window: { dispatchEvent: (event) => events.push(event) },
+    CustomEvent: class {
+      constructor(type, options) {
+        this.type = type;
+        this.detail = options.detail;
+      }
+    },
+  });
+  vm.runInContext(extractFunction(engineSource, "_appendChangedId"), context);
+  vm.runInContext(extractFunction(engineSource, "_dispatchSyncEvent"), context);
+  const changed = {};
+  context._appendChangedId(changed, "items", "fb-1");
+  context._appendChangedId(changed, "items", "fb-1");
+  context._appendChangedId(changed, "sales", "sale-2");
+  context._dispatchSyncEvent("pulled", changed);
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "mm:sync");
+  assert.equal(
+    JSON.stringify(events[0].detail),
+    JSON.stringify({
+      type: "pulled",
+      changed: { items: ["fb-1"], sales: ["sale-2"] },
+    }),
+  );
 });
 
 test("startup and recovery pull deltas before pushing the outbox", () => {
@@ -1858,6 +1736,8 @@ test("startup and recovery pull deltas before pushing the outbox", () => {
       "_onVisibilityChange",
     ]) {
       const body = extractFunction(source, functionName);
+      if (functionName === "runForceSync")
+        assert.doesNotMatch(body, /deduplicateSales/);
       const pullIndex = body.indexOf("await pullFromFirebase(true)");
       const pushIndex = Math.min(
         ...[

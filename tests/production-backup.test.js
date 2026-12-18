@@ -8,7 +8,8 @@ const syncEngineSource = fs.readFileSync(
   path.resolve(
     __dirname,
     "..",
-    "Sync_Core_plugin",
+    "plugins",
+    "sync-core",
     "src",
     "sync-engine.js",
   ),

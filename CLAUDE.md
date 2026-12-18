@@ -22,7 +22,9 @@ Offline-first inventory & point-of-sale PWA for Mandela General Stores (a small 
 | `Sales/sales.html` | Sales pages and sales-specific sheets, loaded by the shell |
 | `Sales/sales.js` | Sale entry, sales history, exports, and sale record editing |
 | `Sales/sales.css` | Sales tab, history, and sale-sheet styles |
-| `Sync_Core_plugin/src/sync-engine.js` | Always-on Firebase sync engine, loaded before `app.js` |
+| `plugins/sync-core/src/sync-engine.js` | Always-on Firebase sync engine, loaded before `app.js` |
+| `plugins/sync-ui/` | Sync status UI, taskbar, progress, and sync icon assets |
+| `plugins/duplicate-management/` | Duplicate detection, review, resolution, and audit plugin |
 | `sw.js` | Service worker — offline caching, background sync |
 | `manifest.json` | PWA manifest (name: "Mandela General Stores") |
 
@@ -59,7 +61,7 @@ Development uses a separate DB: `InventoryApp_dev`. Switch via Settings → Fire
 ### PWA / Service Worker
 - `APP_VERSION` in `app.js` and `version.json` is the user-facing release number; keep them identical and increment each production release (currently `1.2`, then `1.3`, `1.4`, etc.).
 - `DEV_SEED_DATA_VERSION` and `version.json.seedDataVersion` version Development seed fixtures separately. The Development database auto-rebuilds seed data whenever `APP_VERSION` or `DEV_SEED_DATA_VERSION` changes.
-- **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-2026.12.17.18`); this cache version is separate from the user-facing release number.
+- **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-2026.12.18.12`); this cache version is separate from the user-facing release number.
 - App files: network-first with cache fallback.
 - Firebase CDN: separate `FIREBASE_CACHE` cache, network-first.
 - Background sync tags: `firebase-sync-production` and `firebase-sync-staging`.
@@ -148,8 +150,8 @@ For footwear: delegates to `saveShoeItems(baseCode, baseName, type)` (line ~1004
 - **Deploy:** `git push origin main` → GitHub Pages auto-deploys to `onchari.github.io/malimali/`.
 - **After every deploy:** bump `CACHE_NAME` in `sw.js` (e.g. `mandela-v<date>-<tag>`).
 - **No build step** — edit files directly; changes are live immediately in the browser.
-- The shell loads `Inventory/inventory.html`, mounts its templates, then loads three inventory classic scripts, the sync core plugin, and `app.js` in order. The plugin owns Firebase sync orchestration; `app.js` retains schema and atomic local outbox writes.
-- **Schema changes:** increment `DB_VER` (currently `11`) and add a migration branch in `initDB()`'s `onupgradeneeded` handler.
+- The shell loads `Inventory/inventory.html`, mounts its templates, then loads the inventory scripts, sync core, Duplicate Manager core and entry point, and `app.js` in order. The sync core owns Firebase orchestration; `app.js` retains schema and atomic local outbox writes.
+- **Schema changes:** increment `DB_VER` (currently `21`) and add a migration branch in `initDB()`'s `onupgradeneeded` handler.
 - **Environments:** localhost/private-network addresses default to `development` (`InventoryApp_dev`, cloud sync disabled); Settings can switch local testing to `staging` (`InventoryApp_staging`, `stage_` Firestore collections). Production is unavailable locally. The published site contains only the Production app; there is no `/staging/` app in this branch.
 - **`window.xxx` exports** are at the bottom of `app.js` (~line 9165+) — required for `onclick=` handlers in `index.html`.
 

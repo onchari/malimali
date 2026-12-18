@@ -9,14 +9,15 @@ const serviceWorkerSource = fs.readFileSync(
   "utf8",
 );
 const engineSource = fs.readFileSync(
-  path.resolve(__dirname, "..", "Sync_Core_plugin", "src", "sync-engine.js"),
+  path.resolve(__dirname, "..", "plugins", "sync-core", "src", "sync-engine.js"),
   "utf8",
 );
 const stagingEnginePath = path.resolve(
   __dirname,
   "..",
   "staging",
-  "Sync_Core_plugin",
+  "plugins",
+  "sync-core",
   "src",
   "sync-engine.js",
 );

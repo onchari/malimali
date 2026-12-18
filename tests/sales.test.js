@@ -9,12 +9,13 @@ const stagingRoot = path.join(root, "staging");
 const hasStagingBuild = fs.existsSync(stagingRoot);
 const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const engineSource = fs.readFileSync(
-  path.join(root, "Sync_Core_plugin", "src", "sync-engine.js"),
+  path.join(root, "plugins", "sync-core", "src", "sync-engine.js"),
   "utf8",
 );
 const stagingEnginePath = path.join(
   stagingRoot,
-  "Sync_Core_plugin",
+  "plugins",
+  "sync-core",
   "src",
   "sync-engine.js",
 );
@@ -35,6 +36,35 @@ function readStagingOrRoot(relativePath) {
     "utf8",
   );
 }
+
+test("opening the Sell tab does not force focus into search", async () => {
+  const search = { focusCount: 0, focus() { this.focusCount += 1; } };
+  const elements = {
+    "sales-tab-sell": { classList: { toggle() {} } },
+    "sales-tab-history": { classList: { toggle() {} } },
+    "sales-slot-sell": { classList: { toggle() {} } },
+    "sales-slot-history": { classList: { toggle() {} } },
+    "sales-sub": { textContent: "" },
+    "sell-search": search,
+  };
+  const context = vm.createContext({
+    _activeSalesTab: "history",
+    document: { getElementById: (id) => elements[id] || null },
+    renderSellPage() {},
+    renderList: async () => {},
+    renderHistoryPage() {},
+    saveLastView() {},
+    console,
+    toast() {},
+  });
+  vm.runInContext(extractFunction(salesSource, "showSalesTab"), context);
+
+  context.showSalesTab("sell");
+  await Promise.resolve();
+
+  assert.equal(search.focusCount, 0);
+  assert.equal(context._activeSalesTab, "sell");
+});
 
 function extractFunction(source, name) {
   const declaration = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`);
@@ -888,6 +918,7 @@ test("history totals count missing costs and profits as unavailable", () => {
     [
       extractFunction(salesSource, "_histSalesTotals"),
       extractFunction(salesSource, "_histUnavailableLabel"),
+      extractFunction(salesSource, "_saleIsCancelled"),
     ],
     {
       _saleQuantity: (sale) => Number(sale.qty) || 0,
@@ -902,6 +933,7 @@ test("history totals count missing costs and profits as unavailable", () => {
   const totals = context._histSalesTotals([
     { qty: 1, actualPrice: 10, buyPrice: null, profit: null },
     { qty: 2, actualPrice: 20, buyPrice: 5, profit: "" },
+    { qty: 50, actualPrice: 100, buyPrice: 10, profit: 4500, cancelled: true },
   ]);
 
   assert.equal(totals.unknownCost, 1);
@@ -909,5 +941,34 @@ test("history totals count missing costs and profits as unavailable", () => {
   assert.equal(
     context._histUnavailableLabel(totals.unknownProfit),
     "Unavailable for 2 sales",
+  );
+});
+
+test("sales history resolves merged child sales to the active mother for reports", () => {
+  const context = createContext(
+    [extractFunction(salesSource, "_resolveSaleReportItem")],
+    {},
+  );
+  const items = [
+    { id: 1, code: "MOTHER", name: "Current item", status: "active" },
+    {
+      id: 2,
+      code: "CHILD",
+      name: "Old item name",
+      status: "merged",
+      mergedIntoId: 1,
+    },
+  ];
+
+  assert.equal(
+    context._resolveSaleReportItem({ itemId: 2, itemCode: "CHILD" }, items).id,
+    1,
+  );
+  assert.equal(
+    context._resolveSaleReportItem(
+      { itemCode: "OLD-CODE" },
+      [{ ...items[0], aliases: [{ code: "OLD-CODE", name: "Old item" }] }],
+    ).id,
+    1,
   );
 });
