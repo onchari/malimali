@@ -9733,8 +9733,7 @@ async function renderDuplicateReviewPage() {
                 </article>`;
             })
             .join("");
-          const comparisonRows = groupItems
-            .map((item) => {
+          const comparisonItems = groupItems.map((item) => {
               const saleCount =
                 salesCountByItemId.get(String(item.id)) || 0;
               const unitsSold =
@@ -9765,31 +9764,50 @@ async function renderDuplicateReviewPage() {
                 : item.variant || item.size || "Standard";
               const isMother =
                 String(item.id) === String(group.motherId || firstItem.id);
-              return `
-                <tr>
-                  <td data-label="Item">${isMother ? "<strong>Mother · " : ""}${escapeHtml(item.name || "Unnamed item")}${isMother ? "</strong>" : ""}</td>
-                  <td data-label="ID">${escapeHtml(String(item.id))}</td>
-                  <td data-label="Code">${escapeHtml(item.code || "")}</td>
-                  <td data-label="Category">${escapeHtml(item.type || "No category")}</td>
-                  <td data-label="Variant / sizes">${escapeHtml(itemVariant)}</td>
-                  <td data-label="Stock">${escapeHtml(stockLabel)}</td>
-                  <td data-label="Buy price">${escapeHtml(fmt(Number(item.buyPrice ?? item.buy ?? 0)))}</td>
-                  <td data-label="Sell price">${escapeHtml(fmt(Number(item.sellPrice ?? item.sell ?? 0)))}</td>
-                  <td data-label="Used in sales">
-                    <span
-                      class="inventory-duplicate-sales-indicator${saleCount ? " is-used" : ""}"
-                      role="img"
-                      aria-label="${saleCount ? "Used in sales: " + saleCount + " records" : "No sales found"}"
-                      title="${saleCount ? "Used in sales: " + saleCount + " records" : "No sales found"}"
-                    ><i class="fa-solid ${saleCount ? "fa-circle-check" : "fa-circle-xmark"}" aria-hidden="true"></i></span>
-                  </td>
-                  <td data-label="Units sold">${fmtN(unitsSold)}</td>
-                  <td data-label="Last sale">${escapeHtml(lastSaleLabel)}</td>
-                  <td data-label="Added by">${escapeHtml(item.createdBy || item.addedBy || "—")}</td>
-                  <td data-label="Score">${escapeHtml(String(item.motherScore ?? "—"))}</td>
-                  <td data-label="Decision">${isMother ? "Mother" : "Merge"}</td>
-                </tr>`;
-            })
+              return {
+                item,
+                isMother,
+                stockLabel,
+                itemVariant,
+                saleCount,
+                unitsSold,
+                lastSaleLabel,
+              };
+            });
+          const comparisonFeatures = [
+            { label: "Item", value: (entry) => (entry.isMother ? "Mother · " : "") + (entry.item.name || "Unnamed item") },
+            { label: "ID", value: (entry) => String(entry.item.id) },
+            { label: "Code", value: (entry) => entry.item.code || "" },
+            { label: "Category", value: (entry) => entry.item.type || "No category" },
+            { label: "Variant / sizes", value: (entry) => entry.itemVariant },
+            { label: "Stock", value: (entry) => entry.stockLabel },
+            { label: "Buy price", value: (entry) => fmt(Number(entry.item.buyPrice ?? entry.item.buy ?? 0)) },
+            { label: "Sell price", value: (entry) => fmt(Number(entry.item.sellPrice ?? entry.item.sell ?? 0)) },
+            {
+              label: "Used in sales",
+              html: true,
+              value: (entry) =>
+                `<span class="inventory-duplicate-sales-indicator${entry.saleCount ? " is-used" : ""}" role="img" aria-label="${entry.saleCount ? "Used in sales: " + entry.saleCount + " records" : "No sales found"}" title="${entry.saleCount ? "Used in sales: " + entry.saleCount + " records" : "No sales found"}"><i class="fa-solid ${entry.saleCount ? "fa-circle-check" : "fa-circle-xmark"}" aria-hidden="true"></i></span>`,
+            },
+            { label: "Units sold", value: (entry) => fmtN(entry.unitsSold) },
+            { label: "Last sale", value: (entry) => entry.lastSaleLabel },
+            { label: "Added by", value: (entry) => entry.item.createdBy || entry.item.addedBy || "—" },
+            { label: "Score", value: (entry) => String(entry.item.motherScore ?? "—") },
+            { label: "Decision", value: (entry) => (entry.isMother ? "Mother" : "Merge") },
+          ];
+          const comparisonHeader = comparisonItems
+            .map((entry, index) => `<th scope="col">Item ${index + 1}</th>`)
+            .join("");
+          const comparisonRows = comparisonFeatures
+            .map(
+              (feature) =>
+                `<tr><th scope="row">${escapeHtml(feature.label)}</th>${comparisonItems
+                  .map((entry) => {
+                    const value = feature.value(entry);
+                    return `<td>${feature.html ? value : escapeHtml(String(value))}</td>`;
+                  })
+                  .join("")}</tr>`,
+            )
             .join("");
           const mergeBlockedNotice = canMerge
             ? ""
@@ -9839,20 +9857,8 @@ async function renderDuplicateReviewPage() {
                   <caption>Item comparison</caption>
                   <thead>
                     <tr>
-                      <th scope="col">Item</th>
-                      <th scope="col">ID</th>
-                      <th scope="col">Code</th>
-                      <th scope="col">Category</th>
-                      <th scope="col">Variant / sizes</th>
-                      <th scope="col">Stock</th>
-                      <th scope="col">Buy price</th>
-                      <th scope="col">Sell price</th>
-                      <th scope="col">Used in sales</th>
-                      <th scope="col">Units sold</th>
-                      <th scope="col">Last sale</th>
-                      <th scope="col">Added by</th>
-                      <th scope="col">Score</th>
-                      <th scope="col">Decision</th>
+                      <th scope="col">Feature</th>
+                      ${comparisonHeader}
                     </tr>
                   </thead>
                   <tbody>${comparisonRows}</tbody>

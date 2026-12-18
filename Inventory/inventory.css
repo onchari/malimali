@@ -317,6 +317,7 @@
 }
 .inventory-duplicate-comparison {
   margin-top: 8px;
+  overflow-x: auto;
   border: 1px solid var(--md-outline-variant);
   border-radius: 9px;
   background: #fff;
@@ -325,16 +326,14 @@
   display: none;
 }
 .inventory-duplicate-comparison table {
-  display: block;
-  width: 100%;
-  min-width: 0;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: 9px;
   text-align: left;
   font-weight: 400;
 }
 .inventory-duplicate-comparison caption {
-  display: block;
   padding: 8px 10px;
   color: var(--text);
   font-size: 9px;
@@ -342,25 +341,19 @@
   text-align: left;
 }
 .inventory-duplicate-comparison thead {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
+  position: static;
 }
 .inventory-duplicate-comparison tbody {
-  display: block;
+  display: table-row-group;
 }
 .inventory-duplicate-comparison tr {
-  display: block;
-  padding: 4px 8px;
-  border-top: 1px solid #e6ebef;
+  display: table-row;
 }
 .inventory-duplicate-comparison th,
 .inventory-duplicate-comparison td {
-  padding: 3px 0;
-  border: 0;
+  min-width: 90px;
+  padding: 5px 8px;
+  border-top: 1px solid #e6ebef;
   font-size: 9px;
   font-weight: 400;
   white-space: normal;
@@ -368,21 +361,7 @@
 .inventory-duplicate-comparison th {
   background: #f4f7f9;
   color: var(--muted);
-}
-.inventory-duplicate-comparison td {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-.inventory-duplicate-comparison td::before {
-  flex: 0 0 38%;
-  color: var(--muted);
-  content: attr(data-label);
-  font-weight: 400;
-}
-.inventory-duplicate-comparison td strong {
-  font-weight: 400;
+  text-align: left;
 }
 .inventory-duplicate-sales-indicator {
   color: #9aa4aa;

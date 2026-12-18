@@ -205,6 +205,16 @@ test("duplicate comparison shows item details and sales-use icons", async () => 
         buyPrice: 110,
         sellPrice: 210,
       },
+      {
+        id: 3,
+        code: "SKU-1",
+        name: "Blue shirt copy two",
+        type: "Clothes",
+        variant: "Blue",
+        qty: 1,
+        buyPrice: 120,
+        sellPrice: 220,
+      },
     ],
     shoe_sizes: [],
     stock_moves: [],
@@ -272,8 +282,10 @@ test("duplicate comparison shows item details and sales-use icons", async () => 
   assert.match(markup, /Buy price/);
   assert.match(markup, /Sell price/);
   assert.match(markup, /Used in sales/);
-  assert.match(markup, /data-label="Variant \/ sizes"/);
-  assert.match(markup, /data-label="Buy price"/);
+  assert.match(markup, /<th scope="col">Feature<\/th>/);
+  assert.match(markup, /<th scope="col">Item 1<\/th>/);
+  assert.match(markup, /<th scope="col">Item 2<\/th>/);
+  assert.match(markup, /<th scope="col">Item 3<\/th>/);
   assert.match(markup, /aria-label="Used in sales: 1 records"/);
   assert.match(markup, /aria-label="No sales found"/);
   assert.match(markup, /fa-circle-check/);
