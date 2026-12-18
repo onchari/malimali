@@ -142,9 +142,10 @@ async function _legacySearchSell() {
     const items = await dbAll("items");
     const matched = items.filter(
       (i) =>
-        i.name.toLowerCase().includes(q) ||
-        i.code.toLowerCase().includes(q) ||
-        (i.size || "").toLowerCase().includes(q),
+        !i.archived &&
+        (String(i.name || "").toLowerCase().includes(q) ||
+          String(i.code || "").toLowerCase().includes(q) ||
+          String(i.size || "").toLowerCase().includes(q)),
     );
     if (!matched.length) {
       results.innerHTML =
@@ -349,8 +350,9 @@ async function _renderSellMatches(version) {
     const raw = input.value.trim();
     const query = _normaliseSellName(raw);
     if (query.length < 2) return;
-    const items =
+    const loadedItems =
       Array.isArray(allItems) && allItems.length ? allItems : await dbAll("items");
+    const items = loadedItems.filter((item) => !item.archived);
     if (version !== _sellSearchVersion || input.value.trim() !== raw) return;
     const itemScores = new Map();
     const itemById = new Map(items.map((item) => [String(item.id), item]));
@@ -963,6 +965,10 @@ async function openSellModal(itemId) {
     const item = await dbGet("items", itemId);
     if (!item) {
       toast("Warning: Item not found", "err");
+      return;
+    }
+    if (item.archived) {
+      toast("This item is archived and cannot be sold. Restore it from Duplicate review first.", "err");
       return;
     }
     const availableQty = item.isRecord ? 0 : await readableStockQty(item);
@@ -2718,6 +2724,10 @@ async function openSellShoeModal(itemId, size) {
     const item = await dbGet("items", itemId);
     if (!item) {
       toast("Item not found", "err");
+      return;
+    }
+    if (item.archived) {
+      toast("This item is archived and cannot be sold. Restore it from Duplicate review first.", "err");
       return;
     }
     const sizes = await getShoeSizes(item.code);

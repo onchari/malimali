@@ -8,6 +8,8 @@ const CACHE_VERSION = "2026.12.17.18";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
+const BACKGROUND_QUOTA_RETRY_BASE_MS = 5 * 60 * 1000;
+const BACKGROUND_QUOTA_RETRY_MAX_MS = 60 * 60 * 1000;
 
 const APP_FILES = [
   "./",
@@ -210,6 +212,54 @@ function readBackgroundSyncStore(database, storeName) {
     transaction.onabort = () =>
       reject(transaction.error || new Error("Unable to read sync queue"));
   });
+}
+
+function readBackgroundSyncMeta(database, key) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("sync_meta", "readonly");
+    const request = transaction.objectStore("sync_meta").get(key);
+    let result = null;
+    request.onsuccess = () => {
+      result = request.result || null;
+    };
+    request.onerror = () =>
+      reject(request.error || new Error("Unable to read sync metadata"));
+    transaction.oncomplete = () => resolve(result);
+    transaction.onerror = () =>
+      reject(transaction.error || new Error("Unable to read sync metadata"));
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Unable to read sync metadata"));
+  });
+}
+
+function isBackgroundQuotaError(error) {
+  const code = String((error && error.code) || "");
+  const message = String((error && error.message) || error || "");
+  return (
+    /(^|\/)resource-exhausted$/i.test(code) ||
+    /quota[\s_-]*(?:exceeded|limit)|resource[\s_-]*exhausted|too many requests/i.test(
+      code + " " + message,
+    ) ||
+    /\b429\b/.test(message)
+  );
+}
+
+function backgroundQuotaRetryDelay(attempts) {
+  const exponent = Math.min(Math.max(0, (attempts || 1) - 1), 10);
+  const delay = Math.min(
+    BACKGROUND_QUOTA_RETRY_MAX_MS,
+    BACKGROUND_QUOTA_RETRY_BASE_MS * Math.pow(2, exponent),
+  );
+  return Math.min(
+    BACKGROUND_QUOTA_RETRY_MAX_MS,
+    Math.floor(delay * (0.8 + Math.random() * 0.4)),
+  );
+}
+
+async function registerBackgroundSyncRetry(environment) {
+  const backgroundSync = self.registration && self.registration.sync;
+  if (!backgroundSync || typeof backgroundSync.register !== "function") return;
+  await backgroundSync.register("firebase-sync-" + environment);
 }
 
 function writeBackgroundSyncEntry(database, entry) {
@@ -631,6 +681,20 @@ async function syncBackgroundOutbox(environment) {
     )
       return;
 
+    const quotaRetryKey = "quota-retry-until:" + environment;
+    const quotaRetryRecord = await readBackgroundSyncMeta(
+      database,
+      quotaRetryKey,
+    );
+    const quotaRetryAt = Number(quotaRetryRecord && quotaRetryRecord.retryAt) || 0;
+    if (quotaRetryAt > Date.now()) {
+      await registerBackgroundSyncRetry(environment);
+      return { deferred: true, retryAt: quotaRetryAt };
+    }
+    if (quotaRetryRecord) {
+      await deleteBackgroundSyncMeta(database, quotaRetryKey);
+    }
+
     leaseOwner =
       "service-worker-" +
       (self.crypto.randomUUID
@@ -778,6 +842,17 @@ async function syncBackgroundOutbox(environment) {
         entry.status = "pending";
         entry.lastError = error.message || String(error);
         entry.nextAttemptAt = 0;
+        if (isBackgroundQuotaError(error)) {
+          const retryAt =
+            Date.now() + backgroundQuotaRetryDelay(entry.attempts);
+          await writeBackgroundSyncMeta(database, {
+            key: quotaRetryKey,
+            retryAt,
+            updatedAt: Date.now(),
+          });
+          entry.nextAttemptAt = retryAt;
+          error.retryAt = retryAt;
+        }
         delete entry.processingAt;
         await writeBackgroundSyncEntry(database, entry);
         throw error;
@@ -828,13 +903,21 @@ self.addEventListener("sync", (event) => {
     return;
   event.waitUntil(
     syncBackgroundOutbox(environment)
-      .then(() =>
-        notifyBackgroundSyncClients({ type: "BACKGROUND_SYNC" }),
+      .then((result) =>
+        result && result.deferred
+          ? notifyBackgroundSyncClients({
+              type: "BACKGROUND_SYNC_FAILED",
+              error:
+                "Firestore quota limit reached. Changes remain saved locally.",
+              retryAt: result.retryAt,
+            })
+          : notifyBackgroundSyncClients({ type: "BACKGROUND_SYNC" }),
       )
       .catch(async (error) => {
         await notifyBackgroundSyncClients({
           type: "BACKGROUND_SYNC_FAILED",
           error: error.message || String(error),
+          retryAt: error.retryAt || 0,
         });
         throw error;
       }),

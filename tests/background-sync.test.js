@@ -151,14 +151,28 @@ function createOutboxContext(fetch, indexedDb) {
         collectionPrefix: "stage_",
       },
     },
+    BACKGROUND_QUOTA_RETRY_BASE_MS: 5 * 60 * 1000,
+    BACKGROUND_QUOTA_RETRY_MAX_MS: 60 * 60 * 1000,
     fetch,
     indexedDB: indexedDb.indexedDB,
-    self: { crypto: { randomUUID: () => "worker-id" } },
+    registeredTags: [],
+    self: {
+      crypto: { randomUUID: () => "worker-id" },
+      registration: {
+        sync: {
+          register: async (tag) => context.registeredTags.push(tag),
+        },
+      },
+    },
   });
   vm.runInContext(
     [
       extractFunction(serviceWorkerSource, "openBackgroundSyncDatabase"),
       extractFunction(serviceWorkerSource, "readBackgroundSyncStore"),
+      extractFunction(serviceWorkerSource, "readBackgroundSyncMeta"),
+      extractFunction(serviceWorkerSource, "isBackgroundQuotaError"),
+      extractFunction(serviceWorkerSource, "backgroundQuotaRetryDelay"),
+      extractFunction(serviceWorkerSource, "registerBackgroundSyncRetry"),
       extractFunction(serviceWorkerSource, "writeBackgroundSyncEntry"),
       extractFunction(serviceWorkerSource, "deleteBackgroundSyncEntry"),
       extractFunction(serviceWorkerSource, "completeBackgroundSyncEntry"),
@@ -487,6 +501,59 @@ test("background sync drains the environment outbox and retains failed writes", 
   assert.equal(failedDb.queue.get(1).status, "pending");
   assert.match(failedDb.queue.get(1).lastError, /503/);
   assert.equal(failedDb.metadata.has("lease"), false);
+});
+
+test("background quota failures persist a cooldown and stop further requests", async () => {
+  const queueEntry = {
+    id: 1,
+    collection: "items",
+    recordKey: "itm-quota",
+    operation: "upsert",
+    payload: { fbId: "itm-quota", qty: 3 },
+    createdAt: 1,
+    status: "pending",
+  };
+  const database = createIndexedDb([{ ...queueEntry }]);
+  const before = Date.now();
+  let fetchCount = 0;
+  const context = createOutboxContext(
+    async (_url, options) => {
+      fetchCount++;
+      if (options.method === "GET") {
+        return {
+          ok: false,
+          status: 404,
+          statusText: "Not Found",
+          text: async () => "Document does not exist",
+        };
+      }
+      return {
+        ok: false,
+        status: 429,
+        statusText: "Too Many Requests",
+        text: async () => "RESOURCE_EXHAUSTED: quota exceeded",
+      };
+    },
+    database,
+  );
+
+  await assert.rejects(
+    context.syncBackgroundOutbox("staging"),
+    /Firestore background upload failed \(429\)/,
+  );
+  const cooldown = database.metadata.get("quota-retry-until:staging");
+  assert.ok(cooldown.retryAt >= before + 4 * 60 * 1000);
+  assert.ok(cooldown.retryAt <= before + 60 * 60 * 1000);
+  assert.equal(database.queue.get(1).nextAttemptAt, cooldown.retryAt);
+  const requestsBeforeDeferredRun = fetchCount;
+
+  const deferred = await context.syncBackgroundOutbox("staging");
+  assert.deepEqual(JSON.parse(JSON.stringify(deferred)), {
+    deferred: true,
+    retryAt: cooldown.retryAt,
+  });
+  assert.equal(fetchCount, requestsBeforeDeferredRun);
+  assert.deepEqual(Array.from(context.registeredTags), ["firebase-sync-staging"]);
 });
 
 test("local sync signature ignores id and sync metadata only", () => {

@@ -18,17 +18,17 @@ enabled.
 
 **Pull (cloud → device).** Collections are pulled in reference order:
 items, shoe_sizes, customers, sales, stock_moves, customer_txns, finances,
-business_days, purchase_budgets, wishlist. Each collection keeps two cursors in
-`sync_meta`:
+business_days, purchase_budgets, wishlist, duplicate_reviews,
+duplicate_review_events. Each collection keeps two cursors in `sync_meta`:
 
 | Cursor | Field | Purpose |
 |---|---|---|
 | `cursor2:<env>:<store>:server` | `_serverSyncAt` (Firestore server time) | Main cursor. Server time can't be skewed by a device clock. |
 | `cursor2:<env>:<store>:client` | `_syncUpdatedAt` (device time) | Safety net, re-read with a 10-minute overlap. It catches records written without `_serverSyncAt` (older app versions, background uploads) for as long as those still exist. |
 
-The safety net can be switched off with `SYNC_CLIENT_SAFETY_NET = false` at the
-top of the engine once every device and the service-worker upload write
-`_serverSyncAt`.
+The safety net remains enabled until every active device and service-worker
+upload is confirmed to write `_serverSyncAt`. Do not switch it off while an
+older app tab may still be writing client-time-only records.
 
 Before a collection's first full read, the engine notes the newest server time
 already in it and starts its cursor there. A write that lands during the read
@@ -54,10 +54,15 @@ to check the rules. A single record that keeps failing is still archived to
 archived changes back in the queue.
 
 **Realtime.** Each collection has a listener for documents with
-`_serverSyncAt` after the saved cursor. A five-minute poll, the heartbeat
-(every 60 s), reconnects and returning to the app catch anything a listener
-misses. Connection setup and the first sync are separate steps, so a sync
-error no longer marks Firebase as disconnected or turns off the timers.
+`_serverSyncAt` after the saved cursor. One elected tab owns listeners and the
+fallback poll; other tabs share local IndexedDB changes and refresh their views
+through cross-tab messages. The fallback poll runs every 15 minutes, and the
+leader heartbeat drains queued writes every 60 s. Reconnects and returning to
+the app catch anything a listener misses. A quota error pauses listener/poll
+traffic and background uploads, then retries with a shared IndexedDB,
+jittered 5-minute-to-1-hour backoff; pending writes remain in the durable
+outbox. Connection setup and the first sync are separate steps, so a sync
+error no longer marks Firebase as disconnected.
 
 **Conflicts.** Versions are compared by HLC (`_hlc`). Records written before
 HLCs existed fall back to their update time (`_syncUpdatedAt`). The small
@@ -98,9 +103,15 @@ longer in use stay unlinked; their sale amounts are unaffected.
 An item's cloud ID is assigned once and **never renamed**.
 `normalizeSyncIds()` only fills in missing IDs, and new IDs are checked for
 collisions: items without a code used to all become `itm_x_std` and overwrite
-each other. When the duplicate repair merges two items with the same code and
-variant, the survivor keeps its own cloud ID, and the extra copy is marked
-deleted in the cloud, so every device converges.
+each other. Inventory now surfaces matching item identities in a Duplicate
+review page instead of merging them silently during sync. For eligible
+standard items, the user selects the surviving record; related syncable
+references are reassigned and the duplicate cloud identity is tombstoned.
+Footwear merges are disabled until size-level stock references can be
+reconciled safely. Review decisions and edit tasks are stored in the
+`duplicate_reviews` collection. Every decision is also written as its own
+`duplicate_review_events` document so concurrent device updates don't overwrite
+the audit history.
 
 ## Restore, deploy and clone
 

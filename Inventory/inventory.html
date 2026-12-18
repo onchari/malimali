@@ -35,6 +35,19 @@
         >
           <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Stock Wishlist
         </button>
+        <button
+          class="ops-tab inventory-duplicates-tab"
+          id="inventory-tab-duplicates"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          hidden
+          onclick="showInventoryTab('duplicates')"
+        >
+          <i class="fa-solid fa-copy" aria-hidden="true"></i>
+          <span>Duplicates</span>
+          <span id="inventory-duplicates-tab-count" class="inventory-duplicates-count"></span>
+        </button>
       </div>
       <div id="inventory-stock-slot" class="ops-slot active"></div>
       <div id="inventory-stock-control-slot" class="ops-slot">
@@ -45,6 +58,49 @@
       </div>
       <div id="inventory-wishlist-slot" class="ops-slot"></div>
       <div id="inventory-add-slot" class="ops-slot"></div>
+      <div id="inventory-duplicates-slot" class="ops-slot">
+        <section class="inventory-duplicate-page" aria-labelledby="inventory-duplicates-title">
+          <div class="inventory-duplicate-page-heading">
+            <button type="button" class="inventory-duplicate-back" onclick="showInventoryTab('stock')">
+              <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to stock
+            </button>
+            <div>
+              <h2 id="inventory-duplicates-title">Duplicate items</h2>
+              <p>Confirm whether matches are duplicates, then choose a safe resolution.</p>
+            </div>
+            <button type="button" class="inventory-duplicate-action" onclick="exportDuplicateReviewReport()">
+              <i class="fa-solid fa-file-export" aria-hidden="true"></i> Export history
+            </button>
+          </div>
+          <div id="inventory-duplicates-list" aria-live="polite"></div>
+          <section class="inventory-duplicate-history">
+            <h3>Decision history</h3>
+            <div id="inventory-duplicate-history-list" aria-live="polite"></div>
+          </section>
+          <section class="inventory-archived-items">
+            <h3>Archived items</h3>
+            <div id="inventory-archived-list"></div>
+          </section>
+        </section>
+        <dialog id="duplicate-decision-dialog" class="duplicate-decision-dialog" aria-labelledby="duplicate-decision-title">
+          <div class="duplicate-decision-content">
+            <div class="duplicate-decision-heading">
+              <div>
+                <h2 id="duplicate-decision-title">Review duplicate group</h2>
+                <p id="duplicate-decision-description"></p>
+              </div>
+              <button type="button" class="duplicate-task-panel-close" onclick="closeDuplicateDecisionDialog()" aria-label="Close dialog">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+              </button>
+            </div>
+            <div id="duplicate-decision-options"></div>
+            <div class="duplicate-decision-footer">
+              <button type="button" class="inventory-duplicate-back" onclick="closeDuplicateDecisionDialog()">Cancel</button>
+              <button type="button" class="inventory-duplicate-action duplicate-decision-continue" onclick="confirmDuplicateDecision()">Continue</button>
+            </div>
+          </div>
+        </dialog>
+      </div>
     </div>
 
     <!-- Stock list module mounted inside the Inventory tab. -->

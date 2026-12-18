@@ -1413,11 +1413,19 @@ async function renderList() {
 }
 
 async function renderInventoryStockTable() {
-  allItems = await dbAll("items");
+  const allItemRecords = await dbAll("items");
   const search = (
     document.querySelector("[data-stocklist-search]")?.value || ""
   ).toLowerCase();
   const allSizes = await dbAll("shoe_sizes");
+  if (typeof findInventoryDuplicateGroups === "function") {
+    const duplicateGroups = findInventoryDuplicateGroups(allItemRecords, allSizes);
+    updateInventoryDuplicateIndicators(
+      duplicateGroups,
+      allItemRecords.filter((item) => item.archived).length,
+    );
+  }
+  allItems = allItemRecords.filter((item) => !item.archived);
   const shoeCodes = new Set(
     allItems.filter((item) => item.isShoe).map((item) => item.code),
   );

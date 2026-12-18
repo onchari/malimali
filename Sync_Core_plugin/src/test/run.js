@@ -49,9 +49,12 @@ globalThis.__openDb = (name) =>
       for (const s of [
         "items", "sales", "shoe_sizes", "stock_moves", "finances",
         "business_days", "wishlist", "purchase_budgets", "customers", "customer_txns",
-        "sync_queue", "sync_dead_letters",
+        "duplicate_reviews", "duplicate_review_events", "sync_queue", "sync_dead_letters",
       ])
-        d.createObjectStore(s, { keyPath: "id", autoIncrement: true });
+        d.createObjectStore(s, {
+          keyPath: "id",
+          autoIncrement: !["duplicate_reviews", "duplicate_review_events"].includes(s),
+        });
       d.createObjectStore("sync_meta", { keyPath: "key" });
     };
     r.onsuccess = () => resolve(r.result);

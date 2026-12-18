@@ -20,16 +20,27 @@ writes assign that field using Firestore server time. A secondary
 `_syncUpdatedAt` cursor with a 10-minute overlap catches older clients that
 do not write the server field. Changes are read in pages of 500 and
 collections are processed in reference order. Startup,
-reconnect, visibility recovery, and manual sync pull before draining the local
-outbox; a five-minute poll catches missed realtime notifications. They do not
-periodically scan complete collections. When a cursor is missing, a fully
-synced local collection is read once to establish a baseline; explicit cloud
-restore also performs a full read.
+reconnect, visibility recovery, and manual sync pull incrementally before
+draining the local outbox. One tab per browser profile owns realtime listeners
+and a 15-minute fallback poll; other tabs refresh from shared local IndexedDB
+updates. The app does not periodically scan complete collections. When a
+cursor is missing, a fully synced local collection is read once to establish a
+baseline; explicit cloud restore also performs a full read.
 
 Settings → Sync Logs shows the latest 500 local pull and push attempts, with
 device ID/name, environment, timestamps, duration, per-collection counts,
 result, and any error. History stays in the device's IndexedDB and is not
 uploaded to Firestore.
+
+Duplicate item identities are surfaced in Inventory's Duplicate review page
+instead of being merged automatically during sync. The user selects the item
+to keep before a supported standard-item merge; sales and stock-movement
+references are reassigned and the duplicate cloud identity is tombstoned.
+Footwear merges remain disabled because size-level movement references need
+separate reconciliation. Review state and editing tasks sync through
+`duplicate_reviews`; every decision is also stored as an append-only
+`duplicate_review_events` record. Deletion is blocked when transaction
+references exist.
 
 The client uses Hybrid Logical Clocks and per-record versions to compare
 concurrent writes. Server cursors prevent device clock skew from ordering
@@ -39,6 +50,13 @@ tombstone retention, atomic multi-record pull transactions, user-resolvable
 conflict queues, server-enforced authentication/version gates, and
 reconciliation against cloud checksums require additional backend/schema or
 UX support and are not provided by this client-only change.
+
+Firestore quota errors pause realtime listeners, polling, and background
+uploads; pending local changes stay queued. Foreground and service-worker sync
+share a cooldown in IndexedDB with jittered exponential retry (starting at
+five minutes, capped at one hour). The client-time pull safety pass remains
+enabled until older app versions can no longer write records without
+`_serverSyncAt`.
 
 The host retains IndexedDB schema management and the transaction-level local
 write adapters. Business writes and their outbox records must remain atomic in

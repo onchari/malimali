@@ -19,6 +19,7 @@ const _PRODUCTION_JSON_BACKUP_FORMAT = "malimali-production-firestore-backup";
 const _SYNCABLE_STORES = [
   "items", "sales", "shoe_sizes", "stock_moves", "finances",
   "business_days", "wishlist", "purchase_budgets", "customers", "customer_txns",
+  "duplicate_reviews", "duplicate_review_events",
 ];
 
 const __device = { name: "", clientId: "device-A", clockOffsetMs: 0, hlc: { wall: 0, counter: 0 } };

@@ -101,7 +101,7 @@ Customer records and customer transactions support customer lookup and related a
 
 ### IndexedDB
 
-The database is opened at schema version `17` in `app.js`. Production uses `InventoryApp`; development uses `InventoryApp_dev`. They are separate browser databases.
+The database is opened at schema version `20` in `app.js`. Production uses `InventoryApp`; development uses `InventoryApp_dev`. They are separate browser databases.
 
 | Store | Purpose |
 | --- | --- |
@@ -121,6 +121,8 @@ The database is opened at schema version `17` in `app.js`. Production uses `Inve
 | `sync_meta` | Sync clock, lease, and pull-cursor metadata. |
 | `sync_dead_letters` | Failed sync entries retained for diagnosis/recovery. |
 | `sync_audit` | Local sync audit records. |
+| `duplicate_reviews` | Current duplicate-review decisions and outstanding edit tasks; syncable. |
+| `duplicate_review_events` | Append-only duplicate-review decision history; syncable across devices. |
 
 Use the `dbAll`, `dbGet`, `dbAdd`, `dbPut`, and `dbDelete` helpers for ordinary local CRUD. Syncable writes generally update the record, Lamport/HLC metadata, and outbox together. The specialized sale persistence path additionally makes its stock/sale writes atomic.
 
@@ -128,9 +130,11 @@ Use the `dbAll`, `dbGet`, `dbAdd`, `dbPut`, and `dbDelete` helpers for ordinary 
 
 The configured project is `mandela-generals`. Production uses the unprefixed collections for syncable stores. Development is deliberately local-only in the current startup path; although a development collection prefix exists in configuration, `initFirebase()` returns before connecting in development.
 
-Syncable data includes items, sales, footwear sizes, stock moves, finances, business days, wishlist entries, purchase budgets, customers, and customer transactions. Types and photos are local-only. Firestore document IDs are based on each record's `fbId`.
+Syncable data includes items, sales, footwear sizes, stock moves, finances, business days, wishlist entries, purchase budgets, customers, customer transactions, duplicate-review state, and append-only duplicate-review events. Types and photos are local-only. Firestore document IDs are based on each record's `fbId`.
 
-Records carry sync version/client/time/mutation metadata. Local changes enter the durable outbox; queue processing writes deterministic documents and represents deletes as tombstones. Pull applies remote records to IndexedDB, uses per-collection update cursors where available, and falls back to full collection reads when incremental pulls are unavailable. A sync lock/lease coordinates work across tabs, and realtime listeners refresh local views.
+Records carry sync version/client/time/mutation metadata. Local changes enter the durable outbox; queue processing writes deterministic documents and represents deletes as tombstones. Pull applies remote records to IndexedDB, uses per-collection update cursors where available, and falls back to full collection reads when incremental pulls are unavailable. Sync leases coordinate work across tabs; a separate realtime lease elects one tab per browser profile to own listeners and the 15-minute fallback poll. Remote changes are broadcast so other open tabs refresh their views. Firestore quota errors persist a cross-tab cooldown and pause listener/poll traffic while local changes remain queued.
+
+Inventory's Duplicate review groups active records by normalized item code and variant, and explains that match. Each record has a checkbox; accepting requires at least two selected items, while rejecting a match requires two (a single selected item can create an editing task). Accept offers merge, archive, retain-primary, guarded delete, or manual comparison for the selected records; unchecked records remain unchanged. Reject offers remain-separate, ignore, review-later, or a field-specific editing task. Decisions and edit tasks sync across devices; immutable event records keep the audit history. Pending tasks appear in the header notification bell and open the affected product with requested fields highlighted. Merges are never automatic and footwear merges remain disabled until size-level references can be reconciled safely. Permanent deletion is blocked when sales, stock-movement, shoe-size, purchase, wishlist, finance, or customer-transaction references exist.
 
 Settings also exposes explicit recovery operations. **Restoring local data from cloud replaces local syncable data and discards unsynced local changes; it is not a merge or a Firestore backup restore.**
 

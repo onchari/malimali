@@ -478,6 +478,19 @@
         </span>
       </div>
 
+      <div id="duplicate-task-notification-wrap" class="duplicate-task-notification-wrap" hidden>
+        <button
+          type="button"
+          class="duplicate-task-bell"
+          onclick="openDuplicateTaskCenter()"
+          aria-label="Open duplicate review notifications"
+          title="Duplicate review notifications"
+        >
+          <i class="fa-solid fa-bell" aria-hidden="true"></i>
+          <span id="duplicate-task-notification-count" class="duplicate-task-notification-count"></span>
+        </button>
+      </div>
+
       <!-- User menu (hidden until login) -->
       <span
         id="low-stock-badge"
@@ -2198,6 +2211,21 @@
           </p>
         </section>
       </div>
+
+      <aside
+        id="duplicate-task-panel"
+        class="duplicate-task-panel"
+        aria-labelledby="duplicate-task-panel-title"
+        hidden
+      >
+        <div class="duplicate-task-panel-heading">
+          <h2 id="duplicate-task-panel-title">Notifications</h2>
+          <button type="button" class="duplicate-task-panel-close" onclick="closeDuplicateTaskCenter()" aria-label="Close notifications">
+            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div id="duplicate-task-notification-list"></div>
+      </aside>
       <div
         id="settings-panel-sync-logs"
         class="settings-tab-panel"

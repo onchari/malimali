@@ -127,8 +127,13 @@ test("development seed items include valid item descriptions", () => {
     const shoes = extractSeedArray(source, "DEV_SEED_SHOE_ITEMS");
     const items = [...standard, ...shoes];
 
-    assert.equal(standard.length, 30);
+    assert.equal(standard.length, 31);
     assert.equal(shoes.length, 4);
+    assert.equal(
+      standard.filter((item) => item.code === "CL-001").length,
+      2,
+      "CL-001 intentionally has a duplicate seed record for Inventory review",
+    );
     for (const item of items) {
       assert.ok(item.notes, `${item.code} should have a description`);
       assert.ok(
@@ -144,7 +149,11 @@ test("development seed items include valid item descriptions", () => {
 });
 
 test("development seed data is release-versioned and auto-updates", () => {
-  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.0"/);
+  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.1"/);
+  const releaseMetadata = JSON.parse(
+    fs.readFileSync(path.join(root, "version.json"), "utf8"),
+  );
+  assert.equal(releaseMetadata.seedDataVersion, "1.1");
   assert.match(appSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
   assert.match(appSource, /async function _ensureDevSeedDataCurrent\(\)/);
   assert.match(appSource, /preservedSales/);

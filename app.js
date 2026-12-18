@@ -1,8 +1,8 @@
 // ===================================================================
-// DATABASE SCHEMA  v17 -  Mandela General Stores
+// DATABASE SCHEMA  v20 -  Mandela General Stores
 // ===================================================================
 const APP_VERSION = "1.3";
-const DEV_SEED_DATA_VERSION = "1.0";
+const DEV_SEED_DATA_VERSION = "1.1";
 const DEV_SEED_STATE_KEY = "dev_seed_state";
 function _devSeedReleaseId() {
   return "seed:" + APP_VERSION + ":" + DEV_SEED_DATA_VERSION;
@@ -15,7 +15,7 @@ function _devSeedReleaseId() {
 let db;
 // DB_NAME is resolved per-environment in initDB().
 let DB_NAME = "InventoryApp";
-const DB_VER = 19;
+const DB_VER = 20;
 
 const KEY_SESSION = "mg_session";
 const KEY_LAST_PAGE = "mg_last_page";
@@ -211,6 +211,20 @@ function initDB() {
       dl.createIndex("idx_created", "createdAt", { unique: false });
       dl.createIndex("idx_failed_at", "failedAt", { unique: false });
     }
+    if (!d.objectStoreNames.contains("duplicate_reviews")) {
+      const reviews = d.createObjectStore("duplicate_reviews", {
+        keyPath: "id",
+      });
+      reviews.createIndex("idx_status", "status", { unique: false });
+      reviews.createIndex("idx_updated_at", "updatedAt", { unique: false });
+    }
+    if (!d.objectStoreNames.contains("duplicate_review_events")) {
+      const events = d.createObjectStore("duplicate_review_events", {
+        keyPath: "id",
+      });
+      events.createIndex("idx_review_id", "reviewId", { unique: false });
+      events.createIndex("idx_created_at", "createdAt", { unique: false });
+    }
     if (old >= 13 && d.objectStoreNames.contains("sync_queue")) {
       const sq = req.transaction.objectStore("sync_queue");
       if (!sq.indexNames.contains("idx_op"))
@@ -343,6 +357,14 @@ function initDB() {
         }
         setLoginReady(true);
         await bootstrapAppData();
+        try {
+          await refreshDuplicateTaskNotifications();
+        } catch (notificationError) {
+          console.warn(
+            "[duplicate-review] notification refresh failed:",
+            notificationError,
+          );
+        }
         if (typeof window.restoreSalesCartDraft === "function")
           await window.restoreSalesCartDraft();
         const sessionRestored = checkSession();
@@ -385,6 +407,8 @@ const _SYNCABLE_STORES = Object.freeze([
   "purchase_budgets",
   "customers",
   "customer_txns",
+  "duplicate_reviews",
+  "duplicate_review_events",
 ]);
 function _syncOutboxEnabled() {
   return (
@@ -2324,6 +2348,8 @@ const STORES = Object.freeze({
   TYPES: "types",
   WISHLIST: "wishlist",
   PURCHASE_BUDGETS: "purchase_budgets",
+  DUPLICATE_REVIEWS: "duplicate_reviews",
+  DUPLICATE_REVIEW_EVENTS: "duplicate_review_events",
   SESSIONS: "day_sessions",
 });
 
@@ -3799,6 +3825,7 @@ function mountInventoryPage() {
   const wishSlot = document.getElementById("inventory-wishlist-slot");
   const controlSlot = document.getElementById("inventory-stock-control-slot");
   const addSlot = document.getElementById("inventory-add-slot");
+  const duplicatesSlot = document.getElementById("inventory-duplicates-slot");
   const stockPage = document.getElementById("page-list");
   const wishPage = document.getElementById("page-wishlist");
   const addPage = document.getElementById("page-add");
@@ -3807,6 +3834,7 @@ function mountInventoryPage() {
     !wishSlot ||
     !controlSlot ||
     !addSlot ||
+    !duplicatesSlot ||
     !stockPage ||
     !wishPage ||
     !addPage
@@ -3824,9 +3852,13 @@ function mountInventoryPage() {
 }
 
 function showInventoryTab(tab) {
-  _activeInventoryTab = ["stock", "stock-control", "wishlist", "add"].includes(
-    tab,
-  )
+  _activeInventoryTab = [
+    "stock",
+    "stock-control",
+    "wishlist",
+    "add",
+    "duplicates",
+  ].includes(tab)
     ? tab
     : tab === "monitor"
       ? "stock-control"
@@ -3834,7 +3866,7 @@ function showInventoryTab(tab) {
   mountInventoryPage();
   const selectedTab =
     _activeInventoryTab === "add" ? "stock" : _activeInventoryTab;
-  ["stock", "stock-control", "wishlist", "add"].forEach((name) => {
+  ["stock", "stock-control", "wishlist", "add", "duplicates"].forEach((name) => {
     const btn = document.getElementById("inventory-tab-" + name);
     const slot = document.getElementById("inventory-" + name + "-slot");
     if (btn) btn.classList.toggle("active", name === selectedTab);
@@ -3851,6 +3883,7 @@ function showInventoryTab(tab) {
           "Review items that are out of stock or need attention.",
         wishlist: "Keep a list of products you may want to purchase.",
         add: "Add a new product or record incoming stock.",
+        duplicates: "Review matching inventory records and choose how to resolve them.",
       }[_activeInventoryTab] || "";
   }
   if (_activeInventoryTab === "stock") renderList();
@@ -3860,6 +3893,12 @@ function showInventoryTab(tab) {
   )
     showWishlistSection("list");
   if (_activeInventoryTab === "stock-control") renderStockMonitor();
+  if (_activeInventoryTab === "duplicates") {
+    renderDuplicateReviewPage().catch((error) => {
+      console.error("[inventory] duplicate review failed to load:", error);
+      toast("Could not load duplicate review: " + (error.message || String(error)), "err");
+    });
+  }
   if (_activeInventoryTab === "add") {
     renderTypeSelect();
     updateProfitPreview();
@@ -4905,12 +4944,20 @@ function renderTypeChips() {
   ];
   const selectedOption =
     options.find((option) => option.value === activeTypeFilter) || options[0];
+  const pinnedOption = options[0];
+  const scrollableOptions = options.slice(1);
   if (activeTypeFilter !== selectedOption.value)
     activeTypeFilter = selectedOption.value;
   chipContainers.forEach((chips) => {
     chips.innerHTML = `
       <div class="inventory-category-filter-group">
         <div class="inventory-category-navigation">
+          <button
+            type="button"
+            class="inventory-category-chip inventory-category-chip-pinned${activeTypeFilter === pinnedOption.value ? " active" : ""}"
+            data-type-filter="${escapeHtml(pinnedOption.value)}"
+            aria-pressed="${activeTypeFilter === pinnedOption.value}"
+          >${escapeHtml(pinnedOption.label)}</button>
           <button
             type="button"
             class="inventory-category-scroll-button"
@@ -4920,7 +4967,7 @@ function renderTypeChips() {
             disabled
           ><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
           <div class="inventory-filter-bar" data-category-filter-scroll role="group" aria-label="Filter stock by category">
-          ${options
+          ${scrollableOptions
             .map(
               (option) => `
                 <button
@@ -8138,6 +8185,7 @@ async function saveItem(addNew = false) {
         await dbPut("items", item);
         fbSyncItem(item);
       }
+      await _completeActiveDuplicateEditTask(item?.id || itemId);
       ["f-code", "f-name", "f-size"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) {
@@ -8510,6 +8558,7 @@ async function saveItem(addNew = false) {
       if (_addFormPhotoData) await setItemPhoto(saved.id, _addFormPhotoData);
       fbSyncItem(saved);
       await _backfillSalesForItem(saved); // keep itemId in sync with any code changes
+      await _completeActiveDuplicateEditTask(saved.id);
       clearForm();
       allItems = await dbAll("items");
       await enrichShoeItems(allItems);
@@ -8975,9 +9024,1543 @@ function cancelEdit() {
   showInventoryTab("stock");
 }
 
+function findInventoryDuplicateGroups(items, shoeSizes) {
+  const shoeCountByCode = new Map();
+  for (const item of items) {
+    if (!item.isShoe) continue;
+    const code = String(item.code || "").trim().toLowerCase();
+    if (code) shoeCountByCode.set(code, (shoeCountByCode.get(code) || 0) + 1);
+  }
+
+  const groups = new Map();
+  for (const item of items) {
+    if (item.archived) continue;
+    const code = String(item.code || "").trim().toLowerCase();
+    if (!code) continue;
+    let variant;
+    if (item.isShoe) {
+      const dedupKey = String(item.dedupKey || "").trim().toLowerCase();
+      const prefix = "shoe:" + code + ":";
+      let sizes = String(item.sizeSet || "")
+        .split(/[,;]/)
+        .map((size) => size.trim().toLowerCase())
+        .filter(Boolean);
+      if (!sizes.length && dedupKey.startsWith(prefix)) {
+        sizes = dedupKey
+          .slice(prefix.length)
+          .split(/[,;]/)
+          .map((size) => size.trim().toLowerCase())
+          .filter(Boolean);
+      }
+      if (!sizes.length) {
+        let matches = shoeSizes.filter(
+          (size) => String(size.itemId) === String(item.id),
+        );
+        if (!matches.length && shoeCountByCode.get(code) === 1) {
+          matches = shoeSizes.filter(
+            (size) => String(size.itemCode || "").trim().toLowerCase() === code,
+          );
+        }
+        sizes = matches
+          .map((size) => String(size.codeSize || size.size || "").toLowerCase())
+          .filter(Boolean);
+      }
+      sizes = [...new Set(sizes)].sort();
+      if (!sizes.length || sizes.includes("no-size")) continue;
+      variant = "shoe:" + sizes.join(",");
+    } else {
+      variant =
+        "std:" +
+        (String(item.variant || item.size || "").trim().toLowerCase() ||
+          "no-variant");
+    }
+    const key = code + "|" + variant;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        code: item.code,
+        variant,
+        items: [],
+      });
+    }
+    groups.get(key).items.push(item);
+  }
+  return [...groups.values()]
+    .filter((group) => group.items.length > 1)
+    .sort((left, right) =>
+      String(left.code || "").localeCompare(String(right.code || "")),
+    );
+}
+
+function updateInventoryDuplicateIndicators(groups, archivedCount) {
+  const duplicateCount = groups.reduce(
+    (total, group) => total + group.items.length - 1,
+    0,
+  );
+  const tab = document.getElementById("inventory-tab-duplicates");
+  const tabCount = document.getElementById("inventory-duplicates-tab-count");
+  if (tab) tab.hidden = duplicateCount === 0 && archivedCount === 0;
+  if (tabCount) tabCount.textContent = duplicateCount ? String(duplicateCount) : "";
+}
+
+function _duplicateReviewId(groupKey) {
+  return "duplicate-review:" + encodeURIComponent(String(groupKey || ""));
+}
+
+function _duplicateGroupFingerprint(group) {
+  return JSON.stringify(
+    group.items
+      .map((item) => [
+        String(item.code || "").trim().toLowerCase(),
+        String(item.name || "").trim().toLowerCase(),
+        String(item.type || "").trim().toLowerCase(),
+        String(item.variant || item.size || "").trim().toLowerCase(),
+        Number(item.buyPrice ?? item.buy ?? 0),
+        Number(item.sellPrice ?? item.sell ?? 0),
+        !!item.isShoe,
+        !!item.isRecord,
+      ])
+      .map((fields) => JSON.stringify(fields))
+      .sort(),
+  );
+}
+
+function _duplicateItemFingerprint(item) {
+  return JSON.stringify([
+    String(item.code || "").trim().toLowerCase(),
+    String(item.name || "").trim().toLowerCase(),
+    String(item.type || "").trim().toLowerCase(),
+    String(item.variant || item.size || "").trim().toLowerCase(),
+    Number(item.buyPrice ?? item.buy ?? 0),
+    Number(item.sellPrice ?? item.sell ?? 0),
+    !!item.isShoe,
+    !!item.isRecord,
+  ]);
+}
+
+function _duplicatePairReviewKey(left, right) {
+  const identity = (item) =>
+    String(item.fbId || (item.id != null ? "local:" + item.id : ""));
+  return [identity(left), identity(right)].sort().join("|");
+}
+
+function _duplicatePairsFromItems(items) {
+  const pairs = [];
+  for (let left = 0; left < items.length; left += 1) {
+    for (let right = left + 1; right < items.length; right += 1) {
+      const first = items[left];
+      const second = items[right];
+      pairs.push({
+        key: _duplicatePairReviewKey(first, second),
+        fingerprint: [first, second]
+          .map(_duplicateItemFingerprint)
+          .sort()
+          .join("|"),
+      });
+    }
+  }
+  return pairs;
+}
+
+function _duplicateGroupHasPendingPairs(group, review) {
+  const dismissed = new Set(
+    (review?.rejectedPairs || []).map(
+      (pair) => pair.key + "|" + pair.fingerprint,
+    ),
+  );
+  for (let left = 0; left < group.items.length; left += 1) {
+    for (let right = left + 1; right < group.items.length; right += 1) {
+      const first = group.items[left];
+      const second = group.items[right];
+      const key = _duplicatePairReviewKey(first, second);
+      const fingerprint = [first, second].map(_duplicateItemFingerprint).sort().join("|");
+      if (!dismissed.has(key + "|" + fingerprint)) return true;
+    }
+  }
+  return false;
+}
+
+async function _saveDuplicateReview(
+  group,
+  status,
+  action,
+  details,
+  taskUpdates,
+  reviewUpdates,
+) {
+  if (!db.objectStoreNames.contains("duplicate_reviews")) {
+    throw new Error("Duplicate review storage is unavailable. Refresh the app.");
+  }
+  const id = _duplicateReviewId(group.key);
+  const previous = (await dbGet("duplicate_reviews", id)) || {
+    id,
+    groupKey: group.key,
+    history: [],
+    tasks: [],
+  };
+  const now = new Date().toISOString();
+  const extraUpdates =
+    typeof reviewUpdates === "function" ? reviewUpdates(previous) : reviewUpdates || {};
+  const addedRejectedPairs = (extraUpdates.rejectedPairs || []).filter(
+    (pair) =>
+      !(previous.rejectedPairs || []).some(
+        (existing) =>
+          existing.key === pair.key && existing.fingerprint === pair.fingerprint,
+      ),
+  );
+  const historyEntry = {
+    id: _syncUuid(),
+    reviewId: id,
+    groupKey: group.key,
+    code: String(group.code || ""),
+    variant: String(group.variant || ""),
+    action,
+    status,
+    details: String(details || ""),
+    actor: currentUser ? currentUser.username : "system",
+    createdAt: now,
+    reversible: [
+      "remain_separate",
+      "ignore",
+      "review_later",
+      "review_before_merge",
+    ].includes(action),
+    addedRejectedPairs,
+    items: group.items.map((item) => ({
+      fbId: String(item.fbId || ""),
+      code: String(item.code || ""),
+      name: String(item.name || ""),
+      variant: String(item.variant || item.size || ""),
+    })),
+  };
+  if (!db.objectStoreNames.contains("duplicate_review_events")) {
+    throw new Error("Duplicate review history storage is unavailable. Refresh the app.");
+  }
+  await dbPut("duplicate_review_events", historyEntry);
+  const record = {
+    ...previous,
+    ...extraUpdates,
+    id,
+    groupKey: group.key,
+    code: String(group.code || ""),
+    variant: String(group.variant || ""),
+    fingerprint: _duplicateGroupFingerprint(group),
+    status,
+    lastAction: action,
+    updatedAt: now,
+    updatedBy: historyEntry.actor,
+    history: [
+      ...(Array.isArray(previous.history) ? previous.history : []),
+      historyEntry,
+    ].slice(-20),
+    tasks: taskUpdates
+      ? taskUpdates(previous.tasks || [], now)
+      : Array.isArray(previous.tasks)
+        ? previous.tasks
+        : [],
+  };
+  await dbPut("duplicate_reviews", record);
+  return record;
+}
+
+function _duplicateRejectedPairsAfterUndo(review, event) {
+  if (!Array.isArray(event.addedRejectedPairs)) return null;
+  const removed = new Set(
+    event.addedRejectedPairs.map((pair) => pair.key + "|" + pair.fingerprint),
+  );
+  return (review.rejectedPairs || []).filter(
+    (pair) => !removed.has(pair.key + "|" + pair.fingerprint),
+  );
+}
+
+async function _loadDuplicateGroup(groupKey) {
+  const [items, shoeSizes] = await Promise.all([
+    dbAll("items"),
+    db.objectStoreNames.contains("shoe_sizes") ? dbAll("shoe_sizes") : [],
+  ]);
+  return findInventoryDuplicateGroups(items, shoeSizes).find(
+    (group) => group.key === groupKey,
+  );
+}
+
+async function renderDuplicateReviewPage() {
+  const items = await dbAll("items");
+  const shoeSizes = db.objectStoreNames.contains("shoe_sizes")
+    ? await dbAll("shoe_sizes")
+    : [];
+  const stockMoves = db.objectStoreNames.contains("stock_moves")
+    ? await dbAll("stock_moves")
+    : [];
+  const sales = db.objectStoreNames.contains("sales")
+    ? await dbAll("sales")
+    : [];
+  const salesCountByItemId = new Map();
+  for (const sale of sales) {
+    if (sale.itemId == null) continue;
+    const itemId = String(sale.itemId);
+    salesCountByItemId.set(
+      itemId,
+      (salesCountByItemId.get(itemId) || 0) + 1,
+    );
+  }
+  const allGroups = findInventoryDuplicateGroups(items, shoeSizes);
+  const reviews = db.objectStoreNames.contains("duplicate_reviews")
+    ? await dbAll("duplicate_reviews")
+    : [];
+  const reviewEvents = db.objectStoreNames.contains("duplicate_review_events")
+    ? await dbAll("duplicate_review_events")
+    : [];
+  const reviewsByKey = new Map(reviews.map((review) => [review.groupKey, review]));
+  const hiddenStatuses = new Set([
+    "merged",
+    "archived",
+    "resolved",
+    "rejected_not_duplicates",
+    "ignored",
+  ]);
+  const groups = allGroups.filter((group) => {
+    const review = reviewsByKey.get(group.key);
+    if (
+      review &&
+      review.fingerprint === _duplicateGroupFingerprint(group) &&
+      hiddenStatuses.has(review.status)
+    )
+      return false;
+    return _duplicateGroupHasPendingPairs(group, review);
+  });
+  const archived = items.filter((item) => item.archived);
+  updateInventoryDuplicateIndicators(groups, archived.length);
+
+  const list = document.getElementById("inventory-duplicates-list");
+  if (list) {
+    if (!groups.length) {
+      list.innerHTML =
+        '<div class="inventory-duplicate-empty">No active duplicate groups found.</div>';
+    } else {
+      list.innerHTML = groups
+        .map((group, groupIndex) => {
+          const review = reviewsByKey.get(group.key);
+          const reviewStatus =
+            review && review.fingerprint === _duplicateGroupFingerprint(group)
+              ? review.status
+              : "pending_review";
+          const firstItem = group.items[0];
+          const hasUntrackedQty = group.items.some(
+            (item) =>
+              !stockMoves.some(
+                (move) => String(move.itemId) === String(item.id),
+              ) &&
+              Number(item.qty || 0) !== 0,
+          );
+          const hasAnyLedgerMoves = group.items.some((item) =>
+            stockMoves.some((move) => String(move.itemId) === String(item.id)),
+          );
+          const canMerge = group.items.every(
+            (item) =>
+              !item.isShoe &&
+              item.type === firstItem.type &&
+              !!item.isRecord === !!firstItem.isRecord,
+          ) && !(hasAnyLedgerMoves && hasUntrackedQty);
+          const mergeBlockedMessage = group.items.some((item) => item.isShoe)
+            ? "Footwear merge is disabled so size-level stock and movement history are not combined unsafely."
+            : hasAnyLedgerMoves && hasUntrackedQty
+              ? "Merge is disabled because some stock is not represented in the movement ledger."
+            : "Merge is disabled because categories or tracking modes differ. Edit the records first, then review again.";
+          const itemRows = group.items
+            .map((item) => {
+              const itemName = item.name || "Unnamed item";
+              const qty = item.isRecord
+                ? "Record Only"
+                : fmtN(Number(item.qtyCache ?? item.qty ?? 0));
+              const itemVariant = item.isShoe
+                ? group.variant.replace(/^shoe:/, "Sizes ")
+                : item.variant || item.size || "Standard";
+              const itemMeta =
+                "Code " +
+                (item.code || "") +
+                " · " +
+                (item.type || "No category") +
+                " · Variant " +
+                itemVariant +
+                " · " +
+                (item.isRecord ? "Record Only" : qty + " in stock");
+              return `
+                <article class="inventory-duplicate-item">
+                  <div class="inventory-duplicate-item-main">
+                    <label class="inventory-duplicate-select" title="Select this record for group review">
+                      <input
+                        type="checkbox"
+                        data-duplicate-item-checkbox
+                        value="${Number(item.id)}"
+                        aria-label="Select ${escapeHtml(itemName)} for duplicate review"
+                        onchange="updateDuplicateGroupDecisionButtons(${groupIndex})"
+                      >
+                    </label>
+                    <div
+                      class="inventory-duplicate-item-details"
+                      title="${escapeHtml(itemName + " · " + itemMeta)}"
+                    >
+                      <div class="inventory-duplicate-item-title">${escapeHtml(itemName)}</div>
+                      <div class="inventory-duplicate-item-meta">${escapeHtml(itemMeta)}</div>
+                    </div>
+                  </div>
+                </article>`;
+            })
+            .join("");
+          const comparisonRows = group.items
+            .map((item) => {
+              const saleCount =
+                salesCountByItemId.get(String(item.id)) || 0;
+              const stockLabel = item.isRecord
+                ? "Record Only"
+                : fmtN(Number(item.qtyCache ?? item.qty ?? 0));
+              const itemVariant = item.isShoe
+                ? group.variant.replace(/^shoe:/, "Sizes ")
+                : item.variant || item.size || "Standard";
+              return `
+                <tr>
+                  <td>${escapeHtml(item.name || "Unnamed item")}</td>
+                  <td>${escapeHtml(String(item.id))}</td>
+                  <td>${escapeHtml(item.code || "")}</td>
+                  <td>${escapeHtml(item.type || "No category")}</td>
+                  <td>${escapeHtml(itemVariant)}</td>
+                  <td>${escapeHtml(stockLabel)}</td>
+                  <td>${escapeHtml(fmt(Number(item.buyPrice ?? item.buy ?? 0)))}</td>
+                  <td>${escapeHtml(fmt(Number(item.sellPrice ?? item.sell ?? 0)))}</td>
+                  <td>
+                    <span
+                      class="inventory-duplicate-sales-indicator${saleCount ? " is-used" : ""}"
+                      role="img"
+                      aria-label="${saleCount ? "Used in sales: " + saleCount + " records" : "No sales found"}"
+                      title="${saleCount ? "Used in sales: " + saleCount + " records" : "No sales found"}"
+                    ><i class="fa-solid ${saleCount ? "fa-circle-check" : "fa-circle-xmark"}" aria-hidden="true"></i></span>
+                  </td>
+                </tr>`;
+            })
+            .join("");
+          const mergeBlockedNotice = canMerge
+            ? ""
+            : `<div class="inventory-duplicate-merge-blocked">${escapeHtml(mergeBlockedMessage)}</div>`;
+          const comparisonId = "duplicate-comparison-" + groupIndex;
+          return `
+            <section class="inventory-duplicate-group${groupIndex % 2 ? " inventory-duplicate-group-alt" : ""}" data-duplicate-group-key="${escapeHtml(group.key)}">
+              <div class="inventory-duplicate-group-heading">
+                <span>${escapeHtml(group.code)} · ${escapeHtml(group.variant.replace(/^std:/, "").replace(/^shoe:/, "Sizes "))}<span class="inventory-duplicate-status">High · same code and variant</span><span class="inventory-duplicate-status">${escapeHtml((reviewStatus || "pending_review").replace(/_/g, " "))}</span></span>
+                <label class="inventory-duplicate-select-all">
+                  <input type="checkbox" aria-label="Select all records in ${escapeHtml(group.code)}" onchange="toggleDuplicateGroupSelection(${groupIndex},this.checked)">
+                  Select all
+                </label>
+                <span>${group.items.length} records</span>
+              </div>
+              ${itemRows}
+              <div class="inventory-duplicate-group-actions">
+                <button
+                  type="button"
+                  class="inventory-duplicate-action inventory-duplicate-compare-button"
+                  aria-controls="${comparisonId}"
+                  aria-expanded="false"
+                  onclick="toggleDuplicateComparison(${groupIndex})"
+                >
+                  <i class="fa-solid fa-table-list" aria-hidden="true"></i>
+                  <span data-duplicate-comparison-label>Compare details</span>
+                </button>
+                <button type="button" class="inventory-duplicate-action duplicate-decision-button" data-duplicate-decision="accept" disabled onclick="openDuplicateDecision(${groupIndex}, 'accept')">Accept duplicates</button>
+                <button type="button" class="inventory-duplicate-action duplicate-reject-button" data-duplicate-decision="reject" disabled onclick="openDuplicateDecision(${groupIndex}, 'reject')">Reject duplicates</button>
+              </div>
+              <div class="inventory-duplicate-selection-hint" data-duplicate-selection-hint>Select at least two records to Accept, or one to create an edit task.</div>
+              ${mergeBlockedNotice}
+              <div id="${comparisonId}" class="inventory-duplicate-comparison" hidden>
+                <table>
+                  <caption>Item comparison</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Item</th>
+                      <th scope="col">ID</th>
+                      <th scope="col">Code</th>
+                      <th scope="col">Category</th>
+                      <th scope="col">Variant / sizes</th>
+                      <th scope="col">Stock</th>
+                      <th scope="col">Buy price</th>
+                      <th scope="col">Sell price</th>
+                      <th scope="col">Used in sales</th>
+                    </tr>
+                  </thead>
+                  <tbody>${comparisonRows}</tbody>
+                </table>
+              </div>
+            </section>`;
+        })
+        .join("");
+    }
+  }
+
+  const archivedList = document.getElementById("inventory-archived-list");
+  if (archivedList) {
+    archivedList.innerHTML = archived.length
+      ? archived
+          .map(
+            (item) => `
+              <article class="inventory-archived-card">
+                <div class="inventory-duplicate-item">
+                  <div class="inventory-duplicate-item-main">
+                    <div class="inventory-duplicate-item-details">
+                      <div class="inventory-duplicate-item-title">${escapeHtml(item.name || item.code || "Unnamed item")}</div>
+                      <div class="inventory-duplicate-item-meta">${escapeHtml(item.code || "")} · ${escapeHtml(item.type || "No category")}</div>
+                    </div>
+                  </div>
+                  <div class="inventory-duplicate-item-actions">
+                    <button
+                      type="button"
+                      class="inventory-duplicate-action inventory-duplicate-action-icon"
+                      title="Restore ${escapeHtml(item.name || item.code || "item")}"
+                      aria-label="Restore ${escapeHtml(item.name || item.code || "item")}"
+                      onclick="restoreArchivedInventoryItem(${Number(item.id)})"
+                    ><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
+                    <button
+                      type="button"
+                      class="inventory-duplicate-action inventory-duplicate-action-icon inventory-duplicate-action-danger"
+                      title="Delete ${escapeHtml(item.name || item.code || "item")}"
+                      aria-label="Delete ${escapeHtml(item.name || item.code || "item")}"
+                      onclick="deleteDuplicateInventoryItem(${Number(item.id)})"
+                    ><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+                  </div>
+                </div>
+              </article>`,
+          )
+          .join("")
+      : '<div class="inventory-duplicate-empty">No archived items.</div>';
+  }
+
+  const historyList = document.getElementById("inventory-duplicate-history-list");
+  if (historyList) {
+    const history = (reviewEvents.length
+      ? reviewEvents
+      : reviews.flatMap((review) =>
+          (Array.isArray(review.history) ? review.history : []).map((entry) => ({
+            ...entry,
+            reviewId: review.id,
+            groupKey: review.groupKey,
+            code: review.code || "",
+          })),
+        ))
+      .sort((left, right) =>
+        String(right.createdAt || "").localeCompare(String(left.createdAt || "")),
+      )
+      .slice(0, 30);
+    historyList.innerHTML = history.length
+      ? history
+          .map((entry) => {
+            const names = (entry.items || [])
+              .map((item) => item.name || item.code)
+              .filter(Boolean)
+              .join(", ");
+            return `
+              <article class="inventory-duplicate-history-entry">
+                <strong>${escapeHtml(entry.action || "Review updated")}</strong>
+                <span class="inventory-duplicate-status">${escapeHtml(String(entry.status || "").replace(/_/g, " "))}</span>
+                <div>${escapeHtml(entry.code)}${names ? " · " + escapeHtml(names) : ""}</div>
+                ${entry.details ? `<div>${escapeHtml(entry.details)}</div>` : ""}
+                <div class="inventory-duplicate-history-meta">${escapeHtml(entry.actor || "Unknown")} · ${escapeHtml(entry.createdAt || "")}</div>
+                ${entry.reversible ? `<button type="button" class="inventory-duplicate-action" onclick="undoDuplicateReviewDecision('${escapeHtml(entry.reviewId || "")}','${escapeHtml(entry.id || "")}')">Undo</button>` : ""}
+              </article>`;
+          })
+          .join("")
+      : '<div class="inventory-duplicate-empty">No duplicate decisions recorded yet.</div>';
+  }
+  await refreshDuplicateTaskNotifications();
+}
+
+let _pendingDuplicateDecision = null;
+let _activeDuplicateEditTask = null;
+
+function _selectedDuplicatePrimary(group) {
+  const selectedId = document.getElementById("duplicate-primary-item")?.value;
+  return group.items.find((item) => String(item.id) === String(selectedId)) ||
+    group.items[0];
+}
+
+function updateDuplicateGroupDecisionButtons(groupIndex) {
+  const card = document.querySelectorAll(".inventory-duplicate-group")[
+    Number(groupIndex)
+  ];
+  if (!card) return;
+  const checkboxes = [...card.querySelectorAll("[data-duplicate-item-checkbox]")];
+  const selectedCount = checkboxes.filter((input) => input.checked).length;
+  card.querySelectorAll("[data-duplicate-decision]").forEach((button) => {
+    button.disabled =
+      button.dataset.duplicateDecision === "accept"
+        ? selectedCount < 2
+        : selectedCount < 1;
+  });
+  const selectAll = card.querySelector(".inventory-duplicate-select-all input");
+  if (selectAll) {
+    selectAll.checked = selectedCount === checkboxes.length;
+    selectAll.indeterminate = selectedCount > 0 && selectedCount < checkboxes.length;
+  }
+  const hint = card.querySelector("[data-duplicate-selection-hint]");
+  if (hint) {
+    hint.textContent =
+      selectedCount +
+      " selected · Accept requires 2; Reject requires 2 (or 1 for an edit task).";
+  }
+}
+
+function toggleDuplicateGroupSelection(groupIndex, checked) {
+  const card = document.querySelectorAll(".inventory-duplicate-group")[
+    Number(groupIndex)
+  ];
+  if (!card) {
+    toast("Duplicate group is unavailable. Refresh and try again.", "err");
+    return;
+  }
+  card.querySelectorAll("[data-duplicate-item-checkbox]").forEach((input) => {
+    input.checked = !!checked;
+  });
+  updateDuplicateGroupDecisionButtons(groupIndex);
+}
+
+function _duplicateEditFieldsMarkup() {
+  return [
+    ["name", "Name"],
+    ["code", "Code"],
+    ["category", "Category"],
+    ["buyPrice", "Buy price"],
+    ["sellPrice", "Sell price"],
+    ["variant", "Variant"],
+  ]
+    .map(
+      ([value, label]) =>
+        `<label><input type="checkbox" name="duplicate-edit-field" value="${value}" checked> ${label}</label>`,
+    )
+    .join("");
+}
+
+async function _openDuplicateDecision(groupIndex, decision) {
+  const card = document.querySelectorAll(".inventory-duplicate-group")[
+    Number(groupIndex)
+  ];
+  const groupKey = card?.dataset.duplicateGroupKey;
+  const group = groupKey ? await _loadDuplicateGroup(groupKey) : null;
+  const dialog = document.getElementById("duplicate-decision-dialog");
+  const options = document.getElementById("duplicate-decision-options");
+  const title = document.getElementById("duplicate-decision-title");
+  const description = document.getElementById("duplicate-decision-description");
+  if (!group || !dialog || !options || !title || !description) {
+    toast("This duplicate group is no longer available. Refresh and try again.", "err");
+    return;
+  }
+  const itemCheckboxes = [...card.querySelectorAll("[data-duplicate-item-checkbox]")];
+  const selectedIds = itemCheckboxes
+    .filter((checkbox) => checkbox.checked)
+    .map((checkbox) => String(checkbox.value));
+  const isAccept = decision === "accept";
+  if (selectedIds.length < (isAccept ? 2 : 1)) {
+    toast(
+      isAccept
+        ? "Select at least two records to accept them as duplicates."
+        : "Select a record to reject the match or create an edit task.",
+      "info",
+    );
+    return;
+  }
+  const selectedItems = group.items.filter((item) =>
+    selectedIds.includes(String(item.id)),
+  );
+  const primary = selectedItems[0];
+  const stockMoves = db.objectStoreNames.contains("stock_moves")
+    ? await dbAll("stock_moves")
+    : [];
+  const firstItem = selectedItems[0];
+  const hasUntrackedQty = selectedItems.some(
+    (item) =>
+      !stockMoves.some((move) => String(move.itemId) === String(item.id)) &&
+      Number(item.qty || 0) !== 0,
+  );
+  const hasAnyLedgerMoves = selectedItems.some((item) =>
+    stockMoves.some((move) => String(move.itemId) === String(item.id)),
+  );
+  const canMerge =
+    selectedItems.every(
+      (item) =>
+        !item.isShoe &&
+        item.type === firstItem.type &&
+        !!item.isRecord === !!firstItem.isRecord,
+    ) &&
+    !(hasAnyLedgerMoves && hasUntrackedQty);
+  const isSuper = currentUser?.role === "super";
+  const deleteBlockers = [];
+  for (const item of selectedItems) {
+    const blockers = await _duplicateDeleteBlockers(item);
+    if (blockers.length) deleteBlockers.push(...blockers);
+  }
+  const uniqueDeleteBlockers = [...new Set(deleteBlockers)];
+  const itemOptions = selectedItems
+    .map(
+      (item) =>
+        `<option value="${Number(item.id)}"${String(item.id) === String(primary.id) ? " selected" : ""}>${escapeHtml(item.name || item.code || "Unnamed item")} · ${escapeHtml(item.code || "")}</option>`,
+    )
+    .join("");
+  const defaultAcceptAction = canMerge && isSuper ? "merge" : "retain_primary";
+
+  _pendingDuplicateDecision = {
+    groupKey,
+    decision: isAccept ? "accept" : "reject",
+    selectedItemIds: selectedIds,
+  };
+  if (_pendingDuplicateDecision.decision === "accept") {
+    title.textContent = "Accept duplicates";
+    description.textContent =
+      "Choose how to resolve the " + selectedItems.length +
+      " selected records. Unchecked records remain unchanged.";
+    options.innerHTML = `
+      <label class="duplicate-decision-option"><span>Primary item
+        <select id="duplicate-primary-item">${itemOptions}</select>
+      </span></label>
+      <label class="duplicate-decision-option"><span>Resolution
+        <select id="duplicate-resolution-select" onchange="toggleDuplicateEditTaskOptions()">
+          <option value="merge"${canMerge && isSuper ? "" : " disabled"}${defaultAcceptAction === "merge" ? " selected" : ""}>Merge into primary${!isSuper ? " (super user only)" : ""}</option>
+          <option value="archive_all">Archive selected records</option>
+          <option value="retain_primary"${defaultAcceptAction === "retain_primary" ? " selected" : ""}>Retain primary; archive the others</option>
+          <option value="delete_redundant"${uniqueDeleteBlockers.length || !isSuper ? " disabled" : ""}>Delete redundant records${!isSuper ? " (super user only)" : ""}</option>
+          <option value="review">Review before merging</option>
+        </select>
+      </span></label>
+      <p id="duplicate-resolution-description" class="duplicate-decision-note"></p>
+      <p class="duplicate-decision-note">No records are merged automatically. Merge keeps the selected primary's values; linked sales and stock movements are reassigned by the existing safe merge routine.</p>`;
+  } else {
+    title.textContent = "Reject duplicates";
+    description.textContent =
+      selectedItems.length < 2
+        ? "Create an editing task for the selected record."
+        : "Record a decision for the selected records, or create an edit task.";
+    const rejectHasPair = selectedItems.length > 1;
+    options.innerHTML = `
+      <label class="duplicate-decision-option"><span>Decision
+        <select id="duplicate-resolution-select" onchange="toggleDuplicateEditTaskOptions()">
+          <option value="remain_separate"${rejectHasPair ? " selected" : " disabled"}>Remain separate</option>
+          <option value="ignore"${rejectHasPair ? "" : " disabled"}>Ignore this match</option>
+          <option value="review_later"${rejectHasPair ? "" : " disabled"}>Review later</option>
+          <option value="edit"${rejectHasPair ? "" : " selected"}>Create an editing task</option>
+        </select>
+      </span></label>
+      <p id="duplicate-resolution-description" class="duplicate-decision-note"></p>
+      <div id="duplicate-edit-task-options" hidden>
+        <label class="duplicate-decision-option">
+          <span>Product to edit
+            <select id="duplicate-edit-task-item">${itemOptions}</select>
+          </span>
+        </label>
+        <div class="duplicate-decision-field-list">${_duplicateEditFieldsMarkup()}</div>
+      </div>
+      <p class="duplicate-decision-note">Rejected matches are remembered across devices and will be suggested again if the compared product details change.</p>`;
+  }
+  toggleDuplicateEditTaskOptions();
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+}
+
+function openDuplicateDecision(groupIndex, decision) {
+  _openDuplicateDecision(groupIndex, decision).catch((error) => {
+    console.error("[inventory] could not open duplicate decision:", error);
+    toast("Could not open duplicate decision: " + (error.message || String(error)), "err");
+  });
+}
+
+function toggleDuplicateEditTaskOptions() {
+  const selected = document.getElementById("duplicate-resolution-select")?.value;
+  const options = document.getElementById("duplicate-edit-task-options");
+  if (options) options.hidden = selected !== "edit";
+  const description = document.getElementById("duplicate-resolution-description");
+  if (description) {
+    const descriptions = {
+      merge: "Merge eligible standard items into the primary, combining stock and preserving linked transaction history.",
+      archive_all: "Archive all selected duplicate records. They remain recoverable from the archived-items list.",
+      retain_primary: "Keep the selected primary active and archive the other selected records.",
+      delete_redundant: "Permanently delete redundant records only when no transaction references exist.",
+      review: "Leave the group pending and inspect the comparison table before making another decision.",
+      remain_separate: "Confirm these are different products and suppress this match until product details change.",
+      ignore: "Dismiss this suggestion without changing either product.",
+      review_later: "Leave the group pending for a later review.",
+      edit: "Create a task for the selected product and chosen fields.",
+    };
+    description.textContent = descriptions[selected] || "";
+  }
+}
+
+function closeDuplicateDecisionDialog() {
+  const dialog = document.getElementById("duplicate-decision-dialog");
+  if (dialog?.open && typeof dialog.close === "function") dialog.close();
+  else dialog?.removeAttribute("open");
+  _pendingDuplicateDecision = null;
+}
+
+async function _archiveDuplicateItems(items) {
+  const stockItems = [];
+  for (const item of items) {
+    if (!item.isRecord && (await readableStockQty(item)) > 0) stockItems.push(item);
+  }
+  if (
+    stockItems.length &&
+    !confirm(
+      "Some records still have stock. Archive them anyway? Stock will remain recorded, but the items will be hidden from active stock and sales.",
+    )
+  )
+    return false;
+  const now = new Date().toISOString();
+  for (const item of items) {
+    item.archived = true;
+    item.archivedAt = now;
+    item.updatedAt = now;
+    item.updatedBy = currentUser ? currentUser.username : "system";
+    await dbPut("items", item);
+    await fbSyncItem(item);
+  }
+  return true;
+}
+
+async function _createDuplicateEditTask(group) {
+  const itemId = Number(document.getElementById("duplicate-edit-task-item")?.value);
+  const item = group.items.find((entry) => Number(entry.id) === itemId);
+  const fields = [...document.querySelectorAll('input[name="duplicate-edit-field"]:checked')]
+    .map((input) => input.value);
+  if (!item || !fields.length) {
+    toast("Select a product and at least one field to edit.", "err");
+    return false;
+  }
+  if (!item.fbId && typeof window.ensureItemFbId === "function")
+    item.fbId = await window.ensureItemFbId(item);
+  const task = {
+    id: _syncUuid(),
+    groupKey: group.key,
+    itemId: item.id,
+    itemFbId: String(item.fbId || ""),
+    itemCode: String(item.code || ""),
+    itemName: String(item.name || ""),
+    variant: String(item.variant || item.size || ""),
+    clientId: _syncClient(),
+    fields,
+    status: "pending",
+    assignedTo: "",
+    createdAt: new Date().toISOString(),
+    createdBy: currentUser ? currentUser.username : "system",
+  };
+  await _saveDuplicateReview(
+    group,
+    "editing_required",
+    "edit_task_created",
+    "Editing task created for " + fields.join(", "),
+    (tasks) => [...tasks, task],
+  );
+  return true;
+}
+
+async function _confirmDuplicateDecision() {
+  if (!_pendingDuplicateDecision) {
+    toast("No duplicate decision is open.", "err");
+    return;
+  }
+  const pending = _pendingDuplicateDecision;
+  const selected = document.getElementById("duplicate-resolution-select");
+  const selectedOption = selected?.selectedOptions?.[0];
+  if (!selected || !selected.value || selectedOption?.disabled) {
+    toast("Choose an available resolution option.", "err");
+    return;
+  }
+  const group = await _loadDuplicateGroup(pending.groupKey);
+  if (!group) {
+    closeDuplicateDecisionDialog();
+    toast("This group changed. Refresh and review it again.", "err");
+    return;
+  }
+  const action = selected.value;
+  try {
+    const selectedIds = new Set(pending.selectedItemIds || []);
+    const selectedItems = group.items.filter((item) =>
+      selectedIds.has(String(item.id)),
+    );
+    const requiredCount =
+      pending.decision === "accept" || action !== "edit" ? 2 : 1;
+    if (selectedItems.length < requiredCount) {
+      toast(
+        requiredCount === 2
+          ? "Select at least two records for this decision."
+          : "Select a product for the editing task.",
+        "info",
+      );
+      return;
+    }
+    const decisionGroup = { ...group, items: selectedItems };
+    const allGroupItemsSelected = selectedItems.length === group.items.length;
+    if (pending.decision === "reject") {
+      if (action === "edit") {
+        if (!(await _createDuplicateEditTask(decisionGroup))) return;
+      } else {
+        const statusByAction = {
+          remain_separate: "rejected_not_duplicates",
+          ignore: "ignored",
+          review_later: "review_later",
+        };
+        const finalStatus = statusByAction[action];
+        if (!finalStatus) throw new Error("Unsupported rejection decision.");
+        const status = allGroupItemsSelected ? finalStatus : "pending_review";
+        const details =
+          action === "remain_separate"
+            ? "Confirmed selected products as separate."
+            : action === "ignore"
+              ? "Dismissed the selected match without changing product records."
+              : "Deferred review of the selected records.";
+        let reviewUpdates;
+        if (action === "remain_separate" || action === "ignore") {
+          for (const item of selectedItems) {
+            if (!item.fbId && typeof window.ensureItemFbId === "function")
+              item.fbId = await window.ensureItemFbId(item);
+          }
+          const rejectedPairs = _duplicatePairsFromItems(selectedItems);
+          reviewUpdates = (previous) => ({
+            rejectedPairs: [
+              ...(previous.rejectedPairs || []),
+              ...rejectedPairs.filter(
+                (pair) =>
+                  !(previous.rejectedPairs || []).some(
+                    (existing) =>
+                      existing.key === pair.key &&
+                      existing.fingerprint === pair.fingerprint,
+                  ),
+              ),
+            ],
+          });
+        }
+        await _saveDuplicateReview(
+          decisionGroup,
+          status,
+          action,
+          details,
+          null,
+          reviewUpdates,
+        );
+      }
+    } else {
+      const primary = _selectedDuplicatePrimary(decisionGroup);
+      const selectedItemIds = selectedItems.map((item) => item.id);
+      if (action === "merge") {
+        if (currentUser?.role !== "super")
+          throw new Error("Only a super user can merge duplicate products.");
+        const merged = await deduplicateItems({
+          preferredItemId: primary.id,
+          onlyGroupForItemId: primary.id,
+          onlyItemIds: selectedItemIds,
+        });
+        if (!merged) throw new Error("The group changed or could not be merged safely.");
+        const remainingGroup = await _loadDuplicateGroup(group.key);
+        await _saveDuplicateReview(
+          decisionGroup,
+          remainingGroup ? "pending_review" : "merged",
+          "merge",
+          "Merged selected records into " +
+            (primary.name || primary.code || "the selected primary") +
+            (remainingGroup ? "; remaining matches are still pending." : "."),
+        );
+      } else if (action === "archive_all") {
+        if (!(await _archiveDuplicateItems(selectedItems))) return;
+        const remainingGroup = await _loadDuplicateGroup(group.key);
+        await _saveDuplicateReview(
+          decisionGroup,
+          remainingGroup ? "pending_review" : "archived",
+          "archive_all",
+          "Archived " + selectedItems.length + " selected record(s).",
+        );
+      } else if (action === "retain_primary") {
+        const redundant = selectedItems.filter(
+          (item) => String(item.id) !== String(primary.id),
+        );
+        if (!(await _archiveDuplicateItems(redundant))) return;
+        const remainingGroup = await _loadDuplicateGroup(group.key);
+        await _saveDuplicateReview(
+          decisionGroup,
+          remainingGroup ? "pending_review" : "resolved",
+          "retain_primary",
+          "Kept " +
+            (primary.name || primary.code || "the selected primary") +
+            " active; archived " +
+            redundant.length +
+            " selected record(s)." +
+            (remainingGroup ? " Other matches remain pending." : ""),
+        );
+      } else if (action === "delete_redundant") {
+        if (currentUser?.role !== "super")
+          throw new Error("Only a super user can permanently delete duplicate products.");
+        const redundant = selectedItems.filter(
+          (item) => String(item.id) !== String(primary.id),
+        );
+        const blockers = [];
+        for (const item of redundant) {
+          const itemBlockers = await _duplicateDeleteBlockers(item);
+          if (itemBlockers.length)
+            blockers.push((item.name || item.code) + ": " + itemBlockers.join(", "));
+        }
+        if (blockers.length)
+          throw new Error("Deletion blocked by transaction references — " + blockers.join("; "));
+        if (!confirm("Permanently delete the redundant product records? This cannot be undone."))
+          return;
+        for (const item of redundant) {
+          if (item.isShoe) {
+            const sizes = (await dbAll("shoe_sizes")).filter(
+              (size) => String(size.itemId) === String(item.id),
+            );
+            for (const size of sizes)
+              await cascadeDeleteRecord("shoe_sizes", size.id, size);
+          }
+          await cascadeDeleteRecord("items", item.id, item);
+          await removeItemPhoto(item.id);
+        }
+        const remainingGroup = await _loadDuplicateGroup(group.key);
+        await _saveDuplicateReview(
+          decisionGroup,
+          remainingGroup ? "pending_review" : "resolved",
+          "delete_redundant",
+          "Permanently deleted " +
+            redundant.length +
+            " selected redundant record(s)." +
+            (remainingGroup ? " Other matches remain pending." : ""),
+        );
+      } else if (action === "review") {
+        await _saveDuplicateReview(
+          decisionGroup,
+          allGroupItemsSelected ? "confirmed_duplicate" : "pending_review",
+          "review_before_merge",
+          "Confirmed selected records for manual comparison; no records changed.",
+        );
+      } else {
+        throw new Error("Unsupported duplicate resolution.");
+      }
+    }
+    closeDuplicateDecisionDialog();
+    await renderDuplicateReviewPage();
+    await renderList();
+    toast("Duplicate review decision saved.", "ok");
+  } catch (error) {
+    console.error("[inventory] duplicate resolution failed:", error);
+    toast("Could not resolve duplicates: " + (error.message || String(error)), "err");
+  }
+}
+
+function confirmDuplicateDecision() {
+  _confirmDuplicateDecision().catch((error) => {
+    console.error("[inventory] duplicate decision failed:", error);
+    toast("Could not resolve duplicates: " + (error.message || String(error)), "err");
+  });
+}
+
+function _duplicateTaskIsOpen(task) {
+  return task.status === "pending" || task.status === "in_progress";
+}
+
+async function refreshDuplicateTaskNotifications() {
+  const wrap = document.getElementById("duplicate-task-notification-wrap");
+  const count = document.getElementById("duplicate-task-notification-count");
+  const list = document.getElementById("duplicate-task-notification-list");
+  if (!wrap || !count || !list || !db.objectStoreNames.contains("duplicate_reviews"))
+    return;
+  const reviews = await dbAll("duplicate_reviews");
+  const tasks = reviews.flatMap((review) =>
+    (review.tasks || [])
+      .filter(_duplicateTaskIsOpen)
+      .map((task) => ({ review, task })),
+  );
+  wrap.hidden = tasks.length === 0;
+  count.textContent = tasks.length > 99 ? "99+" : String(tasks.length);
+  list.innerHTML = tasks.length
+    ? tasks
+        .map(({ review, task }) => {
+          const fieldNames = (task.fields || []).join(", ");
+          const reviewers = ["onchari", "vanice", "trevor"];
+          return `
+            <article class="duplicate-task-card">
+              <h3>Product details require editing</h3>
+              <p>${escapeHtml(task.itemName || task.itemCode || "Product")} · ${escapeHtml(fieldNames || "Review product details")}</p>
+              <div class="duplicate-task-meta">${escapeHtml(task.status.replace(/_/g, " "))} · Duplicate review</div>
+              <div class="duplicate-task-meta">Assigned to:
+                <select aria-label="Assign reviewer" onchange="assignDuplicateReviewTask('${escapeHtml(review.id)}','${escapeHtml(task.id)}',this.value)">
+                  <option value="">Unassigned</option>
+                  ${reviewers.map((name) => `<option value="${name}"${task.assignedTo === name ? " selected" : ""}>${name}</option>`).join("")}
+                </select>
+              </div>
+              <div class="duplicate-task-actions">
+                <button type="button" onclick="openDuplicateReviewTask('${escapeHtml(review.id)}','${escapeHtml(task.id)}')">Open product</button>
+                <button type="button" onclick="completeDuplicateReviewTask('${escapeHtml(review.id)}','${escapeHtml(task.id)}','cancelled')">Cancel task</button>
+              </div>
+            </article>`;
+        })
+        .join("")
+    : '<div class="inventory-duplicate-empty">No pending duplicate review tasks.</div>';
+}
+
+function openDuplicateTaskCenter() {
+  const panel = document.getElementById("duplicate-task-panel");
+  if (!panel) {
+    toast("Notification centre is unavailable.", "err");
+    return;
+  }
+  panel.hidden = false;
+  refreshDuplicateTaskNotifications().catch((error) => {
+    console.error("[inventory] could not refresh duplicate notifications:", error);
+    toast("Could not load notifications: " + (error.message || String(error)), "err");
+  });
+}
+
+function closeDuplicateTaskCenter() {
+  const panel = document.getElementById("duplicate-task-panel");
+  if (panel) panel.hidden = true;
+}
+
+async function _updateDuplicateReviewTask(reviewId, taskId, taskStatus) {
+  const review = await dbGet("duplicate_reviews", reviewId);
+  if (!review) throw new Error("Review record not found.");
+  const group = await _loadDuplicateGroup(review.groupKey);
+  const task = (review.tasks || []).find((entry) => entry.id === taskId);
+  if (!task) throw new Error("Editing task not found.");
+  const now = new Date().toISOString();
+  const tasks = review.tasks.map((entry) =>
+    entry.id === taskId
+      ? {
+          ...entry,
+          status: taskStatus,
+          updatedAt: now,
+          ...(taskStatus === "completed" ? { completedAt: now } : {}),
+          ...(taskStatus === "cancelled" ? { cancelledAt: now } : {}),
+        }
+      : entry,
+  );
+  const status =
+    taskStatus === "in_progress"
+      ? "editing_in_progress"
+      : group
+        ? "pending_review"
+        : "resolved";
+  const reviewGroup = group || {
+    key: review.groupKey,
+    code: review.code,
+    variant: review.variant,
+    items:
+      (review.history || []).length
+        ? review.history[review.history.length - 1].items || []
+        : [],
+  };
+  const updated = await _saveDuplicateReview(
+    reviewGroup,
+    status,
+    taskStatus === "in_progress" ? "edit_task_started" : "edit_task_" + taskStatus,
+    taskStatus === "in_progress"
+      ? "Editing started for " + task.itemName + "."
+      : "Editing task " + taskStatus + " for " + task.itemName + ".",
+    () => tasks,
+  );
+  return { review: updated, task };
+}
+
+async function openDuplicateReviewTask(reviewId, taskId) {
+  try {
+    const { task } = await _updateDuplicateReviewTask(reviewId, taskId, "in_progress");
+    const items = await dbAll("items");
+    let item = task.itemFbId
+      ? items.find((entry) => String(entry.fbId || "") === String(task.itemFbId))
+      : null;
+    if (!item && task.clientId === _syncClient())
+      item = items.find((entry) => String(entry.id) === String(task.itemId));
+    if (!item && task.itemCode) {
+      const matches = items.filter(
+        (entry) =>
+          String(entry.code || "").trim().toLowerCase() ===
+            String(task.itemCode).trim().toLowerCase() &&
+          String(entry.name || "") === String(task.itemName || ""),
+      );
+      if (matches.length === 1) item = matches[0];
+    }
+    if (!item) {
+      toast("This product is not available on this device yet.", "err");
+      await refreshDuplicateTaskNotifications();
+      return;
+    }
+    _activeDuplicateEditTask = { reviewId, taskId, itemId: item.id };
+    closeDuplicateTaskCenter();
+    await openSheet(Number(item.id));
+    window.setTimeout(() => {
+      const fieldIds = {
+        name: "f-name",
+        code: "f-code",
+        category: "f-type",
+        buyPrice: "f-buy",
+        sellPrice: "f-sell",
+        variant: "f-size",
+      };
+      (task.fields || []).forEach((field) => {
+        const input = document.getElementById(fieldIds[field]);
+        if (input) input.classList.add("duplicate-task-field-highlight");
+      });
+    }, 100);
+    await refreshDuplicateTaskNotifications();
+  } catch (error) {
+    console.error("[inventory] could not open duplicate editing task:", error);
+    toast("Could not open editing task: " + (error.message || String(error)), "err");
+  }
+}
+
+async function completeDuplicateReviewTask(reviewId, taskId, status) {
+  try {
+    await _updateDuplicateReviewTask(
+      reviewId,
+      taskId,
+      status === "cancelled" ? "cancelled" : "completed",
+    );
+    if (
+      _activeDuplicateEditTask?.reviewId === reviewId &&
+      _activeDuplicateEditTask?.taskId === taskId
+    )
+      _activeDuplicateEditTask = null;
+    await refreshDuplicateTaskNotifications();
+    await renderDuplicateReviewPage();
+  } catch (error) {
+    console.error("[inventory] could not update duplicate editing task:", error);
+    toast("Could not update editing task: " + (error.message || String(error)), "err");
+  }
+}
+
+async function _completeActiveDuplicateEditTask(itemId) {
+  if (
+    !_activeDuplicateEditTask ||
+    String(_activeDuplicateEditTask.itemId) !== String(itemId)
+  )
+    return;
+  const active = _activeDuplicateEditTask;
+  _activeDuplicateEditTask = null;
+  document
+    .querySelectorAll(".duplicate-task-field-highlight")
+    .forEach((field) => field.classList.remove("duplicate-task-field-highlight"));
+  await completeDuplicateReviewTask(active.reviewId, active.taskId, "completed");
+}
+
+async function assignDuplicateReviewTask(reviewId, taskId, assignedTo) {
+  try {
+    const review = await dbGet("duplicate_reviews", reviewId);
+    if (!review) throw new Error("Review record not found.");
+    const group = await _loadDuplicateGroup(review.groupKey) || {
+      key: review.groupKey,
+      code: review.code,
+      variant: review.variant,
+      items:
+        (review.history || []).length
+          ? review.history[review.history.length - 1].items || []
+          : [],
+    };
+    const tasks = (review.tasks || []).map((task) =>
+      task.id === taskId ? { ...task, assignedTo: String(assignedTo || "") } : task,
+    );
+    await _saveDuplicateReview(
+      group,
+      review.status,
+      "edit_task_assigned",
+      assignedTo ? "Task assigned to " + assignedTo + "." : "Task unassigned.",
+      () => tasks,
+    );
+    await refreshDuplicateTaskNotifications();
+  } catch (error) {
+    console.error("[inventory] could not assign duplicate review task:", error);
+    toast("Could not assign task: " + (error.message || String(error)), "err");
+  }
+}
+
+async function undoDuplicateReviewDecision(reviewId, eventId) {
+  try {
+    const [review, event] = await Promise.all([
+      dbGet("duplicate_reviews", reviewId),
+      dbGet("duplicate_review_events", eventId),
+    ]);
+    if (!review || !event || !event.reversible) {
+      toast("This decision cannot be undone.", "err");
+      return;
+    }
+    if (event.reviewId !== review.id) {
+      toast("This decision does not belong to the selected review.", "err");
+      return;
+    }
+    const undoRejectedPairs = ["remain_separate", "ignore"].includes(event.action)
+      ? _duplicateRejectedPairsAfterUndo(review, event)
+      : undefined;
+    if (undoRejectedPairs === null) {
+      toast("This older decision cannot be fully undone. Review it manually.", "err");
+      return;
+    }
+    const group = await _loadDuplicateGroup(review.groupKey);
+    if (!group) {
+      toast("The original duplicate group no longer exists.", "err");
+      return;
+    }
+    await _saveDuplicateReview(
+      group,
+      "pending_review",
+      "undo_" + event.action,
+      "Reopened after undoing the " + event.action + " decision.",
+      null,
+      undoRejectedPairs === undefined
+        ? null
+        : () => ({ rejectedPairs: undoRejectedPairs }),
+    );
+    await renderDuplicateReviewPage();
+    toast("Duplicate review reopened.", "ok");
+  } catch (error) {
+    console.error("[inventory] could not undo duplicate decision:", error);
+    toast("Could not undo decision: " + (error.message || String(error)), "err");
+  }
+}
+
+async function exportDuplicateReviewReport() {
+  try {
+    const events = db.objectStoreNames.contains("duplicate_review_events")
+      ? await dbAll("duplicate_review_events")
+      : [];
+    const reviews = events.length
+      ? events
+      : (await dbAll("duplicate_reviews")).flatMap((review) =>
+          (review.history || []).map((entry) => ({
+            ...entry,
+            code: review.code || "",
+          })),
+        );
+    const rows = [["Code", "Action", "Status", "Details", "Reviewer", "Date", "Products"]];
+    for (const entry of reviews) {
+      rows.push([
+        entry.code || "",
+        entry.action || "",
+        entry.status || "",
+        entry.details || "",
+        entry.actor || "",
+        entry.createdAt || "",
+        (entry.items || []).map((item) => item.name || item.code).join("; "),
+      ]);
+    }
+    const csv = rows
+      .map((row) =>
+        row.map((value) => '"' + String(value).replace(/"/g, '""') + '"').join(","),
+      )
+      .join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "duplicate-review-history.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    console.error("[inventory] could not export duplicate review history:", error);
+    toast("Could not export review history: " + (error.message || String(error)), "err");
+  }
+}
+
+function toggleDuplicateComparison(groupIndex) {
+  const index = Number(groupIndex);
+  const panel = document.getElementById("duplicate-comparison-" + index);
+  const button = document.querySelector(
+    `[aria-controls="duplicate-comparison-${index}"]`,
+  );
+  if (!panel || !button) {
+    toast("Comparison details are unavailable. Refresh the review page.", "err");
+    return;
+  }
+  panel.hidden = !panel.hidden;
+  button.setAttribute("aria-expanded", String(!panel.hidden));
+  const label = button.querySelector("[data-duplicate-comparison-label]");
+  if (label) label.textContent = panel.hidden ? "Compare details" : "Hide details";
+}
+
+async function editDuplicateInventoryItem(itemId) {
+  try {
+    await openSheet(Number(itemId));
+  } catch (error) {
+    console.error("[inventory] could not open duplicate item:", error);
+    toast("Could not open item: " + (error.message || String(error)), "err");
+  }
+}
+
+async function archiveDuplicateInventoryItem(itemId) {
+  try {
+    const item = await dbGet("items", Number(itemId));
+    if (!item) {
+      toast("Item not found", "err");
+      return;
+    }
+    if (
+      !item.isRecord &&
+      (await readableStockQty(item)) > 0 &&
+      !confirm(
+        "This item still has stock. Archive it anyway? It will be hidden from the stock list and sales search, but its records will be kept.",
+      )
+    )
+      return;
+    item.archived = true;
+    item.archivedAt = new Date().toISOString();
+    item.updatedAt = item.archivedAt;
+    item.updatedBy = currentUser ? currentUser.username : "system";
+    await dbPut("items", item);
+    await fbSyncItem(item);
+    await renderDuplicateReviewPage();
+    await renderList();
+    toast("Item archived. You can restore it from Duplicate review.", "ok");
+  } catch (error) {
+    console.error("[inventory] could not archive item:", error);
+    toast("Could not archive item: " + (error.message || String(error)), "err");
+  }
+}
+
+async function restoreArchivedInventoryItem(itemId) {
+  try {
+    const item = await dbGet("items", Number(itemId));
+    if (!item) {
+      toast("Item not found", "err");
+      return;
+    }
+    delete item.archived;
+    delete item.archivedAt;
+    item.updatedAt = new Date().toISOString();
+    item.updatedBy = currentUser ? currentUser.username : "system";
+    await dbPut("items", item);
+    await fbSyncItem(item);
+    await renderDuplicateReviewPage();
+    await renderList();
+    toast("Item restored to active inventory", "ok");
+  } catch (error) {
+    console.error("[inventory] could not restore item:", error);
+    toast("Could not restore item: " + (error.message || String(error)), "err");
+  }
+}
+
+async function _duplicateDeleteBlockers(item) {
+  const blockers = [];
+  const itemId = String(item.id);
+  const itemFbId = String(item.fbId || "");
+  const itemCode = String(item.code || "").trim().toLowerCase();
+  const stores = [
+    "sales",
+    "stock_moves",
+    "shoe_sizes",
+    "wishlist",
+    "purchase_budgets",
+    "finances",
+    "customer_txns",
+  ];
+  for (const store of stores) {
+    if (!db.objectStoreNames.contains(store)) continue;
+    const records = await dbAll(store);
+    const hasReference = records.some((record) => {
+      if (store === "sales" && itemCode) {
+        return (
+          String(record.itemId ?? "") === itemId ||
+          (record.itemFbId && itemFbId && String(record.itemFbId) === itemFbId) ||
+          (!record.itemId &&
+            String(record.itemCode || "").trim().toLowerCase() === itemCode)
+        );
+      }
+      if (store === "stock_moves" || store === "shoe_sizes") {
+        return String(record.itemId ?? "") === itemId;
+      }
+      if (store === "wishlist") {
+        return (
+          String(record.stockedItemId ?? "") === itemId ||
+          (!!itemFbId && String(record.stockedItemFbId || "") === itemFbId)
+        );
+      }
+      if (store === "purchase_budgets") {
+        return (Array.isArray(record.purchaseHistory) ? record.purchaseHistory : []).some(
+          (entry) =>
+            String(entry.itemId ?? "") === itemId ||
+            (!!itemFbId && String(entry.itemFbId || "") === itemFbId) ||
+            (!!itemCode &&
+              String(entry.itemCode || "").trim().toLowerCase() === itemCode),
+        );
+      }
+      if (store === "finances") {
+        return (
+          record.type === "stock_purchase" &&
+          !!itemCode &&
+          String(record.itemCode || "").trim().toLowerCase() === itemCode
+        );
+      }
+      return (
+        String(record.itemId ?? "") === itemId ||
+        (!!itemFbId && String(record.itemFbId || "") === itemFbId) ||
+        (Array.isArray(record.items) &&
+          record.items.some(
+            (entry) =>
+              String(entry.itemId ?? "") === itemId ||
+              (!!itemFbId && String(entry.itemFbId || "") === itemFbId),
+          ))
+      );
+    });
+    if (hasReference) blockers.push(store);
+  }
+  return blockers;
+}
+
+async function deleteDuplicateInventoryItem(itemId) {
+  try {
+    const item = await dbGet("items", Number(itemId));
+    if (!item) {
+      toast("Item not found", "err");
+      return;
+    }
+    const blockers = await _duplicateDeleteBlockers(item);
+    if (blockers.length) {
+      toast(
+        "Cannot permanently delete this item: it is referenced by " +
+          blockers.join(", ") +
+          ". Archive it instead.",
+        "err",
+      );
+      return;
+    }
+    if (
+      !confirm(
+        'Delete "' +
+          (item.name || item.code) +
+          '" permanently from inventory? This cannot be undone.',
+      )
+    )
+      return;
+    if (item.isShoe) {
+      const sizes = (await dbAll("shoe_sizes")).filter(
+        (size) => String(size.itemId) === String(item.id),
+      );
+      for (const size of sizes) {
+        await cascadeDeleteRecord("shoe_sizes", size.id, size);
+      }
+    }
+    await cascadeDeleteRecord("items", item.id, item);
+    await removeItemPhoto(item.id);
+    await renderDuplicateReviewPage();
+    await renderList();
+    toast("Item deleted from inventory", "ok");
+  } catch (error) {
+    toast(error.message || "Could not delete item", "err");
+  }
+}
+
+async function mergeDuplicateInventoryGroup(groupIndex) {
+  await openDuplicateDecision(groupIndex, "accept");
+}
+
 // ===== RENDER LIST =====
 async function renderList() {
-  allItems = await dbAll("items");
+  const allItemRecords = await dbAll("items");
+  const shoeSizesForDuplicates = db.objectStoreNames.contains("shoe_sizes")
+    ? await dbAll("shoe_sizes")
+    : [];
+  const duplicateGroups = findInventoryDuplicateGroups(
+    allItemRecords,
+    shoeSizesForDuplicates,
+  );
+  updateInventoryDuplicateIndicators(
+    duplicateGroups,
+    allItemRecords.filter((item) => item.archived).length,
+  );
+  allItems = allItemRecords.filter((item) => !item.archived);
   const search = (
     document.querySelector("[data-stocklist-search]")?.value || ""
   ).toLowerCase();
@@ -9449,7 +11032,7 @@ async function renderList() {
 }
 
 async function getStockMonitorRows() {
-  const items = await dbAll("items");
+  const items = (await dbAll("items")).filter((item) => !item.archived);
   await enrichShoeItems(items);
   const sizes = await dbAll("shoe_sizes");
   const wishlist = db.objectStoreNames.contains("wishlist")
@@ -12002,6 +13585,21 @@ function _publishSyncPluginState(detail = {}) {
   }
 }
 
+document.addEventListener("malimali:sync-remote-change", (event) => {
+  const store = event.detail?.store;
+  if (
+    !store ||
+    store === "remote" ||
+    store === "pull" ||
+    store === "duplicate_reviews" ||
+    store === "duplicate_review_events"
+  ) {
+    refreshDuplicateTaskNotifications().catch((error) => {
+      console.warn("[duplicate-review] remote notification refresh failed:", error);
+    });
+  }
+});
+
 setInterval(_renderGlobalSyncStatus, 60_000);
 
 function renderBundledPluginManager() {
@@ -12474,6 +14072,8 @@ async function resetAndRebuildDB() {
       STORES.BDAYS,
       STORES.TYPES,
       STORES.WISHLIST,
+      STORES.DUPLICATE_REVIEWS,
+      STORES.DUPLICATE_REVIEW_EVENTS,
     ]);
     console.log("[DB] All local stores cleared");
 
@@ -12528,6 +14128,15 @@ const DEV_SEED_STANDARD_ITEMS = [
     buy: 450,
     sell: 800,
     qty: 22,
+  },
+  {
+    type: "Clothes",
+    code: "CL-001",
+    name: "Men's Polo Shirt - Blue (duplicate fixture)",
+    notes: "Duplicate seed record for testing the Inventory review workflow",
+    buy: 450,
+    sell: 800,
+    qty: 4,
   },
   {
     type: "Clothes",
@@ -13709,6 +15318,8 @@ async function _ensureDevSeedDataCurrent() {
     STORES.FINANCES,
     STORES.TYPES,
     STORES.WISHLIST,
+    STORES.DUPLICATE_REVIEWS,
+    STORES.DUPLICATE_REVIEW_EVENTS,
     STORES.PURCHASE_BUDGETS,
     "customers",
     "customer_txns",
@@ -13792,6 +15403,8 @@ async function rebuildDevDatabaseWithSeed() {
       STORES.FINANCES,
       STORES.TYPES,
       STORES.WISHLIST,
+      STORES.DUPLICATE_REVIEWS,
+      STORES.DUPLICATE_REVIEW_EVENTS,
       STORES.PURCHASE_BUDGETS,
       "customers",
       "customer_txns",
@@ -13953,6 +15566,8 @@ const _DATA_STORES = [
   "photos",
   "customers",
   "customer_txns",
+  "duplicate_reviews",
+  "duplicate_review_events",
   "sales_cart_drafts",
   "sync_queue",
   "sync_meta",
@@ -15694,17 +17309,34 @@ if (
       checkPublishedAppVersion();
       navigator.serviceWorker.addEventListener("message", (e) => {
         if (e.data && e.data.type === "BACKGROUND_SYNC") {
-          if (fbReady && fbDb && navigator.onLine)
-            forcePushToFirebase(true)
-              .then(() => pullFromFirebase(true))
-              .catch((error) => {
-                _lastSyncError = error.message || "Background sync failed";
-                setFbStatus("error");
-                console.error("[SYNC] background sync failed:", error);
-                updateSyncDot();
-              });
+          if (!fbReady || !fbDb || !navigator.onLine) return;
+          if (!_syncRealtimeLeader) {
+            _refreshAfterRemoteSync();
+            return;
+          }
+          forcePushToFirebase(true)
+            .then(() => pullFromFirebase(true))
+            .catch((error) => {
+              _lastSyncError = error.message || "Background sync failed";
+              setFbStatus("error");
+              console.error("[SYNC] background sync failed:", error);
+              updateSyncDot();
+            });
         } else if (e.data && e.data.type === "BACKGROUND_SYNC_FAILED") {
-          _lastSyncError = e.data.error || "Background sync failed";
+          const backgroundError = {
+            code: e.data.code || "",
+            message: e.data.error || "Background sync failed",
+          };
+          if (_isQuotaError(backgroundError)) {
+            const retryAt =
+              Number(e.data.retryAt) ||
+              Date.now() + _syncRetryDelay(backgroundError, 1);
+            _recordQuotaCooldown(retryAt, backgroundError).catch((error) => {
+              console.error("[SYNC] Could not record background quota cooldown:", error);
+            });
+          } else {
+            _lastSyncError = backgroundError.message;
+          }
           setFbStatus("error");
           console.error("[SYNC] background sync failed:", _lastSyncError);
           updateSyncDot();
@@ -19283,6 +20915,7 @@ let _autoSyncTimer = null;
 let _syncRunning = false;
 function scheduleSync(delay = 1200) {
   if (!navigator.onLine || !fbReady || !fbDb) return;
+  if (Number(window._syncQuotaRetryAt) > Date.now()) return;
   clearTimeout(_autoSyncTimer);
   if (_syncRetryTimer) {
     clearTimeout(_syncRetryTimer);
@@ -21446,6 +23079,26 @@ window.saveWishlistItem = saveWishlistItem;
 window.showPage = showPage;
 window.showInventoryTab = showInventoryTab;
 window.showStockControlTab = showStockControlTab;
+window.renderDuplicateReviewPage = renderDuplicateReviewPage;
+window.editDuplicateInventoryItem = editDuplicateInventoryItem;
+window.archiveDuplicateInventoryItem = archiveDuplicateInventoryItem;
+window.restoreArchivedInventoryItem = restoreArchivedInventoryItem;
+window.deleteDuplicateInventoryItem = deleteDuplicateInventoryItem;
+window.toggleDuplicateComparison = toggleDuplicateComparison;
+window.mergeDuplicateInventoryGroup = mergeDuplicateInventoryGroup;
+window.openDuplicateDecision = openDuplicateDecision;
+window.closeDuplicateDecisionDialog = closeDuplicateDecisionDialog;
+window.confirmDuplicateDecision = confirmDuplicateDecision;
+window.updateDuplicateGroupDecisionButtons = updateDuplicateGroupDecisionButtons;
+window.toggleDuplicateGroupSelection = toggleDuplicateGroupSelection;
+window.toggleDuplicateEditTaskOptions = toggleDuplicateEditTaskOptions;
+window.openDuplicateTaskCenter = openDuplicateTaskCenter;
+window.closeDuplicateTaskCenter = closeDuplicateTaskCenter;
+window.openDuplicateReviewTask = openDuplicateReviewTask;
+window.completeDuplicateReviewTask = completeDuplicateReviewTask;
+window.assignDuplicateReviewTask = assignDuplicateReviewTask;
+window.undoDuplicateReviewDecision = undoDuplicateReviewDecision;
+window.exportDuplicateReviewReport = exportDuplicateReviewReport;
 window.showOperationsTab = showOperationsTab;
 window.showUserProfile = showUserProfile;
 window.toggleNotifPanel = toggleNotifPanel;

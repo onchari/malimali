@@ -16,6 +16,17 @@ let _syncDeadLetterLimit = 8;
 let _syncProcessing = false;
 let _syncLeaseOwner = null;
 let _syncChannel = null;
+let _syncQuotaRetryAt = 0;
+let _syncRealtimeLeader = false;
+let _syncRealtimeLeaderEnv = "";
+let _syncRealtimeLeaderRenewTimer = null;
+let _syncRealtimeLeaderElectionTimer = null;
+let _syncRealtimeLeaderResumeTimer = null;
+let _syncRealtimeLeaderStart = null;
+let _syncRealtimeLeaderStop = null;
+let _syncRealtimeLeaderAttempt = false;
+let _syncRealtimeLeaderStartFailed = false;
+let _syncRealtimeLeaderQuotaPaused = false;
 let _syncState = {
   phase: "idle",
   done: 0,
@@ -35,12 +46,17 @@ let _syncState = {
 // ══════════════════════════════════════════════════════════════════
 const SYNC_SERVER_FIELD = "_serverSyncAt";
 const SYNC_CLIENT_OVERLAP_MS = 10 * 60 * 1000;
-// Set to false once every device and the service-worker upload write
-// `_serverSyncAt`. It saves the ~30 extra document reads per pull.
+// Retain the client-time pass until older app versions can no longer write
+// records without `_serverSyncAt`.
 const SYNC_CLIENT_SAFETY_NET = true;
 const SYNC_PULL_PAGE = 500;
 const SYNC_PUSH_CHUNK = 25;
 const SYNC_REF_STORES = ["sales", "shoe_sizes", "stock_moves", "wishlist", "purchase_budgets"];
+const SYNC_QUOTA_RETRY_BASE_MS = 5 * 60 * 1000;
+const SYNC_QUOTA_RETRY_MAX_MS = 60 * 60 * 1000;
+const SYNC_REALTIME_LEASE_MS = 60000;
+const SYNC_REALTIME_LEASE_RENEW_MS = 20000;
+const SYNC_REALTIME_LEADER_RETRY_MS = 15000;
 
 function _hasServerCursor() {
   const f = window._fbImports;
@@ -75,15 +91,202 @@ function _syncHlcOf(record) {
   };
 }
 
+function _isQuotaError(error) {
+  const code = String((error && error.code) || "");
+  const message = String((error && error.message) || error || "");
+  return (
+    /(^|\/)resource-exhausted$/i.test(code) ||
+    /quota[\s_-]*(?:exceeded|limit)|resource[\s_-]*exhausted|too many requests/i.test(
+      code + " " + message,
+    ) ||
+    /\b429\b/.test(message)
+  );
+}
+
+function _syncRetryDelay(error, attempts, ordinaryBaseMs = 2000, ordinaryMaxMs = 30000) {
+  if (_isQuotaError(error)) {
+    const exponent = Math.min(Math.max(0, (attempts || 1) - 1), 10);
+    const delay = Math.min(
+      SYNC_QUOTA_RETRY_MAX_MS,
+      SYNC_QUOTA_RETRY_BASE_MS * Math.pow(2, exponent),
+    );
+    return Math.min(
+      SYNC_QUOTA_RETRY_MAX_MS,
+      Math.floor(delay * (0.8 + Math.random() * 0.4)),
+    );
+  }
+  return Math.min(
+    ordinaryMaxMs,
+    ordinaryBaseMs * Math.pow(2, Math.min((attempts || 1) - 1, 4)),
+  );
+}
+
 function _isNetworkError(error) {
   const code = String((error && error.code) || "");
   return (
     !navigator.onLine ||
+    _isQuotaError(error) ||
     ["unavailable", "deadline-exceeded", "resource-exhausted", "cancelled", "aborted"].some(
       (c) => code === c || code.endsWith("/" + c),
     ) ||
     /network|offline|failed to fetch/i.test(String((error && error.message) || ""))
   );
+}
+
+function _quotaRetryStorageKey() {
+  return "mgs_sync_quota_retry_until:" + getFirebaseEnv();
+}
+
+function _quotaRetryMetaKey() {
+  return "quota-retry-until:" + getFirebaseEnv();
+}
+
+async function _persistQuotaRetryAt(retryAt) {
+  if (!db || !db.objectStoreNames.contains("sync_meta")) return retryAt;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("sync_meta", "readwrite");
+    const store = tx.objectStore("sync_meta");
+    const request = store.get(_quotaRetryMetaKey());
+    let persisted = retryAt;
+    request.onsuccess = () => {
+      persisted = Math.max(
+        Number(request.result && request.result.retryAt) || 0,
+        retryAt,
+      );
+      store.put({
+        key: _quotaRetryMetaKey(),
+        retryAt: persisted,
+        updatedAt: Date.now(),
+      });
+    };
+    request.onerror = () =>
+      reject(request.error || new Error("Could not read quota retry metadata"));
+    tx.oncomplete = () => resolve(persisted);
+    tx.onerror = () =>
+      reject(tx.error || new Error("Could not persist quota retry metadata"));
+    tx.onabort = () =>
+      reject(tx.error || new Error("Quota retry metadata transaction aborted"));
+  });
+}
+
+function _activeQuotaRetryAt() {
+  let retryAt = _syncQuotaRetryAt;
+  try {
+    retryAt = Math.max(
+      retryAt,
+      Number(localStorage.getItem(_quotaRetryStorageKey())) || 0,
+    );
+  } catch (error) {
+    console.warn("[SYNC] Could not read the quota retry time:", error);
+  }
+  _syncQuotaRetryAt = retryAt > Date.now() ? retryAt : 0;
+  window._syncQuotaRetryAt = _syncQuotaRetryAt;
+  return _syncQuotaRetryAt;
+}
+
+async function _refreshQuotaRetryAt() {
+  let retryAt = _activeQuotaRetryAt();
+  try {
+    if (db && db.objectStoreNames.contains("sync_meta")) {
+      const saved = await dbGet("sync_meta", _quotaRetryMetaKey());
+      const savedRetryAt = Number(saved && saved.retryAt) || 0;
+      const activeRetryAt = Math.max(savedRetryAt, retryAt);
+      if (activeRetryAt > Date.now()) {
+        retryAt = activeRetryAt;
+        if (savedRetryAt < activeRetryAt) {
+          try {
+            retryAt = await _persistQuotaRetryAt(activeRetryAt);
+          } catch (storageError) {
+            console.error("[SYNC] Could not synchronize quota retry metadata:", storageError);
+          }
+        }
+        if (retryAt > _syncQuotaRetryAt) {
+          _syncQuotaRetryAt = retryAt;
+          window._syncQuotaRetryAt = retryAt;
+          _lastSyncError = _quotaCooldownError(retryAt).message;
+          _syncState = { ..._syncState, phase: "error", lastError: _lastSyncError };
+          try {
+            localStorage.setItem(_quotaRetryStorageKey(), String(retryAt));
+          } catch (storageError) {
+            console.warn("[SYNC] Could not restore the quota retry time:", storageError);
+          }
+          if (_syncChannel) {
+            _syncChannel.postMessage({
+              type: "sync-quota-cooldown",
+              retryAt,
+              message: _lastSyncError,
+            });
+          }
+          _pauseRealtimeLeaderForQuota(retryAt).catch((pauseError) => {
+            console.error("[SYNC] Could not pause realtime sync during quota backoff:", pauseError);
+          });
+        }
+      }
+    }
+  } catch (error) {
+    console.warn("[SYNC] Could not refresh the persisted quota retry time:", error);
+  }
+  return retryAt;
+}
+
+async function _recordQuotaCooldown(retryAt, error) {
+  const key = _quotaRetryStorageKey();
+  let stored = 0;
+  try {
+    stored = Number(localStorage.getItem(key)) || 0;
+  } catch (storageError) {
+    console.warn("[SYNC] Could not read the saved quota retry time:", storageError);
+  }
+  _syncQuotaRetryAt = Math.max(_syncQuotaRetryAt, stored, retryAt || 0);
+  window._syncQuotaRetryAt = _syncQuotaRetryAt;
+  try {
+    localStorage.setItem(key, String(_syncQuotaRetryAt));
+  } catch (storageError) {
+    console.warn("[SYNC] Could not save the quota retry time:", storageError);
+  }
+  try {
+    _syncQuotaRetryAt = await _persistQuotaRetryAt(_syncQuotaRetryAt);
+    window._syncQuotaRetryAt = _syncQuotaRetryAt;
+  } catch (storageError) {
+    console.error("[SYNC] Could not persist the quota retry time:", storageError);
+  }
+  try {
+    localStorage.setItem(key, String(_syncQuotaRetryAt));
+  } catch (storageError) {
+    console.warn("[SYNC] Could not update the quota retry time:", storageError);
+  }
+  _lastSyncError = _quotaCooldownError(_syncQuotaRetryAt).message;
+  _syncState = { ..._syncState, phase: "error", lastError: _lastSyncError };
+  try {
+    if (_syncChannel) {
+      _syncChannel.postMessage({
+        type: "sync-quota-cooldown",
+        retryAt: _syncQuotaRetryAt,
+        message: String((error && error.message) || error || ""),
+      });
+    }
+  } catch (broadcastError) {
+    console.warn("[SYNC] Could not share the quota retry time:", broadcastError);
+  }
+  _broadcastSyncStatus();
+  updateSyncDot();
+  _pauseRealtimeLeaderForQuota(_syncQuotaRetryAt).catch((pauseError) => {
+    console.error("[SYNC] Could not pause realtime sync during quota backoff:", pauseError);
+  });
+}
+
+function _quotaCooldownError(retryAt = _activeQuotaRetryAt()) {
+  const retryTime = new Date(retryAt).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const error = new Error(
+    "Firestore quota limit reached. Changes are saved locally and sync will retry after " +
+      retryTime +
+      ".",
+  );
+  error.code = "sync/quota-backoff";
+  return error;
 }
 
 /**
@@ -248,23 +451,46 @@ function _notifySyncLocalChange(store) {
           const msg = e.data || {};
           if (msg.type === "sync-local-change" || msg.type === "sync-request") {
             updateSyncDot();
-            if (navigator.onLine && fbReady && fbDb) scheduleSync(100);
+            if (
+              _syncRealtimeLeader &&
+              navigator.onLine &&
+              fbReady &&
+              fbDb
+            )
+              scheduleSync(100);
           } else if (msg.type === "sync-status") {
             if (msg.state) _syncState = { ..._syncState, ...msg.state };
             updateSyncDot();
+          } else if (msg.type === "sync-quota-cooldown") {
+            _syncQuotaRetryAt = Math.max(
+              _syncQuotaRetryAt,
+              Number(msg.retryAt) || 0,
+            );
+            window._syncQuotaRetryAt = _syncQuotaRetryAt;
+            _lastSyncError = _quotaCooldownError(_syncQuotaRetryAt).message;
+            _syncState = { ..._syncState, phase: "error", lastError: _lastSyncError };
+            _pauseRealtimeLeaderForQuota(_syncQuotaRetryAt).catch((error) => {
+              console.error("[SYNC] Could not pause realtime sync during quota backoff:", error);
+            });
+            _broadcastSyncStatus();
+            updateSyncDot();
+          } else if (msg.type === "sync-remote-change") {
+            _refreshAfterRemoteSync(msg.store);
           }
         };
     }
-    if (_syncChannel)
+    if (_syncChannel) {
       _syncChannel.postMessage({
         type: "sync-local-change",
         store,
         at: Date.now(),
       });
-    localStorage.setItem(
-      "mgs_sync_signal",
-      JSON.stringify({ at: Date.now(), store }),
-    );
+    } else {
+      localStorage.setItem(
+        "mgs_sync_signal",
+        JSON.stringify({ at: Date.now(), store }),
+      );
+    }
   } catch (_) {}
   requestFirebaseBackgroundSync().catch((error) => {
     console.warn("[SYNC] background sync registration failed:", error);
@@ -283,10 +509,84 @@ async function requestFirebaseBackgroundSync() {
 }
 
 window.addEventListener("storage", (e) => {
-  if (e.key !== "mgs_sync_signal") return;
-  updateSyncDot();
-  if (navigator.onLine && fbReady && fbDb) scheduleSync(100);
+  if (e.key === "mgs_sync_signal") {
+    updateSyncDot();
+    if (
+      _syncRealtimeLeader &&
+      navigator.onLine &&
+      fbReady &&
+      fbDb
+    )
+      scheduleSync(100);
+  } else if (e.key === "mgs_sync_remote_signal") {
+    let remoteStore = "remote";
+    try {
+      remoteStore = JSON.parse(e.newValue || "{}").store || remoteStore;
+    } catch (error) {
+      console.warn("[SYNC] Could not parse remote update signal:", error);
+    }
+    _refreshAfterRemoteSync(remoteStore);
+  } else if (e.key && e.key.startsWith("mgs_sync_quota_retry_until:")) {
+    const retryAt = _activeQuotaRetryAt();
+    if (retryAt > Date.now()) {
+      _lastSyncError = _quotaCooldownError(retryAt).message;
+      _syncState = { ..._syncState, phase: "error", lastError: _lastSyncError };
+      _pauseRealtimeLeaderForQuota(retryAt).catch((error) => {
+        console.error("[SYNC] Could not pause realtime sync during quota backoff:", error);
+      });
+      _broadcastSyncStatus();
+    }
+    updateSyncDot();
+  }
 });
+
+async function _refreshAfterRemoteSync(store) {
+  try {
+    await _refreshAllViews();
+  } catch (error) {
+    console.warn("[SYNC] Could not refresh this tab after a remote update:", error);
+  }
+  if (
+    typeof document !== "undefined" &&
+    typeof document.dispatchEvent === "function" &&
+    typeof CustomEvent === "function"
+  ) {
+    document.dispatchEvent(
+      new CustomEvent("malimali:sync-remote-change", {
+        detail: { store: store || "remote" },
+      }),
+    );
+  }
+  updateSyncDot();
+}
+
+function _broadcastRemoteSyncChange(store) {
+  if (
+    typeof document !== "undefined" &&
+    typeof document.dispatchEvent === "function" &&
+    typeof CustomEvent === "function"
+  ) {
+    document.dispatchEvent(
+      new CustomEvent("malimali:sync-remote-change", { detail: { store } }),
+    );
+  }
+  try {
+    if (_syncChannel) {
+      _syncChannel.postMessage({
+        type: "sync-remote-change",
+        store,
+        at: Date.now(),
+      });
+    } else {
+      localStorage.setItem(
+        "mgs_sync_remote_signal",
+        JSON.stringify({ at: Date.now(), store, id: _syncUuid() }),
+      );
+    }
+  } catch (error) {
+    console.warn("[SYNC] Could not notify other tabs about a remote update:", error);
+  }
+}
 
 function _broadcastSyncStatus() {
   try {
@@ -584,7 +884,6 @@ async function _reconcileInterruptedSyncUnlocked() {
     _syncWriteContext--;
   }
 
-  await _deduplicateItemsUnlocked();
   await _deduplicateSalesUnlocked();
   await repairShoeSizeRecords();
   return { resetProcessing };
@@ -871,6 +1170,19 @@ async function updateSyncDot() {
       return;
     }
 
+    const quotaRetryAt = _activeQuotaRetryAt();
+    if (quotaRetryAt > Date.now()) {
+      const pendingMessage = pending
+        ? " · " + pending + " change(s) waiting locally"
+        : "";
+      _applySyncState(
+        "error",
+        "Quota limit",
+        _quotaCooldownError(quotaRetryAt).message + pendingMessage,
+      );
+      return;
+    }
+
     // 1. Push failures
     if (_pushFailCount > 0) {
       if (_syncRetryTimer) {
@@ -1062,11 +1374,6 @@ async function runForceSync(silent = false) {
     toast("Syncing…", "");
   }
   try {
-    const itemsRepaired = await deduplicateItems();
-    if (itemsRepaired > 0)
-      console.log(
-        "[SYNC] Repaired " + itemsRepaired + " duplicate item record(s)",
-      );
     // Repair sale IDs and cancel stale local sale tombstones before draining
     // the outbox, so an old delete cannot remove a sale that still exists.
     const salesRepaired = await deduplicateSales();
@@ -1177,6 +1484,11 @@ async function _onComeOnline() {
     } catch (_) {}
     return;
   }
+  if (!_syncRealtimeLeader) {
+    scheduleSync(0);
+    await _refreshAfterRemoteSync();
+    return;
+  }
   setFbStatus("syncing");
   try {
     await pullFromFirebase(true);
@@ -1194,11 +1506,25 @@ window.addEventListener("offline", () => {
   toast("Offline — changes saved locally", "");
   updateSyncDot();
 });
+window.addEventListener("pagehide", () => {
+  _stopRealtimeLeaderServices(true).catch((error) => {
+    console.error("[SYNC] Could not release the realtime leader lease:", error);
+  });
+});
+window.addEventListener("pageshow", () => {
+  if (fbReady && _syncRealtimeLeaderEnv && !_syncRealtimeLeader) {
+    _attemptRealtimeLeadership();
+  }
+});
 
 /** When the app returns from background/screen-off, catch up on missed changes */
 async function _onVisibilityChange() {
   if (document.visibilityState !== "visible") return;
   if (!fbReady || !fbDb || !navigator.onLine) return;
+  if (!_syncRealtimeLeader) {
+    await _refreshAfterRemoteSync();
+    return;
+  }
   try {
     await pullFromFirebase(true);
     await processSyncQueue(true);
@@ -1775,6 +2101,7 @@ async function initFirebase() {
     // stores. Startup can reach this function while a schema migration is
     // still running, especially on a slow device.
     await waitForAppDb();
+    await _cancelRealtimeLeaderElection();
     await _migrateLegacySaleStockMoves();
     setFbStatus("connecting");
     const { initializeApp, getApps, getFirestore, onSnapshot } =
@@ -1832,10 +2159,6 @@ async function initFirebase() {
     window._fbUnsubCustTxn = null;
     window._fbUnsubBudget = null;
 
-    // Startup-only repairs (duplicate items/sales, shoe sizes, missing sync
-    // timestamps). These used to run after every pull and scan every record.
-    await _reconcileInterruptedSync();
-
     // ── Single, conflict-aware realtime listener layer ─────────────
     // Every collection uses the same remote-merge rules. A remote snapshot
     // can never overwrite a newer local change that is waiting in the queue.
@@ -1864,6 +2187,7 @@ async function initFirebase() {
       customer_txns: "_fbUnsubCustTxn",
       purchase_budgets: "_fbUnsubBudget",
     };
+    let startupRepairsComplete = false;
 
     const startRealtimeListener = async (store, collectionName, key) => {
       if (!db.objectStoreNames.contains(store)) return;
@@ -1881,6 +2205,7 @@ async function initFirebase() {
         listenQuery,
         async (snap) => {
           try {
+            window["_retryCount_" + store] = 0;
             await _withSyncLock(() =>
               _withPullIndex(async () => {
                 let changed = false;
@@ -1925,13 +2250,6 @@ async function initFirebase() {
                   if (store === "business_days") {
                     await refreshDayTab();
                   }
-                  if (store === "items") {
-                    try {
-                      await _deduplicateItemsUnlocked({ inferLegacyShoeSizeSets: false });
-                    } catch (error) {
-                      console.warn("[SYNC] item duplicate repair failed:", error);
-                    }
-                  }
                   if (store === "customer_txns") {
                     const ids = new Set(
                       snap
@@ -1948,6 +2266,7 @@ async function initFirebase() {
                   try {
                     await _refreshAllViews();
                   } catch (_) {}
+                  _broadcastRemoteSyncChange(store);
                   setFbStatus("on");
                   updateSyncDot();
                 }
@@ -1963,51 +2282,118 @@ async function initFirebase() {
           console.error("[FB] " + store + " listener error:", err.message);
           setFbStatus("error");
           clearTimeout(window["_retry_" + store]);
+          const attempts = (window["_retryCount_" + store] || 0) + 1;
+          window["_retryCount_" + store] = attempts;
+          const retryDelay = _syncRetryDelay(err, attempts, 3000, 30000);
+          if (_isQuotaError(err)) {
+            _recordQuotaCooldown(Date.now() + retryDelay, err).catch((error) => {
+              console.error("[SYNC] Could not record the quota retry time:", error);
+            });
+            return;
+          }
           window["_retry_" + store] = setTimeout(() => {
-            if (fbReady && fbDb) {
+            if (_syncRealtimeLeader && fbReady && fbDb) {
               startRealtimeListener(store, collectionName, key);
-              pullFromFirebase(true)
-                .then(() => forcePushToFirebase(true))
-                .catch((e) => {
-                  _lastSyncError = e.message || String(e);
-                  setFbStatus("error");
-                  updateSyncDot();
-                });
             }
-          }, 3000);
+          }, retryDelay);
         },
       );
       if (key === "fbUnsub") fbUnsub = unsub;
       else window[key] = unsub;
     };
 
-    for (const [store, collectionName] of realtimeStores) {
-      await startRealtimeListener(store, collectionName, listenerRefs[store]);
-    }
+    const stopRealtimeLeader = async () => {
+      clearInterval(window._syncHeartbeat);
+      clearInterval(window._syncPollTimer);
+      window._syncHeartbeat = null;
+      window._syncPollTimer = null;
+      document.removeEventListener("visibilitychange", _onVisibilityChange);
+      for (const [store, , key] of realtimeStores) {
+        clearTimeout(window["_retry_" + store]);
+        window["_retry_" + store] = null;
+        const unsubscribe = key === "fbUnsub" ? fbUnsub : window[key];
+        if (typeof unsubscribe === "function") {
+          try {
+            unsubscribe();
+          } catch (error) {
+            console.warn("[SYNC] Could not stop " + store + " listener:", error);
+          }
+        }
+        if (key === "fbUnsub") fbUnsub = null;
+        else window[key] = null;
+      }
+    };
 
-    setFbStatus("on");
-    toast("Firebase connected (" + getFirebaseEnvConfig().label + ")", "ok");
+    const startRealtimeLeader = async () => {
+      const quotaRetryAt = await _refreshQuotaRetryAt();
+      if (quotaRetryAt > Date.now()) {
+        setFbStatus("error");
+        await _pauseRealtimeLeaderForQuota(quotaRetryAt);
+        return;
+      }
 
-    // Page visibility, heartbeat and fallback poll are set up before the
-    // first sync, so a failed sync no longer leaves them switched off.
-    document.removeEventListener("visibilitychange", _onVisibilityChange);
-    document.addEventListener("visibilitychange", _onVisibilityChange);
-    clearInterval(window._syncHeartbeat);
-    clearInterval(window._syncPollTimer);
-    // Uploads are scheduled on every local change; the heartbeat only
-    // catches anything a missed schedule left behind.
-    window._syncHeartbeat = setInterval(() => {
-      if (fbReady && fbDb && navigator.onLine) scheduleSync(0);
-    }, 60000);
-    window._syncPollTimer = setInterval(async () => {
-      if (!fbReady || !fbDb || !navigator.onLine) return;
+      // These repairs scan local data and should only be run by the elected
+      // tab, not once per open tab.
+      if (!startupRepairsComplete) {
+        await _reconcileInterruptedSync();
+        await normalizeSyncIds();
+        await _backfillStableForeignIds();
+        startupRepairsComplete = true;
+      }
+      for (const [store, collectionName] of realtimeStores) {
+        if (!_syncRealtimeLeader || _syncRealtimeLeaderQuotaPaused) return;
+        await startRealtimeListener(store, collectionName, listenerRefs[store]);
+      }
+      if (!_syncRealtimeLeader || _syncRealtimeLeaderQuotaPaused) return;
+
+      setFbStatus("on");
+      toast("Firebase connected (" + getFirebaseEnvConfig().label + ")", "ok");
+
+      // Page visibility, heartbeat and fallback poll are owned by one tab.
+      document.removeEventListener("visibilitychange", _onVisibilityChange);
+      document.addEventListener("visibilitychange", _onVisibilityChange);
+      clearInterval(window._syncHeartbeat);
+      clearInterval(window._syncPollTimer);
+      window._syncHeartbeat = setInterval(() => {
+        if (fbReady && fbDb && navigator.onLine) scheduleSync(0);
+      }, 60000);
+      window._syncPollTimer = setInterval(async () => {
+        if (!fbReady || !fbDb || !navigator.onLine || !_syncRealtimeLeader) return;
+        try {
+          await pullFromFirebase(true);
+          await processSyncQueue(true);
+        } catch (error) {
+          console.warn("[SYNC] fallback poll failed:", error.message);
+        }
+      }, 15 * 60 * 1000);
+
+      // The first catch-up pull also resumes any queued writes.
       try {
         await pullFromFirebase(true);
-        await processSyncQueue(true);
+        await forcePushToFirebase(true);
       } catch (error) {
-        console.warn("[SYNC] fallback poll failed:", error.message);
+        _lastSyncError = error.message || String(error);
+        setFbStatus("error");
+        console.error("[SYNC] initial sync failed:", error);
       }
-    }, 5 * 60 * 1000);
+      await updateSyncDot();
+    };
+
+    const isLeader = await _startRealtimeLeaderElection(
+      getFirebaseEnv(),
+      startRealtimeLeader,
+      stopRealtimeLeader,
+    );
+    if (!isLeader && !_syncRealtimeLeaderStartFailed) {
+      const quotaRetryAt = await _refreshQuotaRetryAt();
+      if (quotaRetryAt > Date.now()) {
+        _lastSyncError = _quotaCooldownError(quotaRetryAt).message;
+        _syncState = { ..._syncState, phase: "error", lastError: _lastSyncError };
+        setFbStatus("error");
+      } else {
+        setFbStatus("on");
+      }
+    }
   } catch (e) {
     // Connection setup failed (SDK, config, listeners).
     setFbStatus("error");
@@ -2017,18 +2403,6 @@ async function initFirebase() {
     return;
   }
 
-  // First sync after connecting. A failure here is a sync error, not a
-  // connection error: Firebase stays connected and retries automatically.
-  try {
-    await normalizeSyncIds(); // assigns IDs only where missing; never renames
-    await _backfillStableForeignIds();
-    await pullFromFirebase(true);
-    await forcePushToFirebase(true);
-  } catch (e) {
-    _lastSyncError = e.message || String(e);
-    setFbStatus("error");
-    console.error("[SYNC] initial sync failed:", e);
-  }
   await updateSyncDot();
 }
 
@@ -2997,13 +3371,17 @@ window.deduplicateSales = deduplicateSales;
  */
 async function _deduplicateItemsUnlocked({
   inferLegacyShoeSizeSets = true,
+  preferredItemId = null,
+  onlyGroupForItemId = null,
+  onlyItemIds = null,
 } = {}) {
     const all = await dbAll("items");
+    const activeItems = all.filter((item) => !item.archived);
     const shoeSizes = db.objectStoreNames.contains("shoe_sizes")
       ? await dbAll("shoe_sizes")
       : [];
     const itemsByCode = new Map();
-    for (const item of all) {
+    for (const item of activeItems) {
       const code = String(item.code || "").trim().toLowerCase();
       if (!code) continue;
       if (!itemsByCode.has(code)) itemsByCode.set(code, []);
@@ -3017,7 +3395,7 @@ async function _deduplicateItemsUnlocked({
           .filter(Boolean),
       )].sort();
     const groups = new Map();
-    for (const item of all) {
+    for (const item of activeItems) {
       const code = String(item.code || "").trim().toLowerCase();
       if (!code) continue;
       let variant = "";
@@ -3071,8 +3449,24 @@ async function _deduplicateItemsUnlocked({
     let repairs = 0;
     for (const items of groups.values()) {
       if (items.length < 2) continue;
+      if (
+        onlyGroupForItemId != null &&
+        !items.some((item) => String(item.id) === String(onlyGroupForItemId))
+      )
+        continue;
+      const selectedItems = Array.isArray(onlyItemIds)
+        ? items.filter((item) =>
+            onlyItemIds.some((id) => String(id) === String(item.id)),
+          )
+        : items;
+      if (selectedItems.length < 2) continue;
 
-      const ordered = [...items].sort((left, right) => {
+      const ordered = [...selectedItems].sort((left, right) => {
+        if (preferredItemId != null) {
+          const leftPreferred = String(left.id) === String(preferredItemId);
+          const rightPreferred = String(right.id) === String(preferredItemId);
+          if (leftPreferred !== rightPreferred) return leftPreferred ? -1 : 1;
+        }
         if (typeof _compareSyncVersion === "function") {
           const versionDelta = _compareSyncVersion(left, right);
           if (versionDelta !== 0) return versionDelta > 0 ? -1 : 1;
@@ -3086,6 +3480,10 @@ async function _deduplicateItemsUnlocked({
         .slice(1)
         .map((item) => item.fbId)
         .filter(Boolean);
+      const mergedQty = selectedItems.reduce(
+        (total, item) => total + Number(item.qty || 0),
+        0,
+      );
 
       // Keep the winner's existing cloud ID; only assign one if it has none.
       if (!winner.fbId) {
@@ -3106,7 +3504,25 @@ async function _deduplicateItemsUnlocked({
           for (const record of await dbAll(store)) {
             if (String(record[key]) !== String(loser.id)) continue;
             record[key] = winner.id;
-            await dbPut(store, record);
+            if (
+              ["sales", "stock_moves", "shoe_sizes"].includes(store) &&
+              winner.fbId
+            )
+              record.itemFbId = winner.fbId;
+            if (
+              store === "wishlist" &&
+              winner.fbId &&
+              record.stockedItemId != null
+            )
+              record.stockedItemFbId = winner.fbId;
+            const updatedRecord = {
+              ...record,
+              _syncMutationId: _syncUuid(),
+            };
+            if (_SYNCABLE_STORES.includes(store)) {
+              await _queueSyncUnlocked(store, updatedRecord);
+            }
+            await dbPut(store, updatedRecord);
           }
         }
 
@@ -3120,6 +3536,24 @@ async function _deduplicateItemsUnlocked({
           await _queueSyncUnlocked("items", { fbId: loser.fbId }, "delete");
         }
         repairs++;
+      }
+
+      if (!winner.isShoe && !winner.isRecord) {
+        const stockMoves = db.objectStoreNames.contains("stock_moves")
+          ? await dbAll("stock_moves")
+          : [];
+        const hasLedgerMoves = stockMoves.some(
+          (move) => String(move.itemId) === String(winner.id),
+        );
+        if (hasLedgerMoves && typeof recomputeDerivedQtyForItem === "function") {
+          await recomputeDerivedQtyForItem(winner.id, null);
+          winner.qty = Number(await deriveQty(winner.id, null));
+          await dbPut("items", winner);
+        } else {
+          winner.qty = mergedQty;
+          if (winner.qtyCache != null) winner.qtyCache = mergedQty;
+          await dbPut("items", winner);
+        }
       }
 
       if (db.objectStoreNames.contains("sync_queue")) {
@@ -3145,8 +3579,8 @@ async function _deduplicateItemsUnlocked({
     }
     return repairs;
 }
-async function deduplicateItems() {
-  return _withSyncLock(_deduplicateItemsUnlocked);
+async function deduplicateItems(options = {}) {
+  return _withSyncLock(() => _deduplicateItemsUnlocked(options));
 }
 window.deduplicateItems = deduplicateItems;
 
@@ -3844,6 +4278,173 @@ async function _backfillStableForeignIds() {
 }
 window._backfillStableForeignIds = _backfillStableForeignIds;
 
+function _realtimeLeaseKey(env) {
+  return "realtime-listener-lease:" + env;
+}
+
+async function _acquireRealtimeLease(env) {
+  if (!db || !db.objectStoreNames.contains("sync_meta")) return true;
+  if (!_syncLeaseOwner) _syncLeaseOwner = _syncUuid();
+  const now = Date.now();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("sync_meta", "readwrite");
+    const store = tx.objectStore("sync_meta");
+    const request = store.get(_realtimeLeaseKey(env));
+    let acquired = false;
+    request.onsuccess = () => {
+      const lease = request.result;
+      if (!lease || lease.until <= now || lease.owner === _syncLeaseOwner) {
+        store.put({
+          key: _realtimeLeaseKey(env),
+          owner: _syncLeaseOwner,
+          until: now + SYNC_REALTIME_LEASE_MS,
+        });
+        acquired = true;
+      }
+    };
+    tx.oncomplete = () => resolve(acquired);
+    tx.onerror = () => reject(tx.error || new Error("Realtime sync lease failed"));
+    tx.onabort = () => reject(tx.error || new Error("Realtime sync lease aborted"));
+  });
+}
+
+async function _releaseRealtimeLease(env) {
+  if (!db || !db.objectStoreNames.contains("sync_meta") || !_syncLeaseOwner) return;
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction("sync_meta", "readwrite");
+    const store = tx.objectStore("sync_meta");
+    const request = store.get(_realtimeLeaseKey(env));
+    request.onsuccess = () => {
+      if (request.result && request.result.owner === _syncLeaseOwner) {
+        store.delete(_realtimeLeaseKey(env));
+      }
+    };
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error || new Error("Realtime sync lease release failed"));
+    tx.onabort = () => reject(tx.error || new Error("Realtime sync lease release aborted"));
+  });
+}
+
+async function _stopRealtimeLeaderServices(releaseLease = true) {
+  const env = _syncRealtimeLeaderEnv;
+  _syncRealtimeLeader = false;
+  _syncRealtimeLeaderQuotaPaused = false;
+  window._syncRealtimeLeader = false;
+  clearInterval(_syncRealtimeLeaderRenewTimer);
+  _syncRealtimeLeaderRenewTimer = null;
+  clearTimeout(_syncRealtimeLeaderResumeTimer);
+  _syncRealtimeLeaderResumeTimer = null;
+  if (typeof _syncRealtimeLeaderStop === "function") {
+    await _syncRealtimeLeaderStop();
+  }
+  if (releaseLease && env) await _releaseRealtimeLease(env);
+}
+
+async function _pauseRealtimeLeaderForQuota(retryAt) {
+  if (!_syncRealtimeLeader || typeof _syncRealtimeLeaderStop !== "function") return;
+  clearTimeout(_syncRealtimeLeaderResumeTimer);
+  _syncRealtimeLeaderResumeTimer = null;
+  if (!_syncRealtimeLeaderQuotaPaused) {
+    _syncRealtimeLeaderQuotaPaused = true;
+    await _syncRealtimeLeaderStop();
+  }
+  clearTimeout(_syncRealtimeLeaderResumeTimer);
+  const resume = async () => {
+    const activeRetryAt = _activeQuotaRetryAt();
+    if (activeRetryAt > Date.now()) {
+      _syncRealtimeLeaderResumeTimer = setTimeout(
+        resume,
+        activeRetryAt - Date.now(),
+      );
+      return;
+    }
+    if (!_syncRealtimeLeader || typeof _syncRealtimeLeaderStart !== "function") return;
+    _syncRealtimeLeaderQuotaPaused = false;
+    try {
+      await _syncRealtimeLeaderStart();
+    } catch (error) {
+      console.error("[SYNC] Could not resume realtime sync after quota backoff:", error);
+      _syncRealtimeLeaderResumeTimer = setTimeout(
+        resume,
+        SYNC_REALTIME_LEADER_RETRY_MS,
+      );
+    }
+  };
+  _syncRealtimeLeaderResumeTimer = setTimeout(
+    resume,
+    Math.max(0, retryAt - Date.now()),
+  );
+}
+
+async function _attemptRealtimeLeadership() {
+  if (
+    _syncRealtimeLeader ||
+    _syncRealtimeLeaderAttempt ||
+    !_syncRealtimeLeaderEnv ||
+    !fbReady ||
+    !fbDb
+  )
+    return false;
+  _syncRealtimeLeaderAttempt = true;
+  try {
+    const env = _syncRealtimeLeaderEnv;
+    if (!(await _acquireRealtimeLease(env))) return false;
+    _syncRealtimeLeader = true;
+    _syncRealtimeLeaderStartFailed = false;
+    window._syncRealtimeLeader = true;
+    _syncRealtimeLeaderRenewTimer = setInterval(async () => {
+      try {
+        if (!(await _acquireRealtimeLease(env))) {
+          await _stopRealtimeLeaderServices(false);
+        }
+      } catch (error) {
+        console.error("[SYNC] Realtime leader lease renewal failed:", error);
+        try {
+          await _stopRealtimeLeaderServices(false);
+        } catch (stopError) {
+          console.error("[SYNC] Could not stop after losing realtime leadership:", stopError);
+        }
+      }
+    }, SYNC_REALTIME_LEASE_RENEW_MS);
+    await _syncRealtimeLeaderStart();
+    return true;
+  } catch (error) {
+    _syncRealtimeLeaderStartFailed = true;
+    console.error("[SYNC] Could not start realtime sync leadership:", error);
+    try {
+      await _stopRealtimeLeaderServices(true);
+    } catch (stopError) {
+      console.error("[SYNC] Could not clean up failed realtime leadership:", stopError);
+    }
+    setFbStatus("error");
+    return false;
+  } finally {
+    _syncRealtimeLeaderAttempt = false;
+  }
+}
+
+async function _cancelRealtimeLeaderElection() {
+  clearInterval(_syncRealtimeLeaderElectionTimer);
+  _syncRealtimeLeaderElectionTimer = null;
+  await _stopRealtimeLeaderServices(true);
+  _syncRealtimeLeaderEnv = "";
+  _syncRealtimeLeaderStart = null;
+  _syncRealtimeLeaderStop = null;
+}
+
+async function _startRealtimeLeaderElection(env, start, stop) {
+  await _cancelRealtimeLeaderElection();
+  _syncRealtimeLeaderStartFailed = false;
+  _syncRealtimeLeaderEnv = env;
+  _syncRealtimeLeaderStart = start;
+  _syncRealtimeLeaderStop = stop;
+  _syncRealtimeLeaderElectionTimer = setInterval(
+    () => _attemptRealtimeLeadership(),
+    SYNC_REALTIME_LEADER_RETRY_MS,
+  );
+  return _attemptRealtimeLeadership();
+}
+
 async function _acquireSyncLease() {
   if (!db.objectStoreNames.contains("sync_meta")) return true;
   if (!_syncLeaseOwner) _syncLeaseOwner = _syncUuid();
@@ -3936,6 +4537,15 @@ async function processSyncQueue(silent = false, onProgress = null) {
       );
     }
     return { processed: 0, failed: 0 };
+  }
+  const quotaRetryAt = await _refreshQuotaRetryAt();
+  if (quotaRetryAt > Date.now()) {
+    return {
+      processed: 0,
+      failed: 0,
+      deferred: true,
+      retryAt: quotaRetryAt,
+    };
   }
   return _withSyncLock(async () => {
     if (_syncProcessing) return { processed: 0, failed: 0 };
@@ -4085,16 +4695,17 @@ async function processSyncQueue(silent = false, onProgress = null) {
         _setSyncProgress("push", resumedDone, progressTotal);
       let leaseLost = false;
       let stopAll = false;
-      const scheduleRetry = (attempts) => {
+      const scheduleRetry = (attempts, error = null) => {
         clearTimeout(_syncRetryTimer);
-        const retryDelay = Math.min(
-          30000,
-          2000 * Math.pow(2, Math.min((attempts || 1) - 1, 4)),
-        );
+        const retryDelay = _syncRetryDelay(error, attempts);
         _syncRetryAt = Date.now() + retryDelay;
         _syncRetryTimer = setTimeout(() => {
           _syncRetryTimer = null;
           _syncRetryAt = 0;
+          if (_activeQuotaRetryAt() > Date.now()) {
+            updateSyncDot();
+            return;
+          }
           if (navigator.onLine && fbReady && fbDb) scheduleSync(0);
           else updateSyncDot();
         }, retryDelay);
@@ -4117,11 +4728,15 @@ async function processSyncQueue(silent = false, onProgress = null) {
         if (_isNetworkError(e)) {
           failed++;
           q.lastError = e.message || String(e);
-          q.nextAttemptAt =
-            Date.now() +
-            Math.min(120000, 2000 * Math.pow(2, Math.min((q.attempts || 1) - 1, 6)));
-          _lastSyncError = q.lastError;
-          scheduleRetry(q.attempts);
+          const retryDelay = _syncRetryDelay(e, q.attempts, 2000, 120000);
+          q.nextAttemptAt = Date.now() + retryDelay;
+          if (_isQuotaError(e)) {
+            await _recordQuotaCooldown(q.nextAttemptAt, e);
+          }
+          _lastSyncError = _isQuotaError(e)
+            ? _quotaCooldownError(_activeQuotaRetryAt()).message
+            : q.lastError;
+          scheduleRetry(q.attempts, e);
           await dbPut("sync_queue", q).catch(() => {});
           stopAll = true;
           return;
@@ -4196,7 +4811,12 @@ async function processSyncQueue(silent = false, onProgress = null) {
       };
       const completeEntry = async (q, outcome) => {
         if (!outcome.uploaded) {
-          await _applyRemoteRecord(q.collection, outcome.remoteRecord, q.recordKey);
+          const changed = await _applyRemoteRecord(
+            q.collection,
+            outcome.remoteRecord,
+            q.recordKey,
+          );
+          if (changed) _broadcastRemoteSyncChange(q.collection);
         }
         await _completeSyncQueueEntry(q.id, {
           key: resumeKey,
@@ -4372,6 +4992,9 @@ async function forcePushToFirebase(silent = false) {
   // Local writes are queued at the point of change. Do not scan and requeue
   // every local record here, otherwise each manual push creates a full upload.
   const result = await processSyncQueue(true);
+  if (result.deferred) {
+    throw _quotaCooldownError(result.retryAt);
+  }
   if (result.busy) {
     throw new Error(
       "Another sync process is active; pending changes were not confirmed as uploaded",
@@ -4399,6 +5022,8 @@ const SYNC_PULL_ORDER = [
   "business_days",
   "purchase_budgets",
   "wishlist",
+  "duplicate_reviews",
+  "duplicate_review_events",
 ];
 let _legacyPullStateCleared = false;
 
@@ -4417,6 +5042,12 @@ async function pullFromFirebase(silent = false, options = {}) {
     });
     if (!silent) toast("Warning: Not connected to Firebase", "err");
     return;
+  }
+  const quotaRetryAt = await _refreshQuotaRetryAt();
+  if (quotaRetryAt > Date.now()) {
+    const error = _quotaCooldownError(quotaRetryAt);
+    if (!silent) toast(error.message, "err");
+    throw error;
   }
   const runPull = () =>
     _withPullIndex(async () => {
@@ -4546,11 +5177,11 @@ async function pullFromFirebase(silent = false, options = {}) {
         if (changedStores.has("items") || changedStores.has("shoe_sizes")) {
           await _retryUnresolvedReferences();
         }
-        if (changedStores.has("items")) {
-          _indexDrop("items");
-          await _deduplicateItemsUnlocked({ inferLegacyShoeSizeSets: false });
+        if (changedStores.has("items")) _indexDrop("items");
+        if (changed) {
+          await refreshUI({ sync: false });
+          _broadcastRemoteSyncChange("pull");
         }
-        if (changed) await refreshUI({ sync: false });
         setFbStatus("on");
         updateSyncDot();
         _setSyncProgress("pull", done, done);
@@ -4564,6 +5195,14 @@ async function pullFromFirebase(silent = false, options = {}) {
         });
         return { changed, sizes };
       } catch (e) {
+        let reportedError = e;
+        if (_isQuotaError(e)) {
+          await _recordQuotaCooldown(
+            Date.now() + _syncRetryDelay(e, 1),
+            e,
+          );
+          reportedError = _quotaCooldownError(_activeQuotaRetryAt());
+        }
         await _finishSyncLog(logId, "failed", {
           collections: Object.keys(sizes),
           collectionCounts: { ...sizes },
@@ -4572,7 +5211,7 @@ async function pullFromFirebase(silent = false, options = {}) {
           recordsFailed: 1,
           error: e.message || String(e),
         });
-        _lastSyncError = e.message;
+        _lastSyncError = reportedError.message || String(reportedError);
         _pushFailCount = Math.max(1, _pushFailCount);
         _syncState = {
           ..._syncState,
@@ -4583,8 +5222,8 @@ async function pullFromFirebase(silent = false, options = {}) {
         _broadcastSyncStatus();
         setFbStatus("error");
         _clearSyncProgress(true);
-        if (!silent) toast("Pull failed: " + e.message, "err");
-        throw e;
+        if (!silent) toast("Pull failed: " + _lastSyncError, "err");
+        throw reportedError;
       }
     });
   return options.lockHeld ? runPull() : _withSyncLock(runPull);

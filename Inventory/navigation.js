@@ -4,6 +4,7 @@ function mountInventoryPage() {
   const wishSlot = document.getElementById("inventory-wishlist-slot");
   const controlSlot = document.getElementById("inventory-stock-control-slot");
   const addSlot = document.getElementById("inventory-add-slot");
+  const duplicatesSlot = document.getElementById("inventory-duplicates-slot");
   const stockPage = document.getElementById("page-list");
   const wishPage = document.getElementById("page-wishlist");
   const addPage = document.getElementById("page-add");
@@ -12,6 +13,7 @@ function mountInventoryPage() {
     !wishSlot ||
     !controlSlot ||
     !addSlot ||
+    !duplicatesSlot ||
     !stockPage ||
     !wishPage ||
     !addPage
@@ -31,9 +33,13 @@ function mountInventoryPage() {
 }
 
 function showInventoryTab(tab) {
-  _activeInventoryTab = ["stock", "stock-control", "wishlist", "add"].includes(
-    tab,
-  )
+  _activeInventoryTab = [
+    "stock",
+    "stock-control",
+    "wishlist",
+    "add",
+    "duplicates",
+  ].includes(tab)
     ? tab
     : tab === "monitor"
       ? "stock-control"
@@ -54,7 +60,7 @@ function showInventoryTab(tab) {
   }
   const selectedTab =
     _activeInventoryTab === "add" ? "stock" : _activeInventoryTab;
-  ["stock", "stock-control", "wishlist", "add"].forEach((name) => {
+  ["stock", "stock-control", "wishlist", "add", "duplicates"].forEach((name) => {
     const btn = document.getElementById("inventory-tab-" + name);
     const slot = document.getElementById("inventory-" + name + "-slot");
     if (btn) btn.classList.toggle("active", name === selectedTab);
@@ -69,12 +75,22 @@ function showInventoryTab(tab) {
         "stock-control": "Review items that are out of stock or need attention.",
         wishlist: "Keep a list of products you may want to purchase.",
         add: "Add a new product or record incoming stock.",
+        duplicates: "Review matching inventory records and choose how to resolve them.",
       }[_activeInventoryTab] || "";
   }
   if (_activeInventoryTab === "stock") renderList();
   if (_activeInventoryTab === "wishlist" && typeof showWishlistSection === "function")
     showWishlistSection("list");
   if (_activeInventoryTab === "stock-control") renderStockMonitor();
+  if (_activeInventoryTab === "duplicates") {
+    renderDuplicateReviewPage().catch((error) => {
+      console.error("[inventory] duplicate review failed to load:", error);
+      toast(
+        "Could not load duplicate review: " + (error.message || String(error)),
+        "err",
+      );
+    });
+  }
   if (_activeInventoryTab === "add") {
     renderTypeSelect();
     updateProfitPreview();

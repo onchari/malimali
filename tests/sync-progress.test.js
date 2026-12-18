@@ -738,11 +738,7 @@ test("shoe dedup preserves distinct size sets before realtime sizes arrive", asy
       /await _reconcileInterruptedSync\(\)/,
       name,
     );
-    assert.match(
-      pull,
-      /await _deduplicateItemsUnlocked\(\{\s*inferLegacyShoeSizeSets:\s*false\s*,?\s*\}\)/,
-      name,
-    );
+    assert.doesNotMatch(pull, /_deduplicateItemsUnlocked/, name);
 
     async function runDedup(items, shoeSizes, options) {
       const stores = {
@@ -770,6 +766,18 @@ test("shoe dedup preserves distinct size sets before realtime sizes arrive", asy
         },
         stableItemFbId: (item) => "itm_" + item.code + "_" + item.sizeSet,
         _compareSyncVersion: () => 0,
+        _SYNCABLE_STORES: [
+          "items",
+          "sales",
+          "shoe_sizes",
+          "stock_moves",
+          "finances",
+          "business_days",
+          "wishlist",
+          "purchase_budgets",
+          "customers",
+          "customer_txns",
+        ],
         _queueSyncUnlocked: async () => {},
         _syncUuid: () => "mutation",
         requestFirebaseBackgroundSync: async () => {},
@@ -877,6 +885,88 @@ test("shoe dedup preserves distinct size sets before realtime sizes arrive", asy
   }
 });
 
+test("user-reviewed item merge keeps the selected primary and merges only checked records", async () => {
+  const deduplicate = extractFunction(engineSource, "_deduplicateItemsUnlocked");
+  const stores = {
+    items: [
+      { id: 2, code: "SKU-1", variant: "Blue", qty: 2, fbId: "item-2" },
+      { id: 3, code: "SKU-1", variant: "Blue", qty: 5, fbId: "item-3" },
+      {
+        id: 4,
+        code: "SKU-1",
+        variant: "Blue",
+        qty: 100,
+        fbId: "item-4",
+        archived: true,
+      },
+      { id: 5, code: "SKU-1", variant: "Blue", qty: 11, fbId: "item-5" },
+    ],
+    sales: [{ id: 10, itemId: 2, itemFbId: "item-2" }],
+    stock_moves: [],
+    shoe_sizes: [],
+    wishlist: [],
+    sync_queue: [],
+  };
+  const queued = [];
+  let mutationId = 0;
+  const context = vm.createContext({
+    db: {
+      objectStoreNames: {
+        contains: (store) =>
+          Object.prototype.hasOwnProperty.call(stores, store),
+      },
+    },
+    dbAll: async (store) => stores[store] || [],
+    dbPut: async (store, record) => {
+      const records = stores[store];
+      const index = records.findIndex((entry) => entry.id === record.id);
+      if (index < 0) records.push(record);
+      else records[index] = record;
+      return record.id;
+    },
+    dbDelete: async (store, id) => {
+      stores[store] = stores[store].filter((record) => record.id !== id);
+    },
+    stableItemFbId: (item) => "item-" + item.id,
+    _compareSyncVersion: () => 0,
+    _SYNCABLE_STORES: ["items", "sales", "stock_moves", "shoe_sizes", "wishlist"],
+    _queueSyncUnlocked: async (collection, record, operation) => {
+      queued.push({ collection, record, operation });
+    },
+    _syncUuid: () => "mutation-" + ++mutationId,
+    requestFirebaseBackgroundSync: async () => {},
+    scheduleSync: () => {},
+    _syncWriteContext: 0,
+  });
+  vm.runInContext("async " + deduplicate, context);
+
+  const repairs = await context._deduplicateItemsUnlocked({
+    preferredItemId: 3,
+    onlyGroupForItemId: 3,
+    onlyItemIds: [2, 3],
+  });
+
+  assert.equal(repairs, 1);
+  assert.deepEqual(
+    stores.items.map((item) => [item.id, item.qty]),
+    [
+      [3, 7],
+      [4, 100],
+      [5, 11],
+    ],
+  );
+  assert.equal(stores.sales[0].itemId, 3);
+  assert.equal(stores.sales[0].itemFbId, "item-3");
+  assert.ok(
+    queued.some(
+      (entry) =>
+        entry.collection === "items" &&
+        entry.operation === "delete" &&
+        entry.record.fbId === "item-2",
+    ),
+  );
+});
+
 test("locked pull and realtime handlers use unlocked reconciliation helpers", () => {
   for (const [name, source] of [
     ["production", engineSource],
@@ -891,17 +981,17 @@ test("locked pull and realtime handlers use unlocked reconciliation helpers", ()
 
     assert.match(source, /async function _deduplicateItemsUnlocked/, name);
     assert.match(source, /async function _deduplicateSalesUnlocked/, name);
-    assert.match(
-      pull,
-      /await _deduplicateItemsUnlocked\(\{\s*inferLegacyShoeSizeSets:\s*false/,
-      name,
-    );
+    assert.doesNotMatch(pull, /_deduplicateItemsUnlocked/, name);
     assert.doesNotMatch(pull, /await _reconcileInterruptedSyncUnlocked\(\)/, name);
     assert.doesNotMatch(pull, /await deduplicateItems\(\)/, name);
-    assert.match(reconcile, /await _deduplicateItemsUnlocked\(\)/, name);
+    assert.doesNotMatch(reconcile, /_deduplicateItemsUnlocked/, name);
     assert.match(reconcile, /await _deduplicateSalesUnlocked\(\)/, name);
     assert.match(reconcilePublic, /_withSyncLock\(_reconcileInterruptedSyncUnlocked\)/, name);
-    assert.match(deduplicateItems, /_withSyncLock\(_deduplicateItemsUnlocked\)/, name);
+    assert.match(
+      deduplicateItems,
+      /_withSyncLock\(\(\) => _deduplicateItemsUnlocked\(options\)\)/,
+      name,
+    );
     assert.match(deduplicateSales, /_withSyncLock\(_deduplicateSalesUnlocked\)/, name);
     assert.match(initFirebase, /await _reconcileInterruptedSync\(\)/, name);
   }
@@ -1738,7 +1828,20 @@ test("realtime listeners use Firestore server timestamps", () => {
     );
     assert.deepEqual(
       Array.from(extractArrayDeclaration(source, "SYNC_PULL_ORDER")),
-      ["items", "shoe_sizes", "customers", "sales", "stock_moves", "customer_txns", "finances", "business_days", "purchase_budgets", "wishlist"],
+      [
+        "items",
+        "shoe_sizes",
+        "customers",
+        "sales",
+        "stock_moves",
+        "customer_txns",
+        "finances",
+        "business_days",
+        "purchase_budgets",
+        "wishlist",
+        "duplicate_reviews",
+        "duplicate_review_events",
+      ],
       name,
     );
   }
@@ -2002,6 +2105,7 @@ test("sync indicator reports persisted dead-letter failures after reload", async
       _lastSyncError: null,
       _syncRetryTimer: null,
       _syncState: { phase: "idle" },
+      _activeQuotaRetryAt: () => 0,
       _scheduleClearSyncProgress() {},
       console: { error() {} },
     });
@@ -2332,4 +2436,281 @@ test("Development disables and clears the cloud sync outbox", async () => {
     await context._queueSync("items", { fbId: "itm-dev" });
     assert.equal(lockCalls, 0, `${name}: Development never queues cloud work`);
   }
+});
+
+test("quota failures receive capped, jittered cooldowns", () => {
+  const context = vm.createContext({
+    Math: {
+      floor: Math.floor,
+      max: Math.max,
+      min: Math.min,
+      pow: Math.pow,
+      random: () => 0,
+    },
+    SYNC_QUOTA_RETRY_BASE_MS: 5 * 60 * 1000,
+    SYNC_QUOTA_RETRY_MAX_MS: 60 * 60 * 1000,
+  });
+  vm.runInContext(
+    [
+      extractFunction(engineSource, "_isQuotaError"),
+      extractFunction(engineSource, "_syncRetryDelay"),
+    ].join("\n"),
+    context,
+  );
+
+  assert.equal(
+    context._isQuotaError({ code: "firestore/resource-exhausted" }),
+    true,
+  );
+  assert.equal(context._isQuotaError(new Error("Quota exceeded")), true);
+  assert.equal(
+    context._isQuotaError({ code: "permission-denied", message: "denied" }),
+    false,
+  );
+  assert.equal(
+    context._syncRetryDelay({ code: "resource-exhausted" }, 1),
+    4 * 60 * 1000,
+  );
+  context.Math.random = () => 0.999;
+  assert.ok(
+    context._syncRetryDelay({ code: "quota-exceeded" }, 50) <=
+      60 * 60 * 1000,
+  );
+  assert.equal(
+    context._syncRetryDelay({ code: "unavailable" }, 1),
+    2000,
+  );
+});
+
+test("sync status displays quota cooldown even when nothing is queued", async () => {
+  const retryAt = Date.now() + 5 * 60 * 1000;
+  const elements = {
+    "sync-bar-dot": element(),
+    "sync-bar-text": element(),
+  };
+  const context = vm.createContext({
+    Date,
+    _syncState: { phase: "error" },
+    _pushFailCount: 0,
+    db: null,
+    fbReady: true,
+    fbDb: {},
+    navigator: { onLine: true },
+    document: {
+      getElementById: (id) => elements[id] || null,
+    },
+    window: {},
+    getFirebaseEnv: () => "production",
+    _activeQuotaRetryAt: () => retryAt,
+    _readDeadLetters: async () => [],
+    _publishSyncPluginState() {},
+    _scheduleClearSyncProgress() {},
+    console,
+  });
+  vm.runInContext(
+    [
+      extractFunction(engineSource, "_quotaCooldownError"),
+      "async " + extractFunction(engineSource, "updateSyncDot"),
+    ].join("\n"),
+    context,
+  );
+
+  await context.updateSyncDot();
+  assert.equal(elements["sync-bar-dot"].dataset.state, "error");
+  assert.match(
+    elements["sync-bar-text"].textContent,
+    /Firestore quota limit reached\. Changes are saved locally and sync will retry after/,
+  );
+});
+
+test("persisted quota cooldown only moves forward across tabs", async () => {
+  const records = new Map([
+    ["quota-retry-until:production", { retryAt: 5000 }],
+  ]);
+  let tx;
+  const db = {
+    objectStoreNames: { contains: () => true },
+    transaction() {
+      tx = {
+        objectStore() {
+          return {
+            get(key) {
+              const request = {};
+              queueMicrotask(() => {
+                request.result = records.get(key);
+                request.onsuccess();
+                queueMicrotask(() => tx.oncomplete());
+              });
+              return request;
+            },
+            put(value) {
+              records.set(value.key, value);
+            },
+          };
+        },
+      };
+      return tx;
+    },
+  };
+  const context = vm.createContext({
+    db,
+    getFirebaseEnv: () => "production",
+    Date,
+  });
+  vm.runInContext(
+    [
+      extractFunction(engineSource, "_quotaRetryMetaKey"),
+      "async " + extractFunction(engineSource, "_persistQuotaRetryAt"),
+    ].join("\n"),
+    context,
+  );
+
+  assert.equal(await context._persistQuotaRetryAt(7000), 7000);
+  assert.equal(await context._persistQuotaRetryAt(6000), 7000);
+  assert.equal(records.get("quota-retry-until:production").retryAt, 7000);
+});
+
+test("the foreground outbox waits during a persisted quota cooldown", async () => {
+  const retryAt = Date.now() + 5 * 60 * 1000;
+  const context = vm.createContext({
+    Date,
+    _syncQuotaRetryAt: 0,
+    db: null,
+    fbReady: true,
+    fbDb: {},
+    navigator: { onLine: true },
+    window: {},
+    getFirebaseEnv: () => "production",
+    localStorage: {
+      getItem: () => String(retryAt),
+    },
+  });
+  vm.runInContext(
+    [
+      extractFunction(engineSource, "_quotaRetryStorageKey"),
+      extractFunction(engineSource, "_activeQuotaRetryAt"),
+      "async " + extractFunction(engineSource, "_refreshQuotaRetryAt"),
+      "async " + extractFunction(engineSource, "processSyncQueue"),
+    ].join("\n"),
+    context,
+  );
+
+  const result = await context.processSyncQueue(true);
+  assert.equal(result.deferred, true);
+  assert.equal(result.retryAt, retryAt);
+  assert.equal(context.window._syncQuotaRetryAt, retryAt);
+});
+
+test("realtime listener lease prevents a second tab from becoming leader", async () => {
+  const records = new Map();
+  let tx;
+  const db = {
+    objectStoreNames: { contains: () => true },
+    transaction() {
+      tx = {
+        objectStore() {
+          return {
+            get(key) {
+              const request = {};
+              queueMicrotask(() => {
+                request.result = records.get(key);
+                if (request.onsuccess) request.onsuccess();
+                queueMicrotask(() => {
+                  if (tx.oncomplete) tx.oncomplete();
+                });
+              });
+              return request;
+            },
+            put(value) {
+              records.set(value.key, value);
+            },
+            delete(key) {
+              records.delete(key);
+            },
+          };
+        },
+      };
+      return tx;
+    },
+  };
+  const context = vm.createContext({
+    db,
+    Date,
+    SYNC_REALTIME_LEASE_MS: 60000,
+    _syncLeaseOwner: "tab-a",
+    _syncUuid: () => "generated-owner",
+  });
+  vm.runInContext(
+    [
+      extractFunction(engineSource, "_realtimeLeaseKey"),
+      "async " + extractFunction(engineSource, "_acquireRealtimeLease"),
+      "async " + extractFunction(engineSource, "_releaseRealtimeLease"),
+    ].join("\n"),
+    context,
+  );
+
+  assert.equal(await context._acquireRealtimeLease("production"), true);
+  context._syncLeaseOwner = "tab-b";
+  assert.equal(await context._acquireRealtimeLease("production"), false);
+  await context._releaseRealtimeLease("production");
+  assert.equal(
+    records.get("realtime-listener-lease:production").owner,
+    "tab-a",
+  );
+
+  records.get("realtime-listener-lease:production").until = Date.now() - 1;
+  assert.equal(await context._acquireRealtimeLease("production"), true);
+  await context._releaseRealtimeLease("production");
+  assert.equal(records.has("realtime-listener-lease:production"), false);
+});
+
+test("only the tab that acquires the realtime lease starts listeners", async () => {
+  const lease = { owner: "" };
+  const createTab = (name) => {
+    let starts = 0;
+    const context = vm.createContext({
+      _syncRealtimeLeader: false,
+      _syncRealtimeLeaderAttempt: false,
+      _syncRealtimeLeaderEnv: "production",
+      _syncRealtimeLeaderStart: async () => {
+        starts++;
+      },
+      _syncRealtimeLeaderStop: async () => {},
+      _syncRealtimeLeaderRenewTimer: null,
+      _syncRealtimeLeaderStartFailed: false,
+      _syncLeaseOwner: name,
+      _syncChannel: null,
+      fbReady: true,
+      fbDb: {},
+      window: {},
+      console,
+      setInterval: () => 1,
+      clearInterval() {},
+      SYNC_REALTIME_LEASE_RENEW_MS: 20000,
+      _acquireRealtimeLease: async () => {
+        if (!lease.owner) {
+          lease.owner = name;
+          return true;
+        }
+        return lease.owner === name;
+      },
+      _stopRealtimeLeaderServices: async () => {},
+      setFbStatus() {},
+    });
+    vm.runInContext(
+      "async " + extractFunction(engineSource, "_attemptRealtimeLeadership"),
+      context,
+    );
+    return {
+      context,
+      started: () => starts,
+    };
+  };
+  const firstTab = createTab("tab-a");
+  const secondTab = createTab("tab-b");
+
+  assert.equal(await firstTab.context._attemptRealtimeLeadership(), true);
+  assert.equal(await secondTab.context._attemptRealtimeLeadership(), false);
+  assert.equal(firstTab.started(), 1);
+  assert.equal(secondTab.started(), 0);
 });
