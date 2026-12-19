@@ -12990,10 +12990,7 @@ async function openSheet(id, shoeSize = null) {
         (total, sale) => total + Number(sale.profit || 0),
         0,
       );
-      set(
-        "sh-code",
-        item.code,
-      );
+      set("sh-code", item.code);
       set("sh-size", "Size " + focusedShoeSize.size);
       set(
         "sh-buy",
@@ -13016,10 +13013,7 @@ async function openSheet(id, shoeSize = null) {
           ? "Record Only"
           : focusedShoeQty + " pcs",
       );
-      set(
-        "sh-code-large",
-        item.code,
-      );
+      set("sh-code-large", item.code);
     } else {
       set("sh-buy", fmt(item.buyPrice || item.defaultBuy || 0));
       set("sh-sell", fmt(item.sellPrice || item.defaultSell || 0));

@@ -1003,84 +1003,35 @@
               id="sh-photo-area-inner"
               class="detail-photo-hero detail-product-photo"
             >
-            <div
-              id="sh-photo-pan"
-              class="photo-viewport"
-              style="
-                display: none;
-                width: 100%;
-                height: 100%;
-                overflow: hidden;
-                touch-action: none;
-                position: absolute;
-                inset: 0;
-                z-index: 1;
-              "
-            >
-              <img
-                id="sh-photo-img"
-                src=""
-                alt=""
-                class="photo-pan-img"
-                style="user-select: none; -webkit-user-drag: none"
-              />
-            </div>
-            <p
-              class="photo-pan-hint"
-              id="sh-photo-pan-hint"
-              style="display: none"
-            >
-              Pan - 2× full
-            </p>
-            <div
-              id="sh-photo-fallback"
-              style="
-                width: 100%;
-                height: 100%;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                font-size: 64px;
-              "
-            >
-              <span id="sh-icon"></span>
-            </div>
-            <div
-              id="sh-out-badge"
-              style="
-                display: none;
-                position: absolute;
-                inset: 0;
-                pointer-events: none;
-                overflow: hidden;
-              "
-            >
-              <div
-                style="
-                  position: absolute;
-                  top: 50%;
-                  left: 50%;
-                  transform: translate(-50%, -50%) rotate(-35deg);
-                  white-space: nowrap;
-                  font-size: 18px;
-                  font-weight: 900;
-                  color: white;
-                  background: rgba(192, 57, 43, 0.82);
-                  padding: 6px 24px;
-                  border-radius: 6px;
-                  letter-spacing: 1px;
-                "
-              >
-                OUT OF STOCK - RESTOCK
+              <div id="sh-photo-pan" class="photo-viewport" style="display: none">
+                <img
+                  id="sh-photo-img"
+                  src=""
+                  alt=""
+                  class="photo-pan-img"
+                  style="user-select: none; -webkit-user-drag: none"
+                />
               </div>
-            </div>
-            <button
-              id="sh-photo-btn"
-              onclick="triggerSheetPhotoUpload(event)"
-              aria-label="Change product photo"
-            >
-              <i class="fa-solid fa-camera"></i>
-            </button>
+              <p
+                class="photo-pan-hint"
+                id="sh-photo-pan-hint"
+                style="display: none"
+              >
+                Pan - 2× full
+              </p>
+              <div id="sh-photo-fallback">
+                <span id="sh-icon"></span>
+              </div>
+              <div id="sh-out-badge">
+                <div>OUT OF STOCK - RESTOCK</div>
+              </div>
+              <button
+                id="sh-photo-btn"
+                onclick="triggerSheetPhotoUpload(event)"
+                aria-label="Change product photo"
+              >
+                <i class="fa-solid fa-camera"></i>
+              </button>
             </div>
             <div class="detail-product-main">
               <h2 id="sh-name"></h2>
@@ -1099,7 +1050,7 @@
             </div>
           </div>
 
-          <!-- SELL button - large, centre ─────────────────────────── -->
+          <!-- Footwear size grid is shown for the collection view. -->
           <div
             id="sh-shoe-sizes"
             style="display: none; margin: 10px 12px 8px"
