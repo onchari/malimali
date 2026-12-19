@@ -9727,7 +9727,8 @@ body.photo-lightbox-open {
 }
 .ledger-info-button:focus-visible,
 .ledger-info-close:focus-visible,
-.ledger-info-done:focus-visible {
+.ledger-info-done:focus-visible,
+.ledger-info-view-entries:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -9817,11 +9818,71 @@ body.photo-lightbox-open {
   text-align: right;
   white-space: nowrap;
 }
+.ledger-stock-tracking-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ledger-stock-tracking-control input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.ledger-stock-tracking-switch {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--border);
+  transition: background 0.15s ease;
+}
+.ledger-stock-tracking-switch::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+  content: "";
+  transition: transform 0.15s ease;
+}
+.ledger-stock-tracking-control input:checked + .ledger-stock-tracking-switch {
+  background: var(--green);
+}
+.ledger-stock-tracking-control
+  input:checked
+  + .ledger-stock-tracking-switch::after {
+  transform: translateX(12px);
+}
+.ledger-stock-tracking-control input:focus-visible + .ledger-stock-tracking-switch {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .ledger-card-detail-description {
   display: block;
   margin-top: 2px;
   color: var(--muted);
   font-size: 10px;
+}
+.ledger-card-detail-entry-button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ledger-card-detail-entry-button:hover,
+.ledger-card-detail-entry-button:focus-visible {
+  text-decoration: underline;
 }
 .ledger-card-detail-empty {
   padding: 18px 8px;
@@ -9843,7 +9904,23 @@ body.photo-lightbox-open {
 }
 .ledger-info-footer {
   display: flex;
+  gap: 8px;
   justify-content: flex-end;
+}
+.ledger-info-view-entries {
+  margin-right: auto;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  color: var(--text);
+  background: var(--surface2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ledger-info-view-entries[hidden] {
+  display: none;
 }
 .ledger-info-done {
   padding: 7px 16px;
@@ -10322,6 +10399,37 @@ body.photo-lightbox-open {
 }
 .sh-sz-card2.selected .sh-sz-dot {
   background: var(--green);
+}
+.sh-detail-size-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: var(--text);
+  font-size: 13px;
+}
+.sh-detail-size-add {
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent);
+  font: 700 11px/1 var(--sans);
+  cursor: pointer;
+}
+.sh-detail-size-empty {
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
 }
 .sh-detail-size-grid {
   display: grid;
@@ -12078,10 +12186,10 @@ body.photo-lightbox-open {
   font-weight: 700;
 }
 .ledger-history-controls .add-select {
-  width: 150px;
+  width: 100px;
   max-width: 60%;
-  height: 34px;
-  font-size: 12px;
+  height: 23px;
+  font-size: 10px;
 }
 .ledger-custom-range {
   display: flex;
@@ -12099,10 +12207,10 @@ body.photo-lightbox-open {
 }
 .ledger-custom-range .add-input {
   width: 100%;
-  height: 34px;
+  height: 23px;
   margin-top: 3px;
   box-sizing: border-box;
-  font-size: 12px;
+  font-size: 10px;
 }
 .fin-transactions-filters {
   display: flex;

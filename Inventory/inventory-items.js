@@ -99,6 +99,13 @@ async function saveItem(addNew = false) {
         toast("Size record not found", "err");
         return;
       }
+      if (item && isStockRecordOnly(item, sizeRec)) {
+        toast(
+          "Record Only sizes cannot be restocked. Turn on stock tracking first.",
+          "err",
+        );
+        return;
+      }
       const addQty = parseInt(UI.el("f-qty")?.value);
       if (isNaN(addQty) || addQty <= 0) {
         toast("Warning: Enter quantity to add", "err");
@@ -135,7 +142,12 @@ async function saveItem(addNew = false) {
       fbSyncShoeSize(sizeRec);
       if (item) {
         const updSz = await getShoeSizes(item.code);
-        item.qty = updSz.reduce((t, s) => t + s.qty, 0);
+        item.qty = updSz.reduce(
+          (total, size) =>
+            total +
+            (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
+          0,
+        );
         item.buyPrice = nextBuy;
         item.sellPrice = nextSell;
         item.profit = nextSell - nextBuy;
@@ -188,6 +200,7 @@ async function saveItem(addNew = false) {
         return Validate.fail("Enter a valid quantity (0 or more)", "f-qty");
       if (!Validate.price(buy, sell, "f-buy", "f-sell")) return;
       sizeRec.qty = qty;
+      sizeRec.isRecord = !!_addFormIsRecord;
       sizeRec.buyPrice = buy;
       sizeRec.sellPrice = sell;
       sizeRec.profit = sell - buy;
@@ -205,7 +218,12 @@ async function saveItem(addNew = false) {
       }
       if (item) {
         const updSz = await getShoeSizes(item.code);
-        item.qty = updSz.reduce((t, s) => t + s.qty, 0);
+        item.qty = updSz.reduce(
+          (total, size) =>
+            total +
+            (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
+          0,
+        );
         item.buyPrice = buy;
         item.sellPrice = sell;
         item.notes = notes;
@@ -814,9 +832,12 @@ async function preloadShoeSizesForAdd(code) {
 // sizes are selectable. Sizes already carrying stock (qty > 0) are locked.
 async function preloadShoeSizesForRestock(code) {
   _shoeState.reset();
+  const items = allItems && allItems.length ? allItems : await dbAll("items");
+  const item = items.find((record) => record.isShoe && record.code === code);
+  if (!item) throw new Error("Footwear item not found.");
   const records = await getShoeSizes(code);
   records
-    .filter((r) => (r.qty || 0) > 0)
+    .filter((r) => isStockRecordOnly(item, r) || (r.qty || 0) > 0)
     .forEach((r) => _shoeState.lockedSizes.add(Number(r.size)));
   renderShoeSizeButtons();
   showShoePricingPanel();
@@ -991,6 +1012,7 @@ async function renderList() {
   renderTypeChips();
 
   // Filter — if there's a query, rank by match score; otherwise sort by recency
+  const trackingSizes = await dbAll("shoe_sizes");
   const filtered = allItems
     .filter((item) => {
       const matchSearch = !search || _gscScore(item, search) > 0;
@@ -998,6 +1020,7 @@ async function renderList() {
       const matchTracking = itemMatchesTrackingFilter(
         item,
         activeTrackingFilter,
+        trackingSizes,
       );
       return matchSearch && matchType && matchTracking;
     })
@@ -1506,7 +1529,7 @@ async function renderInventoryStockTable() {
       (item) =>
         (!search || scoreItem(item) > 0) &&
         itemMatchesTypeFilter(item, activeTypeFilter) &&
-        itemMatchesTrackingFilter(item, activeTrackingFilter),
+        itemMatchesTrackingFilter(item, activeTrackingFilter, allSizes),
     )
     .sort((a, b) => {
       if (search) return scoreItem(b) - scoreItem(a);
@@ -1596,7 +1619,7 @@ async function renderInventoryStockTable() {
     quantity = 0,
     buyPrice = item.buyPrice || item.buy || 0,
     sellPrice = item.sellPrice || item.sell || 0,
-    isRecord = !!item.isRecord,
+    isRecord = isStockRecordOnly(item),
     size = "",
     targetRows = rows,
   }) => {
@@ -1647,7 +1670,10 @@ async function renderInventoryStockTable() {
       (total, size) => total + (sizeQuantities.get(size.id) || 0),
       0,
     );
-    const stockState = getStockState(totalQuantity, !!item.isRecord);
+    const stockState = getStockState(
+      totalQuantity,
+      sizes.length > 0 && sizes.every((size) => isStockRecordOnly(item, size)),
+    );
     const safeItemCode = escapeHtml(item.code || "");
     const safeName = escapeHtml(item.name || item.code || "");
     const safeNotes = escapeHtml(String(item.notes || "").trim());
@@ -1675,6 +1701,7 @@ async function renderInventoryStockTable() {
         quantity: sizeQuantities.get(size.id) || 0,
         buyPrice: size.buyPrice || item.buyPrice || item.buy || 0,
         sellPrice: size.sellPrice || item.sellPrice || item.sell || 0,
+        isRecord: isStockRecordOnly(item, size),
         targetRows: childRows,
       }),
     );
@@ -1749,6 +1776,7 @@ async function renderInventoryStockTable() {
           quantity: sizeQuantities.get(size.id) || 0,
           buyPrice: size.buyPrice || item.buyPrice || item.buy || 0,
           sellPrice: size.sellPrice || item.sellPrice || item.sell || 0,
+          isRecord: isStockRecordOnly(item, size),
         });
       });
       continue;
@@ -1861,6 +1889,7 @@ async function getStockMonitorRows() {
       for (const sz of sizes.filter(
         (record) => record.itemCode === item.code,
       )) {
+        if (isStockRecordOnly(item, sz)) continue;
         const availableQty = await readableStockQty(sz, sz.id);
         if (availableQty > 0) continue;
         rows.push({
@@ -2075,10 +2104,21 @@ async function openShoeSizeCard(itemCode, size) {
   const buy = sizeRec.buyPrice || item.buyPrice || 0;
   const profit = price - buy;
   const availableQty = await readableStockQty(sizeRec, sizeRec.id);
-  const isOut = availableQty <= 0;
-  const isLow = !isOut && availableQty <= LOW_STOCK_LEVEL;
-  const stockCol = isOut ? "var(--red)" : isLow ? "#d97706" : "var(--green)";
-  const stockLbl = isOut ? "Out of stock" : availableQty + " pcs in stock";
+  const recordOnly = isStockRecordOnly(item, sizeRec);
+  const isOut = !recordOnly && availableQty <= 0;
+  const isLow = !recordOnly && !isOut && availableQty <= LOW_STOCK_LEVEL;
+  const stockCol = recordOnly
+    ? "var(--muted)"
+    : isOut
+      ? "var(--red)"
+      : isLow
+        ? "#d97706"
+        : "var(--green)";
+  const stockLbl = recordOnly
+    ? "Record Only"
+    : isOut
+      ? "Out of stock"
+      : availableQty + " pcs in stock";
 
   let sheet = document.getElementById("shoe-size-action-sheet");
   if (!sheet) {
@@ -2109,15 +2149,15 @@ async function openShoeSizeCard(itemCode, size) {
       <div class="sh-stat-box"><div class="sh-stat-lbl">Buying</div><div class="sh-stat-val muted">${fmt(buy)}</div></div>
       <div class="sh-stat-box"><div class="sh-stat-lbl">Selling</div><div class="sh-stat-val accent2">${fmt(price)}</div></div>
       <div class="sh-stat-box accent-bg"><div class="sh-stat-lbl">Profit</div><div class="sh-stat-val ${profit > 0 ? "green" : "muted"}">${fmt(profit)}</div></div>
-      <div class="sh-stat-box"><div class="sh-stat-lbl">Stock</div><div class="sh-stat-val accent">${availableQty} pcs</div></div>
+      <div class="sh-stat-box"><div class="sh-stat-lbl">Stock</div><div class="sh-stat-val accent">${recordOnly ? "Record Only" : availableQty + " pcs"}</div></div>
     </div>
     <div class="detail-action-row">
       <button type="button" class="btn-del detail-action-btn" onclick="closeShoeSizeActions();openSheet(${item.id})">
         <i class="fa-solid fa-box"></i> Product
       </button>
-      <button type="button" class="detail-action-btn detail-action-restock" onclick="closeShoeSizeActions();openShoeSizeRestock(${item.id},${size})">
+      ${recordOnly ? "" : `<button type="button" class="detail-action-btn detail-action-restock" onclick="closeShoeSizeActions();openShoeSizeRestock(${item.id},${size})">
         <i class="fa-solid fa-boxes-stacked"></i> Restock
-      </button>
+      </button>`}
     </div>
     <div class="detail-sell-wrap">
       ${
@@ -2161,8 +2201,14 @@ async function renderShoeDetailGrid(item) {
         const n = Number(s.size);
         const selected = _selectedShoeSizes.has(n);
         const quantity = quantities[index];
-        const state =
-          quantity <= 0 ? " out" : quantity <= LOW_STOCK_LEVEL ? " low" : "";
+        const recordOnly = isStockRecordOnly(item, s);
+        const state = recordOnly
+          ? " record"
+          : quantity <= 0
+            ? " out"
+            : quantity <= LOW_STOCK_LEVEL
+              ? " low"
+              : "";
         return (
           '<button type="button" class="sh-detail-size-btn' +
           state +
@@ -2307,7 +2353,12 @@ async function confirmBulkShoeRestock() {
   }
 
   const fresh = await getShoeSizes(item.code);
-  item.qty = fresh.reduce((t, s) => t + (s.qty || 0), 0);
+  item.qty = fresh.reduce(
+    (total, size) =>
+      total +
+      (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
+    0,
+  );
   item.updatedAt = new Date().toISOString();
   await dbPut("items", item);
   await recordStockInvestment(
@@ -2634,7 +2685,7 @@ async function editItem() {
       UI.el("edit-id").value = "shoe_edit_" + item.id + "_" + size;
       setAddFormType(item.type || "", { skipTypeChange: true });
       renderItemUnitOptions(item.unit || "");
-      setItemMode(!!item.isRecord);
+      setItemMode(isStockRecordOnly(item, sizeRec));
       UI.el("f-code").value = item.code || "";
       UI.el("f-name").value = item.name || "";
       UI.el("f-notes").value = item.notes || "";
@@ -3089,7 +3140,12 @@ async function saveShoeItems(baseCode, baseName, type) {
   }
 
   const allSz = await getShoeSizes(baseCode);
-  product.qty = allSz.reduce((t, s) => t + s.qty, 0);
+  product.qty = allSz.reduce(
+    (total, size) =>
+      total +
+      (isStockRecordOnly(product, size) ? 0 : Number(size.qty || 0)),
+    0,
+  );
   await dbPut("items", product);
   await recordStockInvestment(product, stockCost, stockQty, "Shoe stock");
   await markWishlistStockedForItem(product);
@@ -3133,6 +3189,10 @@ async function openShoeSizeRestock(itemId, size) {
     (await ensureShoeSizeRecord(item, size));
   if (!sizeRec) {
     toast("Size record not found", "err");
+    return;
+  }
+  if (isStockRecordOnly(item, sizeRec)) {
+    toast("Record Only sizes cannot be restocked. Turn on stock tracking first.", "err");
     return;
   }
   closeShoeSizeActions();

@@ -80,6 +80,7 @@ function loadLedgerModel(source) {
       'const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till"]);',
       extractConstDeclaration(source, "BUSINESS_LEDGER_LABELS"),
       extractConstDeclaration(source, "BUSINESS_LEDGER_CARD_INFO"),
+      extractFunction(source, "isStockRecordOnly"),
       extractFunction(source, "businessLedgerEffects"),
       extractFunction(source, "_businessDaySalesTotals"),
       extractFunction(source, "businessLedgerPoolEffect"),
@@ -103,6 +104,8 @@ function loadLedgerModel(source) {
       extractFunction(source, "businessLedgerCardEntryRows"),
       "async " + extractFunction(source, "showBusinessLedgerCardEntries"),
       extractFunction(source, "bindBusinessLedgerSummaryActions"),
+      "async " + extractFunction(source, "setBusinessLedgerStockTracking"),
+      extractFunction(source, "openBusinessLedgerStockEntry"),
       extractFunction(source, "normalizeBusinessLedgerAccount"),
       extractFunction(source, "businessLedgerRecordedValue"),
       extractFunction(source, "businessLedgerStockValue"),
@@ -131,7 +134,7 @@ for (const appPath of [
     );
   });
 
-  test(`Finances mounts the hidden cash flow form below the date financial summary in ${path.relative(root, appPath)}`, () => {
+  test(`Business Ledger mounts the hidden cash flow form below the date financial summary in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
     const html = fs.readFileSync(
       path.join(root, "index.html"),
@@ -209,7 +212,7 @@ for (const appPath of [
     assert.deepEqual(formSlot.children, [entryPanel]);
     assert.equal(entryPanel.parentNode, formSlot);
     assert.deepEqual(rendered, ["day", "ledger"]);
-    assert.match(html, /<div class="stock-title">Finances<\/div>/);
+    assert.match(html, /<div class="stock-title">Business Ledger<\/div>/);
     assert.match(html, /id="ops-finances-slot"/);
     assert.ok(
       html.indexOf('id="ledger-summary-grid"') <
@@ -972,9 +975,13 @@ for (const appPath of [
     assert.equal(customerCredit[1].amount, -10);
     assert.equal(supplierPayables[0].amount, 15);
     assert.equal(customerDeposits[0].amount, 12);
-    assert.equal(stockCost.length, 2);
+    assert.equal(stockCost.length, 3);
     assert.equal(stockCost[0].amount, 40);
-    assert.equal(stockCost[1].amount, 60);
+    assert.equal(stockCost[0].itemId, 1);
+    assert.equal(stockCost[1].amount, null);
+    assert.equal(stockCost[1].recordOnly, true);
+    assert.equal(stockCost[2].amount, 60);
+    assert.equal(stockCost[2].itemId, 3);
   });
 
   test(`card details respect selected periods and direction where applicable in ${path.relative(root, appPath)}`, () => {
@@ -1437,6 +1444,98 @@ for (const appPath of [
         amount,
         adjustmentDirection,
       ),
+    });
+
+    test(`footwear stock valuation honors per-size Record Only mode in ${path.relative(root, appPath)}`, () => {
+      const source = fs.readFileSync(appPath, "utf8");
+      const context = loadLedgerModel(source);
+      const item = {
+        id: 8,
+        isShoe: true,
+        isRecord: true,
+        name: "Runner",
+        buyPrice: 100,
+        sellPrice: 200,
+      };
+      const shoeSizes = [
+        {
+          id: 81,
+          itemId: 8,
+          size: 41,
+          isRecord: false,
+          qty: 2,
+          buyPrice: 50,
+          sellPrice: 120,
+        },
+        {
+          id: 82,
+          itemId: 8,
+          size: 42,
+          isRecord: true,
+          qty: 3,
+          buyPrice: 75,
+          sellPrice: 150,
+        },
+      ];
+
+      assert.deepEqual(
+        { ...context.businessLedgerStockValue([item], shoeSizes) },
+        { value: 100, unknownCostCount: 0 },
+      );
+      assert.equal(context.businessLedgerStockRetailValue([item], shoeSizes), 240);
+      assert.deepEqual(
+        shoeSizes.map((size) =>
+          context.isStockRecordOnly(item, size),
+        ),
+        [false, true],
+      );
+    });
+
+    test(`footwear tracking can be toggled per size without losing quantity in ${path.relative(root, appPath)}`, async () => {
+      const source = fs.readFileSync(appPath, "utf8");
+      const context = loadLedgerModel(source);
+      const item = { id: 8, code: "SHOE-1", isShoe: true, isRecord: false };
+      const size = {
+        id: 81,
+        itemId: 8,
+        itemCode: "SHOE-1",
+        size: 41,
+        isRecord: false,
+        qty: 5,
+      };
+      const records = { items: item, shoe_sizes: size };
+      context.dbGet = async (store) => records[store];
+      context.dbPut = async (store, record) => {
+        records[store] = record;
+      };
+      context.getShoeSizes = async () => [size];
+      context.fbSyncShoeSize = async () => {};
+      context.fbSyncItem = async () => {};
+      context.scheduleSync = () => {};
+      context.renderList = async () => {};
+      context.renderDashboard = async () => {};
+      context.updateHeader = () => {};
+      context.renderBusinessLedger = async () => {};
+      context.showBusinessLedgerCardEntries = async () => {};
+      context.toast = () => {};
+      context.console = { error() {} };
+      const toggle = {
+        checked: false,
+        disabled: false,
+        dataset: { stockItemId: "8", stockSizeId: "81" },
+      };
+
+      await context.setBusinessLedgerStockTracking(toggle);
+      assert.equal(size.isRecord, true);
+      assert.equal(size.qty, 5);
+      assert.equal(item.isRecord, false);
+      assert.equal(item.qty, 0);
+
+      toggle.checked = true;
+      await context.setBusinessLedgerStockTracking(toggle);
+      assert.equal(size.isRecord, false);
+      assert.equal(size.qty, 5);
+      assert.equal(item.qty, 5);
     });
     const data = context.buildBusinessLedgerData(
       [
@@ -2005,7 +2104,8 @@ for (const appPath of [
     assert.ok(filterPosition >= 0);
     assert.ok(filterPosition < summaryPosition);
     assert.ok(entryPosition >= 0);
-    assert.match(html, /<option value="today" selected>Today<\/option>/);
+    assert.doesNotMatch(html, /<option value="today" selected>Today<\/option>/);
+    assert.match(html, /<option value="all" selected>All<\/option>/);
     assert.match(html, /class="ledger-filter-note"/);
     assert.doesNotMatch(
       html,
@@ -2034,6 +2134,14 @@ for (const appPath of [
     const css = fs.readFileSync(
       path.join(path.dirname(appPath), "app.css"),
       "utf8",
+    );
+    assert.match(
+      css,
+      /\.ledger-history-controls \.add-select \{\s*width:\s*100px;[\s\S]*?height:\s*23px;[\s\S]*?font-size:\s*10px;/,
+    );
+    assert.match(
+      css,
+      /\.ledger-custom-range \.add-input \{\s*width:\s*100%;[\s\S]*?height:\s*23px;[\s\S]*?font-size:\s*10px;/,
     );
     assert.match(html, /<table id="ledger-summary-grid" class="ledger-summary-table"/);
     assert.match(
@@ -2198,14 +2306,29 @@ for (const appPath of [
       "netPosition",
     ])
       assert.match(html, new RegExp(`data-ledger-card="${key}"`));
+    for (const key of [
+      "availableFunds",
+      "trackedStock",
+      "customerCredit",
+      "netPosition",
+    ])
+      assert.match(
+        html,
+        new RegExp(
+          `class="ledger-summary-detail-button" onclick="showBusinessLedgerCardEntries\\('${key}'\\)"`,
+        ),
+      );
     assert.match(html, /<dialog id="business-ledger-info-dialog"/);
     assert.match(html, /id="business-ledger-info-calculation"/);
     assert.match(html, /id="business-ledger-info-entries"/);
+    assert.match(html, /id="business-ledger-info-view-entries"/);
   });
 
   test(`ledger card info opens the matching explanation in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
     const context = loadLedgerModel(source);
+    const openedEntries = [];
+    context.showBusinessLedgerCardEntries = (key) => openedEntries.push(key);
     const elements = {
       "business-ledger-info-dialog": {
         open: false,
@@ -2214,9 +2337,10 @@ for (const appPath of [
         },
       },
       "business-ledger-info-title": { textContent: "" },
-      "business-ledger-info-calculation": { textContent: "" },
+      "business-ledger-info-calculation": { hidden: true, textContent: "" },
       "business-ledger-info-description": { textContent: "" },
       "business-ledger-info-entries": { hidden: false },
+      "business-ledger-info-view-entries": { hidden: true, onclick: null },
     };
     context.document = {
       getElementById: (id) => elements[id] || null,
@@ -2232,12 +2356,19 @@ for (const appPath of [
         elements["business-ledger-info-calculation"].textContent,
         info.calculation,
       );
+      assert.equal(elements["business-ledger-info-calculation"].hidden, false);
       assert.equal(
         elements["business-ledger-info-description"].textContent,
         info.description,
       );
       assert.equal(elements["business-ledger-info-entries"].hidden, true);
+      assert.equal(
+        elements["business-ledger-info-view-entries"].hidden,
+        false,
+      );
+      elements["business-ledger-info-view-entries"].onclick();
     }
+    assert.deepEqual(openedEntries, Object.keys(cardInfo));
 
     assert.throws(
       () => context.showBusinessLedgerCardInfo("unknown"),
@@ -2256,9 +2387,15 @@ for (const appPath of [
         },
       },
       "business-ledger-info-title": { textContent: "" },
-      "business-ledger-info-calculation": { textContent: "" },
+      "business-ledger-info-calculation": { hidden: false, textContent: "" },
       "business-ledger-info-description": { textContent: "" },
       "business-ledger-info-entries": { hidden: true, innerHTML: "" },
+      "business-ledger-info-view-entries": { hidden: false },
+    };
+    let openCount = 0;
+    elements["business-ledger-info-dialog"].showModal = function () {
+      this.open = true;
+      openCount += 1;
     };
     context.dbAll = async (store) =>
       ({
@@ -2304,7 +2441,11 @@ for (const appPath of [
       elements["business-ledger-info-title"].textContent,
       "Money In details",
     );
-    assert.equal(elements["business-ledger-info-calculation"].textContent, "1 entry");
+    assert.equal(elements["business-ledger-info-calculation"].hidden, true);
+    assert.equal(
+      elements["business-ledger-info-description"].textContent,
+      "1 tracked entry — Transactions matching the selected period and direction.",
+    );
     assert.match(elements["business-ledger-info-entries"].innerHTML, /\+30/);
     assert.match(
       elements["business-ledger-info-entries"].innerHTML,
@@ -2314,6 +2455,9 @@ for (const appPath of [
       elements["business-ledger-info-entries"].innerHTML,
       /<script>Rice<\/script>/,
     );
+    assert.equal(elements["business-ledger-info-view-entries"].hidden, true);
+    await context.showBusinessLedgerCardEntries("moneyIn");
+    assert.equal(openCount, 1);
   });
 
   test(`ledger summary table buttons open matching details in ${path.relative(root, appPath)}`, () => {
@@ -2338,6 +2482,27 @@ for (const appPath of [
     context.bindBusinessLedgerSummaryActions();
     buttons.forEach((button) => button.onclick());
     assert.deepEqual(openedCards, ["availableFunds", "netPosition"]);
+  });
+
+  test(`stock cost entries open their item details in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const openedIds = [];
+    let closed = false;
+    context.document = {
+      getElementById: () => ({
+        open: true,
+        close: () => {
+          closed = true;
+        },
+      }),
+    };
+    context.openSheet = (itemId) => openedIds.push(itemId);
+
+    context.openBusinessLedgerStockEntry("3");
+
+    assert.equal(closed, true);
+    assert.deepEqual(openedIds, [3]);
   });
 }
 

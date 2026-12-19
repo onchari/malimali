@@ -828,7 +828,10 @@ for (const [environment, source] of [
     };
     let persisted = null;
     const context = createContext(
-      [extractFunction(source, "confirmSaleUnlocked")],
+      [
+        extractFunction(appSource, "isStockRecordOnly"),
+        extractFunction(source, "confirmSaleUnlocked"),
+      ],
       {
         currentSellItemId: item.id,
         _isShoeSale: false,
@@ -892,7 +895,10 @@ test("shoe sale passes the selected size and its stock to quick sell", async () 
   };
   let quickSellArgs = null;
   const context = createContext(
-    [extractFunction(salesSource, "openSellShoeModal")],
+    [
+      extractFunction(appSource, "isStockRecordOnly"),
+      extractFunction(salesSource, "openSellShoeModal"),
+    ],
     {
       dbGet: async () => item,
       getShoeSizes: async () => [size],
@@ -900,6 +906,7 @@ test("shoe sale passes the selected size and its stock to quick sell", async () 
       openQuickSell: (...args) => {
         quickSellArgs = args;
       },
+      toast() {},
     },
   );
 
@@ -911,6 +918,102 @@ test("shoe sale passes the selected size and its stock to quick sell", async () 
     size,
     3,
   ]);
+});
+
+test("Record Only footwear sales preserve that size's stock", async () => {
+  const item = {
+    id: 8,
+    code: "SHOE-1",
+    name: "Sample shoe",
+    type: "Footwear",
+    isShoe: true,
+    isRecord: false,
+    qty: 6,
+  };
+  const size = {
+    id: 21,
+    itemId: 8,
+    itemCode: "SHOE-1",
+    size: 42,
+    isRecord: true,
+    qty: 3,
+    sellPrice: 1200,
+    buyPrice: 600,
+  };
+  const fields = {
+    "confirm-sale-btn": {},
+    "sm-qty": { value: "2" },
+    "sm-actual": { value: "" },
+    "sm-buy": { value: "" },
+    "quick-sell-payment": { value: "cash" },
+    "quick-sell-page": { hidden: true },
+    "sales-main-view": { hidden: false },
+    "sell-search": { value: "" },
+    "sell-results": { innerHTML: "" },
+  };
+  let persisted = null;
+  const messages = [];
+  const context = createContext(
+    [
+      extractFunction(appSource, "isStockRecordOnly"),
+      extractFunction(salesSource, "confirmSaleUnlocked"),
+    ],
+    {
+      currentSellItemId: item.id,
+      _isShoeSale: true,
+      _sellShoeSize: size,
+      _overlay: { show() {}, hide() {} },
+      document: { getElementById: (id) => fields[id] || null },
+      requireCurrentOpenDay: async () => "2026-12-16",
+      dbGet: async () => item,
+      getShoeSizes: async () => [size],
+      _firstSalePrice: (...values) =>
+        values.find(
+          (value) =>
+            value !== null &&
+            value !== undefined &&
+            value !== "" &&
+            Number.isFinite(Number(value)),
+        ),
+      readableStockQty: async (currentSize) => currentSize.qty,
+      Validate: { fail() {}, stock: () => true },
+      _validateLedgerTender: async () => true,
+      stableSaleFbId: () => "sale-8",
+      persistSaleAtomically: async (record) => {
+        persisted = {
+          ...record,
+          item: { ...record.item },
+          sale: { ...record.sale },
+        };
+      },
+      currentUser: null,
+      window: {},
+      closeSellModal() {},
+      closeSheet() {},
+      closeShoeSizeActions() {},
+      showPage() {},
+      fmt: String,
+      toast(message) {
+        messages.push(message);
+      },
+      showSaleSuccess() {},
+      refreshSalesAfterSave() {},
+      console: {
+        error(_label, error) {
+          messages.push(error?.message || String(error));
+        },
+      },
+    },
+  );
+
+  await context.confirmSaleUnlocked();
+
+  assert.ok(persisted, messages.join("; "));
+  assert.equal(persisted.sale.isRecord, true);
+  assert.equal(persisted.delta, 0);
+  assert.equal(persisted.shoeSize, null);
+  assert.equal(persisted.item.qty, 6);
+  assert.equal(size.qty, 3);
 });
 
 test("history totals count missing costs and profits as unavailable", () => {

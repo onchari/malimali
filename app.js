@@ -1539,9 +1539,13 @@ function persistSaleVoidAtomically({
   return new Promise((resolve, reject) => {
     if (!_dbReady(reject)) return;
     const hasSize = !!shoeSize && db.objectStoreNames.contains("shoe_sizes");
+    const saleRecordOnly =
+      sale.isRecord == null
+        ? isStockRecordOnly(item, shoeSize)
+        : Boolean(sale.isRecord);
     const hasLedger =
       !!item &&
-      !item.isRecord &&
+      !saleRecordOnly &&
       Number(restoreQty) > 0 &&
       db.objectStoreNames.contains("stock_moves");
     const syncable =
@@ -1728,9 +1732,21 @@ async function deriveQty(itemId, sizeId = null) {
   return Number(qty || 0);
 }
 
+function isStockRecordOnly(item, sizeRecord = null) {
+  if (sizeRecord?.isRecord != null) return Boolean(sizeRecord.isRecord);
+  return Boolean(item?.isRecord);
+}
+window.isStockRecordOnly = isStockRecordOnly;
+
 async function readableStockQty(item, sizeId = null) {
   if (!item) return 0;
   if (sizeId != null && sizeId !== "") {
+    let recordOnly = item.isRecord;
+    if (recordOnly == null && item.itemId != null) {
+      const parent = await dbGet("items", item.itemId);
+      recordOnly = parent?.isRecord;
+    }
+    if (recordOnly) return 0;
     const itemId = item.itemId ?? item.id;
     if (item.qtyCache != null && Number.isFinite(Number(item.qtyCache))) {
       const moves = await _stockMovesForItem(itemId);
@@ -1751,6 +1767,7 @@ async function readableStockQty(item, sizeId = null) {
     }
     return Number(item.qty || 0);
   }
+  if (item.isRecord) return 0;
   if (item.qtyCache != null && Number.isFinite(Number(item.qtyCache))) {
     const moves = await _stockMovesForItem(item.id);
     const hasLedgerMoves = moves.some(
@@ -2814,10 +2831,20 @@ function itemMatchesTypeFilter(item, filterName) {
   return false;
 }
 
-function itemMatchesTrackingFilter(item, filterName) {
+function itemMatchesTrackingFilter(item, filterName, shoeSizes = []) {
   if (filterName === "all") return true;
-  if (filterName === "record") return item.isRecord !== false;
-  if (filterName === "track") return item.isRecord === false;
+  const sizes = item.isShoe
+    ? shoeSizes.filter(
+        (size) =>
+          String(size.itemId) === String(item.id) ||
+          size.itemCode === item.code,
+      )
+    : [];
+  const isRecord = sizes.length
+    ? sizes.every((size) => isStockRecordOnly(item, size))
+    : Boolean(item.isRecord);
+  if (filterName === "record") return isRecord;
+  if (filterName === "track") return !isRecord;
   return false;
 }
 
@@ -3903,9 +3930,11 @@ function mountInventoryPage() {
     page.classList.remove("active");
     page.classList.add("inv-module");
   });
+  const stockActions = stockPage.querySelector(".inventory-floating-actions");
   stockSlot.appendChild(stockPage);
   wishSlot.appendChild(wishPage);
   addSlot.appendChild(addPage);
+  if (stockActions) document.body.appendChild(stockActions);
   _inventoryMounted = true;
 }
 
@@ -4070,6 +4099,32 @@ showPage = function (id) {
   clearDayTabLocks();
   _origShowPage(id);
 };
+
+function navigateToInventory() {
+  if (typeof closeSheet === "function") closeSheet();
+  if (typeof closeSellModal === "function") closeSellModal();
+  if (typeof closeShoeSizeActions === "function") closeShoeSizeActions();
+  if (typeof closeBulkShoeRestock === "function") closeBulkShoeRestock();
+  if (typeof closeStockMonitor === "function") closeStockMonitor();
+  if (typeof closeWishlistDetail === "function") closeWishlistDetail();
+  if (typeof closePhotoImport === "function") closePhotoImport();
+  if (typeof closeSaleDetailSheet === "function") closeSaleDetailSheet();
+  if (typeof closePastSessionSheet === "function") closePastSessionSheet();
+  if (typeof closeDuplicateDecisionDialog === "function")
+    closeDuplicateDecisionDialog();
+  document
+    .querySelectorAll(".sheet-overlay.open, .sheet-overlay.active")
+    .forEach((sheet) => {
+      sheet.classList.remove("open");
+      sheet.classList.remove("active");
+    });
+
+  _selectedShoeSize = null;
+  _selectedShoeSizes.clear();
+  _activeInventoryTab = "stock";
+  showPage("inventory");
+}
+window.navigateToInventory = navigateToInventory;
 
 function navigateToStock() {
   goDashNav("stock");
@@ -8192,6 +8247,13 @@ async function saveItem(addNew = false) {
         toast("Size record not found", "err");
         return;
       }
+      if (item && isStockRecordOnly(item, sizeRec)) {
+        toast(
+          "Record Only sizes cannot be restocked. Turn on stock tracking first.",
+          "err",
+        );
+        return;
+      }
       const addQty = parseInt(UI.el("f-qty")?.value);
       if (isNaN(addQty) || addQty <= 0) {
         toast("Warning: Enter quantity to add", "err");
@@ -8228,7 +8290,12 @@ async function saveItem(addNew = false) {
       fbSyncShoeSize(sizeRec);
       if (item) {
         const updSz = await getShoeSizes(item.code);
-        item.qty = updSz.reduce((t, s) => t + s.qty, 0);
+        item.qty = updSz.reduce(
+          (total, size) =>
+            total +
+            (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
+          0,
+        );
         item.buyPrice = nextBuy;
         item.sellPrice = nextSell;
         item.profit = nextSell - nextBuy;
@@ -8281,6 +8348,7 @@ async function saveItem(addNew = false) {
         return Validate.fail("Enter a valid quantity (0 or more)", "f-qty");
       if (!Validate.price(buy, sell, "f-buy", "f-sell")) return;
       sizeRec.qty = qty;
+      sizeRec.isRecord = !!_addFormIsRecord;
       sizeRec.buyPrice = buy;
       sizeRec.sellPrice = sell;
       sizeRec.profit = sell - buy;
@@ -8298,7 +8366,12 @@ async function saveItem(addNew = false) {
       }
       if (item) {
         const updSz = await getShoeSizes(item.code);
-        item.qty = updSz.reduce((t, s) => t + s.qty, 0);
+        item.qty = updSz.reduce(
+          (total, size) =>
+            total +
+            (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
+          0,
+        );
         item.buyPrice = buy;
         item.sellPrice = sell;
         item.notes = notes;
@@ -8979,9 +9052,12 @@ async function preloadShoeSizesForAdd(code) {
 // sizes are selectable. Sizes already carrying stock (qty > 0) are locked.
 async function preloadShoeSizesForRestock(code) {
   _shoeState.reset();
+  const items = allItems && allItems.length ? allItems : await dbAll("items");
+  const item = items.find((record) => record.isShoe && record.code === code);
+  if (!item) throw new Error("Footwear item not found.");
   const records = await getShoeSizes(code);
   records
-    .filter((r) => (r.qty || 0) > 0)
+    .filter((r) => isStockRecordOnly(item, r) || (r.qty || 0) > 0)
     .forEach((r) => _shoeState.lockedSizes.add(Number(r.size)));
   renderShoeSizeButtons();
   showShoePricingPanel();
@@ -11179,6 +11255,7 @@ async function renderList() {
       const matchTracking = itemMatchesTrackingFilter(
         item,
         activeTrackingFilter,
+        shoeSizesForDuplicates,
       );
       return matchSearch && matchType && matchTracking;
     })
@@ -11322,7 +11399,11 @@ async function renderList() {
       );
       const groupBuyCost = sizes.reduce(
         (s, sz) =>
-          s + (sz.buyPrice || item.buyPrice || item.buy || 0) * (sz.qty || 0),
+          s +
+          (isStockRecordOnly(item, sz)
+            ? 0
+            : (sz.buyPrice || item.buyPrice || item.buy || 0) *
+              (ledgerSizeQty.get(sz.id) || 0)),
         0,
       );
       let _grpRevenue = 0;
@@ -11331,8 +11412,16 @@ async function renderList() {
         .forEach((s) => {
           _grpRevenue += s.revenue || 0;
         });
-      const allOut = sizes.every((sz) => (ledgerSizeQty.get(sz.id) || 0) <= 0);
-      const hasOut = sizes.some((sz) => (ledgerSizeQty.get(sz.id) || 0) <= 0);
+      const trackedSizes = sizes.filter(
+        (sz) => !isStockRecordOnly(item, sz),
+      );
+      const allRecordOnly = trackedSizes.length === 0;
+      const allOut =
+        !allRecordOnly &&
+        trackedSizes.every((sz) => (ledgerSizeQty.get(sz.id) || 0) <= 0);
+      const hasOut = trackedSizes.some(
+        (sz) => (ledgerSizeQty.get(sz.id) || 0) <= 0,
+      );
       const isExpanded =
         search.length > 0 ||
         (_expandedShoeGroups && _expandedShoeGroups.has(item.code));
@@ -11343,7 +11432,7 @@ async function renderList() {
           <div class="shoe-group-info" style="flex:1;min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;">
               <span class="shoe-group-code">${escapeHtml(item.code)}</span>
-              ${allOut ? '<span style="font-size:9px;background:var(--red);color:white;padding:1px 6px;border-radius:10px;font-weight:700;">OUT</span>' : hasOut ? '<span style="font-size:9px;background:#d97706;color:white;padding:1px 6px;border-radius:10px;font-weight:700;">PARTIAL</span>' : ""}
+              ${allRecordOnly ? '<span style="font-size:9px;background:var(--surface2);color:var(--muted);padding:1px 6px;border-radius:10px;font-weight:700;">RECORD ONLY</span>' : allOut ? '<span style="font-size:9px;background:var(--red);color:white;padding:1px 6px;border-radius:10px;font-weight:700;">OUT</span>' : hasOut ? '<span style="font-size:9px;background:#d97706;color:white;padding:1px 6px;border-radius:10px;font-weight:700;">PARTIAL</span>' : ""}
             </div>
             <span class="shoe-group-name">${escapeHtml(item.name || "")}</span>
             <div style="font-size:10px;color:var(--muted);font-family:var(--mono);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;">
@@ -11352,10 +11441,10 @@ async function renderList() {
             </div>
           </div>
           <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0;">
-            <button type="button" class="shoe-group-restock-btn" title="Restock - add missing or out-of-stock sizes"
+            ${trackedSizes.length ? `<button type="button" class="shoe-group-restock-btn" title="Restock - add missing or out-of-stock sizes"
                     onclick="event.stopPropagation();openShoeCollectionRestock('${escapeHtml(item.code)}')">
               <i class="fa-solid fa-plus"></i>
-            </button>
+            </button>` : ""}
             <span class="tag tag-cyan" style="font-size:10px;">${escapeHtml(item.type)}</span>
             <span style="font-size:16px;color:var(--muted);transition:transform .2s;display:inline-block;transform:rotate(${isExpanded ? 180 : 0}deg);">▼</span>
           </div>
@@ -11368,14 +11457,22 @@ async function renderList() {
           const price = sz.sellPrice || item.sellPrice || 0;
           const buy = sz.buyPrice || item.buyPrice || 0;
           const availableQty = ledgerSizeQty.get(sz.id) || 0;
-          const isOut = availableQty <= 0;
-          const isLow = !isOut && availableQty <= LOW_STOCK_LEVEL;
-          const stockColor = isOut
+          const recordOnly = isStockRecordOnly(item, sz);
+          const isOut = !recordOnly && availableQty <= 0;
+          const isLow =
+            !recordOnly && !isOut && availableQty <= LOW_STOCK_LEVEL;
+          const stockColor = recordOnly
+            ? "tag-gray"
+            : isOut
             ? "tag-red"
             : isLow
               ? "tag-amber"
               : "tag-green";
-          const stockLabel = isOut ? "Out" : availableQty + " pcs";
+          const stockLabel = recordOnly
+            ? "Record"
+            : isOut
+              ? "Out"
+              : availableQty + " pcs";
           const soldQty = salesBySize[item.code + "_" + sz.size] || 0;
           cards.push(`
             <div class="item-card shoe-size-row${isOut ? " shoe-out-card" : ""}" onclick="openShoeSizeCard('${escapeHtml(item.code)}',${sz.size})">
@@ -11653,6 +11750,7 @@ async function getStockMonitorRows() {
       for (const sz of sizes.filter(
         (record) => record.itemCode === item.code,
       )) {
+        if (isStockRecordOnly(item, sz)) continue;
         const availableQty = await readableStockQty(sz, sz.id);
         if (availableQty > 0) continue;
         rows.push({
@@ -12445,7 +12543,7 @@ async function startWishlistRestock(wishId) {
   }, 80);
 }
 
-// Open a dedicated size detail sheet from the stock list
+// Open a footwear size in the shared item detail sheet.
 async function openShoeSizeCard(itemCode, size) {
   const items = await dbAll("items");
   const item = items.find((i) => i.code === itemCode);
@@ -12458,75 +12556,12 @@ async function openShoeSizeCard(itemCode, size) {
     return;
   }
 
-  const allSz = await getShoeSizes(itemCode);
-  const sizeRec =
-    findShoeSizeRecord(allSz, size) ||
-    (await ensureShoeSizeRecord(item, size));
+  const sizeRec = findShoeSizeRecord(await getShoeSizes(itemCode), size);
   if (!sizeRec) {
     toast("Size record not found", "err");
     return;
   }
-
-  const price = sizeRec.sellPrice || item.sellPrice || 0;
-  const buy = sizeRec.buyPrice || item.buyPrice || 0;
-  const profit = price - buy;
-  const availableQty = await readableStockQty(sizeRec, sizeRec.id);
-  const isOut = availableQty <= 0;
-  const isLow = !isOut && availableQty <= LOW_STOCK_LEVEL;
-  const stockCol = isOut ? "var(--red)" : isLow ? "#d97706" : "var(--green)";
-  const stockLbl = isOut ? "Out of stock" : availableQty + " pcs in stock";
-
-  let sheet = document.getElementById("shoe-size-action-sheet");
-  if (!sheet) {
-    sheet = document.createElement("div");
-    sheet.id = "shoe-size-action-sheet";
-    sheet.className = "sheet-overlay";
-    sheet.innerHTML =
-      '<div class="sheet detail-sheet-unified" id="shoe-size-action-inner"></div>';
-    sheet.addEventListener("click", (e) => {
-      if (e.target === sheet) closeShoeSizeActions();
-    });
-    document.body.appendChild(sheet);
-  }
-
-  const inner = document.getElementById("shoe-size-action-inner");
-  inner.innerHTML = `
-    <div class="sheet-handle"></div>
-    <button type="button" class="detail-sheet-close" onclick="closeShoeSizeActions()" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
-    <div class="detail-sheet-hero">
-      <div class="shoe-size-badge ${isOut ? "out" : isLow ? "low" : ""}" style="width:56px;height:56px;font-size:24px;">${size}</div>
-      <div class="detail-sheet-hero-text">
-        <div class="detail-sheet-title">${escapeHtml(item.name || item.code)}</div>
-        <div class="detail-sheet-sub">${escapeHtml(item.code)} - Size ${size}</div>
-        <div class="detail-sheet-stock" style="color:${stockCol};">${stockLbl}</div>
-      </div>
-    </div>
-    <div id="sh-price-cols" style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;margin:0 12px 10px;">
-      <div class="sh-stat-box"><div class="sh-stat-lbl">Buying</div><div class="sh-stat-val muted">${fmt(buy)}</div></div>
-      <div class="sh-stat-box"><div class="sh-stat-lbl">Selling</div><div class="sh-stat-val accent2">${fmt(price)}</div></div>
-      <div class="sh-stat-box accent-bg"><div class="sh-stat-lbl">Profit</div><div class="sh-stat-val ${profit > 0 ? "green" : "muted"}">${fmt(profit)}</div></div>
-      <div class="sh-stat-box"><div class="sh-stat-lbl">Stock</div><div class="sh-stat-val accent">${availableQty} pcs</div></div>
-    </div>
-    <div class="detail-action-row">
-      <button type="button" class="btn-del detail-action-btn" onclick="closeShoeSizeActions();openSheet(${item.id})">
-        <i class="fa-solid fa-box"></i> Product
-      </button>
-      <button type="button" class="detail-action-btn detail-action-restock" onclick="closeShoeSizeActions();openShoeSizeRestock(${item.id},${size})">
-        <i class="fa-solid fa-boxes-stacked"></i> Restock
-      </button>
-    </div>
-    <div class="detail-sell-wrap">
-      ${
-        !isOut
-          ? `<button type="button" class="detail-sell-btn" onclick="closeShoeSizeActions();closeSheet();openSellShoeModal(${item.id},${size})">SELL - Size ${size}</button>`
-          : `<div class="detail-sell-muted">Out of stock - restock first</div>`
-      }
-    </div>
-    <div style="padding:0 12px 16px;text-align:center;">
-      <button type="button" class="detail-link-btn" onclick="closeShoeSizeActions();openShoeSizeEdit(${item.id},${size})">Edit prices</button>
-    </div>`;
-
-  sheet.classList.add("open");
+  await openSheet(item.id, Number(sizeRec.size));
 }
 window.openShoeSizeCard = openShoeSizeCard;
 
@@ -12540,30 +12575,50 @@ async function renderShoeDetailGrid(item) {
     .filter((s) => Number.isFinite(Number(s.size)))
     .sort((a, b) => Number(a.size) - Number(b.size));
 
+  const addSizeButton =
+    '<button type="button" class="sh-detail-size-add" onclick="openShoeCollectionRestock(' +
+    escapeHtml(JSON.stringify(item.code || "")) +
+    ')"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add size</button>';
+  const sizeHeader =
+    '<div class="sh-detail-size-heading"><strong>Sizes</strong>' +
+    addSizeButton +
+    "</div>";
+  wrap.style.display = "block";
   if (!sizes.length) {
-    wrap.style.display = "none";
+    wrap.innerHTML =
+      sizeHeader +
+      '<div class="sh-detail-size-empty">No sizes added yet.</div>';
+    _updateDetailShoeSelectionBar(item.id);
     return;
   }
 
   const quantities = await Promise.all(
     sizes.map((size) => readableStockQty(size, size.id)),
   );
-
-  wrap.style.display = "block";
   wrap.innerHTML =
+    sizeHeader +
     '<div class="sh-detail-size-grid">' +
     sizes
       .map((s, index) => {
         const n = Number(s.size);
-        const selected = _selectedShoeSizes.has(n);
+        const selected =
+          _selectedShoeSizes.has(n) ||
+          (!_selectedShoeSizes.size && Number(_selectedShoeSize) === n);
         const quantity = quantities[index];
-        const state =
-          quantity <= 0 ? " out" : quantity <= LOW_STOCK_LEVEL ? " low" : "";
+        const recordOnly = isStockRecordOnly(item, s);
+        const state = recordOnly
+          ? " record"
+          : quantity <= 0
+            ? " out"
+            : quantity <= LOW_STOCK_LEVEL
+              ? " low"
+              : "";
         return (
           '<button type="button" class="sh-detail-size-btn' +
           state +
           (selected ? " selected" : "") +
           '"' +
+          (recordOnly ? " disabled" : "") +
           ' data-sh-size="' +
           n +
           '" onclick="toggleDetailShoeSize(' +
@@ -12691,6 +12746,17 @@ async function confirmBulkShoeRestock() {
   }
 
   const records = await getShoeSizes(item.code);
+  const selectedRecords = sizes.map((size) =>
+    records.find((record) => Number(record.size) === Number(size)),
+  );
+  if (
+    selectedRecords.some(
+      (record) => !record || isStockRecordOnly(item, record),
+    )
+  ) {
+    toast("Record Only sizes cannot be restocked.", "err");
+    return;
+  }
   const changed = [];
   for (const size of sizes) {
     const rec = records.find((s) => Number(s.size) === Number(size));
@@ -12703,7 +12769,12 @@ async function confirmBulkShoeRestock() {
   }
 
   const fresh = await getShoeSizes(item.code);
-  item.qty = fresh.reduce((t, s) => t + (s.qty || 0), 0);
+  item.qty = fresh.reduce(
+    (total, size) =>
+      total +
+      (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
+    0,
+  );
   item.updatedAt = new Date().toISOString();
   await dbPut("items", item);
   await recordStockInvestment(
@@ -12786,7 +12857,7 @@ function triggerSheetPhotoUpload(event) {
   });
 }
 
-async function openSheet(id) {
+async function openSheet(id, shoeSize = null) {
   if (document.getElementById("page-sell")?.classList.contains("active")) {
     const sellItem = await dbGet("items", id);
     if (!sellItem) {
@@ -12814,15 +12885,15 @@ async function openSheet(id) {
   if (!item) return;
   const t = getTypeObj(item.type);
   const sales = await dbAll("sales");
-  const itemSales = sales.filter(
+  let itemSales = sales.filter(
     (sale) =>
       String(sale.itemId) === String(id) &&
       !sale.cancelled &&
       sale.status !== "cancelled",
   );
-  const soldQty = itemSales.reduce((a, s) => a + s.qty, 0);
-  const revenue = itemSales.reduce((a, s) => a + s.revenue, 0);
-  const profitMade = itemSales.reduce((a, s) => a + s.profit, 0);
+  let soldQty = itemSales.reduce((a, s) => a + s.qty, 0);
+  let revenue = itemSales.reduce((a, s) => a + s.revenue, 0);
+  let profitMade = itemSales.reduce((a, s) => a + s.profit, 0);
 
   // Photo or emoji fallback
   const photo = getItemPhoto(id);
@@ -12876,8 +12947,12 @@ async function openSheet(id) {
   if (priceCols) priceCols.style.display = "grid";
   const sizeSec = document.getElementById("sh-shoe-sizes");
   const sizebar = document.getElementById("sh-selected-size-bar");
-  _selectedShoeSize = null; // reset selection
+  _selectedShoeSize =
+    item.isShoe && shoeSize != null ? Number(shoeSize) : null;
   _selectedShoeSizes = new Set();
+  let focusedShoeSize = null;
+  let focusedShoeQty = 0;
+  let focusedShoeRecordOnly = false;
 
   if (item.isShoe) {
     const freshSizes = await getShoeSizes(item.code);
@@ -12886,10 +12961,73 @@ async function openSheet(id) {
     );
     const totalQty = sizeQtys.reduce((total, qty) => total + qty, 0);
     item.qty = totalQty;
-    // Show shoe buy/sell from defaults
-    set("sh-buy", fmt(item.buyPrice || item.defaultBuy || 0));
-    set("sh-sell", fmt(item.sellPrice || item.defaultSell || 0));
-    set("sh-qty", totalQty + " pcs");
+    const focusedIndex =
+      shoeSize == null
+        ? -1
+        : freshSizes.findIndex(
+            (size) => String(size.size) === String(shoeSize),
+          );
+    if (shoeSize != null && focusedIndex < 0) {
+      _selectedShoeSize = null;
+      toast("Footwear size not found", "err");
+      return;
+    }
+    if (focusedIndex >= 0) {
+      focusedShoeSize = freshSizes[focusedIndex];
+      focusedShoeQty = sizeQtys[focusedIndex];
+      focusedShoeRecordOnly = isStockRecordOnly(item, focusedShoeSize);
+      itemSales = itemSales.filter(
+        (sale) =>
+          String(sale.itemSize || sale.size || "") ===
+          String(focusedShoeSize.size),
+      );
+      soldQty = itemSales.reduce((total, sale) => total + Number(sale.qty || 0), 0);
+      revenue = itemSales.reduce(
+        (total, sale) => total + Number(sale.revenue || 0),
+        0,
+      );
+      profitMade = itemSales.reduce(
+        (total, sale) => total + Number(sale.profit || 0),
+        0,
+      );
+      set(
+        "sh-code",
+        item.code + " - Size " + focusedShoeSize.size,
+      );
+      set("sh-size", "Size " + focusedShoeSize.size);
+      set(
+        "sh-buy",
+        fmt(focusedShoeSize.buyPrice || item.defaultBuy || 0),
+      );
+      set(
+        "sh-sell",
+        fmt(focusedShoeSize.sellPrice || item.defaultSell || 0),
+      );
+      set(
+        "sh-profit",
+        fmt(
+          (focusedShoeSize.sellPrice || item.defaultSell || 0) -
+            (focusedShoeSize.buyPrice || item.defaultBuy || 0),
+        ),
+      );
+      set(
+        "sh-qty",
+        focusedShoeRecordOnly
+          ? "Record Only"
+          : focusedShoeQty + " pcs",
+      );
+      set(
+        "sh-code-large",
+        item.code + " - Size " + focusedShoeSize.size,
+      );
+    } else {
+      set("sh-buy", fmt(item.buyPrice || item.defaultBuy || 0));
+      set("sh-sell", fmt(item.sellPrice || item.defaultSell || 0));
+      set("sh-qty", totalQty + " pcs");
+      set("sh-size", item.size || "-");
+      set("sh-code", item.code + (item.size ? " - " + item.size : ""));
+      set("sh-code-large", item.code + (item.size ? " - " + item.size : ""));
+    }
     if (sizeSec) sizeSec.style.display = "block";
     if (sizebar) {
       sizebar.style.display = "none";
@@ -12908,13 +13046,22 @@ async function openSheet(id) {
   // Out of stock
   const outBadge = document.getElementById("sh-out-badge");
   const sellBtn = document.getElementById("sh-sell-btn");
-  if (item.qty <= 0 && !item.isShoe && !item.isRecord) {
+  const selectedSizeOut =
+    !!focusedShoeSize &&
+    !focusedShoeRecordOnly &&
+    focusedShoeQty <= 0;
+  if (
+    selectedSizeOut ||
+    (item.qty <= 0 && !item.isShoe && !item.isRecord)
+  ) {
     if (outBadge) outBadge.style.display = "block";
     if (sellBtn) {
       sellBtn.disabled = true;
       sellBtn.style.opacity = "0.4";
       sellBtn.style.cursor = "not-allowed";
-      sellBtn.textContent = "OUT OF STOCK";
+      sellBtn.textContent = selectedSizeOut
+        ? "SIZE OUT OF STOCK"
+        : "OUT OF STOCK";
     }
   } else {
     if (outBadge) outBadge.style.display = "none";
@@ -12922,10 +13069,22 @@ async function openSheet(id) {
       sellBtn.disabled = false;
       sellBtn.style.opacity = "1";
       sellBtn.style.cursor = "pointer";
-      sellBtn.textContent = item.isShoe ? "SELECT SIZE & SELL" : "SELL";
+      sellBtn.textContent = focusedShoeSize
+        ? "SELL - SIZE " + focusedShoeSize.size
+        : item.isShoe
+          ? "SELECT SIZE & SELL"
+          : "SELL";
     }
   }
-  set("sh-total", fmt((item.buyPrice || item.buy || 0) * (item.qty || 0)));
+  set(
+    "sh-total",
+    fmt(
+      focusedShoeSize
+        ? (focusedShoeSize.buyPrice || item.defaultBuy || 0) *
+            (focusedShoeRecordOnly ? 0 : focusedShoeQty)
+        : (item.buyPrice || item.buy || 0) * (item.qty || 0),
+    ),
+  );
   set("sh-sold", soldQty);
   set("sh-revenue", fmt(revenue));
   set("sh-profit-made", fmt(profitMade));
@@ -12939,8 +13098,20 @@ async function openSheet(id) {
   const shSellBtn = document.getElementById("sh-sell-btn");
   const delBtn = document.querySelector("#detail-sheet .btn-del");
   const editBtn = document.querySelector("#detail-sheet .btn-edit");
+  const focusedSizeLabel = focusedShoeSize
+    ? " size " + focusedShoeSize.size
+    : "";
   if (editBtn)
-    editBtn.textContent = item.incomplete ? "Complete details" : "Edit";
+    editBtn.textContent = focusedShoeSize
+      ? "Edit" + focusedSizeLabel
+      : item.incomplete
+        ? "Complete details"
+        : "Edit";
+  if (delBtn) {
+    delBtn.innerHTML = focusedShoeSize
+      ? '<i class="fa-solid fa-trash"></i> Delete' + focusedSizeLabel
+      : '<i class="fa-solid fa-trash"></i> Delete';
+  }
   const restockBtn = document.querySelector(
     "#detail-sheet .detail-action-restock",
   );
@@ -12953,15 +13124,33 @@ async function openSheet(id) {
     }
   });
   if (restockBtn) {
-    const showRestock = !item.isShoe;
+    const showRestock =
+      !item.isShoe ||
+      (!!focusedShoeSize && !focusedShoeRecordOnly);
     restockBtn.style.display = showRestock ? "" : "none";
     restockBtn.style.opacity = showRestock ? "1" : "0";
     restockBtn.style.pointerEvents = showRestock ? "auto" : "none";
+    if (focusedShoeSize) {
+      restockBtn.innerHTML =
+        '<i class="fa-solid fa-boxes-stacked"></i> Restock' +
+        focusedSizeLabel;
+      restockBtn.onclick = () => {
+        const selectedSize = focusedShoeSize.size;
+        closeSheet();
+        openShoeSizeRestock(item.id, selectedSize);
+      };
+    } else {
+      restockBtn.innerHTML =
+        '<i class="fa-solid fa-boxes-stacked"></i> Restock';
+      restockBtn.onclick = () => toggleRestock();
+    }
   }
   if (actionRow) {
     actionRow.style.display = "";
     actionRow.style.justifyContent = item.isShoe
-      ? "flex-start"
+      ? focusedShoeSize && !focusedShoeRecordOnly
+        ? "space-between"
+        : "flex-start"
       : "space-between";
   }
   if (item.isShoe && restockPanel) restockPanel.style.display = "none";
@@ -12982,11 +13171,77 @@ function closeSheet() {
   if (ov) ov.style.display = "none";
 }
 
+async function deleteShoeSizeDetail(item, size) {
+  const sizeRecord = findShoeSizeRecord(await getShoeSizes(item.code), size);
+  if (!sizeRecord) {
+    toast("Footwear size not found", "err");
+    return;
+  }
+  const allSales = await dbAll("sales");
+  const hasSales = allSales.some(
+    (sale) =>
+      !sale.cancelled &&
+      sale.status !== "cancelled" &&
+      (String(sale.itemId) === String(item.id) ||
+        String(sale.itemCode || "").trim().toLowerCase() ===
+          String(item.code || "").trim().toLowerCase()) &&
+      String(sale.itemSize || sale.size || "") === String(sizeRecord.size),
+  );
+  if (hasSales) {
+    toast(
+      "Size " +
+        sizeRecord.size +
+        " has sales history and cannot be deleted. Keep it with zero stock instead.",
+      "err",
+    );
+    return;
+  }
+  if (
+    !confirm(
+      'Delete size "' +
+        sizeRecord.size +
+        '" from ' +
+        (item.name || item.code) +
+        "?",
+    )
+  )
+    return;
+
+  await cascadeDeleteRecord("shoe_sizes", sizeRecord.id, sizeRecord);
+  const remainingSizes = await getShoeSizes(item.code);
+  item.qty = remainingSizes.reduce(
+    (total, record) =>
+      total +
+      (isStockRecordOnly(item, record) ? 0 : Number(record.qty || 0)),
+    0,
+  );
+  item.qtyCache = Number(item.qty || 0);
+  item.updatedAt = new Date().toISOString();
+  await dbPut("items", item);
+  await fbSyncItem(item);
+
+  currentDetailId = null;
+  _selectedShoeSize = null;
+  _selectedShoeSizes.clear();
+  closeSheet();
+  allItems = await dbAll("items");
+  await enrichShoeItems(allItems);
+  await renderList();
+  await renderDashboard();
+  await renderSummary();
+  updateHeader();
+  toast("Size " + sizeRecord.size + " deleted", "ok");
+}
+
 async function deleteItem() {
   try {
     const toDelete = await dbGet("items", currentDetailId);
     if (!toDelete) {
       toast("Item not found", "err");
+      return;
+    }
+    if (toDelete.isShoe && _selectedShoeSize != null) {
+      await deleteShoeSizeDetail(toDelete, _selectedShoeSize);
       return;
     }
     const allSales = await dbAll("sales");
@@ -13055,7 +13310,7 @@ async function editItem() {
       UI.el("edit-id").value = "shoe_edit_" + item.id + "_" + size;
       setAddFormType(item.type || "", { skipTypeChange: true });
       renderItemUnitOptions(item.unit || "");
-      setItemMode(!!item.isRecord);
+      setItemMode(isStockRecordOnly(item, sizeRec));
       UI.el("f-code").value = item.code || "";
       UI.el("f-name").value = item.name || "";
       UI.el("f-notes").value = item.notes || "";
@@ -13487,6 +13742,7 @@ async function renderDashboard() {
     if (el) el.textContent = v;
   };
   const allItems = await dbAll("items");
+  const allShoeSizes = await dbAll("shoe_sizes");
   const allSales = await dbAll("sales");
   const range = _dashDateRange();
   const today = todayDateStr();
@@ -13512,11 +13768,13 @@ async function renderDashboard() {
     allItems.map((item) => displayStockQty(item)),
   );
   const outStk = allItems.filter(
-    (item, index) => !item.isRecord && itemQuantities[index] <= 0,
+    (item, index) =>
+      !itemMatchesTrackingFilter(item, "record", allShoeSizes) &&
+      itemQuantities[index] <= 0,
   );
   const lowStk = allItems.filter(
     (item, index) =>
-      !item.isRecord &&
+      !itemMatchesTrackingFilter(item, "record", allShoeSizes) &&
       itemQuantities[index] > 0 &&
       itemQuantities[index] <= LOW_STOCK_LEVEL,
   );
@@ -13972,25 +14230,6 @@ async function _migrateLegacyDuplicateRecords() {
   await dbPut("sync_meta", { key: marker, done: true, at: new Date().toISOString() });
 }
 
-async function refreshDuplicateManagerChip() {
-  const chip = document.getElementById("duplicate-manager-chip");
-  const label = document.getElementById("duplicate-manager-chip-label");
-  if (!chip || !label) return;
-  const manager = window.DuplicateManager;
-  if (!manager?.active || typeof window.getSyncReport !== "function") {
-    chip.hidden = true;
-    return;
-  }
-  const report = await window.getSyncReport();
-  const count = Number(report.duplicates?.pending || 0);
-  chip.hidden = count < 1;
-  label.textContent = count + " possible duplicate" + (count === 1 ? "" : "s");
-  chip.setAttribute(
-    "aria-label",
-    "Open duplicate review. " + count + " possible duplicate" + (count === 1 ? "" : "s"),
-  );
-}
-
 async function openDuplicateManagerFromChip() {
   try {
     await window.DuplicateManager.open({ entity: "items" });
@@ -14338,7 +14577,6 @@ async function initializeDuplicateManager() {
       });
     },
     notify: () => refreshDuplicateTaskNotifications(),
-    refreshStatus: () => refreshDuplicateManagerChip(),
     openManager: () => {
       showPage("list");
       showInventoryTab("duplicates");
@@ -14351,7 +14589,6 @@ async function initializeDuplicateManager() {
   if (_readInstalledPluginIds().includes("duplicate-management"))
     manager.activate();
   else manager.deactivate();
-  await refreshDuplicateManagerChip();
   return true;
 }
 
@@ -17565,6 +17802,10 @@ async function _voidSaleUnlocked(saleId, expectedRevision) {
         return;
       }
     }
+    const saleRecordOnly =
+      sale.isRecord == null
+        ? isStockRecordOnly(item, shoeSize)
+        : Boolean(sale.isRecord);
     const restoreQty = Number(sale.qty == null ? 1 : sale.qty);
     if (!Number.isInteger(restoreQty) || restoreQty < 1) {
       toast("Cannot void sale: recorded quantity is invalid", "err");
@@ -17573,9 +17814,12 @@ async function _voidSaleUnlocked(saleId, expectedRevision) {
 
     let stockItem = null;
     let stockSize = null;
-    if (item && !item.isRecord) {
+    if (item && !saleRecordOnly) {
       if (shoeSize) {
-        const available = await readableStockQty(shoeSize, shoeSize.id);
+        const available = await readableStockQty(
+          { ...shoeSize, isRecord: false },
+          shoeSize.id,
+        );
         shoeSize.qty = available + restoreQty;
         shoeSize.qtyCache = shoeSize.qty;
         shoeSize.updatedAt = new Date().toISOString();
@@ -17585,7 +17829,9 @@ async function _voidSaleUnlocked(saleId, expectedRevision) {
             total +
             (String(size.id) === String(shoeSize.id)
               ? shoeSize.qty
-              : Number(size.qty || 0)),
+              : isStockRecordOnly(item, size)
+                ? 0
+                : Number(size.qty || 0)),
           0,
         );
         stockSize = shoeSize;
@@ -18768,7 +19014,7 @@ function showUserProfile() {
     wishlist: "Wishlist",
     add: "Add Item",
     sell: "Sale",
-    operations: "Finances",
+    operations: "Business Ledger",
     settings: "Settings",
   };
   document.getElementById("profile-name").textContent = currentUser.name;
@@ -21085,7 +21331,7 @@ async function _gscSearch(raw) {
     const t = getTypeObj(item.type);
     const sell = item.sellPrice || item.sell || 0;
     const sellMin = item.sellPriceMin || 0;
-    const isRec = !!item.isRecord;
+    const isRec = itemMatchesTrackingFilter(item, "record", allSizes);
     const qty = isRec ? 0 : await displayStockQty(item);
     const sold = soldMap[item.id] || 0;
 
@@ -21330,7 +21576,8 @@ function setItemMode(isRecord) {
   if (isRecord) {
     if (qtyField) qtyField.style.display = "none";
     const qtyEl = document.getElementById("f-qty");
-    if (qtyEl) qtyEl.value = "0";
+    const editId = UI.el("edit-id")?.value || "";
+    if (qtyEl && !editId.startsWith("shoe_edit_")) qtyEl.value = "0";
   } else {
     if (qtyField) qtyField.style.removeProperty("display");
   }
@@ -22548,7 +22795,6 @@ function businessLedgerStockValue(items, shoeSizes) {
   let value = 0;
   let unknownCostCount = 0;
   for (const item of items) {
-    if (item.isRecord) continue;
     const unitCost = businessLedgerRecordedValue(
       item.buyPrice,
       item.buy,
@@ -22556,6 +22802,7 @@ function businessLedgerStockValue(items, shoeSizes) {
     );
     if (item.isShoe) {
       for (const size of sizesByItem.get(String(item.id)) || []) {
+        if (isStockRecordOnly(item, size)) continue;
         const rawQty = size.qtyCache ?? size.qty ?? 0;
         const qty = rawQty === "" ? NaN : Number(rawQty);
         const cost = businessLedgerRecordedValue(
@@ -22569,6 +22816,7 @@ function businessLedgerStockValue(items, shoeSizes) {
       }
       continue;
     }
+    if (item.isRecord) continue;
     const rawQty = item.qtyCache ?? item.qty ?? 0;
     const qty = rawQty === "" ? NaN : Number(rawQty);
     if (!Number.isFinite(qty) || qty <= 0) continue;
@@ -22587,20 +22835,22 @@ function businessLedgerStockRetailValue(items, shoeSizes) {
   }
   let value = 0;
   for (const item of items) {
-    if (item.isRecord) continue;
     const unitPrice = businessLedgerRecordedValue(
       item.sellPrice,
       item.sell,
       item.defaultSell,
     );
+    if (!item.isShoe && item.isRecord) continue;
     const quantities = item.isShoe
-      ? (sizesByItem.get(String(item.id)) || []).map((size) => {
-          const rawPrice = size.sellPrice ?? size.sell;
-          return {
-            qty: size.qtyCache ?? size.qty ?? 0,
-            price: businessLedgerRecordedValue(rawPrice, unitPrice),
-          };
-        })
+      ? (sizesByItem.get(String(item.id)) || [])
+          .filter((size) => !isStockRecordOnly(item, size))
+          .map((size) => {
+            const rawPrice = size.sellPrice ?? size.sell;
+            return {
+              qty: size.qtyCache ?? size.qty ?? 0,
+              price: businessLedgerRecordedValue(rawPrice, unitPrice),
+            };
+          })
       : [{ qty: item.qtyCache ?? item.qty ?? 0, price: unitPrice }];
     for (const stock of quantities) {
       const qty = stock.qty === "" ? NaN : Number(stock.qty);
@@ -22637,6 +22887,12 @@ function buildBusinessLedgerData(
     stockCostAdjustments: 0,
   };
   const itemById = new Map(items.map((item) => [String(item.id), item]));
+  const shoeSizeByKey = new Map(
+    shoeSizes.map((size) => [
+      String(size.itemId) + "::" + String(size.size),
+      size,
+    ]),
+  );
   const addEntry = (entry, effects) => {
     entry.accountingEffects = effects;
     entry.cashEffect = Number(effects.cash || 0);
@@ -22660,9 +22916,15 @@ function buildBusinessLedgerData(
     const rawQty = sale.qty == null || sale.qty === "" ? 1 : Number(sale.qty);
     const qty = Number.isFinite(rawQty) && rawQty >= 0 ? rawQty : 0;
     const item = itemById.get(String(sale.itemId));
+    const shoeSize =
+      item?.isShoe && (sale.itemSize || sale.size) != null
+        ? shoeSizeByKey.get(
+            String(item.id) + "::" + String(sale.itemSize || sale.size),
+          )
+        : null;
     const isRecord =
       sale.isRecord === undefined || sale.isRecord === null
-        ? Boolean(item?.isRecord)
+        ? isStockRecordOnly(item, shoeSize)
         : Boolean(sale.isRecord);
     const rawBuyPrice = sale.buyPrice ?? item?.buyPrice ?? item?.buy;
     const buyPrice =
@@ -23045,10 +23307,18 @@ function showBusinessLedgerCardInfo(cardKey) {
     return;
   }
   title.textContent = info.title;
+  calculation.hidden = false;
   calculation.textContent = info.calculation;
   description.textContent = info.description;
   const entries = document.getElementById("business-ledger-info-entries");
   if (entries) entries.hidden = true;
+  const viewEntriesButton = document.getElementById(
+    "business-ledger-info-view-entries",
+  );
+  if (viewEntriesButton) {
+    viewEntriesButton.hidden = false;
+    viewEntriesButton.onclick = () => showBusinessLedgerCardEntries(cardKey);
+  }
   dialog.showModal();
 }
 
@@ -23212,7 +23482,6 @@ function businessLedgerCardEntryRows(
     }
     const rows = [];
     for (const item of items) {
-      if (item.isRecord) continue;
       const itemName = item.name || item.code || "Unnamed item";
       const unitCost = businessLedgerRecordedValue(
         item.buyPrice,
@@ -23221,12 +23490,17 @@ function businessLedgerCardEntryRows(
       );
       if (item.isShoe) {
         for (const size of sizesByItem.get(String(item.id)) || []) {
+          const recordOnly = isStockRecordOnly(item, size);
           const quantity = businessLedgerRecordedValue(
             size.qtyCache,
             size.qty,
             0,
           );
-          if (!Number.isFinite(quantity) || quantity <= 0) continue;
+          if (
+            !recordOnly &&
+            (!Number.isFinite(quantity) || quantity <= 0)
+          )
+            continue;
           const cost = businessLedgerRecordedValue(
             size.buyPrice,
             size.buy,
@@ -23235,37 +23509,48 @@ function businessLedgerCardEntryRows(
           rows.push({
             date: "",
             label: itemName + " · size " + (size.size || "?"),
-            description:
-              quantity +
-              " in stock × " +
-              (Number.isFinite(cost) && cost >= 0
-                ? fmtN(cost) + " unit cost"
-                : "unit cost not recorded"),
+            description: recordOnly
+              ? "Record Only; this size is not included in tracked stock."
+              : quantity +
+                " in stock × " +
+                (Number.isFinite(cost) && cost >= 0
+                  ? fmtN(cost) + " unit cost"
+                  : "unit cost not recorded"),
             amount:
-              Number.isFinite(cost) && cost >= 0 ? quantity * cost : null,
+              !recordOnly && Number.isFinite(cost) && cost >= 0
+                ? quantity * cost
+                : null,
+            itemId: item.id,
+            sizeId: size.id,
+            recordOnly,
           });
         }
         continue;
       }
+      const recordOnly = Boolean(item.isRecord);
       const quantity = businessLedgerRecordedValue(
         item.qtyCache,
         item.qty,
         0,
       );
-      if (!Number.isFinite(quantity) || quantity <= 0) continue;
+      if (!recordOnly && (!Number.isFinite(quantity) || quantity <= 0))
+        continue;
       rows.push({
         date: "",
         label: itemName,
-        description:
-          quantity +
-          " in stock × " +
-          (Number.isFinite(unitCost) && unitCost >= 0
-            ? fmtN(unitCost) + " unit cost"
-            : "unit cost not recorded"),
+        description: recordOnly
+          ? "Record Only; stock quantity is not tracked."
+          : quantity +
+            " in stock × " +
+            (Number.isFinite(unitCost) && unitCost >= 0
+              ? fmtN(unitCost) + " unit cost"
+              : "unit cost not recorded"),
         amount:
-          Number.isFinite(unitCost) && unitCost >= 0
+          !recordOnly && Number.isFinite(unitCost) && unitCost >= 0
             ? quantity * unitCost
             : null,
+        itemId: item.id,
+        recordOnly,
       });
     }
     return rows;
@@ -23392,6 +23677,9 @@ async function showBusinessLedgerCardEntries(cardKey) {
       "business-ledger-info-description",
     );
     const details = document.getElementById("business-ledger-info-entries");
+    const viewEntriesButton = document.getElementById(
+      "business-ledger-info-view-entries",
+    );
     if (
       !dialog ||
       !title ||
@@ -23403,51 +23691,90 @@ async function showBusinessLedgerCardEntries(cardKey) {
       toast("Card details are unavailable", "err");
       return;
     }
+    if (viewEntriesButton) viewEntriesButton.hidden = true;
     title.textContent = info.title + " details";
-    calculation.textContent =
-      rows.length + " entr" + (rows.length === 1 ? "y" : "ies");
-    description.textContent =
+    calculation.hidden = true;
+    const trackedRowCount = rows.filter((row) => !row.recordOnly).length;
+    const recordOnlyRowCount = rows.length - trackedRowCount;
+    const entryCount =
+      trackedRowCount +
+      " tracked entr" +
+      (trackedRowCount === 1 ? "y" : "ies") +
+      (recordOnlyRowCount
+        ? ", " + recordOnlyRowCount + " Record Only"
+        : "");
+    const entryDescription =
       cardKey === "trackedStock"
         ? "Current tracked inventory quantities and recorded buy costs."
         : cardKey === "moneyIn" || cardKey === "moneyOut"
           ? "Transactions matching the selected period and direction."
           : "All transactions through the selected period end are included; the direction filter does not change balance details.";
+    description.textContent = entryCount + " — " + entryDescription;
     details.innerHTML = rows.length
-      ? '<div class="ledger-card-detail-table-wrap"><table class="ledger-card-detail-table"><thead><tr><th>Date</th><th>Entry</th><th class="ledger-detail-amount">Amount</th></tr></thead><tbody>' +
+      ? '<div class="ledger-card-detail-table-wrap"><table class="ledger-card-detail-table"><thead><tr>' +
+        (cardKey === "trackedStock"
+          ? "<th>Entry</th><th class=\"ledger-detail-amount\">Cost</th><th>Track stock</th>"
+          : '<th>Date</th><th>Entry</th><th class="ledger-detail-amount">Amount</th>') +
+        "</tr></thead><tbody>" +
         rows
           .map((row) => {
             const dateParts = businessLedgerDateParts(row.date, "—");
             const amountLabel =
-              row.amount === null || !Number.isFinite(Number(row.amount))
+              row.recordOnly
+                ? "Not tracked"
+                : row.amount === null || !Number.isFinite(Number(row.amount))
                 ? "Not recorded"
                 : (row.amount > 0 ? "+" : row.amount < 0 ? "−" : "") +
                   fmtN(Math.abs(row.amount));
             return (
-              '<tr><td class="ledger-card-detail-date">' +
-              (dateParts.weekday
-                ? '<span class="ledger-card-detail-weekday">' +
-                  escapeHtml(dateParts.weekday) +
-                  "</span>"
-                : "") +
-              escapeHtml(dateParts.date) +
-              "</td><td><strong>" +
-              escapeHtml(row.label) +
-              "</strong>" +
+              "<tr>" +
+              (cardKey === "trackedStock"
+                ? ""
+                : '<td class="ledger-card-detail-date">' +
+                  (dateParts.weekday
+                    ? '<span class="ledger-card-detail-weekday">' +
+                      escapeHtml(dateParts.weekday) +
+                      "</span>"
+                    : "") +
+                  escapeHtml(dateParts.date) +
+                  "</td>") +
+              "<td>" +
+              (cardKey === "trackedStock" && row.itemId != null
+                ? '<button type="button" class="ledger-card-detail-entry-button" data-stock-item-id="' +
+                  escapeHtml(String(row.itemId)) +
+                  '" onclick="openBusinessLedgerStockEntry(this.dataset.stockItemId)"><strong>' +
+                  escapeHtml(row.label) +
+                  "</strong></button>"
+                : "<strong>" + escapeHtml(row.label) + "</strong>") +
               (row.description
                 ? '<span class="ledger-card-detail-description">' +
                   escapeHtml(row.description) +
                   "</span>"
                 : "") +
-              "</td><td class=\"ledger-detail-amount\">" +
-              escapeHtml(amountLabel) +
-              "</td></tr>"
+              "</td>" +
+              (cardKey === "trackedStock"
+                ? '<td class="ledger-detail-amount">' +
+                  escapeHtml(amountLabel) +
+                  '</td><td><label class="ledger-stock-tracking-control"><span>UnTrack</span><input type="checkbox" data-stock-item-id="' +
+                  escapeHtml(String(row.itemId)) +
+                  '" data-stock-size-id="' +
+                  escapeHtml(row.sizeId == null ? "" : String(row.sizeId)) +
+                  '" aria-label="Track stock for ' +
+                  escapeHtml(row.label) +
+                  '"' +
+                  (row.recordOnly ? "" : " checked") +
+                  ' onchange="setBusinessLedgerStockTracking(this)"><span class="ledger-stock-tracking-switch" aria-hidden="true"></span></label></td>'
+                : '<td class="ledger-detail-amount">' +
+                  escapeHtml(amountLabel) +
+                  "</td>") +
+              "</tr>"
             );
           })
           .join("") +
         "</tbody></table></div>"
       : '<div class="ledger-card-detail-empty">No entries are associated with this card yet.</div>';
     details.hidden = false;
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
   } catch (error) {
     console.error("[showBusinessLedgerCardEntries]", error);
     toast("Could not load card details: " + error.message, "err");
@@ -23464,6 +23791,79 @@ function bindBusinessLedgerSummaryActions() {
         showBusinessLedgerCardEntries(row.dataset.ledgerCard);
   }
 }
+
+async function setBusinessLedgerStockTracking(toggle) {
+  if (!toggle) return;
+  const trackStock = Boolean(toggle.checked);
+  toggle.disabled = true;
+  try {
+    const itemId = Number(toggle.dataset.stockItemId);
+    const item = Number.isFinite(itemId) ? await dbGet("items", itemId) : null;
+    if (!item) throw new Error("Inventory item not found.");
+
+    if (item.isShoe) {
+      const sizeId = Number(toggle.dataset.stockSizeId);
+      const size =
+        Number.isFinite(sizeId) && sizeId > 0
+          ? await dbGet("shoe_sizes", sizeId)
+          : null;
+      if (!size || String(size.itemId) !== String(item.id))
+        throw new Error("The footwear size is no longer available.");
+      size.isRecord = !trackStock;
+      size.updatedAt = new Date().toISOString();
+      await dbPut("shoe_sizes", size);
+      await fbSyncShoeSize(size);
+      const sizes = await getShoeSizes(item.code);
+      item.qty = sizes.reduce(
+        (total, record) =>
+          total +
+          (isStockRecordOnly(item, record) ? 0 : Number(record.qty || 0)),
+        0,
+      );
+      item.qtyCache = Number(item.qty || 0);
+      item.updatedAt = new Date().toISOString();
+      await dbPut("items", item);
+      await fbSyncItem(item);
+    } else {
+      if (toggle.dataset.stockSizeId)
+        throw new Error("Invalid stock tracking entry.");
+      item.isRecord = !trackStock;
+      item.updatedAt = new Date().toISOString();
+      item.updatedBy = currentUser ? currentUser.username : "system";
+      await dbPut("items", item);
+      await fbSyncItem(item);
+    }
+
+    scheduleSync(50);
+    await renderList();
+    await renderDashboard();
+    updateHeader();
+    await renderBusinessLedger();
+    await showBusinessLedgerCardEntries("trackedStock");
+    toast(
+      trackStock ? "Stock tracking enabled" : "Item set to Record Only",
+      "ok",
+    );
+  } catch (error) {
+    toggle.checked = !trackStock;
+    console.error("[setBusinessLedgerStockTracking]", error);
+    toast(
+        "Could not update stock tracking: " + (error.message || "Unknown error"),
+        "err",
+    );
+  } finally {
+    toggle.disabled = false;
+  }
+}
+window.setBusinessLedgerStockTracking = setBusinessLedgerStockTracking;
+
+function openBusinessLedgerStockEntry(itemId) {
+  const dialog = document.getElementById("business-ledger-info-dialog");
+  if (dialog?.open && typeof dialog.close === "function") dialog.close();
+  const numericId = Number(itemId);
+  openSheet(Number.isFinite(numericId) ? numericId : itemId);
+}
+window.openBusinessLedgerStockEntry = openBusinessLedgerStockEntry;
 
 async function renderBusinessLedger() {
   const [finances, sales, customerTransactions, items, shoeSizes, businessDays] =
@@ -23739,11 +24139,23 @@ async function updateBusinessLedgerForm() {
     }
     const options = ['<option value="">Choose tracked item *</option>'];
     items
-      .filter((item) => !item.isRecord)
+      .filter((item) =>
+        item.isShoe
+          ? sizes.some(
+              (size) =>
+                String(size.itemId) === String(item.id) &&
+                !isStockRecordOnly(item, size),
+            )
+          : !item.isRecord,
+      )
       .forEach((item) => {
         if (item.isShoe) {
           sizes
-            .filter((size) => String(size.itemId) === String(item.id))
+            .filter(
+              (size) =>
+                String(size.itemId) === String(item.id) &&
+                !isStockRecordOnly(item, size),
+            )
             .forEach((size) => {
               options.push(
                 '<option value="' +
@@ -23805,7 +24217,7 @@ async function previewBusinessLedgerStockValue() {
   }
   try {
     const item = await dbGet("items", itemId);
-    if (!item || item.isRecord) {
+    if (!item) {
       amountInput.value = "";
       return;
     }
@@ -23816,7 +24228,14 @@ async function previewBusinessLedgerStockValue() {
         amountInput.value = "";
         return;
       }
+      if (isStockRecordOnly(item, size)) {
+        amountInput.value = "";
+        return;
+      }
       cost = Number(size.buyPrice ?? size.buy ?? cost);
+    } else if (item.isRecord) {
+      amountInput.value = "";
+      return;
     }
     amountInput.value =
       Number.isFinite(cost) && cost >= 0 ? String(cost * qty) : "";
@@ -23910,7 +24329,7 @@ async function _saveBusinessLedgerEntry() {
     const [itemIdText, sizeIdText] = target.split("::");
     const itemId = Number(itemIdText);
     const item = itemId ? await dbGet("items", itemId) : null;
-    if (!item || item.isRecord)
+    if (!item)
       return Validate.fail("Choose a tracked item", "ledger-stock-item");
     stockSizeId = sizeIdText || null;
     stockItemId = item.id;
@@ -23925,8 +24344,12 @@ async function _saveBusinessLedgerEntry() {
       const size = await dbGet("shoe_sizes", Number(stockSizeId));
       if (!size || String(size.itemId) !== String(item.id))
         return Validate.fail("Choose a valid shoe size", "ledger-stock-item");
+      if (isStockRecordOnly(item, size))
+        return Validate.fail("Choose a tracked shoe size", "ledger-stock-item");
       targetRecord = size;
       cost = Number(size.buyPrice ?? size.buy ?? cost);
+    } else if (item.isRecord) {
+      return Validate.fail("Choose a tracked item", "ledger-stock-item");
     }
     if (!Number.isFinite(cost) || cost < 0)
       return Validate.fail(
@@ -24683,7 +25106,12 @@ async function saveShoeItems(baseCode, baseName, type) {
   }
 
   const allSz = await getShoeSizes(baseCode);
-  product.qty = allSz.reduce((t, s) => t + s.qty, 0);
+  product.qty = allSz.reduce(
+    (total, size) =>
+      total +
+      (isStockRecordOnly(product, size) ? 0 : Number(size.qty || 0)),
+    0,
+  );
   await dbPut("items", product);
   await recordStockInvestment(product, stockCost, stockQty, "Shoe stock");
   await markWishlistStockedForItem(product);
@@ -24726,6 +25154,10 @@ async function openShoeSizeRestock(itemId, size) {
     (await ensureShoeSizeRecord(item, size));
   if (!sizeRec) {
     toast("Size record not found", "err");
+    return;
+  }
+  if (isStockRecordOnly(item, sizeRec)) {
+    toast("Record Only sizes cannot be restocked. Turn on stock tracking first.", "err");
     return;
   }
   closeShoeSizeActions();

@@ -646,18 +646,6 @@
       <span id="sync-status-last" class="global-sync-last" hidden></span>
       <i class="fa-solid fa-chevron-right global-sync-chevron" aria-hidden="true"></i>
     </button>
-    <button
-      type="button"
-      id="duplicate-manager-chip"
-      class="duplicate-manager-chip"
-      onclick="openDuplicateManagerFromChip()"
-      hidden
-      aria-label="Open duplicate review"
-    >
-      <i class="fa-solid fa-clone" aria-hidden="true"></i>
-      <span id="duplicate-manager-chip-label">0 possible duplicates</span>
-    </button>
-
     <!-- Sync plugin panel -->
     <div
       id="notif-backdrop"
@@ -704,7 +692,7 @@
 
     <!-- ==============================================================
      BOTTOM NAVIGATION BAR
-     Nav: Dashboard - Inventory - Sales - Finances - Settings
+     Nav: Dashboard - Inventory - Sales - Business Ledger - Settings
      Role-gated: app.js hides tabs based on currentUser.tabs[]
      Day reconciliation does not lock or gray out the other tabs
      ============================================================== -->
@@ -714,7 +702,7 @@
       </button>
       <button
         class="nav-btn"
-        onclick="showPage('inventory')"
+        onclick="navigateToInventory()"
         id="tab-inventory"
       >
         <span class="icon"><i class="fa-solid fa-boxes-stacked"></i></span
@@ -729,7 +717,7 @@
         id="tab-operations"
       >
         <span class="icon"><i class="fa-solid fa-briefcase"></i></span
-        >Finances
+        >Business Ledger
       </button>
       <button class="nav-btn" onclick="showPage('settings')" id="tab-settings">
         <span class="icon"><i class="fa-solid fa-gear"></i></span>Settings
@@ -1020,7 +1008,7 @@
     <div class="page" id="page-operations" style="padding: 12px 12px 0">
       <div class="ops-header">
         <div>
-          <div class="stock-title">Finances</div>
+          <div class="stock-title">Business Ledger</div>
         </div>
       </div>
       <div id="ops-finances-slot"></div>
@@ -1038,14 +1026,14 @@
             class="add-select"
             onchange="changeBusinessLedgerPeriod(this.value)"
           >
-            <option value="today" selected>Today</option>
+            <option value="today">Today</option>
             <option value="yesterday">Yesterday</option>
             <option value="week">This Week</option>
             <option value="prev_week">Last Week</option>
             <option value="month">This Month</option>
             <option value="prev_month">Last Month</option>
             <option value="custom">Custom range</option>
-            <option value="all">All</option>
+            <option value="all" selected>All</option>
           </select>
         </div>
         <div id="ledger-custom-range" class="ledger-custom-range" hidden>
@@ -1079,19 +1067,19 @@
           </thead>
           <tbody>
             <tr class="ledger-summary-row" id="ledger-net-kpi" data-ledger-card="availableFunds">
-              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Available Funds</button><button type="button" class="ledger-info-button" aria-label="Information about Available Funds" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('availableFunds')">i</button></div></th>
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button" onclick="showBusinessLedgerCardEntries('availableFunds')">Available Funds</button><button type="button" class="ledger-info-button" aria-label="Information about Available Funds" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('availableFunds')">i</button></div></th>
               <td class="ledger-summary-value" id="ledger-net">0</td>
             </tr>
             <tr class="ledger-summary-row is-positive" data-ledger-card="trackedStock">
-              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Stock Cost</button><button type="button" class="ledger-info-button" aria-label="Information about Stock Cost" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('trackedStock')">i</button></div></th>
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button" onclick="showBusinessLedgerCardEntries('trackedStock')">Stock Cost</button><button type="button" class="ledger-info-button" aria-label="Information about Stock Cost" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('trackedStock')">i</button></div></th>
               <td class="ledger-summary-value" id="ledger-stock-value">0</td>
             </tr>
             <tr class="ledger-summary-row" id="ledger-receivables-kpi" data-ledger-card="customerCredit">
-              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button"><span id="ledger-receivables-label">Customer Credit (Deni Letu)</span></button><button type="button" class="ledger-info-button" aria-label="Information about Customer Credit" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('customerCredit')">i</button></div></th>
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button" onclick="showBusinessLedgerCardEntries('customerCredit')"><span id="ledger-receivables-label">Customer Credit (Deni Letu)</span></button><button type="button" class="ledger-info-button" aria-label="Information about Customer Credit" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('customerCredit')">i</button></div></th>
               <td class="ledger-summary-value" id="ledger-receivables">0</td>
             </tr>
             <tr class="ledger-summary-row" id="ledger-net-position-kpi" data-ledger-card="netPosition">
-              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Net Business Position</button><button type="button" class="ledger-info-button" aria-label="Information about Net Business Position" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('netPosition')">i</button></div></th>
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button" onclick="showBusinessLedgerCardEntries('netPosition')">Net Business Position</button><button type="button" class="ledger-info-button" aria-label="Information about Net Business Position" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('netPosition')">i</button></div></th>
               <td class="ledger-summary-value" id="ledger-net-position">0</td>
             </tr>
           </tbody>
@@ -1108,6 +1096,7 @@
         <p id="business-ledger-info-description"></p>
         <div id="business-ledger-info-entries" class="ledger-card-detail-entries" hidden></div>
         <form method="dialog" class="ledger-info-footer">
+          <button type="button" id="business-ledger-info-view-entries" class="ledger-info-view-entries">View entries</button>
           <button type="submit" class="ledger-info-done">Done</button>
         </form>
       </dialog>

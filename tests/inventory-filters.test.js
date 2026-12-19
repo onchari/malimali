@@ -40,7 +40,10 @@ for (const appPath of [
     const source = fs.readFileSync(appPath, "utf8");
     const context = vm.createContext({});
     vm.runInContext(
-      extractFunction(source, "itemMatchesTrackingFilter"),
+      [
+        extractFunction(source, "isStockRecordOnly"),
+        extractFunction(source, "itemMatchesTrackingFilter"),
+      ].join("\n"),
       context,
     );
 
@@ -50,7 +53,7 @@ for (const appPath of [
     );
     assert.equal(
       context.itemMatchesTrackingFilter({ isRecord: undefined }, "record"),
-      true,
+      false,
     );
     assert.equal(
       context.itemMatchesTrackingFilter({ isRecord: false }, "track"),
@@ -64,6 +67,271 @@ for (const appPath of [
       context.itemMatchesTrackingFilter({ isRecord: false }, "all"),
       true,
     );
+    const shoe = { id: 8, code: "SH-1", isShoe: true, isRecord: true };
+    const shoeSizes = [
+      { itemId: 8, itemCode: "SH-1", isRecord: false },
+      { itemId: 8, itemCode: "SH-1", isRecord: true },
+    ];
+    assert.equal(
+      context.itemMatchesTrackingFilter(shoe, "track", shoeSizes),
+      true,
+    );
+    assert.equal(
+      context.itemMatchesTrackingFilter(shoe, "record", shoeSizes),
+      false,
+    );
+    assert.equal(
+      context.itemMatchesTrackingFilter(
+        shoe,
+        "record",
+        shoeSizes.map((size) => ({ ...size, isRecord: true })),
+      ),
+      true,
+    );
+  });
+
+  test("inventory floating actions mount outside the scrolling stock list", () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const actions = {};
+    const makePage = () => ({
+      classList: { remove() {}, add() {} },
+      querySelector: () => actions,
+    });
+    const stockPage = makePage();
+    const wishPage = makePage();
+    const addPage = makePage();
+    let mountedActions = null;
+    const slots = {
+      "inventory-stock-slot": { appendChild() {} },
+      "inventory-wishlist-slot": { appendChild() {} },
+      "inventory-stock-control-slot": {},
+      "inventory-add-slot": { appendChild() {} },
+      "inventory-duplicates-slot": {},
+      "page-list": stockPage,
+      "page-wishlist": wishPage,
+      "page-add": addPage,
+    };
+    const context = vm.createContext({
+      _inventoryMounted: false,
+      document: {
+        getElementById: (id) => slots[id] || null,
+        body: { appendChild(element) { mountedActions = element; } },
+      },
+    });
+    vm.runInContext(extractFunction(source, "mountInventoryPage"), context);
+
+    context.mountInventoryPage();
+
+    assert.equal(mountedActions, actions);
+    assert.equal(context._inventoryMounted, true);
+  });
+
+  test("Inventory navigation closes open areas and returns to the stock list", () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const shell = fs.readFileSync(path.join(root, "index.html"), "utf8");
+    assert.match(
+      shell,
+      /<button\s+class="nav-btn"\s+onclick="navigateToInventory\(\)"\s+id="tab-inventory"/,
+    );
+    const classes = new Set(["open", "active"]);
+    const closed = [];
+    const overlay = {
+      classList: {
+        remove(name) {
+          classes.delete(name);
+        },
+      },
+    };
+    const context = vm.createContext({
+      _activeInventoryTab: "wishlist",
+      _selectedShoeSize: 42,
+      _selectedShoeSizes: new Set([42]),
+      closeSheet: () => closed.push("detail"),
+      closeSellModal: () => closed.push("sale"),
+      closeShoeSizeActions: () => closed.push("size"),
+      closeBulkShoeRestock: () => closed.push("bulk"),
+      closeStockMonitor: () => closed.push("monitor"),
+      closeWishlistDetail: () => closed.push("wishlist"),
+      closePhotoImport: () => closed.push("photo"),
+      closeSaleDetailSheet: () => closed.push("sale-detail"),
+      closePastSessionSheet: () => closed.push("past-session"),
+      closeDuplicateDecisionDialog: () => closed.push("duplicates"),
+      document: { querySelectorAll: () => [overlay] },
+      showPage: (page) => closed.push(page),
+      window: {},
+    });
+    vm.runInContext(
+      extractFunction(source, "navigateToInventory"),
+      context,
+    );
+
+    context.navigateToInventory();
+
+    assert.equal(context._activeInventoryTab, "stock");
+    assert.equal(context._selectedShoeSize, null);
+    assert.equal(context._selectedShoeSizes.size, 0);
+    assert.deepEqual([...classes], []);
+    assert.equal(closed.includes("inventory"), true);
+  });
+
+  test("inventory floating actions omit Sell", () => {
+    const inventoryHtml = fs.readFileSync(
+      path.join(root, "Inventory", "inventory.html"),
+      "utf8",
+    );
+    assert.match(inventoryHtml, /inventory-floating-action-add/);
+    assert.doesNotMatch(inventoryHtml, /inventory-floating-action-scan/);
+    assert.doesNotMatch(inventoryHtml, /inventory-floating-action-sell/);
+    assert.equal(
+      (inventoryHtml.match(/class="inventory-floating-action /g) || []).length,
+      1,
+    );
+  });
+
+  test("inventory floating action sits closer to the bottom navigation", () => {
+    const styles = fs.readFileSync(
+      path.join(root, "Inventory", "inventory.css"),
+      "utf8",
+    );
+    assert.match(styles, /\.inventory-floating-actions\s*\{[^}]*position:\s*fixed/s);
+    assert.match(styles, /\.inventory-floating-actions\s*\{[^}]*bottom:\s*calc\(80px \+ env\(safe-area-inset-bottom\)\)/s);
+  });
+
+  test("Add Item floating action uses a translucent background", () => {
+    const styles = fs.readFileSync(
+      path.join(root, "Inventory", "inventory.css"),
+      "utf8",
+    );
+    assert.match(
+      styles,
+      /\.inventory-floating-action-add\s*\{[^}]*background:\s*rgba\(0,\s*128,\s*105,\s*0\.78\)/s,
+    );
+  });
+
+  test("inventory category filters size to their labels with pill-shaped edges", () => {
+    const styles = fs.readFileSync(
+      path.join(root, "Inventory", "inventory.css"),
+      "utf8",
+    );
+    assert.match(
+      styles,
+      /\.inventory-category-chip\s*\{[^}]*height:\s*30px[^}]*width:\s*auto[^}]*flex:\s*0 0 auto[^}]*padding:\s*0 12px[^}]*border-radius:\s*999px/s,
+    );
+  });
+
+  test("opening a footwear size uses the shared item detail sheet", async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    let openSheetArgs = null;
+    const context = vm.createContext({
+      dbAll: async () => [{ id: 8, code: "SH-1", isShoe: true }],
+      getShoeSizes: async () => [{ id: 21, size: 42 }],
+      findShoeSizeRecord: (sizes, size) =>
+        sizes.find((record) => String(record.size) === String(size)),
+      document: { getElementById: () => null },
+      openSheet: async (...args) => {
+        openSheetArgs = args;
+      },
+      toast() {},
+    });
+    vm.runInContext(
+      "async " + extractFunction(source, "openShoeSizeCard"),
+      context,
+    );
+
+    await context.openShoeSizeCard("SH-1", 42);
+
+    assert.deepEqual(openSheetArgs, [8, 42]);
+  });
+
+  test("deleting a footwear size removes only that size and refreshes tracked total", async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const item = { id: 8, code: "SH-1", name: "Runner", isShoe: true };
+    const sizes = [
+      { id: 21, itemId: 8, itemCode: "SH-1", size: 41, qty: 4 },
+      {
+        id: 22,
+        itemId: 8,
+        itemCode: "SH-1",
+        size: 42,
+        qty: 6,
+        isRecord: true,
+      },
+    ];
+    let persistedItem = null;
+    const context = vm.createContext({
+      getShoeSizes: async () => sizes,
+      findShoeSizeRecord: (records, size) =>
+        records.find((record) => String(record.size) === String(size)),
+      dbAll: async () => [],
+      confirm: () => true,
+      cascadeDeleteRecord: async (_store, id) => {
+        const index = sizes.findIndex((record) => record.id === id);
+        if (index >= 0) sizes.splice(index, 1);
+      },
+      isStockRecordOnly: (parent, size) =>
+        size?.isRecord != null ? size.isRecord : Boolean(parent.isRecord),
+      dbPut: async (_store, record) => {
+        persistedItem = record;
+      },
+      fbSyncItem: async () => {},
+      currentDetailId: 8,
+      _selectedShoeSize: 42,
+      _selectedShoeSizes: new Set([42]),
+      closeSheet() {},
+      allItems: [item],
+      dbAllItems: [item],
+      enrichShoeItems: async () => {},
+      renderList: async () => {},
+      renderDashboard: async () => {},
+      renderSummary: async () => {},
+      updateHeader() {},
+      toast() {},
+      console: { error() {} },
+    });
+    context.dbAll = async (store) => (store === "sales" ? [] : [item]);
+    vm.runInContext(
+      "async " + extractFunction(source, "deleteShoeSizeDetail"),
+      context,
+    );
+
+    await context.deleteShoeSizeDetail(item, 42);
+
+    assert.deepEqual(sizes.map((record) => record.size), [41]);
+    assert.equal(persistedItem.qty, 4);
+    assert.equal(context.currentDetailId, null);
+    assert.equal(context._selectedShoeSize, null);
+  });
+
+  test("Record Only mode preserves footwear size quantity while editing", () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const classes = () => ({ toggle() {} });
+    const fields = {
+      "edit-id": { value: "shoe_edit_8_41" },
+      "f-qty": { value: "5" },
+      "f-stock-row": {
+        style: { display: "", removeProperty() { this.display = ""; } },
+      },
+      "page-add": { classList: classes() },
+      "mode-toggle-input": { checked: false },
+      "item-mode-toggle": { classList: classes() },
+      "mode-opt-record": { classList: classes() },
+      "mode-opt-track": { classList: classes() },
+      "record-mode-note": { classList: classes() },
+      "record-mode-message": { textContent: "" },
+    };
+    const context = vm.createContext({
+      UI: { el: (id) => fields[id] || null },
+      document: { getElementById: (id) => fields[id] || null },
+      renderItemUnitOptions() {},
+      applyAddFormFootwearUI() {},
+      isAddFormFootwearContext: () => true,
+    });
+    vm.runInContext(extractFunction(source, "setItemMode"), context);
+
+    context.setItemMode(true);
+
+    assert.equal(fields["f-qty"].value, "5");
+    assert.equal(fields["mode-toggle-input"].checked, false);
   });
 
   test(`inventory filter controls render in ${path.relative(root, appPath)}`, () => {
@@ -725,6 +993,7 @@ test("inventory list renders every filtered item without pagination", async () =
     path.join(root, "Inventory", "inventory-items.js"),
     "utf8",
   );
+  const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
   const items = Array.from({ length: 51 }, (_, index) => ({
     id: index + 1,
     code: `GEN-${index + 1}`,
@@ -777,6 +1046,7 @@ test("inventory list renders every filtered item without pagination", async () =
     updateHeader() {},
     _gscScore: () => 0,
   });
+  vm.runInContext(extractFunction(appSource, "isStockRecordOnly"), context);
   vm.runInContext(
     `async ${extractFunction(source, "renderInventoryStockTable")}`,
     context,

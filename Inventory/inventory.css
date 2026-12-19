@@ -643,7 +643,7 @@
 .inventory-floating-actions {
   position: fixed;
   right: 16px;
-  bottom: calc(96px + env(safe-area-inset-bottom));
+  bottom: calc(80px + env(safe-area-inset-bottom));
   z-index: 120;
   display: none;
   flex-direction: column;
@@ -676,11 +676,6 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
 .inventory-floating-action-add {
   border-color: rgba(23, 107, 77, 0.72);
   background: rgba(23, 107, 77, 0.78);
-  color: #fff;
-}
-.inventory-floating-action-sell {
-  border-color: rgba(37, 211, 102, 0.72);
-  background: rgba(37, 211, 102, 0.78);
   color: #fff;
 }
 .stock-list-heading {
@@ -1460,16 +1455,16 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
 
 body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-category-chip {
-  height: 34px;
-  min-height: 34px;
-  width: 92px;
-  flex: 0 0 92px;
+  height: 30px;
+  min-height: 30px;
+  width: auto;
+  flex: 0 0 auto;
   justify-content: center;
   align-items: center;
   display: inline-flex;
   box-sizing: border-box;
   scroll-snap-align: start;
-  padding: 0 6px;
+  padding: 0 12px;
   border: 1px solid #d9e0e3;
   border-radius: 999px;
   background: #ffffff;
@@ -2097,8 +2092,8 @@ body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.act
 
 body:has(:is(#page-inventory.active #inventory-stock-slot.active, #page-sell.active [data-stocklist-sales]))
   .inventory-floating-action-add {
-  border-color: #008069;
-  background: #008069;
+  border-color: rgba(0, 128, 105, 0.72);
+  background: rgba(0, 128, 105, 0.78);
   color: #fff;
 }
 

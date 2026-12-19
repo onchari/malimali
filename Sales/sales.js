@@ -432,7 +432,8 @@ async function _renderSellMatches(version) {
       const price = matchedSize
         ? matchedSize.sellPrice ?? item.sellPrice ?? item.sell ?? null
         : item.sellPrice ?? item.sell ?? null;
-      const quantity = item.isRecord
+      const recordOnly = isStockRecordOnly(item, matchedSize);
+      const quantity = recordOnly
         ? null
         : matchedSize
           ? await readableStockQty(matchedSize, matchedSize.id)
@@ -446,7 +447,7 @@ async function _renderSellMatches(version) {
         category,
         quantity,
         price,
-        recordOnly: !!item.isRecord,
+        recordOnly,
       });
     }
     if (version !== _sellSearchVersion || input.value.trim() !== raw) return;
@@ -562,7 +563,7 @@ function openQuickSell(item, typedName, sizeRec = null, availableQty = null) {
   const isRecordItem = item
     ? item.incomplete
       ? item.isRecord !== false
-      : !!item.isRecord
+    : isStockRecordOnly(item, sizeRec)
     : true;
   const saleQuantityField = document.getElementById("quick-sell-qty");
   if (saleQuantityField) {
@@ -1042,7 +1043,11 @@ async function updateSellModal() {
       buyRaw != null && Number.isFinite(buyRaw) && buyRaw >= 0
         ? buyRaw
         : buyOnRecord;
-    const maxStock = item.isRecord
+    const recordOnly = isStockRecordOnly(
+      item,
+      _isShoeSale ? _sellShoeSize : null,
+    );
+    const maxStock = recordOnly
       ? 999999
       : await readableStockQty(
           _isShoeSale && _sellShoeSize ? _sellShoeSize : item,
@@ -1245,7 +1250,11 @@ async function confirmSaleUnlocked() {
       _overlay.hide();
       return;
     }
-    if (!item.isRecord) {
+    const recordOnly = isStockRecordOnly(
+      item,
+      _isShoeSale ? _sellShoeSize : null,
+    );
+    if (!recordOnly) {
       if (qty > maxQty) {
         Validate.fail(
           "Only " + maxQty + " in stock - cannot sell " + qty,
@@ -1339,7 +1348,7 @@ async function confirmSaleUnlocked() {
       itemCode: item.code,
       itemName: item.name || item.code,
       itemType: item.type || "",
-      isRecord: Boolean(item.isRecord),
+      isRecord: recordOnly,
       itemSize:
         _isShoeSale && _sellShoeSize
           ? String(_sellShoeSize.size)
@@ -1370,12 +1379,17 @@ async function confirmSaleUnlocked() {
     }
 
     // ── Deduct stock (skip for record-only items) ─────────────────
-    if (!item.isRecord) {
+    if (!recordOnly) {
       if (_isShoeSale && _sellShoeSize) {
         _sellShoeSize.qty = Math.max(0, (_sellShoeSize.qty || 0) - qty);
         _sellShoeSize.updatedAt = new Date().toISOString();
         const allSz = await getShoeSizes(item.code);
-        item.qty = allSz.reduce((t, s) => t + s.qty, 0);
+        item.qty = allSz.reduce(
+          (total, size) =>
+            total +
+            (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
+          0,
+        );
         _sellShoeSize.qtyCache = Number(_sellShoeSize.qty || 0);
         item.qtyCache = Number(item.qty || 0);
       } else {
@@ -1392,9 +1406,9 @@ async function confirmSaleUnlocked() {
     sale.fbId = stableSaleFbId(sale);
     await persistSaleAtomically({
       item,
-      shoeSize: !item.isRecord && _isShoeSale ? _sellShoeSize : null,
+      shoeSize: !recordOnly && _isShoeSale ? _sellShoeSize : null,
       sale,
-      delta: item.isRecord ? 0 : -qty,
+      delta: recordOnly ? 0 : -qty,
       actor: currentUser ? currentUser.username : "system",
     });
 
@@ -2654,23 +2668,29 @@ async function _saveSaleEditUnlocked(id) {
       toast("The original shoe size could not be found", "err");
       return;
     }
-    if (stockDelta < 0 && item && !item.isRecord) {
+    const saleRecordOnly =
+      sale.isRecord == null
+        ? isStockRecordOnly(item, size)
+        : Boolean(sale.isRecord);
+    if (stockDelta < 0 && item && !saleRecordOnly) {
       const available = size
-        ? await readableStockQty(size, size.id)
+        ? await readableStockQty({ ...size, isRecord: false }, size.id)
         : await readableStockQty(item);
       if (-stockDelta > available) {
         toast("Not enough stock for the increased sale quantity", "err");
         return;
       }
     }
-    if (stockDelta !== 0 && item && !item.isRecord) {
+    if (stockDelta !== 0 && item && !saleRecordOnly) {
       if (size) {
         size.qty = Math.max(0, Number(size.qty || 0) + stockDelta);
         size.qtyCache = Number(size.qty);
         size.updatedAt = new Date().toISOString();
         const allSizes = await getShoeSizes(item.code);
         item.qty = allSizes.reduce(
-          (total, record) => total + Number(record.qty || 0),
+          (total, record) =>
+            total +
+            (isStockRecordOnly(item, record) ? 0 : Number(record.qty || 0)),
           0,
         );
       } else {
@@ -2719,9 +2739,9 @@ async function _saveSaleEditUnlocked(id) {
       : null;
     await persistSaleEditAtomically({
       item,
-      shoeSize: size && item && !item.isRecord ? size : null,
+      shoeSize: size && item && !saleRecordOnly ? size : null,
       sale,
-      delta: item?.isRecord ? 0 : stockDelta,
+      delta: saleRecordOnly ? 0 : stockDelta,
       actor: currentUser.username,
       monitorRows,
       businessDay: updatedBusinessDay,
@@ -2824,7 +2844,8 @@ async function openSellShoeModal(itemId, size) {
     const availableQty = sizeRec
       ? await readableStockQty(sizeRec, sizeRec.id)
       : 0;
-    if (!sizeRec || availableQty <= 0) {
+    const recordOnly = isStockRecordOnly(item, sizeRec);
+    if (!sizeRec || (!recordOnly && availableQty <= 0)) {
       toast("Size " + size + " is out of stock", "err");
       return;
     }
