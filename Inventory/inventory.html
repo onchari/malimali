@@ -979,115 +979,30 @@
      PAGE: ITEM DETAIL  (id="detail-sheet")
      Opens when a stock card is tapped.
      openSheet(id) in app.js populates all *id* elements.
-     Top: 400px photo area (pannable with touch, pinch-to-zoom).
-     Bottom: prices, stock counts, restock, edit, delete, and return.
+     Product summary, pricing, stock controls, editing, and sale actions.
      ============================================================== -->
     <div class="page app-detail-page" id="detail-sheet">
-      <header class="add-hero app-detail-page-header">
-        <div class="add-hero-text">
-          <h1 class="add-hero-title">Item details</h1>
-        </div>
-        <button type="button" class="add-cancel-btn" onclick="closeSheet()">Back</button>
-      </header>
-      <div
-        class="sheet app-detail-page-content"
-        style="
-          padding: 0;
-          display: flex;
-          flex-direction: column;
-          max-height: 92vh;
-          overflow: hidden;
-        "
-      >
-        <!-- Handle -->
-        <div
-          class="sheet-handle"
-          style="
-            position: absolute;
-            top: 8px;
-            left: 50%;
-            transform: translateX(-50%);
-            z-index: 3;
-            flex-shrink: 0;
-          "
-        ></div>
-
-        <!-- ── Action strip: Edit (left) - X close (right) ─────── -->
-        <div
-          style="
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 6px 10px 0;
-            flex-shrink: 0;
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            z-index: 10;
-          "
-        >
+      <div class="sheet app-detail-page-content detail-product-card">
+        <header class="detail-product-header">
+          <div class="detail-product-header-icon" aria-hidden="true">
+            <i class="fa-solid fa-cube"></i>
+          </div>
+          <h1>Product Details</h1>
           <button
-            class="btn-edit"
-            onclick="editItem()"
-            style="
-              background: rgba(0, 0, 0, 0.38);
-              color: white;
-              border: none;
-              border-radius: 6px;
-              font-size: 11px;
-              font-weight: 700;
-              padding: 5px 10px;
-              cursor: pointer;
-              font-family: var(--sans);
-            "
-          >
-            Edit
-          </button>
-          <button
+            type="button"
+            class="detail-sheet-close"
             onclick="closeSheet()"
-            style="
-              background: rgba(0, 0, 0, 0.38);
-              color: white;
-              border: none;
-              border-radius: 50%;
-              width: 32px;
-              height: 32px;
-              font-size: 18px;
-              font-weight: 700;
-              cursor: pointer;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              line-height: 1;
-            "
+            aria-label="Close product details"
           >
             <i class="fa-solid fa-xmark"></i>
           </button>
-        </div>
-
-        <!-- ── Scrollable info panel ─────────────────────────────── -->
-        <div
-          style="
-            flex: 1;
-            overflow-y: auto;
-            padding: 0 0 20px;
-            -webkit-overflow-scrolling: touch;
-          "
-        >
-          <!-- Photo block - full width at top -->
-          <div
-            id="sh-photo-area-inner"
-            class="detail-photo-hero"
-            style="
-              width: 100%;
-              height: 200px;
-              position: relative;
-              background: var(--surface2);
-              overflow: hidden;
-              flex-shrink: 0;
-            "
-          >
+        </header>
+        <div class="detail-product-scroll">
+          <div class="detail-product-hero">
+            <div
+              id="sh-photo-area-inner"
+              class="detail-photo-hero detail-product-photo"
+            >
             <div
               id="sh-photo-pan"
               class="photo-viewport"
@@ -1159,95 +1074,28 @@
                 OUT OF STOCK - RESTOCK
               </div>
             </div>
-            <div
-              id="sh-type-badge"
-              style="
-                position: absolute;
-                bottom: 8px;
-                left: 10px;
-                background: rgba(0, 0, 0, 0.45);
-                color: white;
-                font-size: 10px;
-                font-weight: 700;
-                padding: 3px 9px;
-                border-radius: 20px;
-                z-index: 2;
-                max-width: 55%;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-              "
-            ></div>
             <button
               id="sh-photo-btn"
               onclick="triggerSheetPhotoUpload(event)"
-              style="
-                position: absolute;
-                bottom: 8px;
-                right: 10px;
-                background: rgba(0, 0, 0, 0.4);
-                color: white;
-                border: 1px solid rgba(255, 255, 255, 0.3);
-                border-radius: 6px;
-                font-size: 10px;
-                font-weight: 700;
-                padding: 4px 8px;
-                cursor: pointer;
-                z-index: 2;
-              "
+              aria-label="Change product photo"
             >
               <i class="fa-solid fa-camera"></i>
             </button>
-            <div
-              style="
-                position: absolute;
-                top: 38px;
-                left: 0;
-                right: 0;
-                text-align: center;
-                padding: 0 10px;
-              "
-            >
-              <div
-                id="sh-code"
-                style="
-                  font-size: 17px;
-                  font-weight: 900;
-                  color: white;
-                  font-family: var(--mono);
-                  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
-                  overflow: hidden;
-                  text-overflow: ellipsis;
-                  white-space: nowrap;
-                "
-              ></div>
-              <div
-                id="sh-name"
-                style="
-                  font-size: 12px;
-                  color: rgba(255, 255, 255, 0.8);
-                  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
-                  overflow: hidden;
-                  text-overflow: ellipsis;
-                  white-space: nowrap;
-                  margin-top: 2px;
-                "
-              ></div>
-                <span
-                  id="sh-incomplete-badge"
-                  style="
-                    display: none;
-                    margin-top: 4px;
-                    padding: 2px 7px;
-                    border-radius: 999px;
-                    color: #fff7ed;
-                    background: #9a3412;
-                    font-size: 9px;
-                    font-weight: 800;
-                    letter-spacing: 0.04em;
-                    text-transform: uppercase;
-                  "
-                >Incomplete</span>
+            </div>
+            <div class="detail-product-main">
+              <h2 id="sh-name"></h2>
+              <div class="detail-product-sub">
+                <span id="sh-code"></span>
+                <span id="sh-size"></span>
+              </div>
+              <div class="detail-product-stock" id="sh-stock-badge">
+                <i class="fa-solid fa-cube" aria-hidden="true"></i>
+                <span id="sh-qty"></span>
+              </div>
+              <span id="sh-incomplete-badge" class="detail-incomplete-badge"
+                >Incomplete</span
+              >
+              <span id="sh-type-badge" hidden></span>
             </div>
           </div>
 
@@ -1272,49 +1120,43 @@
             "
           ></div>
 
-          <!-- Prices & stock stats -->
-          <div
-            id="sh-price-cols"
-            style="
-              display: grid;
-              grid-template-columns: 1fr 1fr 1fr 1fr;
-              gap: 6px;
-              margin: 12px 12px 10px;
-            "
-          >
+          <div id="sh-price-cols" class="detail-product-stats">
             <div class="sh-stat-box">
+              <i class="fa-solid fa-cart-shopping detail-stat-icon buying" aria-hidden="true"></i>
               <div class="sh-stat-lbl">Buying</div>
-              <div class="sh-stat-val muted" id="sh-buy"></div>
+              <div class="sh-stat-val muted">KES <span id="sh-buy"></span></div>
             </div>
             <div class="sh-stat-box">
+              <i class="fa-solid fa-tag detail-stat-icon selling" aria-hidden="true"></i>
               <div class="sh-stat-lbl">Selling</div>
-              <div class="sh-stat-val accent2" id="sh-sell"></div>
+              <div class="sh-stat-val accent2">KES <span id="sh-sell"></span></div>
             </div>
             <div class="sh-stat-box accent-bg">
-              <div class="sh-stat-lbl">Stock</div>
-              <div class="sh-stat-val accent" id="sh-qty"></div>
+              <i class="fa-solid fa-chart-simple detail-stat-icon profit" aria-hidden="true"></i>
+              <div class="sh-stat-lbl">Profit</div>
+              <div class="sh-stat-val green">KES <span id="sh-profit"></span></div>
             </div>
             <div class="sh-stat-box">
+              <i class="fa-solid fa-cube detail-stat-icon sold" aria-hidden="true"></i>
               <div class="sh-stat-lbl">Sold</div>
               <div class="sh-stat-val green" id="sh-sold">0</div>
             </div>
           </div>
 
-          <!-- Delete (left) - Restock (right) -->
           <div id="sh-action-row" class="detail-action-row">
             <button
               type="button"
               class="btn-del detail-action-btn"
               onclick="deleteItem()"
             >
-              <i class="fa-solid fa-trash"></i> Delete
+              <i class="fa-solid fa-trash" aria-hidden="true"></i><span>Delete</span>
             </button>
             <button
               type="button"
               class="detail-action-btn detail-action-restock"
               onclick="toggleRestock()"
             >
-              <i class="fa-solid fa-boxes-stacked"></i> Restock
+              <i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i><span>Restock</span>
             </button>
           </div>
 
@@ -1374,53 +1216,22 @@
             </div>
           </div>
 
-          <div
-            style="
-              display: flex;
-              align-items: center;
-              gap: 8px;
-              margin: 0 12px 10px;
-            "
-          >
+          <div class="detail-product-meta">
             <span
               class="tag tag-cyan"
               id="sh-type"
-              style="
-                font-size: 10px;
-                padding: 2px 8px;
-                flex-shrink: 0;
-                max-width: 80px;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-              "
             ></span>
             <div
               id="sh-code-large"
-              style="
-                font-size: 15px;
-                font-weight: 900;
-                font-family: var(--mono);
-                color: var(--text);
-                flex: 1;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-              "
             ></div>
-            <span
-              class="tag tag-purple"
-              id="sh-size"
-              style="font-size: 10px; padding: 2px 8px; flex-shrink: 0"
-            ></span>
+            <button type="button" class="btn-edit detail-meta-edit" onclick="editItem()" aria-label="Edit item details" title="Edit item details">
+              <i class="fa-solid fa-pen" aria-hidden="true"></i>
+            </button>
           </div>
 
-          <!-- Shoe size selector -->
-          <!-- hidden compat IDs -->
           <span id="sh-total" style="display: none"></span>
           <span id="sh-revenue" style="display: none"></span>
           <span id="sh-profit-made" style="display: none"></span>
-          <span id="sh-profit" style="display: none"></span>
 
           <div class="detail-sell-wrap">
             <button
@@ -1429,7 +1240,8 @@
               class="detail-sell-btn"
               onclick="openSellFromSheet()"
             >
-              SELL
+              <i class="fa-solid fa-bag-shopping" aria-hidden="true"></i>
+              <span id="sh-sell-label">SELL</span>
             </button>
           </div>
         </div>

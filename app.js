@@ -12928,19 +12928,19 @@ async function openSheet(id, shoeSize = null) {
   set("sh-photo-btn", photo ? "Change photo" : "Add photo");
   set("sh-icon", t.emoji);
   set("sh-name", item.name);
-  set("sh-code", item.code + (item.size ? " - " + item.size : ""));
+  set("sh-code", item.code);
   set("sh-type", item.type);
   const incompleteBadge = document.getElementById("sh-incomplete-badge");
   if (incompleteBadge)
     incompleteBadge.style.display = item.incomplete ? "inline-block" : "none";
   const tbadge = document.getElementById("sh-type-badge");
   if (tbadge) tbadge.textContent = t.emoji + " " + item.type;
-  set("sh-size", item.size || "-");
+  set("sh-size", item.size || "");
   set("sh-buy", fmt(item.buyPrice || item.buy || 0));
   set("sh-sell", fmt(item.sellPrice || item.sell || 0));
   set("sh-profit", fmt(item.profit));
   set("sh-qty", item.qty + " pcs");
-  set("sh-code-large", item.code + (item.size ? " - " + item.size : ""));
+  set("sh-code-large", item.code);
 
   // ── SHOE ITEMS - load fresh sizes, show size grid ─────────────
   const priceCols = document.getElementById("sh-price-cols");
@@ -12992,7 +12992,7 @@ async function openSheet(id, shoeSize = null) {
       );
       set(
         "sh-code",
-        item.code + " - Size " + focusedShoeSize.size,
+        item.code,
       );
       set("sh-size", "Size " + focusedShoeSize.size);
       set(
@@ -13018,15 +13018,15 @@ async function openSheet(id, shoeSize = null) {
       );
       set(
         "sh-code-large",
-        item.code + " - Size " + focusedShoeSize.size,
+        item.code,
       );
     } else {
       set("sh-buy", fmt(item.buyPrice || item.defaultBuy || 0));
       set("sh-sell", fmt(item.sellPrice || item.defaultSell || 0));
       set("sh-qty", totalQty + " pcs");
-      set("sh-size", item.size || "-");
-      set("sh-code", item.code + (item.size ? " - " + item.size : ""));
-      set("sh-code-large", item.code + (item.size ? " - " + item.size : ""));
+      set("sh-size", item.size || "");
+      set("sh-code", item.code);
+      set("sh-code-large", item.code);
     }
     if (sizeSec) sizeSec.style.display = "block";
     if (sizebar) {
@@ -13050,6 +13050,30 @@ async function openSheet(id, shoeSize = null) {
     !!focusedShoeSize &&
     !focusedShoeRecordOnly &&
     focusedShoeQty <= 0;
+  const recordOnlyStock = focusedShoeSize
+    ? focusedShoeRecordOnly
+    : !!item.isRecord;
+  set(
+    "sh-qty",
+    recordOnlyStock
+      ? "Record Only"
+      : (focusedShoeSize ? focusedShoeQty : item.qty) + " pcs in stock",
+  );
+  if (detailPage) {
+    detailPage.classList.toggle("shoe-size-detail", !!focusedShoeSize);
+    detailPage.classList.toggle(
+      "shoe-product-detail",
+      !!item.isShoe && !focusedShoeSize,
+    );
+  }
+  const stockBadge = document.getElementById("sh-stock-badge");
+  if (stockBadge) {
+    stockBadge.classList.toggle("record-only", recordOnlyStock);
+    stockBadge.classList.toggle(
+      "out",
+      selectedSizeOut || (item.qty <= 0 && !item.isShoe && !item.isRecord),
+    );
+  }
   if (
     selectedSizeOut ||
     (item.qty <= 0 && !item.isShoe && !item.isRecord)
@@ -13059,9 +13083,12 @@ async function openSheet(id, shoeSize = null) {
       sellBtn.disabled = true;
       sellBtn.style.opacity = "0.4";
       sellBtn.style.cursor = "not-allowed";
-      sellBtn.textContent = selectedSizeOut
+      const sellLabel = selectedSizeOut
         ? "SIZE OUT OF STOCK"
         : "OUT OF STOCK";
+      const sellLabelEl = document.getElementById("sh-sell-label");
+      if (sellLabelEl) sellLabelEl.textContent = sellLabel;
+      else sellBtn.textContent = sellLabel;
     }
   } else {
     if (outBadge) outBadge.style.display = "none";
@@ -13069,11 +13096,14 @@ async function openSheet(id, shoeSize = null) {
       sellBtn.disabled = false;
       sellBtn.style.opacity = "1";
       sellBtn.style.cursor = "pointer";
-      sellBtn.textContent = focusedShoeSize
+      const sellLabel = focusedShoeSize
         ? "SELL - SIZE " + focusedShoeSize.size
         : item.isShoe
           ? "SELECT SIZE & SELL"
           : "SELL";
+      const sellLabelEl = document.getElementById("sh-sell-label");
+      if (sellLabelEl) sellLabelEl.textContent = sellLabel;
+      else sellBtn.textContent = sellLabel;
     }
   }
   set(
@@ -13101,12 +13131,15 @@ async function openSheet(id, shoeSize = null) {
   const focusedSizeLabel = focusedShoeSize
     ? " size " + focusedShoeSize.size
     : "";
-  if (editBtn)
-    editBtn.textContent = focusedShoeSize
-      ? "Edit" + focusedSizeLabel
+  if (editBtn) {
+    const editLabel = focusedShoeSize
+      ? "Edit size " + focusedShoeSize.size
       : item.incomplete
-        ? "Complete details"
-        : "Edit";
+        ? "Complete item details"
+        : "Edit item details";
+    editBtn.setAttribute("aria-label", editLabel);
+    editBtn.title = editLabel;
+  }
   if (delBtn) {
     delBtn.innerHTML = focusedShoeSize
       ? '<i class="fa-solid fa-trash"></i> Delete' + focusedSizeLabel
@@ -13145,14 +13178,7 @@ async function openSheet(id, shoeSize = null) {
       restockBtn.onclick = () => toggleRestock();
     }
   }
-  if (actionRow) {
-    actionRow.style.display = "";
-    actionRow.style.justifyContent = item.isShoe
-      ? focusedShoeSize && !focusedShoeRecordOnly
-        ? "space-between"
-        : "flex-start"
-      : "space-between";
-  }
+  if (actionRow) actionRow.style.display = "";
   if (item.isShoe && restockPanel) restockPanel.style.display = "none";
   const notice = document.getElementById("sh-day-notice");
   if (notice) notice.style.display = "none";
