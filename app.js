@@ -2,7 +2,7 @@
 // DATABASE SCHEMA  v20 -  Mandela General Stores
 // ===================================================================
 const APP_VERSION = "1.3";
-const DEV_SEED_DATA_VERSION = "1.2";
+const DEV_SEED_DATA_VERSION = "1.3";
 const DEV_SEED_STATE_KEY = "dev_seed_state";
 function _devSeedReleaseId() {
   return "seed:" + APP_VERSION + ":" + DEV_SEED_DATA_VERSION;
@@ -1755,7 +1755,7 @@ async function readableStockQty(item, sizeId = null) {
       const hasLedgerMoves = moves.some(
         (move) => String(move.sizeId) === String(sizeId),
       );
-      if (hasLedgerMoves) return Number(item.qtyCache);
+      if (hasLedgerMoves) return deriveQty(itemId, sizeId);
       return Number(item.qty ?? 0);
     }
     if (item.id != null || item.itemId != null) {
@@ -1775,7 +1775,7 @@ async function readableStockQty(item, sizeId = null) {
     const hasLedgerMoves = moves.some(
       (move) => move.sizeId == null || move.sizeId === "",
     );
-    if (hasLedgerMoves) return Number(item.qtyCache);
+    if (hasLedgerMoves) return deriveQty(item.id, null);
     return Number(item.qty ?? 0);
   }
   if (item.id != null) {
@@ -1908,6 +1908,7 @@ async function backfillStockMovesFromCurrentQty({ dryRun = false } = {}) {
   const recordsNeedingOutbox = [];
 
   for (const item of items) {
+    if (item.isShoe) continue;
     const qty = Number(item.qty || 0);
     if (qty === 0) continue;
     const key = `migrate:cutover:${item.id}:_`;
@@ -16569,6 +16570,22 @@ async function seedDevDatabase(options = {}) {
       description: "Restock working capital",
       daysAgo: 1,
     },
+    {
+      ledgerType: "customer_deposit",
+      amount: 3000,
+      description: "Seed customer deposit",
+      party: "Amina Wanjiku",
+      reference: "DEP-AMINA-001",
+      daysAgo: 7,
+    },
+    {
+      ledgerType: "voucher_sale",
+      amount: 1500,
+      description: "Seed gift voucher / card sale",
+      party: "Gift Voucher Holder",
+      reference: "GV-2026-001",
+      daysAgo: 5,
+    },
   ];
   for (const f of financeSeed) {
     const d = new Date(now);
@@ -16579,14 +16596,23 @@ async function seedDevDatabase(options = {}) {
         : f.type === "withdrawal"
           ? "cash_drawer"
           : "general";
+    const ledgerType = f.ledgerType || null;
     await dbAdd("finances", {
-      type: f.type,
+      type: ledgerType ? "ledger_entry" : f.type,
+      ...(ledgerType ? { ledgerType } : {}),
+      ...(ledgerType
+        ? { accountingEffects: businessLedgerEffects(ledgerType, f.amount) }
+        : {}),
       amount: f.amount,
       description: f.description,
-      category: cat,
+      category: ledgerType ? ledgerType : cat,
       date: _seedLocalDateStr(d),
       createdAt: d.toISOString(),
       createdBy: "system",
+      account: "cash",
+      paymentMethod: "cash",
+      ...(f.party ? { party: f.party } : {}),
+      ...(f.reference ? { reference: f.reference } : {}),
     });
   }
 
@@ -21637,10 +21663,21 @@ const _dayReconMigrationStarted = new Set();
 
 function _getDayRecon(date) {
   try {
+    const dayDate = activeDay?.businessDate || activeDay?.business_date;
+    if (dayDate === date && activeDay.reconciliation) {
+      try {
+        localStorage.setItem(
+          DAY_RECON_KEY(date),
+          JSON.stringify(activeDay.reconciliation),
+        );
+      } catch (error) {
+        console.warn("[day-reconciliation] local mirror update failed", error);
+      }
+      return activeDay.reconciliation;
+    }
     const local = JSON.parse(
       localStorage.getItem(DAY_RECON_KEY(date)) || "null",
     );
-    const dayDate = activeDay?.businessDate || activeDay?.business_date;
     if (local) {
       if (dayDate === date && !activeDay.reconciliation) {
         activeDay.reconciliation = local;
@@ -24228,6 +24265,14 @@ async function updateBusinessLedgerForm() {
   const adjustmentField = document.getElementById("ledger-adjustment-field");
   const transferFields = document.getElementById("ledger-transfer-fields");
   const locationFields = document.getElementById("ledger-location-fields");
+  const partyFields = document.getElementById("ledger-party-fields");
+  const partyLiabilityTypes = new Set([
+    "customer_deposit",
+    "customer_deposit_applied",
+    "customer_deposit_refund",
+    "voucher_sale",
+    "voucher_redemption",
+  ]);
   const stockRequired = BUSINESS_LEDGER_STOCK_TYPES.has(type);
   const supplierReturn =
     type === "supplier_return_refund" || type === "supplier_return_credit";
@@ -24245,6 +24290,7 @@ async function updateBusinessLedgerForm() {
       type !== "cash_adjustment" && type !== "stock_count_adjustment";
   if (transferFields) transferFields.hidden = type !== "account_transfer";
   if (locationFields) locationFields.hidden = type !== "stock_transfer";
+  if (partyFields) partyFields.hidden = !partyLiabilityTypes.has(type);
 
   const stockSelect = document.getElementById("ledger-stock-item");
   if (stockSelect && stockRequired) {
@@ -24429,6 +24475,24 @@ async function _saveBusinessLedgerEntry() {
     return Validate.fail("Enter notes for this transaction", "ledger-desc");
   if (description.length > 200)
     return Validate.fail("Notes are too long", "ledger-desc");
+  const partyLiabilityTypes = new Set([
+    "customer_deposit",
+    "customer_deposit_applied",
+    "customer_deposit_refund",
+    "voucher_sale",
+    "voucher_redemption",
+  ]);
+  const party = String(
+    document.getElementById("ledger-party")?.value || "",
+  ).trim();
+  const reference = String(
+    document.getElementById("ledger-reference")?.value || "",
+  ).trim();
+  if (partyLiabilityTypes.has(type) && !party)
+    return Validate.fail(
+      "Enter the customer or voucher holder",
+      "ledger-party",
+    );
   const cashFlowType = BUSINESS_LEDGER_LABELS[type];
   const dateCheck = Validate.financeDate(date, "ledger-date");
   if (dateCheck === false) return;
@@ -24600,6 +24664,33 @@ async function _saveBusinessLedgerEntry() {
         "err",
       );
   }
+  const partyLiabilityBalanceTypes = {
+    customer_deposit_applied: "customerDeposits",
+    customer_deposit_refund: "customerDeposits",
+    customer_deposit_forfeit: "customerDeposits",
+    voucher_redemption: "vouchers",
+  };
+  const partyLiabilityField = partyLiabilityBalanceTypes[type];
+  if (partyLiabilityField) {
+    const partyKey = party.trim().toLowerCase();
+    const partyBalance = existingFinances.reduce((total, record) => {
+      if (
+        String(record.party || "").trim().toLowerCase() !== partyKey
+      )
+        return total;
+      const effects = record.accountingEffects || {};
+      return total + Number(effects[partyLiabilityField] || 0);
+    }, 0);
+    if (amount > Math.max(0, partyBalance)) {
+      return toast(
+        "This exceeds the recorded " +
+          (partyLiabilityField === "vouchers" ? "voucher" : "deposit") +
+          " balance for " +
+          party,
+        "err",
+      );
+    }
+  }
   const entry = {
     type: "ledger_entry",
     ledgerType: type,
@@ -24615,6 +24706,8 @@ async function _saveBusinessLedgerEntry() {
     createdAt: new Date().toISOString(),
     createdBy: currentUser ? currentUser.username : "system",
   };
+  if (party) entry.party = party;
+  if (reference) entry.reference = reference;
   if (type === "account_transfer") {
     entry.fromAccount = normalizeBusinessLedgerAccount(
       document.getElementById("ledger-transfer-from")?.value,
@@ -24655,6 +24748,8 @@ async function _saveBusinessLedgerEntry() {
     "ledger-type",
     "ledger-amount",
     "ledger-desc",
+    "ledger-party",
+    "ledger-reference",
     "ledger-stock-item",
     "ledger-stock-qty",
     "ledger-location-from",

@@ -23,34 +23,58 @@ function computeDrift(data) {
   const items = normalizeArray(data.items);
   const shoeSizes = normalizeArray(data.shoe_sizes || data.shoeSizes);
   const stockMoves = normalizeArray(data.stock_moves || data.stockMoves);
-  const movementQtyByItem = new Map();
-
-  const shoeQtyByItem = new Map();
-  for (const size of shoeSizes) {
-    const itemIdRaw = size.itemId ?? size.item_id ?? size.itemCode ?? size.item_code;
-    const itemKey = String(itemIdRaw ?? 'unknown');
-    shoeQtyByItem.set(itemKey, (shoeQtyByItem.get(itemKey) || 0) + toNumber(size.qty, 0));
-  }
-
-  for (const move of stockMoves) {
-    const itemIdRaw = move.itemId ?? move.item_id ?? move.itemCode ?? move.item_code;
-    const itemKey = String(itemIdRaw ?? 'unknown');
-    movementQtyByItem.set(
-      itemKey,
-      (movementQtyByItem.get(itemKey) || 0) + toNumber(move.delta, 0),
-    );
-  }
 
   const rows = [];
   for (const item of items) {
     const itemIdRaw = item.id ?? item.itemId ?? item.code;
     const itemKey = String(itemIdRaw ?? 'unknown');
-    const currentQty = item.isShoe
-      ? shoeQtyByItem.get(itemKey) || toNumber(item.qty, 0)
-      : toNumber(item.qty, 0);
-    const hasMovements = movementQtyByItem.has(itemKey);
-    const ledgerQty = hasMovements ? movementQtyByItem.get(itemKey) : null;
-    const delta = hasMovements ? ledgerQty - currentQty : null;
+    let currentQty;
+    let ledgerQty = null;
+    let comparable = false;
+
+    if (item.isShoe) {
+      const sizes = shoeSizes.filter((size) => {
+        const sizeItemRaw = size.itemId ?? size.item_id ?? size.itemCode ?? size.item_code;
+        return String(sizeItemRaw ?? 'unknown') === itemKey;
+      });
+      const sizeParts = sizes.map((size) => {
+        const sizeKeys = [
+          size.id,
+          size.size,
+          size.codeSize,
+        ].filter((value) => value != null).map((value) => String(value));
+        const moves = stockMoves.filter((move) => {
+          const moveItemRaw = move.itemId ?? move.item_id ?? move.itemCode ?? move.item_code;
+          if (String(moveItemRaw ?? 'unknown') !== itemKey) return false;
+          const moveSize = move.sizeId ?? move.size_id ?? move.size;
+          return moveSize != null && sizeKeys.includes(String(moveSize));
+        });
+        return {
+          current: toNumber(size.qty, 0),
+          ledger: moves.reduce((sum, move) => sum + toNumber(move.delta, 0), 0),
+          hasOpening: moves.some((move) => move.reason === 'migrate'),
+        };
+      });
+      comparable = sizes.length > 0 && sizeParts.every((part) => part.hasOpening);
+      currentQty = sizeParts.reduce((sum, part) => sum + part.current, 0);
+      ledgerQty = comparable
+        ? sizeParts.reduce((sum, part) => sum + part.ledger, 0)
+        : null;
+    } else {
+      const moves = stockMoves.filter((move) => {
+        const moveItemRaw = move.itemId ?? move.item_id ?? move.itemCode ?? move.item_code;
+        const moveSize = move.sizeId ?? move.size_id;
+        return String(moveItemRaw ?? 'unknown') === itemKey &&
+          (moveSize == null || moveSize === '');
+      });
+      const hasOpening = moves.some((move) => move.reason === 'migrate');
+      currentQty = toNumber(item.qty, 0);
+      comparable = hasOpening;
+      ledgerQty = comparable
+        ? moves.reduce((sum, move) => sum + toNumber(move.delta, 0), 0)
+        : null;
+    }
+    const delta = comparable ? ledgerQty - currentQty : null;
     rows.push({
       itemId: item.id ?? item.itemId ?? item.code ?? itemKey,
       code: item.code || item.name || itemKey,
@@ -58,7 +82,7 @@ function computeDrift(data) {
       isShoe: !!item.isShoe,
       currentQty,
       ledgerQty,
-      comparable: hasMovements,
+      comparable,
       delta,
     });
   }

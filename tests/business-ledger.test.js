@@ -1866,6 +1866,11 @@ for (const appPath of [
         ["damages", "− Damages"],
         ["personal_usage", "− Personal Usage"],
         ["other_income", "+ Other"],
+        ["customer_deposit", "+ Customer deposit received"],
+        ["customer_deposit_applied", "− Customer deposit applied"],
+        ["customer_deposit_refund", "− Customer deposit refunded"],
+        ["voucher_sale", "+ Gift card / voucher sold"],
+        ["voucher_redemption", "− Gift card / voucher redeemed"],
       ],
     );
   });
@@ -2120,8 +2125,8 @@ for (const appPath of [
       /Sales, credit payments, and inventory restocks are linked from their modules/,
     );
     assert.match(app, /const date = todayDateStr\(\);/);
-    assert.doesNotMatch(html, /id="ledger-party"|id="ledger-reference"/);
-    assert.doesNotMatch(html, /Supplier \/ customer \/ reference|Receipt \/ reference number/);
+    assert.match(html, /id="ledger-party"/);
+    assert.match(html, /id="ledger-reference"/);
     assert.match(html, /id="ops-finances-slot"/);
     assert.match(html, /class="[^"]*day-ledger-entry-panel/);
     assert.doesNotMatch(html, /Add Record|Record another business transaction/);

@@ -1136,6 +1136,11 @@
               <option value="damages">− Damages</option>
               <option value="personal_usage">− Personal Usage</option>
               <option value="other_income">+ Other</option>
+              <option value="customer_deposit">+ Customer deposit received</option>
+              <option value="customer_deposit_applied">− Customer deposit applied</option>
+              <option value="customer_deposit_refund">− Customer deposit refunded</option>
+              <option value="voucher_sale">+ Gift card / voucher sold</option>
+              <option value="voucher_redemption">− Gift card / voucher redeemed</option>
             </select>
           </label>
           <label style="font-size: 11px; font-weight: 700">
@@ -1159,6 +1164,16 @@
               <option value="bank">Bank</option>
             </select>
           </label>
+          <div id="ledger-party-fields" hidden style="grid-column: 1 / -1">
+            <label style="font-size: 11px; font-weight: 700">
+              Customer / voucher holder *
+              <input id="ledger-party" class="add-input" type="text" maxlength="80" />
+            </label>
+            <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
+              Reference
+              <input id="ledger-reference" class="add-input" type="text" maxlength="80" />
+            </label>
+          </div>
           <div id="ledger-stock-fields" hidden style="grid-column: 1 / -1">
             <label style="font-size: 11px; font-weight: 700">
               Tracked item / shoe size
