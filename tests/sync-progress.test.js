@@ -135,7 +135,7 @@ test("sync core loads before the host app and stays in sync across environments"
     );
     assert.match(
       serviceWorkerSource,
-      /"\.\/plugins\/sync-core\/src\/sync-engine\.js\?v=20261217\.04"/,
+      /"\.\/plugins\/sync-core\/src\/sync-engine\.js\?v=20261223\.11"/,
       `${environment || "production"} precaches the versioned engine`,
     );
   }

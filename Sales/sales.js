@@ -2745,6 +2745,7 @@ async function _saveSaleEditUnlocked(id) {
       actor: currentUser.username,
       monitorRows,
       businessDay: updatedBusinessDay,
+      editEventId: sale.updatedAt,
     });
     closeSaleDetailSheet();
     toast("Sale updated", "ok");

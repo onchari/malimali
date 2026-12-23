@@ -6156,9 +6156,93 @@ body::after {
   display: block;
 }
 .op-module {
-  display: block !important;
+  display: none !important;
   padding: 0 !important;
   animation: none !important;
+}
+.op-module.active {
+  display: block !important;
+}
+.finance-tab-nav {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin: 6px 0 8px;
+}
+.finance-tab-nav button {
+  padding: 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.1;
+  font-weight: 700;
+  cursor: pointer;
+}
+.finance-tab-nav button.active {
+  border-color: var(--accent);
+  color: #fff;
+  background: var(--accent);
+}
+.finance-log {
+  padding: 8px 0;
+}
+.finance-log h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.finance-log-filters {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.finance-log-filters label {
+  display: grid;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 800;
+}
+.finance-log-filters select {
+  width: 100%;
+  min-height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 11px;
+}
+.finance-log-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.finance-log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.finance-log-table th,
+.finance-log-table td {
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.finance-log-table th:last-child,
+.finance-log-table td:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .finance-log-filters { grid-template-columns: 1fr; }
+}
+#finance-entry-slot {
+  display: block;
+}
+#finance-entry-slot[hidden] {
+  display: none;
 }
 
 #page-settings .settings-hint {
@@ -9608,6 +9692,128 @@ body.photo-lightbox-open {
   border: 1px solid var(--accent-light);
   border-radius: var(--r-lg);
   background: var(--surface);
+}
+.bs-dashboard {
+  margin: 12px;
+  overflow: hidden;
+  border: 1px solid #dbe4f0;
+  border-radius: 12px;
+  background: #fff;
+  color: #14213d;
+}
+.bs-dashboard-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  color: #fff;
+  background: #123e96;
+}
+.bs-dashboard-header p { margin: 0 0 3px; font-size: 10px; font-weight: 800; letter-spacing: 1px; }
+.bs-dashboard-header h2 { margin: 0 0 4px; font-size: 18px; }
+.bs-dashboard-header span { font-size: 11px; }
+.bs-dashboard-header button {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255,255,255,.55);
+  border-radius: 7px;
+  padding: 7px 9px;
+  color: #fff;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.bs-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  padding: 10px;
+  background: #eef3fc;
+}
+.bs-kpi {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #bfd1ef;
+  border-radius: 8px;
+  background: #fff;
+}
+.bs-kpi span { display: block; color: #52627a; font-size: 10px; font-weight: 800; }
+.bs-kpi strong { display: block; margin-top: 4px; color: #123e96; font-size: 16px; overflow-wrap: anywhere; }
+.bs-kpi-worth strong { color: #198754; }
+.bs-kpi-funds strong { color: #1681d9; }
+.bs-kpi-stock strong { color: #7548c9; }
+.bs-kpi-sales strong { color: #198754; }
+.bs-detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 10px;
+}
+.bs-detail-grid section { border: 1px solid #dbe4f0; border-radius: 8px; overflow: hidden; }
+.bs-detail-grid h3 { margin: 0; padding: 8px 10px; color: #fff; background: #123e96; font-size: 12px; }
+.bs-detail-grid h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.bs-section-info {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  padding: 0;
+  border: 1px solid rgba(255,255,255,.75);
+  border-radius: 50%;
+  color: #fff;
+  background: transparent;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 16px;
+  cursor: pointer;
+}
+.bs-section-add {
+  height: 18px;
+  margin-right: 3px;
+  padding: 0 5px;
+  border: 1px solid rgba(255,255,255,.75);
+  border-radius: 9px;
+  color: #fff;
+  background: transparent;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 16px;
+  cursor: pointer;
+}
+.bs-detail-grid table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.bs-detail-grid th, .bs-detail-grid td { padding: 5px 6px; border-bottom: 1px solid #e7edf6; text-align: left; font-size: 10px; }
+.bs-detail-grid th { color: #52627a; background: #f7f9fc; }
+.bs-detail-grid th:last-child, .bs-detail-grid td:last-child { text-align: right; white-space: nowrap; }
+.bs-detail-grid .bs-total td { font-weight: 900; background: #f4f8ff; }
+.bs-net-worth {
+  display: grid;
+  justify-items: center;
+  margin: 0 10px 10px;
+  padding: 12px;
+  border: 1px solid #b9d4bd;
+  border-radius: 8px;
+  background: #effaf2;
+  text-align: center;
+}
+.bs-net-worth span { font-size: 12px; font-weight: 800; }
+.bs-net-worth strong { color: #198754; font-size: 22px; }
+.bs-net-worth small { color: #52627a; }
+.bs-disclaimer { margin: 0; padding: 0 10px 10px; color: #52627a; font-size: 9px; text-align: center; }
+@media (max-width: 760px) {
+  .bs-kpis { grid-template-columns: 1fr 1fr; }
+  .bs-detail-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 420px) {
+  .bs-dashboard-header { display: grid; }
+  .bs-kpis { grid-template-columns: 1fr; }
   box-shadow: 0 4px 16px rgba(21, 55, 40, 0.07);
 }
 .ledger-summary-table,
@@ -9745,6 +9951,185 @@ body.photo-lightbox-open {
 .ledger-info-dialog::backdrop {
   background: rgba(25, 28, 25, 0.42);
   backdrop-filter: blur(3px);
+}
+#page-business-ledger .ledger-info-dialog[data-business-ledger-card="trackedStock"] {
+  width: min(394px, calc(100vw - 28px));
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  overflow-y: auto;
+}
+.ledger-stock-details-header {
+  background: #fff;
+}
+.ledger-stock-details-header-main {
+  position: relative;
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) 42px;
+  align-items: start;
+  column-gap: 10px;
+  min-height: 0;
+  padding: 28px 18px 12px 34px;
+  color: var(--text);
+  background: #fff;
+}
+.ledger-stock-details-icon {
+  grid-column: 1;
+  grid-row: 1;
+  padding-top: 5px;
+  color: var(--text);
+  font-size: 34px;
+  line-height: 1;
+}
+.ledger-stock-details-heading {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+.ledger-stock-details-heading h2 {
+  margin: 0 0 9px;
+  color: var(--text);
+  font-size: 46px;
+  line-height: 0.93;
+  letter-spacing: -1.5px;
+}
+.ledger-stock-details-heading p {
+  margin: 0 !important;
+  color: var(--text) !important;
+  font-size: 16px;
+  line-height: 1.25;
+}
+.ledger-stock-details-date {
+  grid-column: 2;
+  grid-row: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  padding-top: 22px;
+  color: var(--text);
+  font-size: 18px;
+}
+.ledger-stock-details-header-main form {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  margin: 0;
+}
+.ledger-stock-details-close {
+  width: 39px;
+  height: 39px;
+  padding: 0;
+  border: 1px solid #9aa2ad;
+  border-radius: 50%;
+  color: #111;
+  background: #fff;
+  font-size: 22px;
+  line-height: 34px;
+  cursor: pointer;
+}
+.ledger-stock-details-kpis {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  padding: 18px 34px 16px;
+  background: #fff;
+}
+.ledger-stock-details-kpi {
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  align-items: start;
+  gap: 10px;
+  min-height: 62px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+.ledger-stock-details-kpi-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 0;
+  color: var(--text);
+  background: transparent;
+  font-size: 30px;
+}
+.ledger-stock-details-kpi-green {
+  border-color: transparent;
+}
+.ledger-stock-details-kpi-green .ledger-stock-details-kpi-icon {
+  background: transparent;
+  color: var(--text);
+}
+.ledger-stock-details-kpi-purple {
+  border-color: transparent;
+}
+.ledger-stock-details-kpi-purple .ledger-stock-details-kpi-icon {
+  background: transparent;
+  color: var(--text);
+}
+.ledger-stock-details-kpi-label {
+  color: var(--text);
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.05;
+}
+.ledger-stock-details-kpi strong {
+  display: inline;
+  color: var(--text);
+  font-size: 19px;
+  line-height: 1.15;
+}
+.ledger-stock-details-kpi small {
+  display: inline;
+  color: var(--text);
+  font-size: 16px;
+}
+.ledger-stock-details-table-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 34px 18px;
+  background: #fff;
+}
+.ledger-stock-details-table-heading h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 24px;
+}
+.ledger-stock-details-table-heading form {
+  margin: 0;
+}
+#page-business-ledger .ledger-info-dialog[data-business-ledger-card="trackedStock"] > .ledger-card-detail-entries {
+  margin: 0 8px 12px;
+}
+#page-business-ledger .ledger-info-dialog[data-business-ledger-card="trackedStock"] .ledger-card-detail-table-wrap {
+  max-height: 46vh;
+  border-radius: 8px 8px 0 0;
+}
+#page-business-ledger .ledger-info-dialog[data-business-ledger-card="trackedStock"] > .ledger-card-detail-entries,
+#page-business-ledger .ledger-info-dialog[data-business-ledger-card="trackedStock"] > .ledger-info-footer {
+  margin-left: 18px;
+  margin-right: 18px;
+}
+@media (max-width: 620px) {
+  .ledger-stock-details-header-main {
+    grid-template-columns: 46px minmax(0, 1fr) 42px;
+    padding-left: 34px;
+    padding-right: 18px;
+  }
+  .ledger-stock-details-kpis {
+    grid-template-columns: 1fr;
+  }
+  .ledger-stock-details-heading h2 {
+    font-size: 46px;
+  }
+  .ledger-stock-details-heading p {
+    white-space: normal;
+  }
 }
 .ledger-info-header {
   display: flex;

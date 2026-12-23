@@ -70,7 +70,9 @@ async function _confirmDuplicateManagerItemSave(item) {
   );
 }
 
-async function saveItem(addNew = false) {
+// Canonical Inventory save is implemented in app.js. This legacy copy is kept
+// for code reuse/reference only; app.js exports the active saveItem handler.
+async function legacyInventorySaveItem(addNew = false) {
   _overlay.show("Saving...");
   try {
     const keepAdding = addNew && !_wishStockingFromId;

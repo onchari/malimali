@@ -2027,7 +2027,15 @@
           status: "sync_pending",
           error: error.message || String(error),
         });
-        throw new Error("Items were marked deleted locally but sync is pending. Journal " + operationId);
+        if (api.refreshStatus) await api.refreshStatus();
+        if (api.scheduleSync) api.scheduleSync(50);
+        return {
+          operationId,
+          deletedIds: ids,
+          syncPending: true,
+          warning:
+            "Items were marked deleted locally; cloud sync is pending.",
+        };
       }
       await api.dbPut("dup_journal", {
         ...journal,

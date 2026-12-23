@@ -159,11 +159,11 @@ test("development seed includes 100+ Duplicate Manager fixture items", () => {
 });
 
 test("development seed data is release-versioned and auto-updates", () => {
-  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.2"/);
+  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.3"/);
   const releaseMetadata = JSON.parse(
     fs.readFileSync(path.join(root, "version.json"), "utf8"),
   );
-  assert.equal(releaseMetadata.seedDataVersion, "1.2");
+  assert.equal(releaseMetadata.seedDataVersion, "1.3");
   assert.match(appSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
   assert.match(appSource, /async function _ensureDevSeedDataCurrent\(\)/);
   assert.match(appSource, /preservedSales/);
@@ -172,6 +172,15 @@ test("development seed data is release-versioned and auto-updates", () => {
   assert.match(appSource, /GE-RO-001/);
   assert.match(appSource, /CL-VAR-001/);
   assert.match(appSource, /index <= 300/);
+});
+
+test("production app version matches the published release metadata", () => {
+  const appVersion = appSource.match(/const APP_VERSION = "([^"]+)"/);
+  assert.ok(appVersion, "app.js declares APP_VERSION");
+  const releaseMetadata = JSON.parse(
+    fs.readFileSync(path.join(root, "version.json"), "utf8"),
+  );
+  assert.equal(releaseMetadata.version, appVersion[1]);
 });
 
 test("shoe size matching treats numeric strings and numbers as the same size", () => {
@@ -232,4 +241,13 @@ test("CRUD sheets and sales refreshes use null-safe closes and awaited refreshes
     assert.match(source, /await renderWishlistPage\(\)/);
     assert.match(source, /Item deleted successfully/);
   }
+});
+
+test("sale void rejects missing quantities instead of restoring a default", () => {
+  const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  assert.match(
+    appSource,
+    /sale\.qty == null \|\| sale\.qty === ""[\s\S]*recorded quantity is missing/,
+  );
+  assert.doesNotMatch(appSource, /restoreQty = Number\(sale\.qty == null \? 1 : sale\.qty\)/);
 });

@@ -166,8 +166,8 @@ architecture; they do not automatically require new frameworks or tooling.
 At the time this document was written, the source reports:
 
 - `DB_VER = 19`
-- `APP_VERSION = "1.3"`
-- Service-worker cache version `2026.12.17.13`
+- `APP_VERSION = "1.4"`
+- Service-worker cache version `2026.12.23.11`
 
 These are current values, not permanent standards. Update the source and
 documentation together when they change. Older numeric examples in

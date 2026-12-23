@@ -692,7 +692,7 @@
 
     <!-- ==============================================================
      BOTTOM NAVIGATION BAR
-     Nav: Dashboard - Inventory - Sales - Business Ledger - Settings
+     Nav: Dashboard - Inventory - Sales - Finance - Settings
      Role-gated: app.js hides tabs based on currentUser.tabs[]
      Day reconciliation does not lock or gray out the other tabs
      ============================================================== -->
@@ -717,7 +717,7 @@
         id="tab-operations"
       >
         <span class="icon"><i class="fa-solid fa-briefcase"></i></span
-        >Business Ledger
+        >Finance
       </button>
       <button class="nav-btn" onclick="showPage('settings')" id="tab-settings">
         <span class="icon"><i class="fa-solid fa-gear"></i></span>Settings
@@ -1003,22 +1003,67 @@
 
     <!-- ==============================================================
      PAGE: FINANCES  (id="page-operations")
-     Combines Day Activities and the Business Ledger.
+     Combines Day Activities and Finance.
      ============================================================== -->
     <div class="page" id="page-operations" style="padding: 12px 12px 0">
       <div class="ops-header">
         <div>
-          <div class="stock-title">Business Ledger</div>
+          <div class="stock-title">Finance</div>
         </div>
       </div>
+      <div class="finance-tab-nav" role="tablist" aria-label="Finance sections">
+        <button type="button" id="finance-tab-ledger" class="active" role="tab" aria-selected="true" onclick="showFinanceTab('ledger')">Ledger</button>
+        <button type="button" id="finance-tab-day" role="tab" aria-selected="false" onclick="showFinanceTab('day')">Day</button>
+        <button type="button" id="finance-tab-entry" role="tab" aria-selected="false" onclick="resetFinanceEntryTab()">Entry</button>
+        <button type="button" id="finance-tab-log" role="tab" aria-selected="false" onclick="showFinanceTab('log')">Log</button>
+      </div>
       <div id="ops-finances-slot"></div>
+      <div id="finance-entry-slot" hidden></div>
+      <div id="finance-log-slot" hidden>
+        <div class="finance-log">
+          <h3>Cash Movement Log</h3>
+          <div class="finance-log-filters">
+            <label>Period
+              <select id="finance-log-period" onchange="renderFinanceLog()">
+                <option value="all">All</option>
+                <option value="today">Today</option>
+                <option value="week">This week</option>
+                <option value="month">This month</option>
+              </select>
+            </label>
+            <label>Movement
+              <select id="finance-log-direction" onchange="renderFinanceLog()">
+                <option value="all">All</option>
+                <option value="in">Money in</option>
+                <option value="out">Money out</option>
+                <option value="transfer">Account transfers</option>
+              </select>
+            </label>
+            <label>Account
+              <select id="finance-log-account" onchange="renderFinanceLog()">
+                <option value="all">All accounts</option>
+                <option value="cash">Cash</option>
+                <option value="till">Till</option>
+                <option value="mpesa">M-Pesa</option>
+                <option value="pochi">Pochi</option>
+                <option value="bank">Bank</option>
+              </select>
+            </label>
+          </div>
+          <div class="finance-log-table-wrap">
+            <table class="finance-log-table">
+              <thead><tr><th>Date</th><th>Transaction</th><th>Account</th><th>Amount</th></tr></thead>
+              <tbody id="finance-log-rows"><tr><td colspan="4">No cash movements.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div id="inventory-add-mount"></div>
 
     <div class="page" id="page-business-ledger">
-      <div class="sec-label" style="padding: 10px 14px 0">LEDGER</div>
-      <div class="ledger-top-filters" role="group" aria-label="Business Ledger filters">
+      <div class="ledger-top-filters" role="group" aria-label="Finance filters">
         <div class="ledger-history-controls">
           <label for="ledger-period-filter">Balance period</label>
           <select
@@ -1057,35 +1102,151 @@
           </label>
         </div>
       </div>
-      <div class="ledger-filter-note">
-        Balances use records through this period end. Stock Cost is current.
-      </div>
-      <div class="ledger-summary-table-wrap">
-        <table id="ledger-summary-grid" class="ledger-summary-table" aria-label="Business balances">
-          <thead>
-            <tr><th scope="col">Measure</th><th scope="col">Amount</th></tr>
-          </thead>
-          <tbody>
-            <tr class="ledger-summary-row" id="ledger-net-kpi" data-ledger-card="availableFunds">
-              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button" onclick="showBusinessLedgerCardEntries('availableFunds')">Available Funds</button><button type="button" class="ledger-info-button" aria-label="Information about Available Funds" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('availableFunds')">i</button></div></th>
-              <td class="ledger-summary-value" id="ledger-net">0</td>
-            </tr>
-            <tr class="ledger-summary-row is-positive" data-ledger-card="trackedStock">
-              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button" onclick="showBusinessLedgerCardEntries('trackedStock')">Stock Cost</button><button type="button" class="ledger-info-button" aria-label="Information about Stock Cost" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('trackedStock')">i</button></div></th>
-              <td class="ledger-summary-value" id="ledger-stock-value">0</td>
-            </tr>
-            <tr class="ledger-summary-row" id="ledger-receivables-kpi" data-ledger-card="customerCredit">
-              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button" onclick="showBusinessLedgerCardEntries('customerCredit')"><span id="ledger-receivables-label">Customer Credit (Deni Letu)</span></button><button type="button" class="ledger-info-button" aria-label="Information about Customer Credit" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('customerCredit')">i</button></div></th>
-              <td class="ledger-summary-value" id="ledger-receivables">0</td>
-            </tr>
-            <tr class="ledger-summary-row" id="ledger-net-position-kpi" data-ledger-card="netPosition">
-              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button" onclick="showBusinessLedgerCardEntries('netPosition')">Net Business Position</button><button type="button" class="ledger-info-button" aria-label="Information about Net Business Position" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('netPosition')">i</button></div></th>
-              <td class="ledger-summary-value" id="ledger-net-position">0</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <section class="bs-dashboard">
+        <header class="bs-dashboard-header">
+          <div>
+            <span>As at <strong id="bs-as-at">—</strong></span>
+          </div>
+          <button type="button" onclick="openFinanceAssetEntry()">+ Add business asset</button>
+        </header>
+        <div class="bs-kpis">
+          <article class="bs-kpi bs-kpi-assets">
+            <span>Total Assets</span>
+            <strong id="bs-total-assets">KSh 0.00</strong>
+          </article>
+          <article class="bs-kpi bs-kpi-worth">
+            <span>Net Business Worth</span>
+            <strong id="bs-net-worth">KSh 0.00</strong>
+          </article>
+          <article class="bs-kpi bs-kpi-funds">
+            <span>Available Funds</span>
+            <strong id="bs-funds">KSh 0.00</strong>
+          </article>
+          <article class="bs-kpi bs-kpi-stock">
+            <span>Stock at Cost</span>
+            <strong id="bs-stock">KSh 0.00</strong>
+          </article>
+          <article class="bs-kpi bs-kpi-sales">
+            <span>Period Sales</span>
+            <strong id="bs-period-sales">KSh 0.00</strong>
+          </article>
+        </div>
+        <div class="bs-detail-grid">
+          <section>
+            <h3><span>1. Available Funds</span><span><button type="button" class="bs-section-add" onclick="openBalanceSheetEntry('funds')">Add</button><button type="button" class="bs-section-info" aria-label="Information about Available Funds" onclick="showBusinessLedgerCardInfo('availableFunds')">i</button></span></h3>
+            <table>
+              <thead><tr><th>Account</th><th>Amount (KSh)</th></tr></thead>
+              <tbody>
+                <tr><td>Cash at hand</td><td id="bs-cash">0.00</td></tr>
+                <tr><td>M-Pesa Till</td><td id="bs-till">0.00</td></tr>
+                <tr><td>M-Pesa Pochi</td><td id="bs-pochi">0.00</td></tr>
+                <tr><td>Other M-Pesa</td><td id="bs-mpesa">0.00</td></tr>
+                <tr><td>Bank balance</td><td id="bs-bank">0.00</td></tr>
+                <tr class="bs-total"><td>Total available funds</td><td id="bs-funds-table">0.00</td></tr>
+              </tbody>
+            </table>
+          </section>
+          <section>
+            <h3><span>2. Inventory / Stock Position</span><span><button type="button" class="bs-section-add" onclick="openBalanceSheetEntry('stock')">Add</button><button type="button" class="bs-section-info" aria-label="Information about Stock Cost" onclick="showBusinessLedgerCardEntries('trackedStock')">i</button></span></h3>
+            <table>
+              <thead><tr><th>Item</th><th>KSh</th></tr></thead>
+              <tbody>
+                <tr><td>Footwear at cost</td><td id="bs-footwear-stock">0.00</td></tr>
+                <tr><td>Other items sold at cost</td><td id="bs-general-stock">0.00</td></tr>
+                <tr><td>Other tracked stock</td><td id="bs-other-stock">0.00</td></tr>
+                <tr class="bs-total"><td>Total stock value</td><td id="bs-stock-table">0.00</td></tr>
+                <tr><td>Out-of-stock items</td><td id="bs-out-of-stock">0 items</td></tr>
+              </tbody>
+            </table>
+          </section>
+          <section>
+            <h3><span>3. Other Assets</span><span><button type="button" class="bs-section-add" onclick="openBalanceSheetEntry('assets')">Add</button><button type="button" class="bs-section-info" aria-label="Information about Other Assets" onclick="showBusinessLedgerCardInfo('otherAssets')">i</button></span></h3>
+            <table>
+              <thead><tr><th>Description</th><th>KSh</th></tr></thead>
+              <tbody>
+                <tr><td>Customer debts (receivables)</td><td id="bs-receivables">0.00</td></tr>
+                <tr><td>Equipment &amp; furniture</td><td id="bs-equipment">0.00</td></tr>
+                <tr><td>Other assets</td><td id="bs-other-assets">0.00</td></tr>
+              </tbody>
+            </table>
+          </section>
+          <section>
+            <h3><span>4. Liabilities</span><span><button type="button" class="bs-section-add" onclick="openBalanceSheetEntry('liabilities')">Add</button><button type="button" class="bs-section-info" aria-label="Information about Liabilities" onclick="showBusinessLedgerCardInfo('liabilities')">i</button></span></h3>
+            <table>
+              <thead><tr><th>Description</th><th>Amount (KSh)</th></tr></thead>
+              <tbody>
+                <tr><td>Supplier debts</td><td id="bs-payables">0.00</td></tr>
+                <tr><td>Loans</td><td id="bs-loans">0.00</td></tr>
+                <tr><td>Other outstanding bills</td><td id="bs-other-liabilities">0.00</td></tr>
+              </tbody>
+            </table>
+          </section>
+          <section>
+            <h3><span>Other / Period Movements</span><button type="button" class="bs-section-info" aria-label="Information about Other / Period Movements" onclick="showBusinessLedgerCardInfo('periodMovements')">i</button></h3>
+            <table>
+              <thead><tr><th>Movement</th><th>KSh</th></tr></thead>
+              <tbody>
+                <tr><td>Cash withdrawn</td><td id="bs-period-withdrawals">0.00</td></tr>
+                <tr><td>Stock added</td><td id="bs-period-stock-added">0.00</td></tr>
+                <tr><td>Assets purchased / contributed</td><td id="bs-period-assets-purchased">0.00</td></tr>
+                <tr><td>Other period movements</td><td id="bs-period-other">0.00</td></tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
+        <p class="bs-disclaimer">All figures are illustrative placeholders, not actual business balances.</p>
+      </section>
       <dialog id="business-ledger-info-dialog" class="ledger-info-dialog" aria-labelledby="business-ledger-info-title" aria-describedby="business-ledger-info-calculation business-ledger-info-description">
+        <div id="ledger-stock-details-header" class="ledger-stock-details-header" hidden>
+          <div class="ledger-stock-details-header-main">
+            <div class="ledger-stock-details-icon" aria-hidden="true">
+              <i class="fa-solid fa-cube"></i>
+            </div>
+            <div class="ledger-stock-details-heading">
+              <h2>Stock Cost details</h2>
+              <p><strong id="ledger-stock-details-entry-count">0 tracked entries</strong> · Current tracked inventory quantities and recorded buy costs.</p>
+            </div>
+            <div class="ledger-stock-details-date">
+              <i class="fa-regular fa-calendar" aria-hidden="true"></i>
+              <span id="ledger-stock-details-date"></span>
+            </div>
+            <form method="dialog">
+              <button type="submit" class="ledger-stock-details-close" aria-label="Close Stock Cost details">×</button>
+            </form>
+          </div>
+          <div class="ledger-stock-details-kpis">
+            <div class="ledger-stock-details-kpi ledger-stock-details-kpi-blue">
+              <div class="ledger-stock-details-kpi-icon" aria-hidden="true"><i class="fa-solid fa-cube"></i></div>
+              <div>
+                <div class="ledger-stock-details-kpi-label">Total Stock Cost</div>
+                <strong id="ledger-stock-details-total-cost">KSh 0</strong>
+                <small>At recorded buy costs</small>
+              </div>
+            </div>
+            <div class="ledger-stock-details-kpi ledger-stock-details-kpi-green">
+              <div class="ledger-stock-details-kpi-icon" aria-hidden="true"><i class="fa-solid fa-cube"></i></div>
+              <div>
+                <div class="ledger-stock-details-kpi-label">Total Tracked Items</div>
+                <strong id="ledger-stock-details-item-count">0</strong>
+                <small>Different items</small>
+              </div>
+            </div>
+            <div class="ledger-stock-details-kpi ledger-stock-details-kpi-purple">
+              <div class="ledger-stock-details-kpi-icon" aria-hidden="true"><i class="fa-solid fa-cubes"></i></div>
+              <div>
+                <div class="ledger-stock-details-kpi-label">Total Units in Stock</div>
+                <strong id="ledger-stock-details-unit-count">0</strong>
+                <small>Across all items</small>
+              </div>
+            </div>
+          </div>
+          <div class="ledger-stock-details-table-heading">
+            <h3>Stock Cost details</h3>
+            <form method="dialog">
+              <button type="submit" class="ledger-stock-details-close" aria-label="Close Stock Cost details">×</button>
+            </form>
+          </div>
+        </div>
         <div class="ledger-info-header">
           <h2 id="business-ledger-info-title"></h2>
           <form method="dialog">
@@ -1141,6 +1302,17 @@
               <option value="customer_deposit_refund">− Customer deposit refunded</option>
               <option value="voucher_sale">+ Gift card / voucher sold</option>
               <option value="voucher_redemption">− Gift card / voucher redeemed</option>
+              <option value="equipment_purchase">− Equipment purchased</option>
+              <option value="equipment_contribution">+ Owner contributed equipment</option>
+              <option value="depreciation">− Equipment depreciation</option>
+              <option value="account_transfer">Account transfer</option>
+              <option value="cash_adjustment">Cash-count adjustment</option>
+              <option value="loan_received">+ Loan received</option>
+              <option value="loan_repayment">− Loan repayment</option>
+              <option value="supplier_advance">− Supplier advance paid</option>
+              <option value="supplier_payment">− Supplier payable paid</option>
+              <option value="tax_collected">+ Tax collected</option>
+              <option value="tax_remittance">− Tax remittance</option>
             </select>
           </label>
           <label style="font-size: 11px; font-weight: 700">
@@ -1161,6 +1333,7 @@
               <option value="cash">Cash</option>
               <option value="mpesa">M-Pesa</option>
               <option value="till">Till</option>
+              <option value="pochi">Pochi</option>
               <option value="bank">Bank</option>
             </select>
           </label>
@@ -1215,6 +1388,7 @@
                 <option value="cash">Cash</option>
                 <option value="mpesa">M-Pesa</option>
                 <option value="till">Till</option>
+                <option value="pochi">Pochi</option>
                 <option value="bank">Bank</option>
               </select>
             </label>
@@ -1224,6 +1398,7 @@
                 <option value="mpesa">M-Pesa</option>
                 <option value="cash">Cash</option>
                 <option value="till">Till</option>
+                <option value="pochi">Pochi</option>
                 <option value="bank">Bank</option>
               </select>
             </label>
@@ -2939,6 +3114,24 @@
               </td>
             </tr>
             <tr>
+              <th scope="row">Pochi</th>
+              <td>
+                <div class="day-opening-value-cell">
+                  <span class="day-opening-currency">KES</span>
+                  <input id="day-opening-pochi" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input day-opening-summary-input" aria-label="Opening Pochi" disabled />
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Bank</th>
+              <td>
+                <div class="day-opening-value-cell">
+                  <span class="day-opening-currency">KES</span>
+                  <input id="day-opening-bank" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input day-opening-summary-input" aria-label="Opening Bank" disabled />
+                </div>
+              </td>
+            </tr>
+            <tr>
               <th scope="row">Opening Total</th>
               <td id="day-opening-total" class="day-kpi-val">—</td>
             </tr>
@@ -2990,6 +3183,14 @@
             <tr>
               <th scope="row">M-Pesa</th>
               <td><input id="cl-mpesa" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input" aria-label="M-Pesa balance" /></td>
+            </tr>
+            <tr>
+              <th scope="row">Pochi</th>
+              <td><input id="cl-pochi" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input" aria-label="Pochi balance" /></td>
+            </tr>
+            <tr>
+              <th scope="row">Bank</th>
+              <td><input id="cl-bank" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input" aria-label="Bank balance" /></td>
             </tr>
             <tr>
               <td colspan="2"><button onclick="reconcileDay()" class="day-recon-btn">Reconcile Day</button></td>
@@ -3069,6 +3270,20 @@
                 class="day-recon-input"
                 aria-label="M-Pesa float"
               />
+            </div>
+            <div class="day-recon-row">
+              <div class="day-recon-info">
+                <div class="day-recon-field-label">Pochi</div>
+                <div class="day-recon-field-sub">Pochi balance</div>
+              </div>
+              <input id="op-pochi" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input" aria-label="Pochi balance" />
+            </div>
+            <div class="day-recon-row" style="border-bottom: none">
+              <div class="day-recon-info">
+                <div class="day-recon-field-label">Bank</div>
+                <div class="day-recon-field-sub">Bank balance</div>
+              </div>
+              <input id="op-bank" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input" aria-label="Bank balance" />
             </div>
             <button
               onclick="lockOpeningBalances()"
@@ -3571,8 +3786,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261223.10"
-                : path + "?v=20261223.10";
+                ? "app.js?v=20261223.11"
+                : path + "?v=20261223.11";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);
