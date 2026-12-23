@@ -963,7 +963,10 @@ for (const appPath of [
         { id: 2, name: "Record only", qty: 9, buyPrice: 5, isRecord: true },
         { id: 3, name: "Shoes", isShoe: true },
       ],
-      [{ itemId: 3, size: 42, qty: 2, buyPrice: 30 }],
+      [
+        { itemId: 3, size: 42, qty: 2, buyPrice: 30 },
+        { itemId: 3, size: 43, qty: 5, buyPrice: 30, isRecord: true },
+      ],
     );
 
     assert.equal(moneyIn.length, 3);
@@ -975,13 +978,11 @@ for (const appPath of [
     assert.equal(customerCredit[1].amount, -10);
     assert.equal(supplierPayables[0].amount, 15);
     assert.equal(customerDeposits[0].amount, 12);
-    assert.equal(stockCost.length, 3);
+    assert.equal(stockCost.length, 2);
     assert.equal(stockCost[0].amount, 40);
     assert.equal(stockCost[0].itemId, 1);
-    assert.equal(stockCost[1].amount, null);
-    assert.equal(stockCost[1].recordOnly, true);
-    assert.equal(stockCost[2].amount, 60);
-    assert.equal(stockCost[2].itemId, 3);
+    assert.equal(stockCost[1].amount, 60);
+    assert.equal(stockCost[1].itemId, 3);
   });
 
   test(`card details respect selected periods and direction where applicable in ${path.relative(root, appPath)}`, () => {

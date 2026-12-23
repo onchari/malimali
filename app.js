@@ -23511,16 +23511,13 @@ function businessLedgerCardEntryRows(
       if (item.isShoe) {
         for (const size of sizesByItem.get(String(item.id)) || []) {
           const recordOnly = isStockRecordOnly(item, size);
+          if (recordOnly) continue;
           const quantity = businessLedgerRecordedValue(
             size.qtyCache,
             size.qty,
             0,
           );
-          if (
-            !recordOnly &&
-            (!Number.isFinite(quantity) || quantity <= 0)
-          )
-            continue;
+          if (!Number.isFinite(quantity) || quantity <= 0) continue;
           const cost = businessLedgerRecordedValue(
             size.buyPrice,
             size.buy,
@@ -23529,48 +23526,43 @@ function businessLedgerCardEntryRows(
           rows.push({
             date: "",
             label: itemName + " · size " + (size.size || "?"),
-            description: recordOnly
-              ? "Record Only; this size is not included in tracked stock."
-              : quantity +
-                " in stock × " +
-                (Number.isFinite(cost) && cost >= 0
-                  ? fmtN(cost) + " unit cost"
-                  : "unit cost not recorded"),
-            amount:
-              !recordOnly && Number.isFinite(cost) && cost >= 0
-                ? quantity * cost
-                : null,
+            description:
+              quantity +
+              " in stock × " +
+              (Number.isFinite(cost) && cost >= 0
+                ? fmtN(cost) + " unit cost"
+                : "unit cost not recorded"),
+            amount: Number.isFinite(cost) && cost >= 0 ? quantity * cost : null,
             itemId: item.id,
             sizeId: size.id,
-            recordOnly,
+            recordOnly: false,
           });
         }
         continue;
       }
       const recordOnly = Boolean(item.isRecord);
+      if (recordOnly) continue;
       const quantity = businessLedgerRecordedValue(
         item.qtyCache,
         item.qty,
         0,
       );
-      if (!recordOnly && (!Number.isFinite(quantity) || quantity <= 0))
-        continue;
+      if (!Number.isFinite(quantity) || quantity <= 0) continue;
       rows.push({
         date: "",
         label: itemName,
-        description: recordOnly
-          ? "Record Only; stock quantity is not tracked."
-          : quantity +
-            " in stock × " +
-            (Number.isFinite(unitCost) && unitCost >= 0
-              ? fmtN(unitCost) + " unit cost"
-              : "unit cost not recorded"),
+        description:
+          quantity +
+          " in stock × " +
+          (Number.isFinite(unitCost) && unitCost >= 0
+            ? fmtN(unitCost) + " unit cost"
+            : "unit cost not recorded"),
         amount:
-          !recordOnly && Number.isFinite(unitCost) && unitCost >= 0
+          Number.isFinite(unitCost) && unitCost >= 0
             ? quantity * unitCost
             : null,
         itemId: item.id,
-        recordOnly,
+        recordOnly: false,
       });
     }
     return rows;
