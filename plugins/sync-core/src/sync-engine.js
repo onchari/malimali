@@ -1371,8 +1371,10 @@ async function syncPullOnly() {
   }
   setFbStatus("syncing");
   try {
+    // pullFromFirebase already refreshes the application once when the
+    // pull actually changes local records.
     await pullFromFirebase(true);
-    await refreshUI({ sync: false });
+    _refreshLedgerIfActive();
     setFbStatus("on");
     toast("Changes downloaded ✓", "ok");
   } catch (e) {
@@ -1465,6 +1467,13 @@ function _refreshAllViews() {
 }
 window._refreshAllViews = _refreshAllViews;
 
+function _refreshLedgerIfActive() {
+  const active = document.querySelector(".page.active");
+  if (active?.id !== "page-business-ledger") return;
+  if (typeof renderBusinessLedger === "function") renderBusinessLedger();
+}
+window._refreshLedgerIfActive = _refreshLedgerIfActive;
+
 async function _doRefresh() {
   if (!_refreshPending) return;
   _refreshPending = false;
@@ -1522,6 +1531,7 @@ async function _doRefresh() {
         renderWishlistPage();
       } catch (_) {}
     }
+    if (pid === "page-business-ledger") _refreshLedgerIfActive();
   } catch (e) {
     console.warn("[SYNC] refresh error:", e.message);
   }

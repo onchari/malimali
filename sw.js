@@ -4,7 +4,7 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const CACHE_VERSION = "2026.12.18.15";
+const CACHE_VERSION = "2026.12.23.10";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
@@ -16,9 +16,9 @@ const APP_FILES = [
   "./index.html",
   "./app.css",
   "./app.js",
-  "./app.js?v=20261217.04",
+  "./app.js?v=20261223.10",
   "./plugins/sync-core/src/sync-engine.js",
-  "./plugins/sync-core/src/sync-engine.js?v=20261217.04",
+  "./plugins/sync-core/src/sync-engine.js?v=20261223.10",
   "./Inventory/inventory.html",
   "./Inventory/inventory.html?v=20261217.03",
   "./Inventory/stocklist.html?v=20261217.03",

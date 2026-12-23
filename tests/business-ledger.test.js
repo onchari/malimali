@@ -1062,12 +1062,55 @@ for (const appPath of [
     assert.deepEqual(moneyIn.map((row) => row.label), ["In-range income"]);
     assert.deepEqual(moneyOut, []);
     assert.deepEqual(
-      availableFunds.map((row) => row.label),
+      Array.from(availableFunds, (row) => row.label),
       ["Opening balance", "In-range income", "In-range expense"],
     );
     assert.deepEqual(
       customerCredit.map((row) => row.label),
       ["In-range customer credit"],
+    );
+  });
+
+  test(`Available Funds groups sales by day in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const saleEntry = (id, date, amount) => ({
+      id,
+      source: "sale",
+      ledgerType: "sale",
+      date,
+      label: "Sale",
+      amount,
+      cashEffect: amount,
+      poolEffect: amount,
+      accountingEffects: { cash: amount },
+    });
+    const rows = context.businessLedgerCardEntryRows(
+      "availableFunds",
+      {
+        entries: [
+          saleEntry("sale-1", "2027-12-26", 2000),
+          saleEntry("sale-2", "2027-12-26", 2466),
+          saleEntry("sale-3", "2027-12-27", 500),
+        ],
+        balanceAnchors: [],
+      },
+      [],
+      [],
+      {
+        period: "all",
+        historyRange: { from: null, to: "2027-12-27" },
+        today: "2027-12-27",
+      },
+    );
+    assert.deepEqual(
+      Array.from(rows, (row) =>
+        Array.from([row.date, row.label, row.amount]),
+      ),
+      [
+        ["2027-12-26", "Sales", 4466],
+        ["2027-12-27", "Sales", 500],
+      ],
     );
   });
 
@@ -2374,6 +2417,43 @@ for (const appPath of [
     assert.throws(
       () => context.showBusinessLedgerCardInfo("unknown"),
       /Unknown Business Ledger card information/,
+    );
+  });
+
+  test(`Available Funds counts split-tender sales once in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const splitTender = (id, income) => ({
+      id,
+      source: "sale",
+      sourceId: 44,
+      ledgerType: "sale",
+      date: "2027-12-26",
+      label: "Sale",
+      amount: income ? 4466 : 1000,
+      cashEffect: income ? 3466 : 0,
+      poolEffect: income ? 3466 : 0,
+      accountingEffects: { cash: income ? 3466 : 0, income },
+    });
+    const rows = context.businessLedgerCardEntryRows(
+      "availableFunds",
+      {
+        entries: [splitTender("sale-44-tender-1", 4466), splitTender("sale-44-tender-2", 0)],
+        balanceAnchors: [],
+      },
+      [],
+      [],
+      {
+        period: "all",
+        historyRange: { from: null, to: "2027-12-26" },
+        today: "2027-12-26",
+      },
+    );
+    assert.deepEqual(
+      Array.from(rows, (row) =>
+        Array.from([row.date, row.label, row.amount]),
+      ),
+      [["2027-12-26", "Sales", 4466]],
     );
   });
 

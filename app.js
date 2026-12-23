@@ -343,6 +343,9 @@ function initDB() {
         }
         await initPhotoStore();
         _appDbReady = true;
+        // IndexedDB is usable now; optional duplicate/sync/bootstrap work
+        // must not leave authentication disabled.
+        setLoginReady(true);
         try {
           await initializeDuplicateManager();
         } catch (duplicateManagerError) {
@@ -375,7 +378,6 @@ function initDB() {
             syncBackfillError.message,
           );
         }
-        setLoginReady(true);
         await bootstrapAppData();
         try {
           await refreshDuplicateTaskNotifications();
@@ -11260,6 +11262,18 @@ async function renderList() {
       return matchSearch && matchType && matchTracking;
     })
     .sort((a, b) => {
+      const isTracked = (item) => {
+        if (!item.isShoe) return !Boolean(item.isRecord);
+        const sizes = shoeSizesForDuplicates.filter(
+          (size) => String(size.itemCode || "") === String(item.code || ""),
+        );
+        return sizes.length
+          ? sizes.some((size) => !isStockRecordOnly(item, size))
+          : !Boolean(item.isRecord);
+      };
+      const trackingDifference =
+        Number(isTracked(b)) - Number(isTracked(a));
+      if (trackingDifference !== 0) return trackingDifference;
       if (search) return _gscScore(b, search) - _gscScore(a, search);
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
     });
@@ -11432,7 +11446,7 @@ async function renderList() {
           <div class="shoe-group-info" style="flex:1;min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;">
               <span class="shoe-group-code">${escapeHtml(item.code)}</span>
-              ${allRecordOnly ? '<span style="font-size:9px;background:var(--surface2);color:var(--muted);padding:1px 6px;border-radius:10px;font-weight:700;">RECORD ONLY</span>' : allOut ? '<span style="font-size:9px;background:var(--red);color:white;padding:1px 6px;border-radius:10px;font-weight:700;">OUT</span>' : hasOut ? '<span style="font-size:9px;background:#d97706;color:white;padding:1px 6px;border-radius:10px;font-weight:700;">PARTIAL</span>' : ""}
+              ${allRecordOnly ? '<span style="font-size:9px;background:var(--surface2);color:var(--muted);padding:1px 6px;border-radius:10px;font-weight:700;">UNTRACKED</span>' : allOut ? '<span style="font-size:9px;background:var(--red);color:white;padding:1px 6px;border-radius:10px;font-weight:700;">OUT</span>' : hasOut ? '<span style="font-size:9px;background:#d97706;color:white;padding:1px 6px;border-radius:10px;font-weight:700;">PARTIAL</span>' : ""}
             </div>
             <span class="shoe-group-name">${escapeHtml(item.name || "")}</span>
             <div style="font-size:10px;color:var(--muted);font-family:var(--mono);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;">
@@ -11469,7 +11483,7 @@ async function renderList() {
               ? "tag-amber"
               : "tag-green";
           const stockLabel = recordOnly
-            ? "Record"
+            ? "Untracked"
             : isOut
               ? "Out"
               : availableQty + " pcs";
@@ -11711,7 +11725,7 @@ async function renderList() {
               </div>
               <div class="ic-row2">
                 <span class="ic-type">${escapeHtml(item.type)}</span>
-                ${isRec ? '<span class="ic-badge ic-badge-rec">RECORD</span>' : ""}
+                ${isRec ? '<span class="ic-badge ic-badge-rec">UNTRACKED</span>' : ""}
                 ${item.incomplete ? '<span class="ic-badge ic-badge-incomplete">INCOMPLETE</span>' : ""}
                 <span class="ic-dot" style="background:${stockDot};"></span>
                 <span class="ic-stock">${stockLabel}</span>
@@ -23517,7 +23531,8 @@ function businessLedgerCardEntryRows(
             size.qty,
             0,
           );
-          if (!Number.isFinite(quantity) || quantity <= 0) continue;
+          const displayQuantity =
+            Number.isFinite(quantity) && quantity >= 0 ? quantity : 0;
           const cost = businessLedgerRecordedValue(
             size.buyPrice,
             size.buy,
@@ -23527,12 +23542,15 @@ function businessLedgerCardEntryRows(
             date: "",
             label: itemName + " · size " + (size.size || "?"),
             description:
-              quantity +
+              displayQuantity +
               " in stock × " +
               (Number.isFinite(cost) && cost >= 0
                 ? fmtN(cost) + " unit cost"
                 : "unit cost not recorded"),
-            amount: Number.isFinite(cost) && cost >= 0 ? quantity * cost : null,
+            amount:
+              Number.isFinite(cost) && cost >= 0
+                ? displayQuantity * cost
+                : null,
             itemId: item.id,
             sizeId: size.id,
             recordOnly: false,
@@ -23547,19 +23565,20 @@ function businessLedgerCardEntryRows(
         item.qty,
         0,
       );
-      if (!Number.isFinite(quantity) || quantity <= 0) continue;
+      const displayQuantity =
+        Number.isFinite(quantity) && quantity >= 0 ? quantity : 0;
       rows.push({
         date: "",
         label: itemName,
         description:
-          quantity +
+          displayQuantity +
           " in stock × " +
           (Number.isFinite(unitCost) && unitCost >= 0
             ? fmtN(unitCost) + " unit cost"
             : "unit cost not recorded"),
         amount:
           Number.isFinite(unitCost) && unitCost >= 0
-            ? quantity * unitCost
+            ? displayQuantity * unitCost
             : null,
         itemId: item.id,
         recordOnly: false,
@@ -23615,30 +23634,77 @@ function businessLedgerCardEntryRows(
         date === balanceAnchor.date
       )
         return false;
-      return movement !== 0;
+      return movement !== 0 || entry.source === "sale";
     }
     if (cardKey === "netPosition") return true;
     const effectField = effectFields[cardKey];
     if (!effectField) throw new Error("Unknown Business Ledger card entries");
     return Number(entry.accountingEffects[effectField] || 0) !== 0;
   });
-  const rows = filteredEntries.map((entry) => {
-    const effectField = effectFields[cardKey];
-    let amount = Number(entry.amount || 0);
-    if (cardKey === "moneyIn") amount = businessLedgerPoolEffect(entry);
-    if (cardKey === "moneyOut")
-      amount = Math.abs(businessLedgerPoolEffect(entry));
-    if (cardKey === "availableFunds") amount = businessLedgerPoolEffect(entry);
-    if (effectField) amount = Number(entry.accountingEffects[effectField] || 0);
-    return {
-      date: entry.date || "",
-      label: entry.label || "Business transaction",
-      description: [entry.cashFlowType, entry.description]
-        .filter(Boolean)
-        .join(" · "),
-      amount,
-    };
-  });
+  let rows = [];
+  if (cardKey === "availableFunds") {
+    const saleRevenueByDate = new Map();
+    const saleRevenueBySource = new Map();
+    const saleFallbackBySource = new Map();
+    for (const entry of filteredEntries) {
+      if (entry.source !== "sale") continue;
+      const income = Number(entry.accountingEffects?.income || 0);
+      const date = String(entry.date || "").slice(0, 10);
+      if (!date) continue;
+      const sourceKey = String(entry.sourceId ?? entry.id);
+      const revenueKey = date + "::" + sourceKey;
+      if (income > 0) saleRevenueBySource.set(revenueKey, income);
+      if (!saleFallbackBySource.has(revenueKey))
+        saleFallbackBySource.set(revenueKey, Number(entry.amount || 0));
+    }
+    for (const [revenueKey, fallback] of saleFallbackBySource) {
+      const date = revenueKey.slice(0, 10);
+      const revenue = saleRevenueBySource.get(revenueKey) || fallback;
+      if (!revenue) continue;
+      saleRevenueByDate.set(
+        date,
+        (saleRevenueByDate.get(date) || 0) + revenue,
+      );
+    }
+    for (const [date, amount] of saleRevenueByDate) {
+      rows.push({
+        date,
+        label: "Sales",
+        description: "All sales revenue recorded for this day",
+        amount,
+      });
+    }
+    rows.push(
+      ...filteredEntries
+        .filter((entry) => entry.source !== "sale")
+        .map((entry) => ({
+          date: entry.date || "",
+          label: entry.label || "Business transaction",
+          description: [entry.cashFlowType, entry.description]
+            .filter(Boolean)
+            .join(" · "),
+          amount: businessLedgerPoolEffect(entry),
+        })),
+    );
+  } else {
+    rows = filteredEntries.map((entry) => {
+      const effectField = effectFields[cardKey];
+      let amount = Number(entry.amount || 0);
+      if (cardKey === "moneyIn") amount = businessLedgerPoolEffect(entry);
+      if (cardKey === "moneyOut")
+        amount = Math.abs(businessLedgerPoolEffect(entry));
+      if (effectField)
+        amount = Number(entry.accountingEffects[effectField] || 0);
+      return {
+        date: entry.date || "",
+        label: entry.label || "Business transaction",
+        description: [entry.cashFlowType, entry.description]
+          .filter(Boolean)
+          .join(" · "),
+        amount,
+      };
+    });
+  }
   if (balanceAnchor)
     rows.unshift({
       date: balanceAnchor.date,
@@ -23704,6 +23770,20 @@ async function showBusinessLedgerCardEntries(cardKey) {
       return;
     }
     if (viewEntriesButton) viewEntriesButton.hidden = true;
+    if (dialog.dataset) dialog.dataset.businessLedgerCard = cardKey;
+    if (
+      dialog.dataset &&
+      dialog.addEventListener &&
+      !dialog.dataset.businessLedgerCloseBound
+    ) {
+      dialog.dataset.businessLedgerCloseBound = "true";
+      dialog.addEventListener("close", () => {
+        if (globalThis._businessLedgerStockTogglePending) return;
+        if (dialog.dataset.businessLedgerCard === "trackedStock") {
+          renderBusinessLedger();
+        }
+      });
+    }
     title.textContent = info.title + " details";
     calculation.hidden = true;
     const trackedRowCount = rows.filter((row) => !row.recordOnly).length;
@@ -23731,6 +23811,11 @@ async function showBusinessLedgerCardEntries(cardKey) {
         rows
           .map((row) => {
             const dateParts = businessLedgerDateParts(row.date, "—");
+            const availableFundsDate =
+              cardKey === "availableFunds" &&
+              /^\d{4}-\d{2}-\d{2}$/.test(String(row.date || "").slice(0, 10))
+                ? String(row.date).slice(0, 10).split("-").reverse().join("/")
+                : null;
             const amountLabel =
               row.recordOnly
                 ? "Not tracked"
@@ -23743,12 +23828,14 @@ async function showBusinessLedgerCardEntries(cardKey) {
               (cardKey === "trackedStock"
                 ? ""
                 : '<td class="ledger-card-detail-date">' +
-                  (dateParts.weekday
+                  (availableFundsDate
+                    ? escapeHtml(availableFundsDate)
+                    : dateParts.weekday
                     ? '<span class="ledger-card-detail-weekday">' +
                       escapeHtml(dateParts.weekday) +
                       "</span>"
                     : "") +
-                  escapeHtml(dateParts.date) +
+                  (availableFundsDate ? "" : escapeHtml(dateParts.date)) +
                   "</td>") +
               "<td>" +
               (cardKey === "trackedStock" && row.itemId != null
@@ -23767,7 +23854,7 @@ async function showBusinessLedgerCardEntries(cardKey) {
               (cardKey === "trackedStock"
                 ? '<td class="ledger-detail-amount">' +
                   escapeHtml(amountLabel) +
-                  '</td><td><label class="ledger-stock-tracking-control"><span>UnTrack</span><input type="checkbox" data-stock-item-id="' +
+                  '</td><td><label class="ledger-stock-tracking-control"><span>Tracked</span><input type="checkbox" data-stock-item-id="' +
                   escapeHtml(String(row.itemId)) +
                   '" data-stock-size-id="' +
                   escapeHtml(row.sizeId == null ? "" : String(row.sizeId)) +
@@ -23807,6 +23894,7 @@ function bindBusinessLedgerSummaryActions() {
 async function setBusinessLedgerStockTracking(toggle) {
   if (!toggle) return;
   const trackStock = Boolean(toggle.checked);
+  globalThis._businessLedgerStockTogglePending = true;
   toggle.disabled = true;
   try {
     const itemId = Number(toggle.dataset.stockItemId);
@@ -23824,7 +23912,6 @@ async function setBusinessLedgerStockTracking(toggle) {
       size.isRecord = !trackStock;
       size.updatedAt = new Date().toISOString();
       await dbPut("shoe_sizes", size);
-      await fbSyncShoeSize(size);
       const sizes = await getShoeSizes(item.code);
       item.qty = sizes.reduce(
         (total, record) =>
@@ -23835,7 +23922,6 @@ async function setBusinessLedgerStockTracking(toggle) {
       item.qtyCache = Number(item.qty || 0);
       item.updatedAt = new Date().toISOString();
       await dbPut("items", item);
-      await fbSyncItem(item);
     } else {
       if (toggle.dataset.stockSizeId)
         throw new Error("Invalid stock tracking entry.");
@@ -23843,15 +23929,34 @@ async function setBusinessLedgerStockTracking(toggle) {
       item.updatedAt = new Date().toISOString();
       item.updatedBy = currentUser ? currentUser.username : "system";
       await dbPut("items", item);
-      await fbSyncItem(item);
+    }
+
+    const persistedItem = await dbGet("items", itemId);
+    if (!persistedItem) throw new Error("Inventory item update could not be read.");
+    if (item.isShoe) {
+      const sizeId = Number(toggle.dataset.stockSizeId);
+      const persistedSize =
+        Number.isFinite(sizeId) && sizeId > 0
+          ? await dbGet("shoe_sizes", sizeId)
+          : null;
+      if (
+        !persistedSize ||
+        Boolean(persistedSize.isRecord) !== !trackStock
+      )
+        throw new Error("Footwear tracking update could not be persisted.");
+    } else if (Boolean(persistedItem.isRecord) !== !trackStock) {
+      throw new Error("Inventory tracking update could not be persisted.");
     }
 
     scheduleSync(50);
-    await renderList();
-    await renderDashboard();
-    updateHeader();
+    toggle.disabled = false;
+    if (!trackStock) {
+      const row =
+        typeof toggle.closest === "function" ? toggle.closest("tr") : null;
+      if (row) row.remove();
+    }
     await renderBusinessLedger();
-    await showBusinessLedgerCardEntries("trackedStock");
+    await renderList();
     toast(
       trackStock ? "Stock tracking enabled" : "Item set to Record Only",
       "ok",
@@ -23865,6 +23970,7 @@ async function setBusinessLedgerStockTracking(toggle) {
     );
   } finally {
     toggle.disabled = false;
+    globalThis._businessLedgerStockTogglePending = false;
   }
 }
 window.setBusinessLedgerStockTracking = setBusinessLedgerStockTracking;
@@ -23873,7 +23979,12 @@ function openBusinessLedgerStockEntry(itemId) {
   const dialog = document.getElementById("business-ledger-info-dialog");
   if (dialog?.open && typeof dialog.close === "function") dialog.close();
   const numericId = Number(itemId);
-  openSheet(Number.isFinite(numericId) ? numericId : itemId);
+  const targetId = Number.isFinite(numericId) ? numericId : itemId;
+  if (typeof setTimeout === "function") {
+    setTimeout(() => openSheet(targetId), 0);
+  } else {
+    openSheet(targetId);
+  }
 }
 window.openBusinessLedgerStockEntry = openBusinessLedgerStockEntry;
 

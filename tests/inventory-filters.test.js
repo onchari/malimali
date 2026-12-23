@@ -90,6 +90,16 @@ for (const appPath of [
     );
   });
 
+  test("inventory sorting prioritizes tracked items and marks untracked items", () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    assert.match(
+      source,
+      /const trackingDifference\s*=[\s\S]*Number\(isTracked\(b\)\)[\s\S]*Number\(isTracked\(a\)\)/,
+    );
+    assert.match(source, /ic-badge-rec[^]*UNTRACKED/);
+    assert.match(source, /stockLabel\s*=[\s\S]*\? "Untracked"/);
+  });
+
   test("inventory floating actions mount outside the scrolling stock list", () => {
     const source = fs.readFileSync(appPath, "utf8");
     const actions = {};
