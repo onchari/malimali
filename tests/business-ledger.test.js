@@ -5,6 +5,10 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
+const stockLedgerSource = fs.readFileSync(
+  path.join(root, "Inventory", "stock-ledger.js"),
+  "utf8",
+);
 
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
@@ -83,7 +87,7 @@ function loadLedgerModel(source) {
       'const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till", "pochi", "bank"]);',
       extractConstDeclaration(source, "BUSINESS_LEDGER_LABELS"),
       extractConstDeclaration(source, "BUSINESS_LEDGER_CARD_INFO"),
-      extractFunction(source, "isStockRecordOnly"),
+      extractFunction(stockLedgerSource, "isStockRecordOnly"),
       extractFunction(source, "businessLedgerEffects"),
       extractFunction(source, "_businessDaySalesTotals"),
       extractFunction(source, "businessLedgerPoolEffect"),
@@ -114,10 +118,10 @@ function loadLedgerModel(source) {
       extractFunction(source, "openBusinessLedgerStockEntry"),
       extractFunction(source, "normalizeBusinessLedgerAccount"),
       extractFunction(source, "businessLedgerRecordedValue"),
-      extractFunction(source, "stockQtyKey"),
-      extractFunction(source, "stockSizeQtyKey"),
-      extractFunction(source, "buildStockQuantitySnapshot"),
-      extractFunction(source, "stockQuantityFromSnapshot"),
+      extractFunction(stockLedgerSource, "stockQtyKey"),
+      extractFunction(stockLedgerSource, "stockSizeQtyKey"),
+      extractFunction(stockLedgerSource, "buildStockQuantitySnapshot"),
+      extractFunction(stockLedgerSource, "stockQuantityFromSnapshot"),
       extractFunction(source, "businessLedgerStockValue"),
       extractFunction(source, "businessLedgerStockValuationAtDate"),
       extractFunction(source, "businessLedgerStockRetailValue"),

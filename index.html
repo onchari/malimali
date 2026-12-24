@@ -60,7 +60,7 @@
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="plugins/sync-ui/src/sync-plugin.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261224.01" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261224.02" />
     <link rel="stylesheet" href="plugins/duplicate-management/styles/duplicate-manager.css" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
@@ -3682,7 +3682,7 @@
 
     <script>
       (async function loadInventoryAndApp() {
-        const response = await fetch("Inventory/inventory.html?v=20261224.01");
+        const response = await fetch("Inventory/inventory.html?v=20261224.02");
         if (!response.ok) {
           throw new Error(
             "Inventory markup request failed: " + response.status,
@@ -3708,7 +3708,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261224.01",
+          "Inventory/stocklist.html?v=20261224.02",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -3724,7 +3724,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261224.01");
+        const salesResponse = await fetch("Sales/sales.html?v=20261224.02");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -3789,6 +3789,9 @@
         );
 
         const scripts = [
+          "core/database.js",
+          "core/utilities.js",
+          "Inventory/stock-ledger.js",
           "Inventory/navigation.js",
           "Inventory/inventory-items.js",
           "Inventory/inventory-planning.js",
@@ -3808,8 +3811,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261224.01"
-                : path + "?v=20261224.01";
+                ? "app.js?v=20261224.02"
+                : path + "?v=20261224.02";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

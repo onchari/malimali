@@ -9,6 +9,9 @@ index.html
   ├─ mounts inventory and sales HTML fragments
   ├─ mounts the shared stock-list component
   └─ loads classic scripts in order
+       core/database.js
+       core/utilities.js
+       Inventory/stock-ledger.js
        Inventory/navigation.js
        Inventory/inventory-items.js
        Inventory/inventory-planning.js
@@ -26,8 +29,9 @@ The scripts are classic scripts rather than ES modules. They share browser globa
 
 1. `index.html` loads the app shell and asynchronously fetches the inventory, sales, and stock-list fragments.
 2. The shell inserts the fragments into their mount points. It creates separate instances of the shared stock list for inventory browsing and sale search.
-3. It loads the feature scripts, then the always-on `plugins/sync-core` engine,
-   then `app.js`; a load failure displays a boot error in the shell.
+3. It loads the shared core and stock-ledger scripts, feature scripts, then the
+   always-on `plugins/sync-core` engine and `app.js`; a load failure displays a
+   boot error in the shell.
 4. `app.js` opens the environment-specific IndexedDB database, applies schema upgrades, migrates older records, initializes photos and sync metadata, and bootstraps the active business day and page data.
 5. The login screen authenticates against the locally configured user list. A successful login restores the last accessible page. Sessions are kept in `localStorage` and refreshed on use.
 6. In production, Firebase initialization attaches Firestore listeners and runs the sync flow. In development, cloud initialization exits early: the app uses a separate local database and does not sync to Firestore.
@@ -39,7 +43,10 @@ Top-level navigation is Dashboard, Inventory, Sell, Customers, Operations, and S
 | File | Responsibility |
 | --- | --- |
 | [index.html](./index.html) | SPA shell, navigation, page mount points, and fragment/script boot sequence. |
-| [app.js](./app.js) | Shared state and helpers; IndexedDB schema and CRUD; authentication; page routing; dashboard; business-day and finance operations; customer workflows; atomic local sync persistence adapters and settings. |
+| [core/database.js](./core/database.js) | IndexedDB schema constants, database name/version, and upgrade/open logic. |
+| [core/utilities.js](./core/utilities.js) | Shared formatting, HTML escaping, and product-code normalization helpers. |
+| [Inventory/stock-ledger.js](./Inventory/stock-ledger.js) | Stock quantity derivation, footwear tracking status, ledger snapshots, migration, and integrity checks. |
+| [app.js](./app.js) | Shared state and helpers; IndexedDB CRUD; authentication; page routing; dashboard; business-day and finance operations; customer workflows; atomic local sync persistence adapters and settings. |
 | [plugins/sync-core/src/sync-engine.js](./plugins/sync-core/src/sync-engine.js) | Always-on Firebase sync engine: connection, listeners, outbox processing, push/pull, recovery, and retry orchestration. |
 | [app.css](./app.css) | Shared layout, navigation, component, and responsive styles. |
 | [Inventory/inventory.html](./Inventory/inventory.html) | Inventory markup/templates, loaded into the shell. |

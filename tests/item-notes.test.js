@@ -8,6 +8,10 @@ const appSource = fs.readFileSync(
   path.join(__dirname, "..", "app.js"),
   "utf8",
 );
+const databaseSource = fs.readFileSync(
+  path.join(__dirname, "..", "core", "database.js"),
+  "utf8",
+);
 const root = path.join(__dirname, "..");
 const stagingRoot = path.join(root, "staging");
 const hasStagingBuild = fs.existsSync(stagingRoot);
@@ -159,16 +163,19 @@ test("development seed includes 100+ Duplicate Manager fixture items", () => {
 });
 
 test("development seed data is release-versioned and auto-updates", () => {
-  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.4"/);
+  assert.match(databaseSource, /const DEV_SEED_DATA_VERSION = "1\.4"/);
   const releaseMetadata = JSON.parse(
     fs.readFileSync(path.join(root, "version.json"), "utf8"),
   );
   assert.equal(releaseMetadata.seedDataVersion, "1.4");
-  assert.match(appSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
+  assert.match(databaseSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
   assert.match(appSource, /async function _ensureDevSeedDataCurrent\(\)/);
   assert.match(appSource, /preservedSales/);
   assert.match(appSource, /preservedBusinessDays/);
-  assert.match(appSource, /await _ensureDevSeedDataCurrent\(\)/);
+  assert.match(
+    appSource + databaseSource,
+    /await _ensureDevSeedDataCurrent\(\)/,
+  );
   assert.match(appSource, /GE-RO-001/);
   assert.match(appSource, /CL-VAR-001/);
   assert.match(appSource, /index <= 300/);
@@ -176,8 +183,8 @@ test("development seed data is release-versioned and auto-updates", () => {
 });
 
 test("production app version matches the published release metadata", () => {
-  const appVersion = appSource.match(/const APP_VERSION = "([^"]+)"/);
-  assert.ok(appVersion, "app.js declares APP_VERSION");
+  const appVersion = databaseSource.match(/const APP_VERSION = "([^"]+)"/);
+  assert.ok(appVersion, "core/database.js declares APP_VERSION");
   const releaseMetadata = JSON.parse(
     fs.readFileSync(path.join(root, "version.json"), "utf8"),
   );

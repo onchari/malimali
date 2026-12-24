@@ -4,7 +4,7 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const CACHE_VERSION = "2026.12.24.01";
+const CACHE_VERSION = "2026.12.24.02";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
@@ -16,25 +16,31 @@ const APP_FILES = [
   "./index.html",
   "./app.css",
   "./app.js",
-  "./app.js?v=20261224.01",
+  "./app.js?v=20261224.02",
+  "./core/database.js",
+  "./core/database.js?v=20261224.02",
+  "./core/utilities.js",
+  "./core/utilities.js?v=20261224.02",
+  "./Inventory/stock-ledger.js",
+  "./Inventory/stock-ledger.js?v=20261224.02",
   "./plugins/sync-core/src/sync-engine.js",
-  "./plugins/sync-core/src/sync-engine.js?v=20261224.01",
+  "./plugins/sync-core/src/sync-engine.js?v=20261224.02",
   "./Inventory/inventory.html",
-  "./Inventory/inventory.html?v=20261224.01",
-  "./Inventory/stocklist.html?v=20261224.01",
+  "./Inventory/inventory.html?v=20261224.02",
+  "./Inventory/stocklist.html?v=20261224.02",
   "./Inventory/inventory.css",
   "./Inventory/navigation.js",
-  "./Inventory/navigation.js?v=20261224.01",
+  "./Inventory/navigation.js?v=20261224.02",
   "./Inventory/inventory-items.js",
-  "./Inventory/inventory-items.js?v=20261224.01",
+  "./Inventory/inventory-items.js?v=20261224.02",
   "./Inventory/inventory-planning.js",
-  "./Inventory/inventory-planning.js?v=20261224.01",
+  "./Inventory/inventory-planning.js?v=20261224.02",
   "./Sales/sales.html",
   "./Sales/sales.css",
-  "./Sales/sales.css?v=20261224.01",
-  "./Sales/sales.html?v=20261224.01",
+  "./Sales/sales.css?v=20261224.02",
+  "./Sales/sales.html?v=20261224.02",
   "./Sales/sales.js",
-  "./Sales/sales.js?v=20261224.01",
+  "./Sales/sales.js?v=20261224.02",
   "./plugins/duplicate-management/manifest.json",
   "./plugins/duplicate-management/index.js",
   "./plugins/duplicate-management/core/normalizer.js",

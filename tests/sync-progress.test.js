@@ -8,6 +8,14 @@ const appSource = fs.readFileSync(
   path.resolve(__dirname, "..", "app.js"),
   "utf8",
 );
+const databaseSource = fs.readFileSync(
+  path.resolve(__dirname, "..", "core", "database.js"),
+  "utf8",
+);
+const stockLedgerSource = fs.readFileSync(
+  path.resolve(__dirname, "..", "Inventory", "stock-ledger.js"),
+  "utf8",
+);
 const root = path.resolve(__dirname, "..");
 const stagingRoot = path.resolve(root, "staging");
 const hasStagingBuild = fs.existsSync(stagingRoot);
@@ -22,6 +30,12 @@ const engineSource = fs.readFileSync(
   "utf8",
 );
 const stagingAppSource = readStagingOrRoot("app.js");
+const stagingDatabaseSource = readStagingOrRoot(
+  path.join("core", "database.js"),
+);
+const stagingStockLedgerSource = readStagingOrRoot(
+  path.join("Inventory", "stock-ledger.js"),
+);
 const stagingEngineSource = readStagingOrRoot(
   path.join("plugins", "sync-core", "src", "sync-engine.js"),
 );
@@ -653,8 +667,16 @@ test("interrupted sync reconciliation, realtime locking, and atomic acknowledgem
     assert.match(source, /resetProcessing/, name);
     assert.match(source, /await _withSyncLock\(async \(\) =>/, name);
   }
-  assert.match(appSource, /await _reconcileInterruptedSync\(\)/, "production");
-  assert.match(stagingAppSource, /await _reconcileInterruptedSync\(\)/, "staging");
+  assert.match(
+    appSource + databaseSource,
+    /await _reconcileInterruptedSync\(\)/,
+    "production",
+  );
+  assert.match(
+    stagingAppSource + stagingDatabaseSource,
+    /await _reconcileInterruptedSync\(\)/,
+    "staging",
+  );
 
   const swSource = fs.readFileSync(
     path.resolve(__dirname, "..", "sw.js"),
@@ -1005,14 +1027,18 @@ test("stock-ledger baselines queue atomically before app readiness", async () =>
     "_repairStockLedgerBaselineOutbox",
     "backfillStockMovesFromCurrentQty",
     "runStockLedgerMigrationCutover",
-    "_writeLocal",
   ]) {
     assert.equal(
-      extractFunction(appSource, functionName),
-      extractFunction(stagingAppSource, functionName),
+      extractFunction(stockLedgerSource, functionName),
+      extractFunction(stagingStockLedgerSource, functionName),
       functionName,
     );
   }
+  assert.equal(
+    extractFunction(appSource, "_writeLocal"),
+    extractFunction(stagingAppSource, "_writeLocal"),
+    "_writeLocal",
+  );
   for (const [name, source] of [
     ["production", appSource],
     ["staging", stagingAppSource],
@@ -1148,7 +1174,13 @@ test("initial stock-ledger backfill queues records before marking cutover", asyn
       },
     });
     vm.runInContext(
-      "async " + extractFunction(source, "backfillStockMovesFromCurrentQty"),
+      "async " +
+        extractFunction(
+          name === "production"
+            ? stockLedgerSource
+            : stagingStockLedgerSource,
+          "backfillStockMovesFromCurrentQty",
+        ),
       context,
     );
 
@@ -1192,8 +1224,20 @@ test("an applied ledger cutover repairs old unqueued baselines once", async () =
     });
     vm.runInContext(
       [
-        "async " + extractFunction(source, "_repairStockLedgerBaselineOutbox"),
-        "async " + extractFunction(source, "runStockLedgerMigrationCutover"),
+        "async " +
+          extractFunction(
+            name === "production"
+              ? stockLedgerSource
+              : stagingStockLedgerSource,
+            "_repairStockLedgerBaselineOutbox",
+          ),
+        "async " +
+          extractFunction(
+            name === "production"
+              ? stockLedgerSource
+              : stagingStockLedgerSource,
+            "runStockLedgerMigrationCutover",
+          ),
       ].join("\n"),
       context,
     );
@@ -1241,7 +1285,13 @@ test("stock-ledger cutover repairs missing and stale current balances", async ()
       },
     });
     vm.runInContext(
-      "async " + extractFunction(source, "reconcileStockLedgerCurrentBalances"),
+      "async " +
+        extractFunction(
+          name === "production"
+            ? stockLedgerSource
+            : stagingStockLedgerSource,
+          "reconcileStockLedgerCurrentBalances",
+        ),
       context,
     );
 

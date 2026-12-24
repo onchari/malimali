@@ -5,6 +5,10 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
+const stockLedgerSource = fs.readFileSync(
+  path.join(root, "Inventory", "stock-ledger.js"),
+  "utf8",
+);
 
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
@@ -41,7 +45,7 @@ for (const appPath of [
     const context = vm.createContext({});
     vm.runInContext(
       [
-        extractFunction(source, "isStockRecordOnly"),
+        extractFunction(stockLedgerSource, "isStockRecordOnly"),
         extractFunction(source, "itemMatchesTrackingFilter"),
       ].join("\n"),
       context,
@@ -181,7 +185,7 @@ for (const appPath of [
     });
     vm.runInContext(
       [
-        extractFunction(source, "isStockRecordOnly"),
+        extractFunction(stockLedgerSource, "isStockRecordOnly"),
         "async " + extractFunction(source, "setInventoryItemTracking"),
       ].join("\n"),
       context,
@@ -251,7 +255,7 @@ for (const appPath of [
       dbGet: async () => null,
     });
     vm.runInContext(
-      "async " + extractFunction(source, "readableStockQty"),
+      "async " + extractFunction(stockLedgerSource, "readableStockQty"),
       context,
     );
 
@@ -273,10 +277,10 @@ for (const appPath of [
     const context = vm.createContext({});
     vm.runInContext(
       [
-        extractFunction(source, "isStockRecordOnly"),
-        extractFunction(source, "stockQtyKey"),
-        extractFunction(source, "stockSizeQtyKey"),
-        extractFunction(source, "buildStockQuantitySnapshot"),
+        extractFunction(stockLedgerSource, "isStockRecordOnly"),
+        extractFunction(stockLedgerSource, "stockQtyKey"),
+        extractFunction(stockLedgerSource, "stockSizeQtyKey"),
+        extractFunction(stockLedgerSource, "buildStockQuantitySnapshot"),
       ].join("\n"),
       context,
     );
@@ -934,10 +938,10 @@ test("duplicate comparison shows item details and sales-use icons", async () => 
   vm.runInContext(
     [
       extractFunction(source, "findInventoryDuplicateGroups"),
-      extractFunction(source, "isStockRecordOnly"),
-      extractFunction(source, "stockQtyKey"),
-      extractFunction(source, "stockSizeQtyKey"),
-      extractFunction(source, "buildStockQuantitySnapshot"),
+      extractFunction(stockLedgerSource, "isStockRecordOnly"),
+      extractFunction(stockLedgerSource, "stockQtyKey"),
+      extractFunction(stockLedgerSource, "stockSizeQtyKey"),
+      extractFunction(stockLedgerSource, "buildStockQuantitySnapshot"),
       extractFunction(source, "_duplicateGroupFingerprint"),
       extractFunction(source, "_duplicateItemFingerprint"),
       extractFunction(source, "_duplicatePairReviewKey"),

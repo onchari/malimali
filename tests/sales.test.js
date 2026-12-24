@@ -8,6 +8,10 @@ const root = path.resolve(__dirname, "..");
 const stagingRoot = path.join(root, "staging");
 const hasStagingBuild = fs.existsSync(stagingRoot);
 const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const stockLedgerSource = fs.readFileSync(
+  path.join(root, "Inventory", "stock-ledger.js"),
+  "utf8",
+);
 const engineSource = fs.readFileSync(
   path.join(root, "plugins", "sync-core", "src", "sync-engine.js"),
   "utf8",
@@ -181,7 +185,7 @@ test("sale void commits a recovered footwear item and size with its stock moveme
   ]);
   const context = createContext(
     [
-      extractFunction(appSource, "isStockRecordOnly"),
+      extractFunction(stockLedgerSource, "isStockRecordOnly"),
       "async " + extractFunction(appSource, "persistSaleVoidAtomically"),
     ],
     {
@@ -1031,7 +1035,7 @@ for (const [environment, source] of [
     let persisted = null;
     const context = createContext(
       [
-        extractFunction(appSource, "isStockRecordOnly"),
+        extractFunction(stockLedgerSource, "isStockRecordOnly"),
         extractFunction(source, "confirmSaleUnlocked"),
       ],
       {
@@ -1098,7 +1102,7 @@ test("shoe sale passes the selected size and its stock to quick sell", async () 
   let quickSellArgs = null;
   const context = createContext(
     [
-      extractFunction(appSource, "isStockRecordOnly"),
+      extractFunction(stockLedgerSource, "isStockRecordOnly"),
       extractFunction(salesSource, "openSellShoeModal"),
     ],
     {
@@ -1157,7 +1161,7 @@ test("Record Only footwear sales preserve that size's stock", async () => {
   const messages = [];
   const context = createContext(
     [
-      extractFunction(appSource, "isStockRecordOnly"),
+      extractFunction(stockLedgerSource, "isStockRecordOnly"),
       extractFunction(salesSource, "confirmSaleUnlocked"),
     ],
     {
