@@ -165,11 +165,14 @@ for (const [environment, source] of [
   test(`prepaid ledger tenders validate available and previously applied balances in ${environment}`, async () => {
     let toastMessage = "";
     const context = createContext(
-      [extractFunction(source, "_validateLedgerTender")],
+      [
+        extractFunction(source, "_normalizeDepositHolder"),
+        extractFunction(source, "_validateLedgerTender"),
+      ],
       {
         window: {
           getBusinessLedgerSnapshot: async () => ({
-            customerDeposits: 30,
+            customerDepositBalancesByParty: { "amina wanjiku": 30 },
             vouchers: 0,
           }),
         },
@@ -183,27 +186,82 @@ for (const [environment, source] of [
       await context._validateLedgerTender("customer_deposit", 40, {
         paymentMethod: "cash",
         revenue: 40,
+        customerDepositHolder: "Amina Wanjiku",
         paymentBreakdown: [
-          { method: "customer_deposit", amount: 10 },
+          { method: "customer_deposit", amount: 10, party: "Amina Wanjiku" },
           { method: "cash", amount: 30 },
         ],
-      }),
+      }, "Amina Wanjiku"),
       true,
     );
     assert.equal(
       await context._validateLedgerTender("customer_deposit", 41, {
         paymentMethod: "cash",
         revenue: 41,
+        customerDepositHolder: "Amina Wanjiku",
         paymentBreakdown: [
-          { method: "customer_deposit", amount: 10 },
+          { method: "customer_deposit", amount: 10, party: "Amina Wanjiku" },
           { method: "cash", amount: 31 },
         ],
-      }),
+      }, "Amina Wanjiku"),
       false,
     );
-    assert.match(toastMessage, /deposits do not cover/i);
+    assert.match(toastMessage, /deposit does not cover/i);
+    assert.equal(
+      await context._validateLedgerTender(
+        "customer_deposit",
+        1,
+        {
+          paymentMethod: "cash",
+          revenue: 40,
+          customerDepositHolder: "Amina Wanjiku",
+          paymentBreakdown: [
+            {
+              method: "customer_deposit",
+              amount: 10,
+              party: "Amina Wanjiku",
+            },
+            { method: "cash", amount: 30 },
+          ],
+        },
+        "Another customer",
+      ),
+      false,
+    );
   });
 }
+
+test("sale edits rescale split tenders exactly and retain deposit holders", () => {
+  const context = createContext([
+    extractFunction(salesSource, "_scaleSalePaymentBreakdown"),
+  ]);
+  const scaled = context._scaleSalePaymentBreakdown(
+    [
+      { method: "cash", amount: 1.01 },
+      { method: "mpesa", amount: 0.5 },
+      {
+        method: "customer_deposit",
+        amount: 0.5,
+        party: "Amina Wanjiku",
+      },
+    ],
+    1,
+  );
+
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(scaled)),
+    [
+      { method: "cash", amount: 0.5 },
+      { method: "mpesa", amount: 0.25 },
+      {
+        method: "customer_deposit",
+        amount: 0.25,
+        party: "Amina Wanjiku",
+      },
+    ],
+  );
+  assert.equal(scaled.reduce((total, tender) => total + tender.amount, 0), 1);
+});
 
 test("business-day totals split tender revenue and preserve unknown legacy profit", () => {
   const context = createContext([

@@ -60,7 +60,7 @@
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="plugins/sync-ui/src/sync-plugin.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261215.05" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261224.01" />
     <link rel="stylesheet" href="plugins/duplicate-management/styles/duplicate-manager.css" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
@@ -1042,11 +1042,11 @@
             <label>Account
               <select id="finance-log-account" onchange="renderFinanceLog()">
                 <option value="all">All accounts</option>
-                <option value="cash">Cash</option>
-                <option value="till">Till</option>
-                <option value="mpesa">M-Pesa</option>
-                <option value="pochi">Pochi</option>
-                <option value="bank">Bank</option>
+                <option value="cash">Cash at hand</option>
+                <option value="till">Till Balance</option>
+                <option value="pochi">Pochi la Biashara</option>
+                <option value="mpesa">MPESA</option>
+                <option value="bank">Bank balance</option>
               </select>
             </label>
           </div>
@@ -1133,14 +1133,14 @@
         </div>
         <div class="bs-detail-grid">
           <section>
-            <h3><span>1. Available Funds</span><span><button type="button" class="bs-section-add" onclick="openBalanceSheetEntry('funds')">Add</button><button type="button" class="bs-section-info" aria-label="Information about Available Funds" onclick="showBusinessLedgerCardInfo('availableFunds')">i</button></span></h3>
+            <h3><span>1. Available Funds</span><span><button type="button" class="bs-section-add" onclick="openBusinessLedgerBalances()">Add balances</button><button type="button" class="bs-section-info" aria-label="Information about Available Funds" onclick="showBusinessLedgerCardInfo('availableFunds')">i</button></span></h3>
             <table>
               <thead><tr><th>Account</th><th>Amount (KSh)</th></tr></thead>
               <tbody>
                 <tr><td>Cash at hand</td><td id="bs-cash">0.00</td></tr>
-                <tr><td>M-Pesa Till</td><td id="bs-till">0.00</td></tr>
-                <tr><td>M-Pesa Pochi</td><td id="bs-pochi">0.00</td></tr>
-                <tr><td>Other M-Pesa</td><td id="bs-mpesa">0.00</td></tr>
+                <tr><td>Till Balance</td><td id="bs-till">0.00</td></tr>
+                <tr><td>Pochi la Biashara</td><td id="bs-pochi">0.00</td></tr>
+                <tr><td>MPESA</td><td id="bs-mpesa">0.00</td></tr>
                 <tr><td>Bank balance</td><td id="bs-bank">0.00</td></tr>
                 <tr class="bs-total"><td>Total available funds</td><td id="bs-funds-table">0.00</td></tr>
               </tbody>
@@ -1153,7 +1153,6 @@
               <tbody>
                 <tr><td>Footwear at cost</td><td id="bs-footwear-stock">0.00</td></tr>
                 <tr><td>Other items sold at cost</td><td id="bs-general-stock">0.00</td></tr>
-                <tr><td>Other tracked stock</td><td id="bs-other-stock">0.00</td></tr>
                 <tr class="bs-total"><td>Total stock value</td><td id="bs-stock-table">0.00</td></tr>
                 <tr><td>Out-of-stock items</td><td id="bs-out-of-stock">0 items</td></tr>
               </tbody>
@@ -1166,7 +1165,8 @@
               <tbody>
                 <tr><td>Customer debts (receivables)</td><td id="bs-receivables">0.00</td></tr>
                 <tr><td>Equipment &amp; furniture</td><td id="bs-equipment">0.00</td></tr>
-                <tr><td>Other assets</td><td id="bs-other-assets">0.00</td></tr>
+                <tr><td>Supplier advances</td><td id="bs-supplier-advances">0.00</td></tr>
+                <tr><td>Stock cost adjustments</td><td id="bs-stock-cost-adjustments">0.00</td></tr>
               </tbody>
             </table>
           </section>
@@ -1176,8 +1176,11 @@
               <thead><tr><th>Description</th><th>Amount (KSh)</th></tr></thead>
               <tbody>
                 <tr><td>Supplier debts</td><td id="bs-payables">0.00</td></tr>
+                <tr><td>Customer deposits owed</td><td id="bs-customer-deposits">0.00</td></tr>
+                <tr><td>Customer credit held</td><td id="bs-customer-credit-held">0.00</td></tr>
                 <tr><td>Loans</td><td id="bs-loans">0.00</td></tr>
-                <tr><td>Other outstanding bills</td><td id="bs-other-liabilities">0.00</td></tr>
+                <tr><td>Taxes payable</td><td id="bs-taxes">0.00</td></tr>
+                <tr><td>Account overdrafts</td><td id="bs-overdrafts">0.00</td></tr>
               </tbody>
             </table>
           </section>
@@ -1194,8 +1197,29 @@
             </table>
           </section>
         </div>
-        <p class="bs-disclaimer">All figures are illustrative placeholders, not actual business balances.</p>
+        <p id="bs-stock-valuation-warning" class="bs-disclaimer" hidden></p>
+        <p class="bs-disclaimer">Figures are calculated from the ledger and inventory records stored on this device. Stock uses the latest recorded buy cost.</p>
       </section>
+      <dialog id="business-ledger-balances-dialog" class="ledger-info-dialog" aria-labelledby="business-ledger-balances-title">
+        <div class="ledger-info-header">
+          <h2 id="business-ledger-balances-title">Add balances</h2>
+          <form method="dialog">
+            <button type="submit" class="ledger-info-close" aria-label="Close Add balances">×</button>
+          </form>
+        </div>
+        <p>Enter the current counted balance for each account. These amounts override the recorded balances; the differences are saved as an audited update and prior ledger history is kept.</p>
+        <div class="day-ledger-entry-grid">
+          <label class="add-field"><span class="add-label">Cash at hand</span><input id="bs-balance-cash" class="add-input" type="number" min="0" step="0.01" inputmode="decimal" /></label>
+          <label class="add-field"><span class="add-label">Till Balance</span><input id="bs-balance-till" class="add-input" type="number" min="0" step="0.01" inputmode="decimal" /></label>
+          <label class="add-field"><span class="add-label">Pochi la Biashara</span><input id="bs-balance-pochi" class="add-input" type="number" min="0" step="0.01" inputmode="decimal" /></label>
+          <label class="add-field"><span class="add-label">MPESA</span><input id="bs-balance-mpesa" class="add-input" type="number" min="0" step="0.01" inputmode="decimal" /></label>
+          <label class="add-field"><span class="add-label">Bank balance</span><input id="bs-balance-bank" class="add-input" type="number" step="0.01" inputmode="decimal" /></label>
+        </div>
+        <div class="quick-sell-actions">
+          <button type="button" class="quick-sell-cancel" onclick="document.getElementById('business-ledger-balances-dialog').close()">Cancel</button>
+          <button type="button" class="quick-sell-submit" onclick="saveBusinessLedgerBalances()">Save balances</button>
+        </div>
+      </dialog>
       <dialog id="business-ledger-info-dialog" class="ledger-info-dialog" aria-labelledby="business-ledger-info-title" aria-describedby="business-ledger-info-calculation business-ledger-info-description">
         <div id="ledger-stock-details-header" class="ledger-stock-details-header" hidden>
           <div class="ledger-stock-details-header-main">
@@ -1204,7 +1228,7 @@
             </div>
             <div class="ledger-stock-details-heading">
               <h2>Stock Cost details</h2>
-              <p><strong id="ledger-stock-details-entry-count">0 tracked entries</strong> · Current tracked inventory quantities and recorded buy costs.</p>
+              <p><strong id="ledger-stock-details-entry-count">0 tracked entries</strong> · <span id="ledger-stock-details-description">Quantities as at the selected date × latest recorded buy cost.</span></p>
             </div>
             <div class="ledger-stock-details-date">
               <i class="fa-regular fa-calendar" aria-hidden="true"></i>
@@ -1300,8 +1324,6 @@
               <option value="customer_deposit">+ Customer deposit received</option>
               <option value="customer_deposit_applied">− Customer deposit applied</option>
               <option value="customer_deposit_refund">− Customer deposit refunded</option>
-              <option value="voucher_sale">+ Gift card / voucher sold</option>
-              <option value="voucher_redemption">− Gift card / voucher redeemed</option>
               <option value="equipment_purchase">− Equipment purchased</option>
               <option value="equipment_contribution">+ Owner contributed equipment</option>
               <option value="depreciation">− Equipment depreciation</option>
@@ -1330,16 +1352,16 @@
           <label style="font-size: 11px; font-weight: 700">
             Payment account
             <select id="ledger-account" class="add-select">
-              <option value="cash">Cash</option>
-              <option value="mpesa">M-Pesa</option>
-              <option value="till">Till</option>
-              <option value="pochi">Pochi</option>
-              <option value="bank">Bank</option>
+              <option value="cash">Cash at hand</option>
+              <option value="pochi">Pochi la Biashara</option>
+              <option value="mpesa">MPESA</option>
+              <option value="till">Till Balance</option>
+              <option value="bank">Bank balance</option>
             </select>
           </label>
           <div id="ledger-party-fields" hidden style="grid-column: 1 / -1">
             <label style="font-size: 11px; font-weight: 700">
-              Customer / voucher holder *
+              Customer / deposit holder *
               <input id="ledger-party" class="add-input" type="text" maxlength="80" />
             </label>
             <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
@@ -1385,21 +1407,21 @@
             <label style="font-size: 11px; font-weight: 700">
               Transfer from
               <select id="ledger-transfer-from" class="add-select">
-                <option value="cash">Cash</option>
-                <option value="mpesa">M-Pesa</option>
-                <option value="till">Till</option>
-                <option value="pochi">Pochi</option>
-                <option value="bank">Bank</option>
+                <option value="cash">Cash at hand</option>
+                <option value="pochi">Pochi la Biashara</option>
+                <option value="mpesa">MPESA</option>
+                <option value="till">Till Balance</option>
+                <option value="bank">Bank balance</option>
               </select>
             </label>
             <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
               Transfer to
               <select id="ledger-transfer-to" class="add-select">
-                <option value="mpesa">M-Pesa</option>
-                <option value="cash">Cash</option>
-                <option value="till">Till</option>
-                <option value="pochi">Pochi</option>
-                <option value="bank">Bank</option>
+                <option value="pochi">Pochi la Biashara</option>
+                <option value="cash">Cash at hand</option>
+                <option value="mpesa">MPESA</option>
+                <option value="till">Till Balance</option>
+                <option value="bank">Bank balance</option>
               </select>
             </label>
           </div>
@@ -3660,7 +3682,7 @@
 
     <script>
       (async function loadInventoryAndApp() {
-        const response = await fetch("Inventory/inventory.html?v=20261217.03");
+        const response = await fetch("Inventory/inventory.html?v=20261224.01");
         if (!response.ok) {
           throw new Error(
             "Inventory markup request failed: " + response.status,
@@ -3686,7 +3708,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261217.03",
+          "Inventory/stocklist.html?v=20261224.01",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -3702,7 +3724,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261217.03");
+        const salesResponse = await fetch("Sales/sales.html?v=20261224.01");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -3786,8 +3808,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261223.11"
-                : path + "?v=20261223.11";
+                ? "app.js?v=20261224.01"
+                : path + "?v=20261224.01";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

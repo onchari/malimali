@@ -69,6 +69,9 @@ function loadLedgerModel(source) {
   );
   const context = vm.createContext({});
   context.fmtN = (value) => String(value);
+  context.todayDateStr = () => "2026-12-23";
+  context.toast = () => {};
+  context.escapeHtml = (value) => String(value);
   vm.runInContext(
     [
       extractFunction(historySource, "_historyDateOffset"),
@@ -86,9 +89,12 @@ function loadLedgerModel(source) {
       extractFunction(source, "businessLedgerPoolEffect"),
       extractFunction(source, "businessLedgerAccountEffect"),
       extractFunction(source, "businessLedgerAccountBalance"),
+      extractFunction(source, "normalizeBusinessLedgerParty"),
       extractFunction(source, "businessLedgerBalanceAnchors"),
       extractFunction(source, "businessLedgerLatestBalanceAnchor"),
       extractFunction(source, "businessLedgerAvailableFunds"),
+      extractFunction(source, "businessLedgerAccountBalances"),
+      extractFunction(source, "businessLedgerNetPosition"),
       extractFunction(source, "businessLedgerStockPurchaseSummary"),
       extractFunction(source, "businessLedgerFilters"),
       extractFunction(source, "businessLedgerEntryMatchesDirection"),
@@ -109,9 +115,12 @@ function loadLedgerModel(source) {
       extractFunction(source, "normalizeBusinessLedgerAccount"),
       extractFunction(source, "businessLedgerRecordedValue"),
       extractFunction(source, "businessLedgerStockValue"),
+      extractFunction(source, "businessLedgerStockValuationAtDate"),
       extractFunction(source, "businessLedgerStockRetailValue"),
       extractFunction(source, "buildBusinessLedgerData"),
       "async " + extractFunction(source, "_computeFinanceMovement"),
+      "async " + extractFunction(source, "_reverseBusinessLedgerEntry"),
+      "async " + extractFunction(source, "saveBusinessLedgerBalances"),
     ].join("\n"),
     context,
   );
@@ -585,7 +594,7 @@ for (const appPath of [
 
     assert.deepEqual(
       { ...flows },
-      { moneyIn: 195, moneyOut: 55, net: 140 },
+      { moneyIn: 240, moneyOut: 40, net: 200 },
     );
   });
 
@@ -1221,7 +1230,7 @@ for (const appPath of [
     assert.equal(data.taxesPayable, 3);
     assert.equal(data.equipment, 7);
     assert.equal(data.stockValue, 20);
-    assert.equal(data.netBusinessPosition, 147);
+    assert.equal(data.netBusinessPosition, 152);
   });
 
   test(`Available Funds includes Cash, Till, Pochi, M-Pesa, and Bank and uses day opening balances as anchors in ${path.relative(root, appPath)}`, () => {
@@ -1303,6 +1312,105 @@ for (const appPath of [
       "2026-12-14",
     );
     assert.equal(summary.currentBalance, 150);
+  });
+
+  test(`Add balances records one audited override across all five accounts in ${path.relative(root, appPath)}`, async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const values = {
+      cash: "150",
+      till: "30",
+      pochi: "17",
+      mpesa: "30",
+      bank: "250",
+    };
+    const inputs = Object.fromEntries(
+      Object.entries(values).map(([account, value]) => [
+        "bs-balance-" + account,
+        { value },
+      ]),
+    );
+    const dialog = {
+      open: true,
+      close() {
+        this.open = false;
+      },
+    };
+    inputs["business-ledger-balances-dialog"] = dialog;
+    context.document = { getElementById: (id) => inputs[id] || null };
+    context.getBusinessLedgerSnapshot = async () => ({
+      accountBalances: {
+        cash: 100,
+        till: 40,
+        pochi: 5,
+        mpesa: 30,
+        bank: 200,
+      },
+    });
+    context.Validate = {
+      fail(message) {
+        throw new Error(message);
+      },
+    };
+    context.confirm = () => true;
+    context.currentUser = { username: "onchari" };
+    context.persistBusinessLedgerEntry = async (entry) => {
+      context.savedEntry = entry;
+    };
+    context.renderBusinessLedger = async () => {};
+    context.renderDashboard = () => {};
+    context.updateDayLiveStats = async () => {};
+    context.scheduleSync = () => {};
+    context.toast = () => {};
+
+    await context.saveBusinessLedgerBalances();
+
+    assert.equal(context.savedEntry.ledgerType, "account_balance_update");
+    assert.equal(context.savedEntry.amount, 122);
+    assert.equal(context.savedEntry.accountingEffects.cash, 102);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(context.savedEntry.accountAdjustments)),
+      { cash: 50, till: -10, pochi: 12, bank: 50 },
+    );
+    assert.equal(dialog.open, false);
+  });
+
+  test(`reversing a ledger entry negates account adjustments and swaps transfer accounts in ${path.relative(root, appPath)}`, async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const original = {
+      id: 8,
+      type: "ledger_entry",
+      ledgerType: "account_transfer",
+      amount: 20,
+      fromAccount: "cash",
+      toAccount: "bank",
+      accountAdjustments: { cash: -20, bank: 20 },
+      accountingEffects: { cash: 0, bank: 0 },
+    };
+    context.dbGet = async () => original;
+    context.dbAll = async () => [original];
+    context.confirm = () => true;
+    context.currentUser = { username: "onchari" };
+    context.todayDateStr = () => "2026-12-23";
+    context.persistBusinessLedgerEntry = async (entry) => {
+      context.savedEntry = entry;
+    };
+    context.renderBusinessLedger = async () => {};
+    context.renderDashboard = () => {};
+    context.updateDayLiveStats = async () => {};
+    context.scheduleSync = () => {};
+    context.toast = () => {};
+
+    await context._reverseBusinessLedgerEntry(8);
+
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(context.savedEntry.accountAdjustments)),
+      { cash: 20, bank: -20 },
+    );
+    assert.equal(context.savedEntry.fromAccount, "bank");
+    assert.equal(context.savedEntry.toAccount, "cash");
+    assert.equal(context.savedEntry.reversalOf, 8);
   });
 
   test(`daily stocking totals include restocks and ledger stock purchases in ${path.relative(root, appPath)}`, () => {
@@ -1491,7 +1599,7 @@ for (const appPath of [
       elements.get("ledger-customer-deposits").textContent,
       "15",
     );
-    assert.equal(elements.get("ledger-net-position").textContent, "147");
+    assert.equal(elements.get("ledger-net-position").textContent, "152");
   });
 
   test(`ledger tracks non-cash balances and stock valuation in ${path.relative(root, appPath)}`, () => {
@@ -1650,6 +1758,78 @@ for (const appPath of [
     assert.equal(
       data.entries.find((row) => row.id === "sale_1").direction,
       "memo",
+    );
+  });
+
+  test(`historical stock valuation reconstructs movements and flags dates before baselines in ${path.relative(root, appPath)}`, () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = loadLedgerModel(source);
+    const items = [
+      {
+        id: 1,
+        name: "Rice",
+        qty: 3,
+        buyPrice: 10,
+        createdAt: "2026-01-01",
+      },
+      {
+        id: 2,
+        name: "Sugar",
+        qty: 3,
+        buyPrice: 20,
+        createdAt: "2026-01-01",
+      },
+    ];
+    const stockMoves = [
+      {
+        itemId: 1,
+        delta: 5,
+        reason: "migrate",
+        source: "backfill",
+        createdAt: "2026-12-01T10:00:00.000Z",
+      },
+      {
+        itemId: 1,
+        delta: -2,
+        reason: "sale",
+        businessDate: "2026-12-10",
+        createdAt: "2026-12-10T10:00:00.000Z",
+      },
+      {
+        itemId: 2,
+        delta: 3,
+        reason: "migrate",
+        source: "backfill",
+        createdAt: "2026-12-07T10:00:00.000Z",
+      },
+    ];
+
+    const beforeSugarBaseline = context.businessLedgerStockValuationAtDate(
+      items,
+      [],
+      stockMoves,
+      [],
+      "2026-12-05",
+    );
+    assert.equal(beforeSugarBaseline.value, 50);
+    assert.equal(beforeSugarBaseline.unknownHistoryCount, 1);
+    assert.equal(beforeSugarBaseline.rows[0].quantity, 5);
+    assert.equal(beforeSugarBaseline.rows[1].quantity, null);
+
+    const afterBothBaselines = context.businessLedgerStockValuationAtDate(
+      items,
+      [],
+      stockMoves,
+      [],
+      "2026-12-11",
+    );
+    assert.equal(afterBothBaselines.value, 90);
+    assert.equal(afterBothBaselines.unknownHistoryCount, 0);
+    assert.deepEqual(
+      JSON.parse(
+        JSON.stringify(afterBothBaselines.rows.map((row) => row.quantity)),
+      ),
+      [3, 3],
     );
   });
 
@@ -1903,8 +2083,6 @@ for (const appPath of [
         ["customer_deposit", "+ Customer deposit received"],
         ["customer_deposit_applied", "− Customer deposit applied"],
         ["customer_deposit_refund", "− Customer deposit refunded"],
-        ["voucher_sale", "+ Gift card / voucher sold"],
-        ["voucher_redemption", "− Gift card / voucher redeemed"],
         ["equipment_purchase", "− Equipment purchased"],
         ["equipment_contribution", "+ Owner contributed equipment"],
         ["depreciation", "− Equipment depreciation"],
@@ -2446,8 +2624,8 @@ for (const appPath of [
     };
 
     const cardInfo = vm.runInContext("BUSINESS_LEDGER_CARD_INFO", context);
-    assert.match(cardInfo.otherAssets.calculation, /Customer debts.*equipment.*other recorded assets/);
-    assert.match(cardInfo.liabilities.calculation, /Supplier debts.*loans.*taxes payable.*customer vouchers/);
+    assert.match(cardInfo.otherAssets.calculation, /Customer receivables.*supplier advances.*equipment.*stock-cost adjustments/);
+    assert.match(cardInfo.liabilities.calculation, /Supplier debts.*customer deposits.*customer credit held.*loans.*taxes payable.*account overdrafts/);
     assert.match(cardInfo.periodMovements.description, /period totals.*not current balances or profit/);
     for (const [key, info] of Object.entries(cardInfo)) {
       elements["business-ledger-info-dialog"].open = false;
@@ -2554,7 +2732,7 @@ for (const appPath of [
         customer_txns: [],
         items: [{ id: 1, name: "Rice", qty: 3, buyPrice: 10 }],
         shoe_sizes: [],
-      })[store];
+      })[store] || [];
     context.document = {
       getElementById: (id) => elements[id] || null,
     };

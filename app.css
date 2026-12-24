@@ -2341,6 +2341,81 @@ body::after {
   background: #e8f5ed;
 }
 
+.inventory-item-menu-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 11000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-top: 24px;
+  background: rgba(15, 23, 42, 0.48);
+}
+.inventory-item-menu-panel {
+  width: 100%;
+  max-width: 560px;
+  padding: 12px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  border-radius: 20px 20px 0 0;
+  background: var(--surface);
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.2);
+}
+.inventory-item-menu-handle {
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 12px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.inventory-item-menu-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+.inventory-item-menu-heading strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inventory-item-menu-heading span {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.inventory-item-menu-action,
+.inventory-item-menu-cancel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.inventory-item-menu-action:active,
+.inventory-item-menu-cancel:active {
+  background: var(--surface2);
+}
+.inventory-item-menu-action.is-danger {
+  color: var(--red);
+}
+.inventory-item-menu-cancel {
+  justify-content: center;
+  margin-top: 6px;
+  background: var(--surface2);
+}
+
 /* ── Compact card variant ────────────────────────────────────────── */
 .item-card-compact {
   padding: 7px 12px;

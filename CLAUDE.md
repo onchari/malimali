@@ -59,9 +59,9 @@ Development uses a separate DB: `InventoryApp_dev`. Switch via Settings → Fire
 - `_localWriting` flag prevents echo-back from `onSnapshot` listeners.
 
 ### PWA / Service Worker
-- `APP_VERSION` in `app.js` and `version.json` is the user-facing release number; keep them identical and increment each production release (currently `1.3`, then `1.4`, `1.5`, etc.).
+- `APP_VERSION` in `app.js` and `version.json` is the user-facing release number; keep them identical and increment each production release (currently `1.5`).
 - `DEV_SEED_DATA_VERSION` and `version.json.seedDataVersion` version Development seed fixtures separately. The Development database auto-rebuilds seed data whenever `APP_VERSION` or `DEV_SEED_DATA_VERSION` changes.
-- **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-2026.12.23.11`); this cache version is separate from the user-facing release number.
+- **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-2026.12.24.01`); this cache version is separate from the user-facing release number.
 - App files: network-first with cache fallback.
 - Firebase CDN: separate `FIREBASE_CACHE` cache, network-first.
 - Background sync tags: `firebase-sync-production` and `firebase-sync-staging`.

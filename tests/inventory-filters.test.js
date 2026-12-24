@@ -100,6 +100,110 @@ for (const appPath of [
     assert.match(source, /stockLabel\s*=[\s\S]*\? "Untracked"/);
   });
 
+  test("selecting footwear keeps Record Only as the default and saves the shoe workflow", () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const sharedQtyField = { style: {} };
+    const controls = {
+      "f-type": { value: "Footwear" },
+      "shoe-size-panel": { style: {} },
+      "std-pricing-section": { style: {} },
+      "f-size-field": { style: {} },
+      "item-mode-toggle": { style: { removeProperty() {} } },
+      "shoe-shared-qty": { closest: () => sharedQtyField },
+      "page-add": {
+        classList: {
+          toggle() {},
+          contains: () => false,
+        },
+      },
+    };
+    const context = vm.createContext({
+      _addFormIsRecord: true,
+      _addFormWasFootwear: false,
+      _shoeState: { perSizeMode: false, reset() {} },
+      UI: { el: (id) => controls[id] || null },
+      document: {
+        getElementById: (id) => controls[id] || null,
+        querySelectorAll: () => [],
+      },
+      isAddFormFootwearContext: () => true,
+      prepareShoeSizePickerUI() {},
+      resetShoeUiPanels() {},
+      setItemMode() {
+        throw new Error("Selecting footwear must not change tracking mode");
+      },
+    });
+    vm.runInContext(
+      [
+        extractFunction(source, "applyAddFormFootwearUI"),
+        extractFunction(source, "onTypeChange"),
+      ].join("\n"),
+      context,
+    );
+
+    context.onTypeChange();
+
+    assert.equal(context._addFormIsRecord, true);
+    assert.equal(controls["shoe-size-panel"].style.display, "block");
+    assert.equal(controls["std-pricing-section"].style.display, "none");
+    assert.equal(sharedQtyField.style.display, "none");
+    assert.match(source, /if \(isFootwearType\(type\) && !editIdRaw\)/);
+    assert.match(
+      extractFunction(source, "saveShoeItems"),
+      /isRecord:\s*recordOnly/,
+    );
+  });
+
+  test("footwear parent tracking switches every size together", async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const items = new Map([
+      [8, { id: 8, code: "SH-1", isShoe: true, isRecord: false, qty: 5 }],
+    ]);
+    const sizes = new Map([
+      [21, { id: 21, itemId: 8, itemCode: "SH-1", size: 40, qty: 3 }],
+      [22, { id: 22, itemId: 8, itemCode: "SH-1", size: 41, qty: 2 }],
+    ]);
+    const context = vm.createContext({
+      dbGet: async (store, id) =>
+        store === "items" ? { ...items.get(Number(id)) } : null,
+      dbPut: async (store, record) => {
+        if (store === "items") items.set(Number(record.id), { ...record });
+        else sizes.set(Number(record.id), { ...record });
+      },
+      getShoeSizes: async () => [...sizes.values()].map((size) => ({ ...size })),
+      scheduleSync() {},
+      renderList: async () => {},
+      renderDashboard: async () => {},
+      renderSummary: async () => {},
+      updateHeader() {},
+      toast() {},
+      currentUser: null,
+    });
+    vm.runInContext(
+      [
+        extractFunction(source, "isStockRecordOnly"),
+        "async " + extractFunction(source, "setInventoryItemTracking"),
+      ].join("\n"),
+      context,
+    );
+
+    await context.setInventoryItemTracking(8, false);
+    assert.equal(items.get(8).isRecord, true);
+    assert.equal(items.get(8).qty, 0);
+    assert.deepEqual(
+      [...sizes.values()].map((size) => size.isRecord),
+      [true, true],
+    );
+
+    await context.setInventoryItemTracking(8, true);
+    assert.equal(items.get(8).isRecord, false);
+    assert.equal(items.get(8).qty, 5);
+    assert.deepEqual(
+      [...sizes.values()].map((size) => size.isRecord),
+      [false, false],
+    );
+  });
+
   test("inventory floating actions mount outside the scrolling stock list", () => {
     const source = fs.readFileSync(appPath, "utf8");
     const actions = {};

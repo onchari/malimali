@@ -542,6 +542,8 @@ function openQuickSell(item, typedName, sizeRec = null, availableQty = null) {
   setValue("quick-sell-size-id", sizeRec ? sizeRec.id : "");
   setValue("quick-sell-name", item ? item.name : typedName || "");
   setValue("quick-sell-payment", "cash");
+  setValue("quick-sell-deposit-holder", "");
+  updateQuickSellPaymentFields();
   setValue("quick-sell-qty", "1");
   const startingStockQty = item
     ? availableQty ?? sizeRec?.qty ?? item.qty ?? 0
@@ -748,27 +750,75 @@ function toggleQuickSellAddToInventory() {
 }
 window.toggleQuickSellAddToInventory = toggleQuickSellAddToInventory;
 
-async function _validateLedgerTender(paymentMethod, amount, currentSale = null) {
+function _normalizeDepositHolder(value) {
+  return String(value || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+function updateQuickSellPaymentFields() {
+  const method =
+    document.getElementById("quick-sell-payment")?.value || "cash";
+  const holderField = document.getElementById(
+    "quick-sell-deposit-holder-field",
+  );
+  if (holderField) holderField.hidden = method !== "customer_deposit";
+}
+window.updateQuickSellPaymentFields = updateQuickSellPaymentFields;
+
+async function _validateLedgerTender(
+  paymentMethod,
+  amount,
+  currentSale = null,
+  depositHolder = "",
+) {
   if (!["customer_deposit", "voucher"].includes(paymentMethod)) return true;
+  if (paymentMethod === "voucher" && !currentSale) {
+    toast("Gift vouchers are not used in this business", "err");
+    return false;
+  }
+  if (
+    paymentMethod === "customer_deposit" &&
+    !_normalizeDepositHolder(depositHolder)
+  ) {
+    toast("Enter the customer deposit holder", "err");
+    return false;
+  }
   if (typeof window.getBusinessLedgerSnapshot !== "function") {
     toast("Ledger balance is unavailable; try again", "err");
     return false;
   }
   const balances = await window.getBusinessLedgerSnapshot();
+  const partyKey = _normalizeDepositHolder(depositHolder);
   const balanceKey =
-    paymentMethod === "customer_deposit" ? "customerDeposits" : "vouchers";
-  let available = Math.max(0, Number(balances[balanceKey] || 0));
+    paymentMethod === "customer_deposit" ? "customerDepositBalancesByParty" : "vouchers";
+  let available =
+    paymentMethod === "customer_deposit"
+      ? Math.max(
+          0,
+          Number(balances[balanceKey]?.[partyKey] || 0),
+        )
+      : Math.max(0, Number(balances[balanceKey] || 0));
   if (currentSale) {
     const previousAmount = Array.isArray(currentSale.paymentBreakdown)
       ? currentSale.paymentBreakdown.reduce(
-          (total, tender) =>
-            total +
-            (tender?.method === paymentMethod
-              ? Math.max(0, Number(tender.amount) || 0)
-              : 0),
+          (total, tender) => {
+            if (tender?.method !== paymentMethod) return total;
+            if (
+              paymentMethod === "customer_deposit" &&
+              _normalizeDepositHolder(
+                tender.party || tender.holder || currentSale.customerDepositHolder,
+              ) !== partyKey
+            )
+              return total;
+            return total + Math.max(0, Number(tender.amount) || 0);
+          },
           0,
         )
-      : currentSale.paymentMethod === paymentMethod
+      : currentSale.paymentMethod === paymentMethod &&
+          (paymentMethod !== "customer_deposit" ||
+            _normalizeDepositHolder(currentSale.customerDepositHolder) === partyKey)
         ? Number(
             currentSale.revenue ||
               _saleUnitPrice(currentSale) * _saleQuantity(currentSale) ||
@@ -781,7 +831,7 @@ async function _validateLedgerTender(paymentMethod, amount, currentSale = null) 
   if (Number(amount) > available) {
     toast(
       paymentMethod === "customer_deposit"
-        ? "Customer deposits do not cover this sale"
+        ? "This customer's deposit does not cover this sale"
         : "Gift card / voucher balance does not cover this sale",
       "err",
     );
@@ -811,6 +861,9 @@ async function submitQuickSell() {
   const itemIdRaw = document.getElementById("quick-sell-item-id")?.value || "";
   const paymentMethod =
     document.getElementById("quick-sell-payment")?.value || "cash";
+  const depositHolder = String(
+    document.getElementById("quick-sell-deposit-holder")?.value || "",
+  ).trim();
   const addToInventory =
     !!itemIdRaw ||
     !!document.getElementById("quick-sell-add-to-inventory")?.checked;
@@ -841,7 +894,6 @@ async function submitQuickSell() {
       "till",
       "credit",
       "customer_deposit",
-      "voucher",
     ].includes(paymentMethod)
   )
     return showError("Choose a valid payment method.");
@@ -877,6 +929,10 @@ async function submitQuickSell() {
     profit: buyPrice == null ? null : saleQty * (sellPrice - buyPrice),
     paymentMethod,
   };
+  if (paymentMethod === "customer_deposit") {
+    if (!depositHolder) return showError("Enter the customer deposit holder.");
+    sale.customerDepositHolder = depositHolder;
+  }
   const totalCost = buyPrice == null ? null : saleQty * buyPrice;
   if (
     !Number.isFinite(sale.revenue) ||
@@ -937,7 +993,15 @@ async function submitQuickSell() {
       await confirmSale();
       return;
     }
-    if (!(await _validateLedgerTender(paymentMethod, sale.revenue))) return;
+    if (
+      !(await _validateLedgerTender(
+        paymentMethod,
+        sale.revenue,
+        null,
+        depositHolder,
+      ))
+    )
+      return;
     const businessDate = await requireCurrentOpenDay();
     if (!businessDate) return;
     sale.businessDate = businessDate;
@@ -1324,6 +1388,9 @@ async function confirmSaleUnlocked() {
 
     const paymentMethod =
       document.getElementById("quick-sell-payment")?.value || "cash";
+    const depositHolder = String(
+      document.getElementById("quick-sell-deposit-holder")?.value || "",
+    ).trim();
     if (
       ![
         "cash",
@@ -1331,14 +1398,25 @@ async function confirmSaleUnlocked() {
         "till",
         "credit",
         "customer_deposit",
-        "voucher",
       ].includes(paymentMethod)
     ) {
       toast("Invalid payment method", "err");
       _overlay.hide();
       return;
     }
-    if (!(await _validateLedgerTender(paymentMethod, revenue))) {
+    if (paymentMethod === "customer_deposit" && !depositHolder) {
+      toast("Enter the customer deposit holder", "err");
+      _overlay.hide();
+      return;
+    }
+    if (
+      !(await _validateLedgerTender(
+        paymentMethod,
+        revenue,
+        null,
+        depositHolder,
+      ))
+    ) {
       _overlay.hide();
       return;
     }
@@ -1361,6 +1439,9 @@ async function confirmSaleUnlocked() {
       profit,
       overridden: !isNaN(actualRaw) && actualRaw > 0 && actualRaw !== sellPrice,
       paymentMethod,
+      ...(paymentMethod === "customer_deposit"
+        ? { customerDepositHolder: depositHolder }
+        : {}),
       soldBy: currentUser ? currentUser.username : "system",
       businessDate,
       date: new Date().toISOString(),
@@ -2322,6 +2403,108 @@ window.toggleHistDay = toggleHistDay;
 // SALE DETAIL SHEET
 // ══════════════════════════════════════════════════════════════════
 
+function updateSaleEditTenderFields() {
+  const payment = document.getElementById("sds-edit-payment");
+  const isSplit = Boolean(payment?.disabled);
+  const holderField = document.getElementById(
+    "sds-edit-deposit-holder-field",
+  );
+  const splitNote = document.getElementById("sds-edit-split-note");
+  if (holderField)
+    holderField.hidden = isSplit || payment?.value !== "customer_deposit";
+  if (splitNote) splitNote.hidden = !isSplit;
+}
+window.updateSaleEditTenderFields = updateSaleEditTenderFields;
+
+function _scaleSalePaymentBreakdown(breakdown, revenue) {
+  if (!Array.isArray(breakdown) || !breakdown.length) return null;
+  const targetCents = Math.round(Number(revenue) * 100);
+  const tenders = breakdown
+    .map((tender, index) => ({
+      tender,
+      index,
+      cents: Math.round(Number(tender?.amount) * 100),
+    }))
+    .filter(
+      ({ tender, cents }) =>
+        tender &&
+        typeof tender.method === "string" &&
+        Number.isSafeInteger(cents) &&
+        cents > 0,
+    );
+  const originalCents = tenders.reduce((total, tender) => total + tender.cents, 0);
+  if (
+    !Number.isSafeInteger(targetCents) ||
+    targetCents <= 0 ||
+    !Number.isSafeInteger(originalCents) ||
+    originalCents <= 0
+  )
+    return null;
+  const allocations = tenders.map((tender) => {
+    const exact = (targetCents * tender.cents) / originalCents;
+    return {
+      ...tender,
+      cents: Math.floor(exact),
+      remainder: exact - Math.floor(exact),
+    };
+  });
+  let remaining =
+    targetCents - allocations.reduce((total, tender) => total + tender.cents, 0);
+  allocations
+    .slice()
+    .sort(
+      (a, b) =>
+        b.remainder - a.remainder || a.index - b.index,
+    )
+    .slice(0, remaining)
+    .forEach((tender) => {
+      allocations.find((entry) => entry.index === tender.index).cents += 1;
+    });
+  return allocations
+    .filter((tender) => tender.cents > 0)
+    .map(({ tender, cents }) => ({
+      ...tender,
+      method: String(tender.method).toLowerCase(),
+      amount: cents / 100,
+    }));
+}
+
+async function _validateSalePaymentBreakdown(breakdown, currentSale) {
+  const groups = new Map();
+  for (const tender of breakdown || []) {
+    const method = String(tender.method || "").toLowerCase();
+    if (!["customer_deposit", "voucher"].includes(method)) continue;
+    const party =
+      method === "customer_deposit"
+        ? String(
+            tender.party ||
+              tender.holder ||
+              currentSale.customerDepositHolder ||
+              "",
+          ).trim()
+        : "";
+    const key = method + "::" + _normalizeDepositHolder(party);
+    groups.set(key, {
+      method,
+      party,
+      amount:
+        Number(groups.get(key)?.amount || 0) + Number(tender.amount || 0),
+    });
+  }
+  for (const tender of groups.values()) {
+    if (
+      !(await _validateLedgerTender(
+        tender.method,
+        tender.amount,
+        currentSale,
+        tender.party,
+      ))
+    )
+      return false;
+  }
+  return true;
+}
+
 async function openSaleDetail(saleId) {
   const sale = await dbGet("sales", saleId);
   if (!sale) {
@@ -2367,7 +2550,11 @@ async function openSaleDetail(saleId) {
     : "var(--muted)";
   document.getElementById("sds-date").textContent = dateStr;
 
-  const pm = (sale.paymentMethod || "cash").toUpperCase();
+  const pm = (
+    Array.isArray(sale.paymentBreakdown) && sale.paymentBreakdown.length > 1
+      ? "split"
+      : sale.paymentMethod || "cash"
+  ).toUpperCase();
   const pmBadge = document.getElementById("sds-payment-badge");
   pmBadge.textContent = pm;
   pmBadge.className =
@@ -2377,7 +2564,40 @@ async function openSaleDetail(saleId) {
   document.getElementById("sds-edit-qty").value = qty;
   document.getElementById("sds-edit-price").value = price;
   const pmSel = document.getElementById("sds-edit-payment");
-  if (pmSel) pmSel.value = sale.paymentMethod || "cash";
+  const savedTenders = Array.isArray(sale.paymentBreakdown)
+    ? sale.paymentBreakdown.filter(
+        (tender) => tender && Number(tender.amount) > 0,
+      )
+    : [];
+  const isSplitTender = savedTenders.length > 1;
+  const hasLegacyVoucher =
+    sale.paymentMethod === "voucher" ||
+    savedTenders.some((tender) => tender.method === "voucher");
+  if (pmSel) {
+    const legacyVoucherOption = pmSel.querySelector(
+      'option[value="voucher"]',
+    );
+    if (legacyVoucherOption)
+      legacyVoucherOption.hidden = !hasLegacyVoucher;
+    pmSel.disabled = isSplitTender;
+    pmSel.value =
+      isSplitTender && sale.paymentMethod === "split"
+        ? savedTenders[0].method
+        : sale.paymentMethod || savedTenders[0]?.method || "cash";
+  }
+  const depositTender = savedTenders.find(
+    (tender) => tender.method === "customer_deposit",
+  );
+  const depositHolderInput = document.getElementById(
+    "sds-edit-deposit-holder",
+  );
+  if (depositHolderInput)
+    depositHolderInput.value =
+      sale.customerDepositHolder ||
+      depositTender?.party ||
+      depositTender?.holder ||
+      "";
+  updateSaleEditTenderFields();
 
   const isCancelled = _saleIsCancelled(sale);
   const canMutate = !isCancelled && canMutateSale(sale);
@@ -2575,7 +2795,8 @@ async function _saveSaleEditUnlocked(id) {
     const priceInput = document.getElementById("sds-edit-price").value;
     const qty = Number(qtyInput);
     const price = Number(priceInput);
-    const pm = document.getElementById("sds-edit-payment").value || "cash";
+    const selectedPm =
+      document.getElementById("sds-edit-payment").value || "cash";
     if (!Number.isInteger(id) || id <= 0) {
       toast("Sale record not found", "err");
       return;
@@ -2588,7 +2809,18 @@ async function _saveSaleEditUnlocked(id) {
       toast("Price must be greater than zero", "err");
       return;
     }
+    const sale = await dbGet("sales", id);
+    if (!sale) {
+      toast("Sale not found", "err");
+      return;
+    }
+    const isSplitTender =
+      Array.isArray(sale.paymentBreakdown) && sale.paymentBreakdown.length > 1;
+    const pm = isSplitTender
+      ? sale.paymentMethod || "split"
+      : selectedPm;
     if (
+      !isSplitTender &&
       ![
         "cash",
         "mpesa",
@@ -2599,12 +2831,6 @@ async function _saveSaleEditUnlocked(id) {
       ].includes(pm)
     ) {
       toast("Invalid payment method", "err");
-      return;
-    }
-
-    const sale = await dbGet("sales", id);
-    if (!sale) {
-      toast("Sale not found", "err");
       return;
     }
     const canEditOpenSale = canMutateSale(sale);
@@ -2656,7 +2882,44 @@ async function _saveSaleEditUnlocked(id) {
       toast("Sale totals are too large to record", "err");
       return;
     }
-    if (!(await _validateLedgerTender(pm, revenue, sale))) return;
+    const depositHolder = String(
+      document.getElementById("sds-edit-deposit-holder")?.value || "",
+    ).trim();
+    let scaledBreakdown = null;
+    if (isSplitTender) {
+      scaledBreakdown = _scaleSalePaymentBreakdown(
+        sale.paymentBreakdown,
+        revenue,
+      );
+      if (!scaledBreakdown) {
+        toast("The split payment amounts could not be recalculated", "err");
+        return;
+      }
+      scaledBreakdown = scaledBreakdown.map((tender) =>
+        tender.method === "customer_deposit" &&
+        !tender.party &&
+        !tender.holder &&
+        sale.customerDepositHolder
+          ? { ...tender, party: sale.customerDepositHolder }
+          : tender,
+      );
+      if (!(await _validateSalePaymentBreakdown(scaledBreakdown, sale)))
+        return;
+    } else {
+      if (pm === "customer_deposit" && !depositHolder) {
+        toast("Enter the customer deposit holder", "err");
+        return;
+      }
+      if (
+        !(await _validateLedgerTender(
+          pm,
+          revenue,
+          sale,
+          depositHolder,
+        ))
+      )
+        return;
+    }
 
     const oldQty = _saleQuantity(sale);
     if (!Number.isInteger(oldQty) || oldQty < 1 || oldQty > 999999) {
@@ -2727,8 +2990,29 @@ async function _saveSaleEditUnlocked(id) {
         sale.priceUsed,
       ) ?? price;
     sale.overridden = price !== sale.sellPrice;
-    sale.paymentMethod = pm;
-    delete sale.paymentBreakdown;
+    if (isSplitTender) {
+      sale.paymentMethod = "split";
+      sale.paymentBreakdown = scaledBreakdown;
+      const depositParties = new Set(
+        scaledBreakdown
+          .filter((tender) => tender.method === "customer_deposit")
+          .map((tender) =>
+            String(
+              tender.party || tender.holder || sale.customerDepositHolder || "",
+            ).trim(),
+          )
+          .filter(Boolean),
+      );
+      if (depositParties.size === 1)
+        sale.customerDepositHolder = Array.from(depositParties)[0];
+      else if (!depositParties.size) delete sale.customerDepositHolder;
+    } else {
+      sale.paymentMethod = pm;
+      delete sale.paymentBreakdown;
+      if (pm === "customer_deposit")
+        sale.customerDepositHolder = depositHolder;
+      else delete sale.customerDepositHolder;
+    }
     sale.priceUsed = price;
     sale.revenue = revenue;
     sale.profit = profit;

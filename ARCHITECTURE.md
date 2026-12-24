@@ -90,18 +90,19 @@ Customer records and customer transactions support customer lookup and related a
 - Business-day records use the states `OPEN`, `CLOSED`, and `LOCKED`. Opening creates or reopens the current day; closing summarizes sales and reconciliation values; locking archives the day against further edits.
 - The dashboard and day views derive sales, profit, stock, and business-day summaries from local records.
 - Finance records represent money flows such as investments, expenses, withdrawals, and reconciliation-related entries. Finance tools provide entry, review, cleanup, and reporting.
-- The Business Ledger combines POS sales, customer credit payments, inventory restocks, and audited manual ledger entries from the existing `finances` store. It separates cash by account from tracked stock at cost and tracks deposits, vouchers, supplier advances/payables, receivables, loans, taxes, and equipment balances.
-- Ledger summary cards exclude opening balance from operating Money In/Out but include it in Available Funds, show key receivable/payable balances, and calculate net business position as recorded assets less recorded liabilities; this position is not profit. Each card's information button opens its calculation and meaning.
-- POS sales can use cash, M-Pesa, Till, credit, customer deposits, or vouchers. Deposit and voucher tenders reduce their recorded liability; manually applying one to a sale already recorded as credit also reduces receivables.
-- Deposit and voucher balances are currently pooled across customers; party and reference fields provide notes but do not enforce customer-specific redemption.
+- The Business Ledger combines POS sales, customer credit payments, inventory restocks, and audited manual ledger entries from the existing `finances` store. It tracks Cash at hand, Till Balance, Pochi la Biashara, MPESA, and Bank balance separately from tracked stock at cost.
+- Ledger balances use the latest valid Day opening balances plus subsequent account movements. The Balance Sheet's Add balances action overrides all five recorded balances in one audited update while retaining prior ledger history.
+- Stocking reduces available funds and adds the selected tracked quantity at its recorded buy cost. Historical stock reports reconstruct quantities from `stock_moves` where history exists and value them using the latest recorded buy cost; quantities before a migration baseline are flagged as unavailable.
+- POS sales can use cash, M-Pesa, Till, credit, or customer deposits. Deposit tenders require a holder name and reduce that holder's recorded deposit balance. Gift vouchers are not used; legacy voucher records are retained but excluded from current liabilities and new-entry workflows.
+- Ledger summary cards exclude opening balance from operating Money In/Out but include it in Available Funds, show receivables, payables, deposits, overdrafts, and other supported assets/liabilities, and calculate net business position as recorded assets less recorded liabilities; this position is not profit. Each card's information button opens its calculation and meaning.
 - Record Only sales add the received revenue without changing stock value. Tracked stock adjustments (owner contributions/draws, shop use, donations, write-offs, supplier-credit receipts, and count differences) also append a `stock_moves` record; correcting a manual ledger entry creates a reversal instead of deleting its audit history.
-- Cash received for customer deposits/vouchers is a liability until applied or redeemed. Supplier advances and credit purchases remain separate from cash purchases. Equipment purchases/contributions are assets; depreciation is a non-cash expense. Location transfers are recorded as notes because stock quantities are not currently tracked by location.
+- Customer deposits remain liabilities until applied or refunded. Supplier advances and credit purchases remain separate from cash purchases. Equipment purchases/contributions are assets; depreciation is a non-cash expense. Location transfers are recorded as notes because stock quantities are not currently tracked by location.
 
 ## Data storage
 
 ### IndexedDB
 
-The database is opened at schema version `20` in `app.js`. Production uses `InventoryApp`; development uses `InventoryApp_dev`. They are separate browser databases.
+The database is opened at schema version `21` in `app.js`. Production uses `InventoryApp`; development uses `InventoryApp_dev`. They are separate browser databases.
 
 | Store | Purpose |
 | --- | --- |
