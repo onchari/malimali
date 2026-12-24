@@ -30,6 +30,10 @@ const salesSource = fs.readFileSync(
   path.join(root, "Sales", "sales.js"),
   "utf8",
 );
+const salesServiceSource = fs.readFileSync(
+  path.join(root, "Sales", "sales-service.js"),
+  "utf8",
+);
 const salesHtml = fs.readFileSync(
   path.join(root, "Sales", "sales.html"),
   "utf8",
@@ -129,6 +133,24 @@ function createContext(functionSources, globals = {}) {
   return context;
 }
 
+test("sales persistence has one owner in the Sales service", () => {
+  for (const name of [
+    "persistSaleAtomically",
+    "persistQuickSaleWithoutInventory",
+    "persistQuickSellAtomically",
+    "persistSaleEditAtomically",
+    "persistSaleVoidAtomically",
+  ]) {
+    assert.match(salesServiceSource, new RegExp("function " + name + "\\("));
+    assert.doesNotMatch(appSource, new RegExp("function " + name + "\\("));
+  }
+  const indexSource = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.ok(
+    indexSource.indexOf('"Sales/sales-service.js"') <
+      indexSource.indexOf('"Sales/sales.js"'),
+  );
+});
+
 test("missing sale items can be recovered from sale snapshots without replacing a conflicting product", async () => {
   const context = createContext(
     [extractFunction(appSource, "buildMissingSaleItemRecovery")],
@@ -186,7 +208,7 @@ test("sale void commits a recovered footwear item and size with its stock moveme
   const context = createContext(
     [
       extractFunction(stockLedgerSource, "isStockRecordOnly"),
-      "async " + extractFunction(appSource, "persistSaleVoidAtomically"),
+      "async " + extractFunction(salesServiceSource, "persistSaleVoidAtomically"),
     ],
     {
       _dbReady: () => true,
@@ -587,7 +609,7 @@ test("editing a previous-day sale refreshes its stored sales totals", async () =
 });
 
 test("previous-day sale edits persist day totals with the sale atomically", async () => {
-  for (const source of [appSource]) {
+  for (const source of [salesServiceSource]) {
     const transactionStores = [];
     const writes = [];
     let syncId = 0;
@@ -804,8 +826,8 @@ test("quick sale without inventory writes only the sale and its sync record", as
   };
   const context = createContext(
     [
-      extractFunction(appSource, "persistQuickSaleWithoutInventory"),
-      extractFunction(appSource, "persistQuickSellAtomically"),
+      extractFunction(salesServiceSource, "persistQuickSaleWithoutInventory"),
+      extractFunction(salesServiceSource, "persistQuickSellAtomically"),
     ],
     {
       db,
@@ -1339,12 +1361,12 @@ test("tracked sales reconcile missing baselines and reject overselling atomicall
     });
     vm.runInContext(
       [
-        extractFunction(appSource, "_saleStockMoveId"),
+        extractFunction(stockLedgerSource, "_saleStockMoveId"),
         "function stableSaleFbId(sale) { return sale.fbId; }",
         "function _prepareSyncRecord() {}",
         "function _queueRecord() { return {}; }",
         "function _syncUuid() { return 'mutation'; }",
-        extractFunction(appSource, "persistSaleAtomically"),
+        extractFunction(salesServiceSource, "persistSaleAtomically"),
       ].join("\n"),
       context,
     );

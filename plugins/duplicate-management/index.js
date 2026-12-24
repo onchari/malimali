@@ -456,13 +456,36 @@
         journal.status === "local_applied" ||
         journal.status === "sync_pending"
       ) {
-        for (const write of journal.syncWrites || [])
-          await api.queueSyncUnlocked(write.store, write.record, write.operation);
-        await api.dbPut("dup_journal", {
-          ...journal,
-          status: "complete",
-          recoveredAt: new Date().toISOString(),
-        });
+        try {
+          const writes =
+            journal.syncWrites ||
+            (journal.changes || [])
+              .filter((change) => change.store !== "dup_audit")
+              .map((change) => ({
+                store: change.store,
+                record: change.before || change.after,
+                operation: change.before ? "upsert" : "delete",
+              }))
+              .filter((write) => write.record);
+          for (const write of writes)
+            await api.queueSyncUnlocked(
+              write.store,
+              write.record,
+              write.operation || "upsert",
+            );
+          await api.dbPut("dup_journal", {
+            ...journal,
+            status: "complete",
+            recoveredAt: new Date().toISOString(),
+          });
+        } catch (error) {
+          await api.dbPut("dup_journal", {
+            ...journal,
+            status: "sync_pending",
+            error: error.message || String(error),
+            retryCount: Number(journal.retryCount || 0) + 1,
+          });
+        }
       }
     }
   }
@@ -1962,11 +1985,39 @@
         status: "applying",
         changes,
         backupId,
+        syncWrites,
         createdAt: now,
       };
       await api.dbPut("dup_journal", journal);
       try {
         await api.withSyncWritesSuppressed(async () => {
+          const currentItemsBeforeWrite = await api.dbAll("items");
+          for (const item of selected) {
+            const current = currentItemsBeforeWrite.find(
+              (entry) => String(entry.id) === String(item.id),
+            );
+            if (
+              !current ||
+              current.updatedAt !== item.updatedAt ||
+              current.status === "deleted" ||
+              current.archived
+            )
+              throw new Error(
+                "The item changed before deletion; no records were changed.",
+              );
+            if (item.isShoe) {
+              const sizeRows = api.hasStore("shoe_sizes")
+                ? await api.dbAll("shoe_sizes")
+                : [];
+              const quantity = sizeRows
+                .filter((size) => String(size.itemId) === String(item.id))
+                .reduce((sum, size) => sum + Number(size.qty || 0), 0);
+              if (quantity !== 0)
+                throw new Error("Stock changed before deletion; no records were changed.");
+            } else if (Number(current.qty || 0) !== 0) {
+              throw new Error("Stock changed before deletion; no records were changed.");
+            }
+          }
           for (const change of changes)
             await api.dbPut(change.store, copyRecord(change.after));
           const currentSales = api.hasStore("sales")

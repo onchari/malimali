@@ -12,6 +12,16 @@ const databaseSource = fs.readFileSync(
   path.resolve(__dirname, "..", "core", "database.js"),
   "utf8",
 );
+const transactionServicesSource = fs.readFileSync(
+  path.resolve(
+    __dirname,
+    "..",
+    "src",
+    "transactions",
+    "transaction-service.js",
+  ),
+  "utf8",
+);
 const stockLedgerSource = fs.readFileSync(
   path.resolve(__dirname, "..", "Inventory", "stock-ledger.js"),
   "utf8",
@@ -30,8 +40,18 @@ const engineSource = fs.readFileSync(
   "utf8",
 );
 const stagingAppSource = readStagingOrRoot("app.js");
+const salesServiceSource = fs.readFileSync(
+  path.resolve(__dirname, "..", "Sales", "sales-service.js"),
+  "utf8",
+);
+const stagingSalesServiceSource = readStagingOrRoot(
+  path.join("Sales", "sales-service.js"),
+);
 const stagingDatabaseSource = readStagingOrRoot(
   path.join("core", "database.js"),
+);
+const stagingTransactionServicesSource = readStagingOrRoot(
+  path.join("src", "transactions", "transaction-service.js"),
 );
 const stagingStockLedgerSource = readStagingOrRoot(
   path.join("Inventory", "stock-ledger.js"),
@@ -804,8 +824,8 @@ test("sale movement identity is based on stable sale and event IDs", () => {
     extractFunction(stagingEngineSource, "stableSaleFbId"),
   );
   assert.equal(
-    extractFunction(appSource, "_saleStockMoveId"),
-    extractFunction(stagingAppSource, "_saleStockMoveId"),
+    extractFunction(stockLedgerSource, "_saleStockMoveId"),
+    extractFunction(stagingStockLedgerSource, "_saleStockMoveId"),
   );
   for (const [name, source] of [
     ["production", engineSource],
@@ -827,8 +847,8 @@ test("sale movement identity is based on stable sale and event IDs", () => {
   }
 
   for (const [name, source] of [
-    ["production", appSource],
-    ["staging", stagingAppSource],
+    ["production", stockLedgerSource],
+    ["staging", stagingStockLedgerSource],
   ]) {
     const context = vm.createContext({});
     vm.runInContext(extractFunction(source, "_saleStockMoveId"), context);
@@ -849,12 +869,21 @@ test("sale movement identity is based on stable sale and event IDs", () => {
       /stable sale ID/,
       name,
     );
-    assert.match(source, /if \(!syncable\) saleStore\.put\(sale\)/, name);
   }
+  assert.match(
+    salesServiceSource,
+    /if \(!syncable\) saleStore\.put\(sale\)/,
+    "production",
+  );
+  assert.match(
+    stagingSalesServiceSource,
+    /if \(!syncable\) saleStore\.put\(sale\)/,
+    "staging",
+  );
 
   for (const [name, source] of [
-    ["production", appSource],
-    ["staging", stagingAppSource],
+    ["production", salesServiceSource],
+    ["staging", stagingSalesServiceSource],
   ]) {
     for (const functionName of [
       "persistSaleAtomically",
@@ -872,8 +901,8 @@ test("sale movement identity is based on stable sale and event IDs", () => {
     "persistSaleVoidAtomically",
   ]) {
     assert.equal(
-      extractFunction(appSource, functionName),
-      extractFunction(stagingAppSource, functionName),
+      extractFunction(salesServiceSource, functionName),
+      extractFunction(stagingSalesServiceSource, functionName),
       functionName,
     );
   }
@@ -1038,13 +1067,18 @@ test("stock-ledger baselines queue atomically before app readiness", async () =>
     );
   }
   assert.equal(
-    extractFunction(appSource, "_writeLocal"),
-    extractFunction(stagingAppSource, "_writeLocal"),
+    extractFunction(transactionServicesSource, "_writeLocal"),
+    extractFunction(stagingTransactionServicesSource, "_writeLocal"),
     "_writeLocal",
   );
-  for (const [name, source] of [
-    ["production", appSource],
-    ["staging", stagingAppSource],
+  for (const [name, source, transactionSource, saleSource] of [
+    ["production", appSource, transactionServicesSource, salesServiceSource],
+    [
+      "staging",
+      stagingAppSource,
+      stagingTransactionServicesSource,
+      stagingSalesServiceSource,
+    ],
   ]) {
     const transactions = [];
     const operations = [];
@@ -1112,7 +1146,7 @@ test("stock-ledger baselines queue atomically before app readiness", async () =>
     vm.runInContext(
       [
         extractFunction(source, "_syncOutboxEnabled"),
-        extractFunction(source, "_writeLocal"),
+        extractFunction(transactionSource, "_writeLocal"),
       ].join("\n"),
       context,
     );
@@ -1150,9 +1184,9 @@ test("stock-ledger baselines queue atomically before app readiness", async () =>
 });
 
 test("initial stock-ledger backfill queues records before marking cutover", async () => {
-  for (const [name, source] of [
-    ["production", appSource],
-    ["staging", stagingAppSource],
+  for (const [name, source, transactionSource] of [
+    ["production", appSource, transactionServicesSource],
+    ["staging", stagingAppSource, stagingTransactionServicesSource],
   ]) {
     const calls = [];
     const context = vm.createContext({
@@ -2299,9 +2333,14 @@ test("remote item and shoe-size updates recalculate ledger-derived quantities", 
 });
 
 test("Development disables and clears the cloud sync outbox", async () => {
-  for (const [name, source] of [
-    ["production", appSource],
-    ["staging", stagingAppSource],
+  for (const [name, source, transactionSource, saleSource] of [
+    ["production", appSource, transactionServicesSource, salesServiceSource],
+    [
+      "staging",
+      stagingAppSource,
+      stagingTransactionServicesSource,
+      stagingSalesServiceSource,
+    ],
   ]) {
     const transactions = [];
     const queuedWrites = [];
@@ -2345,7 +2384,7 @@ test("Development disables and clears the cloud sync outbox", async () => {
     vm.runInContext(
       [
         extractFunction(source, "_syncOutboxEnabled"),
-        "async " + extractFunction(source, "_writeLocal"),
+        "async " + extractFunction(transactionSource, "_writeLocal"),
       ].join("\n"),
       context,
     );
@@ -2357,17 +2396,21 @@ test("Development disables and clears the cloud sync outbox", async () => {
       "persistSaleAtomically",
       "persistQuickSaleWithoutInventory",
       "persistQuickSellAtomically",
-      "persistStockMutationAtomically",
       "persistSaleEditAtomically",
       "persistSaleVoidAtomically",
     ];
     for (const functionName of persistenceFunctions) {
       assert.match(
-        extractFunction(source, functionName),
+        extractFunction(saleSource, functionName),
         /const syncable\s*=\s*_appDbReady\s*&&\s*_syncOutboxEnabled\(\)/,
         `${name}: ${functionName}`,
       );
     }
+    assert.match(
+      extractFunction(stockLedgerSource, "persistStockMutationAtomically"),
+      /const syncable\s*=\s*_appDbReady\s*&&\s*_syncOutboxEnabled\(\)/,
+      `${name}: persistStockMutationAtomically`,
+    );
 
     const cleared = [];
     let completed;

@@ -10,12 +10,17 @@ index.html
   ├─ mounts the shared stock-list component
   └─ loads classic scripts in order
        core/database.js
+       src/transactions/transaction-service.js
        core/utilities.js
+       Inventory/categories.js
+       Inventory/footwear.js
+       core/photo-viewer.js
        Inventory/stock-ledger.js
        Inventory/navigation.js
        Inventory/inventory-items.js
        Inventory/inventory-planning.js
        Sales/sales.js
+       plugins/sync-core/src/sync-engine.js
        app.js
             ├─ IndexedDB (local source of truth while offline)
             ├─ login, navigation, dashboard, operations, and shared UI
@@ -29,9 +34,9 @@ The scripts are classic scripts rather than ES modules. They share browser globa
 
 1. `index.html` loads the app shell and asynchronously fetches the inventory, sales, and stock-list fragments.
 2. The shell inserts the fragments into their mount points. It creates separate instances of the shared stock list for inventory browsing and sale search.
-3. It loads the shared core and stock-ledger scripts, feature scripts, then the
-   always-on `plugins/sync-core` engine and `app.js`; a load failure displays a
-   boot error in the shell.
+3. It loads the shared core, category/footwear and stock-ledger scripts, feature
+   scripts, then the always-on `plugins/sync-core` engine and `app.js`; a load
+   failure displays a boot error in the shell.
 4. `app.js` opens the environment-specific IndexedDB database, applies schema upgrades, migrates older records, initializes photos and sync metadata, and bootstraps the active business day and page data.
 5. The login screen authenticates against the locally configured user list. A successful login restores the last accessible page. Sessions are kept in `localStorage` and refreshed on use.
 6. In production, Firebase initialization attaches Firestore listeners and runs the sync flow. In development, cloud initialization exits early: the app uses a separate local database and does not sync to Firestore.
@@ -43,15 +48,20 @@ Top-level navigation is Dashboard, Inventory, Sell, Customers, Operations, and S
 | File | Responsibility |
 | --- | --- |
 | [index.html](./index.html) | SPA shell, navigation, page mount points, and fragment/script boot sequence. |
-| [core/database.js](./core/database.js) | IndexedDB schema constants, database name/version, and upgrade/open logic. |
+| [src/transactions/transaction-service.js](./src/transactions/transaction-service.js) | Shared local mutation helpers and the durable sync-outbox transaction boundary (`_writeLocal`, `dbAdd`, `dbPut`, `dbDelete`). |
+| [core/database.js](./core/database.js) | IndexedDB schema/open logic and read helpers (`dbAll`, `dbGet`). |
 | [core/utilities.js](./core/utilities.js) | Shared formatting, HTML escaping, and product-code normalization helpers. |
-| [Inventory/stock-ledger.js](./Inventory/stock-ledger.js) | Stock quantity derivation, footwear tracking status, ledger snapshots, migration, and integrity checks. |
-| [app.js](./app.js) | Shared state and helpers; IndexedDB CRUD; authentication; page routing; dashboard; business-day and finance operations; customer workflows; atomic local sync persistence adapters and settings. |
+| [Sales/sales-service.js](./Sales/sales-service.js) | Sale create/edit/void persistence adapters and atomic stock, ledger, finance, sync, and outbox effects. |
+| [Inventory/categories.js](./Inventory/categories.js) | Category lookup, hierarchy traversal, active-state checks, dropdown ordering, and type filters. |
+| [Inventory/footwear.js](./Inventory/footwear.js) | Footwear classification, shared shoe-size APIs, tracking/restock mutations, size edit resolution, and size deletion guards. Bulk-restock controls stay in `Inventory/inventory-items.js`; the single-size form flow remains in `app.js`. |
+| [core/photo-viewer.js](./core/photo-viewer.js) | Shared photo pan/zoom and lightbox behavior used by inventory and wishlist photo views. |
+| [Inventory/stock-ledger.js](./Inventory/stock-ledger.js) | Stock movement IDs and writes, atomic standard/restock mutations, stock audit logging, quantity derivation, footwear tracking status, ledger snapshots, migration, and integrity checks. |
+| [app.js](./app.js) | Shared state and app-level sync metadata; authentication; page routing; dashboard; business-day and finance operations; customer workflows; atomic domain persistence adapters and settings. |
 | [plugins/sync-core/src/sync-engine.js](./plugins/sync-core/src/sync-engine.js) | Always-on Firebase sync engine: connection, listeners, outbox processing, push/pull, recovery, and retry orchestration. |
 | [app.css](./app.css) | Shared layout, navigation, component, and responsive styles. |
 | [Inventory/inventory.html](./Inventory/inventory.html) | Inventory markup/templates, loaded into the shell. |
 | [Inventory/navigation.js](./Inventory/navigation.js) | Inventory page mounting and inventory sub-tab navigation. |
-| [Inventory/inventory-items.js](./Inventory/inventory-items.js) | Item entry/editing, footwear size entry/restocking, stock list rendering, and item details. |
+| [Inventory/inventory-items.js](./Inventory/inventory-items.js) | Item entry/editing, footwear size entry and restock controls, stock list rendering, and item details. |
 | [Inventory/inventory-planning.js](./Inventory/inventory-planning.js) | Wishlist and saved purchase lists, stock monitoring/restock actions, and photo-based item import. |
 | [Inventory/inventory.css](./Inventory/inventory.css) | Inventory-specific layout and styles. |
 | [Inventory/stocklist.html](./Inventory/stocklist.html) | Reusable stock-list/search markup used by inventory and sale entry. |
@@ -132,7 +142,7 @@ The database is opened at schema version `21` in `app.js`. Production uses `Inve
 | `duplicate_reviews` | Current duplicate-review decisions and outstanding edit tasks; syncable. |
 | `duplicate_review_events` | Append-only duplicate-review decision history; syncable across devices. |
 
-Use the `dbAll`, `dbGet`, `dbAdd`, `dbPut`, and `dbDelete` helpers for ordinary local CRUD. Syncable writes generally update the record, Lamport/HLC metadata, and outbox together. The specialized sale persistence path additionally makes its stock/sale writes atomic.
+Use the `dbAll` and `dbGet` read helpers from `core/database.js`. Local writes use `dbAdd`, `dbPut`, and `dbDelete` from `src/transactions/transaction-service.js`; `_writeLocal` keeps syncable record, Lamport/HLC metadata, and durable outbox writes in one IndexedDB transaction. Sync metadata and preparation callbacks remain classic-script dependencies from `app.js` and sync-core. Specialized sale persistence additionally keeps its stock/sale writes atomic.
 
 ### Firestore
 
@@ -156,7 +166,7 @@ Settings also exposes explicit recovery operations. **Restoring local data from 
 ## Maintenance notes
 
 - There is no bundler or build step; the browser runs the checked-in HTML, CSS, and JavaScript directly.
-- A schema change requires incrementing `DB_VER` and adding an IndexedDB upgrade/migration path in `initDB()`.
+- A schema change requires incrementing `DB_VER` and adding an IndexedDB upgrade/migration path in `core/database.js`'s `initDB()`.
 - Changes to a public handler must preserve its `window` export if HTML invokes it with an inline handler.
 - Feature scripts and `app.js` share globals. Check both the module file and `app.js` before moving or redefining a feature function.
 - Validate sale, stock, outbox, and timestamp behavior together when changing a sale flow; these records are coupled by business rules and sync identity.

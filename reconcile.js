@@ -38,6 +38,13 @@ function computeDrift(data) {
         return String(sizeItemRaw ?? 'unknown') === itemKey;
       });
       const sizeParts = sizes.map((size) => {
+        if (size.isRecord === true || item.isRecord === true) {
+          return {
+            current: 0,
+            ledger: 0,
+            hasOpening: true,
+          };
+        }
         const sizeKeys = [
           size.id,
           size.size,

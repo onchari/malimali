@@ -9,6 +9,10 @@ const stockLedgerSource = fs.readFileSync(
   path.join(root, "Inventory", "stock-ledger.js"),
   "utf8",
 );
+const footwearSource = fs.readFileSync(
+  path.join(root, "Inventory", "footwear.js"),
+  "utf8",
+);
 
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
@@ -186,9 +190,18 @@ for (const appPath of [
     vm.runInContext(
       [
         extractFunction(stockLedgerSource, "isStockRecordOnly"),
+        "async " + extractFunction(footwearSource, "setFootwearTracking"),
         "async " + extractFunction(source, "setInventoryItemTracking"),
       ].join("\n"),
       context,
+    );
+
+    await context.setInventoryItemTracking(8, false, 21);
+    assert.equal(items.get(8).isRecord, false);
+    assert.equal(items.get(8).qty, 2);
+    assert.deepEqual(
+      [...sizes.values()].map((size) => size.isRecord),
+      [true, undefined],
     );
 
     await context.setInventoryItemTracking(8, false);
@@ -334,6 +347,16 @@ for (const appPath of [
       isStockRecordOnly: (_item, size) => Boolean(size.isRecord),
       findShoeSizeRecord: (records, size) =>
         records.find((record) => String(record.size) === String(size)),
+      resolveFootwearSizeForEdit: async (product, selected) => {
+        const selectedSize = selected == null ? sizes[0]?.size : selected;
+        return {
+          requestedSize: selectedSize,
+          size:
+            sizes.find(
+              (record) => String(record.size) === String(selectedSize),
+            ) || null,
+        };
+      },
       closeSheet() {},
       setAddFormType() {},
       renderItemUnitOptions() {},
@@ -585,6 +608,23 @@ for (const appPath of [
       cascadeDeleteRecord: async (_store, id) => {
         const index = sizes.findIndex((record) => record.id === id);
         if (index >= 0) sizes.splice(index, 1);
+      },
+      deleteFootwearSize: async (product, size) => {
+        const record = sizes.find(
+          (entry) => String(entry.size) === String(size),
+        );
+        if (!record) throw new Error("Footwear size not found");
+        sizes.splice(sizes.indexOf(record), 1);
+        product.qty = sizes.reduce(
+          (total, entry) =>
+            total +
+            (entry.isRecord ? 0 : Number(entry.qty || 0)),
+          0,
+        );
+        product.qtyCache = product.qty;
+        persistedItem = product;
+        await Promise.resolve();
+        return { item: product, deletedSize: record };
       },
       isStockRecordOnly: (parent, size) =>
         size?.isRecord != null ? size.isRecord : Boolean(parent.isRecord),

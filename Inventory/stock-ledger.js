@@ -5,6 +5,43 @@ function _stockMoveItemKeys(itemId) {
   return keys;
 }
 
+function _stockMoveId({ reason, refId, itemId, sizeId = null }) {
+  const safeReason = String(reason || "adjust");
+  const safeRef = String(refId || "unknown");
+  const safeItem = String(itemId ?? "unknown");
+  const safeSize = sizeId == null || sizeId === "" ? "_" : String(sizeId);
+  return `${safeReason}:${safeRef}:${safeItem}:${safeSize}`;
+}
+
+function _saleStockMoveId(reason, saleFbId, eventId = "") {
+  if (!saleFbId) throw new Error("Sale stock movement requires a stable sale ID");
+  return (
+    "sm2_" +
+    encodeURIComponent(
+      JSON.stringify([
+        String(reason || "sale"),
+        String(saleFbId),
+        String(eventId || ""),
+      ]),
+    )
+  );
+}
+
+async function recordStockAudit(type, detail = {}) {
+  if (!db || !db.objectStoreNames.contains("sync_audit")) return null;
+  const entry = {
+    type: String(type || "unknown"),
+    createdAt: new Date().toISOString(),
+    detail: detail || {},
+  };
+  try {
+    return await dbAdd("sync_audit", entry);
+  } catch (_) {
+    return null;
+  }
+}
+window.recordStockAudit = recordStockAudit;
+
 async function _stockMovesForItem(itemId) {
   if (!db || !db.objectStoreNames.contains("stock_moves")) return [];
   return new Promise((resolve, reject) => {
@@ -73,11 +110,338 @@ async function deriveQty(itemId, sizeId = null) {
   return Number(qty || 0);
 }
 
+async function recomputeDerivedQtyForItem(itemId, sizeId = null) {
+  if (!itemId || !db) return 0;
+  const duty = sizeId == null || sizeId === "" ? null : String(sizeId);
+  const derived = await deriveQty(itemId, duty);
+  if (!db.objectStoreNames.contains("items")) return Number(derived || 0);
+
+  const item = await dbGet("items", itemId);
+  if (!item) return Number(derived || 0);
+
+  if (duty !== null && db.objectStoreNames.contains("shoe_sizes")) {
+    const sizes = await dbAll("shoe_sizes");
+    const size = sizes.find(
+      (record) =>
+        String(record.itemId) === String(itemId) &&
+        String(record.id) === String(sizeId),
+    );
+    if (size) {
+      size.qtyCache = Number(derived || 0);
+      await dbPut("shoe_sizes", size);
+    }
+    item.qtyCache = sizes
+      .filter((record) => String(record.itemId) === String(itemId))
+      .reduce(
+        (total, record) => total + Number(record.qtyCache ?? record.qty ?? 0),
+        0,
+      );
+  } else {
+    item.qtyCache = Number(derived || 0);
+  }
+  await dbPut("items", item);
+  return Number(derived || 0);
+}
+
+async function appendStockMove({
+  itemId,
+  sizeId = null,
+  delta = 0,
+  reason = "adjust",
+  refId = null,
+  actor = _syncClient(),
+  source = "app",
+} = {}) {
+  if (!itemId || !db || !db.objectStoreNames.contains("stock_moves"))
+    return null;
+  if (!Number.isFinite(Number(delta))) return null;
+  const moveId = _stockMoveId({ reason, refId, itemId, sizeId });
+  const move = {
+    id: moveId,
+    itemId: String(itemId),
+    sizeId: sizeId == null || sizeId === "" ? null : String(sizeId),
+    delta: Number(delta),
+    reason: String(reason || "adjust"),
+    refId: refId == null ? null : String(refId),
+    actor: String(actor || _syncClient()),
+    source: String(source || "app"),
+    createdAt: new Date().toISOString(),
+    _hlc: _nextHlc(),
+    _serverUpdatedAt: new Date().toISOString(),
+    fbId: moveId,
+  };
+  await dbPut("stock_moves", move);
+  await recomputeDerivedQtyForItem(itemId, sizeId);
+  await recordStockAudit("stock_move_written", {
+    itemId,
+    sizeId,
+    delta,
+    reason,
+    refId,
+  });
+  await _queueSync("stock_moves", move, "upsert");
+  return move;
+}
+
+function persistStockMutationAtomically({
+  item,
+  delta,
+  reason,
+  refId,
+  actor,
+} = {}) {
+  return new Promise((resolve, reject) => {
+    if (!db) {
+      reject(new Error("Database not ready"));
+      return;
+    }
+    const hasLedger = db.objectStoreNames.contains("stock_moves");
+    const syncable =
+      _appDbReady &&
+      _syncOutboxEnabled();
+    const stores = ["items"];
+    if (hasLedger) stores.push("stock_moves");
+    if (syncable) stores.push("sync_queue", "sync_meta");
+    try {
+      const tx = db.transaction(stores, "readwrite");
+      const moveId = _stockMoveId({ reason, refId, itemId: item.id });
+      const move = {
+        id: moveId,
+        itemId: String(item.id),
+        sizeId: null,
+        delta: Number(delta),
+        reason: String(reason || "adjust"),
+        refId: String(refId || ""),
+        actor: String(actor || _syncClient()),
+        source: "app",
+        createdAt: new Date().toISOString(),
+        _hlc: _nextHlc(),
+        _serverUpdatedAt: new Date().toISOString(),
+        fbId: moveId,
+      };
+      tx.objectStore("items").put(item);
+      if (hasLedger) tx.objectStore("stock_moves").put(move);
+      if (syncable) {
+        const stateRequest = tx.objectStore("sync_meta").get("state");
+        stateRequest.onsuccess = () => {
+          const meta = stateRequest.result || {
+            key: "state",
+            clock: 0,
+            clientId: _syncClient(),
+          };
+          let clock = Math.max(Number(meta.clock) || 0, _syncClock);
+          const now = new Date().toISOString();
+          const queue = (collection, record) => {
+            _prepareSyncRecord(collection, record);
+            clock += 1;
+            record._syncMutationId = _syncUuid();
+            record._syncVersion = clock;
+            record._syncClient = _syncClient();
+            record._syncUpdatedAt = now;
+            record._syncDeleted = false;
+            tx.objectStore(collection).put(record);
+            tx.objectStore("sync_queue").add(
+              _queueRecord(collection, record, "upsert", clock, now),
+            );
+          };
+          queue("items", item);
+          if (hasLedger) queue("stock_moves", move);
+          tx.objectStore("sync_meta").put({
+            ...meta,
+            key: "state",
+            clock,
+            clientId: _syncClient(),
+            updatedAt: now,
+          });
+          _syncClock = clock;
+        };
+      }
+      tx.onerror = (event) => reject(event.target.error || tx.error);
+      tx.onabort = () =>
+        reject(tx.error || new Error("Stock mutation aborted"));
+      tx.oncomplete = () => {
+        if (typeof _notifySyncLocalChange === "function")
+          _notifySyncLocalChange("items");
+        resolve(move);
+      };
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+async function persistStandardItemRestock({
+  item,
+  quantity,
+  buyPrice = null,
+  sellPrice = null,
+  refId,
+  actor = "system",
+} = {}) {
+  if (!item || item.id == null)
+    throw new Error("An inventory item is required for restocking.");
+  if (item.isShoe)
+    throw new Error("Restock a shoe size from the size list.");
+  if (item.isRecord)
+    throw new Error("Record Only items cannot be restocked.");
+  const delta = Number(quantity);
+  if (!Number.isInteger(delta) || delta <= 0)
+    throw new Error("Restock quantity must be a positive whole number.");
+  if (!String(refId || "").trim())
+    throw new Error("Stock restock requires a reference ID.");
+
+  const currentQty = await readableStockQty(item);
+  const nextQty = currentQty + delta;
+  if (nextQty > 999999)
+    throw new Error("Exceeds max 999,999");
+
+  const unitBuy =
+    buyPrice !== null
+      ? Number(buyPrice)
+      : Number(item.buyPrice ?? item.buy ?? 0);
+  const unitSell =
+    sellPrice !== null
+      ? Number(sellPrice)
+      : Number(item.sellPrice ?? item.sell ?? 0);
+  if (buyPrice !== null) item.buyPrice = unitBuy;
+  if (sellPrice !== null) item.sellPrice = unitSell;
+  item.qty = nextQty;
+  item.qtyCache = nextQty;
+  item.profit = unitSell - unitBuy;
+  item.updatedAt = new Date().toISOString();
+
+  const move = await persistStockMutationAtomically({
+    item,
+    delta,
+    reason: "receive",
+    refId,
+    actor,
+  });
+  await recordStockInvestment(item, delta * unitBuy, delta, "Restock");
+  await fbSyncItem(item);
+  return { item, move, quantity: delta, unitBuy, unitSell, nextQty };
+}
+
+function persistStandardItemSaveAtomically({
+  item,
+  previous = null,
+  delta = 0,
+  reason = "adjust",
+  refId,
+  actor = "system",
+} = {}) {
+  return new Promise((resolve, reject) => {
+    if (!item || item.id == null && previous == null) {
+      reject(new Error("Item ID or a previous item is required."));
+      return;
+    }
+    if (!db) {
+      reject(new Error("Database not ready"));
+      return;
+    }
+    const hasLedger = db.objectStoreNames.contains("stock_moves");
+    const stores = ["items"];
+    if (hasLedger) stores.push("stock_moves");
+    try {
+      const tx = db.transaction(stores, "readwrite");
+      const now = new Date().toISOString();
+      item.updatedAt = item.updatedAt || now;
+      item.qtyCache = Number(item.qty || 0);
+      if (item.id == null) {
+        const add = tx.objectStore("items").add(item);
+        add.onsuccess = () => {
+          item.id = add.result;
+          item.qtyCache = Number(item.qty || 0);
+          tx.objectStore("items").put(item);
+          if (hasLedger && Number(delta) !== 0) {
+            const move = {
+              id: _stockMoveId({
+                reason,
+                refId: refId || `initial:${item.id}`,
+                itemId: item.id,
+              }),
+              itemId: String(item.id),
+              sizeId: null,
+              delta: Number(delta),
+              reason,
+              refId: refId || `initial:${item.id}`,
+              actor: String(actor),
+              source: "app",
+              createdAt: now,
+              _hlc: _nextHlc(),
+              _serverUpdatedAt: now,
+              fbId: _stockMoveId({
+                reason,
+                refId: refId || `initial:${item.id}`,
+                itemId: item.id,
+              }),
+            };
+            tx.objectStore("stock_moves").put(move);
+            resolveMove = move;
+          }
+        };
+      } else {
+        tx.objectStore("items").put(item);
+        if (hasLedger && Number(delta) !== 0) {
+          const moveId = _stockMoveId({
+            reason,
+            refId,
+            itemId: item.id,
+          });
+          const move = {
+            id: moveId,
+            itemId: String(item.id),
+            sizeId: null,
+            delta: Number(delta),
+            reason,
+            refId: String(refId || ""),
+            actor: String(actor),
+            source: "app",
+            createdAt: now,
+            _hlc: _nextHlc(),
+            _serverUpdatedAt: now,
+            fbId: moveId,
+          };
+          tx.objectStore("stock_moves").put(move);
+          resolveMove = move;
+        }
+      }
+      let resolveMove = null;
+      tx.onerror = (event) => reject(event.target.error || tx.error);
+      tx.onabort = () =>
+        reject(tx.error || new Error("Inventory item save aborted"));
+      tx.oncomplete = () => resolve({ item, move: resolveMove });
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
 function isStockRecordOnly(item, sizeRecord = null) {
   if (sizeRecord?.isRecord != null) return Boolean(sizeRecord.isRecord);
   return Boolean(item?.isRecord);
 }
 window.isStockRecordOnly = isStockRecordOnly;
+
+async function getAvailableStock(item, sizeId = null) {
+  if (!item) return 0;
+  if (sizeId != null) {
+    const sizes = await dbAll("shoe_sizes");
+    const record = sizes.find(
+      (size) =>
+        String(size.id) === String(sizeId) &&
+        (item.isShoe ||
+          String(size.itemId) === String(item.id) ||
+          String(size.itemCode || "").trim().toLowerCase() ===
+            String(item.code || "").trim().toLowerCase()),
+    );
+    if (isStockRecordOnly(item, record)) return 0;
+    return await readableStockQty(record || item, sizeId);
+  }
+  if (item.isRecord) return 0;
+  return await readableStockQty(item);
+}
+window.getAvailableStock = getAvailableStock;
 
 async function readableStockQty(item, sizeId = null) {
   if (!item) return 0;

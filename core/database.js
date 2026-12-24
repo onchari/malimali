@@ -408,5 +408,47 @@ function initDB() {
   };
 }
 
-// Migrate old field names to normalized v9 names
-// ── IndexedDB helpers ─────────────────────────────────────────────
+function _dbReady(reject) {
+  if (!db) {
+    const error = new Error("Database not ready");
+    if (reject) reject(error);
+    return false;
+  }
+  return true;
+}
+
+function dbAll(store) {
+  return new Promise((resolve, reject) => {
+    if (!_dbReady(reject)) return;
+    if (!db.objectStoreNames.contains(store)) {
+      resolve([]);
+      return;
+    }
+    try {
+      const tx = db.transaction(store, "readonly");
+      tx.objectStore(store).getAll().onsuccess = (event) =>
+        resolve(event.target.result || []);
+      tx.onerror = (event) => reject(event.target.error);
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function dbGet(store, id) {
+  return new Promise((resolve, reject) => {
+    if (!_dbReady(reject)) return;
+    if (!db.objectStoreNames.contains(store)) {
+      resolve(undefined);
+      return;
+    }
+    try {
+      const tx = db.transaction(store, "readonly");
+      tx.objectStore(store).get(id).onsuccess = (event) =>
+        resolve(event.target.result);
+      tx.onerror = (event) => reject(event.target.error);
+    } catch (error) {
+      reject(error);
+    }
+  });
+}

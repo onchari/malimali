@@ -12,6 +12,10 @@ const databaseSource = fs.readFileSync(
   path.join(__dirname, "..", "core", "database.js"),
   "utf8",
 );
+const footwearSource = fs.readFileSync(
+  path.join(__dirname, "..", "Inventory", "footwear.js"),
+  "utf8",
+);
 const root = path.join(__dirname, "..");
 const stagingRoot = path.join(root, "staging");
 const hasStagingBuild = fs.existsSync(stagingRoot);
@@ -192,23 +196,20 @@ test("production app version matches the published release metadata", () => {
 });
 
 test("shoe size matching treats numeric strings and numbers as the same size", () => {
-  const stagingSource = readStagingOrRoot("app.js");
-  for (const source of [appSource, stagingSource]) {
-    const context = vm.createContext({});
-    vm.runInContext(
-      [
-        extractFunction(source, "normalizeShoeSizeValue"),
-        extractFunction(source, "findShoeSizeRecord"),
-      ].join("\n"),
-      context,
-    );
-    const match = context.findShoeSizeRecord(
-      [{ itemCode: "SH-1", size: "42", codeSize: "SH-1_42", qty: 3 }],
-      42,
-    );
-    assert.ok(match);
-    assert.equal(context.normalizeShoeSizeValue("042"), "42");
-  }
+  const context = vm.createContext({});
+  vm.runInContext(
+    [
+      extractFunction(footwearSource, "normalizeShoeSizeValue"),
+      extractFunction(footwearSource, "findShoeSizeRecord"),
+    ].join("\n"),
+    context,
+  );
+  const match = context.findShoeSizeRecord(
+    [{ itemCode: "SH-1", size: "42", codeSize: "SH-1_42", qty: 3 }],
+    42,
+  );
+  assert.ok(match);
+  assert.equal(context.normalizeShoeSizeValue("042"), "42");
 });
 
 test("item deletion closes the detail sheet and awaits inventory refresh", () => {

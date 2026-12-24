@@ -43,6 +43,8 @@ Additional fixes in this pass:
   parent totals, and stock movements are written atomically;
 - sale-edit stock movements use the sale edit timestamp as a stable event key;
 - delete sync-pending status is surfaced from duplicate review and detail flows;
+- delete and inventory recovery journals now retain explicit sync writes; retries process sync-pending journals without replaying manual-recovery journals;
+- inventory item menus expose Archive separately from Delete, and Delete warns before stock-bearing actions;
 - stale seed-version tests are aligned with the current seed metadata.
 
 Browser/concurrency, partial-failure, and large-catalogue performance cases

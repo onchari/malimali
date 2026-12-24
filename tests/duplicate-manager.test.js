@@ -175,6 +175,56 @@ test("pending inventory journals are visible and retryable without replaying rec
   assert.equal(scheduled, 1);
 });
 
+test("delete journaling retains sync writes and retries are not replayed by manual recovery", async () => {
+  const host = createManagerHost({
+    items: [{ id: 2, fbId: "item-2", code: "SKU-2", name: "Jug", type: "Household", qty: 0 }],
+    sales: [],
+    stock_moves: [],
+    shoe_sizes: [],
+    wishlist: [],
+    purchase_budgets: [],
+    finances: [],
+    business_days: [],
+    dup_journal: [],
+    dup_audit: [],
+  });
+  const manager = await createManager(host);
+  const result = await manager.deleteItems({
+    itemIds: [2],
+  });
+  const journal = host.stores.dup_journal.find(
+    (entry) => entry.id === result.operationId,
+  );
+  assert.equal(journal.action, "delete");
+  assert.equal(journal.status, "complete");
+  assert.ok(journal.syncWrites.length >= 2);
+  assert.ok(
+    journal.syncWrites.some(
+      (write) => write.store === "items" && write.record.status === "deleted",
+    ),
+  );
+
+  await host.dbPut("dup_journal", {
+    id: "delete-pending",
+    action: "delete",
+    status: "sync_pending",
+    syncWrites: [
+      { store: "items", record: { id: 2, status: "deleted" }, operation: "upsert" },
+    ],
+  });
+  await host.dbPut("dup_journal", {
+    id: "delete-recovery",
+    action: "delete",
+    status: "recovery_required",
+  });
+  const remaining = await manager.retryPendingJournals();
+  assert.deepEqual(
+    remaining.map((entry) => entry.id),
+    ["delete-recovery"],
+  );
+  assert.ok(host.queued.some((write) => write.store === "items"));
+});
+
 test("variant comparison distinguishes measures, counts, model numbers, colours, and shoe ranges", () => {
   const core = createCore();
   const variants = core.variants;
@@ -599,6 +649,45 @@ test("duplicate deletion is soft, journaled, and preserves sales", async () => {
   assert.deepEqual(host.stores.sales, [sale]);
   assert.equal(host.stores.dup_audit[0].action, "delete");
   assert.equal(host.stores.dup_journal.find((entry) => entry.action === "delete").status, "complete");
+});
+
+test("duplicate deletion rejects stock added after preflight", async () => {
+  const host = createManagerHost({
+    items: [{ id: 2, code: "SKU-2", name: "Child", qty: 0 }],
+    sales: [],
+    stock_moves: [],
+    shoe_sizes: [],
+    wishlist: [],
+    purchase_budgets: [],
+    finances: [],
+    business_days: [],
+    dup_journal: [],
+    dup_audit: [],
+  });
+  const manager = await createManager(host);
+  let itemReads = 0;
+  host.dbAll = async (store) => {
+    if (store === "items") {
+      itemReads += 1;
+      const records = (host.stores.items || []).map((record) => ({ ...record }));
+      const item = records.find((entry) => entry.id === 2);
+      if (
+        item &&
+        item.status !== "deleted" &&
+        item.qty === 0 &&
+        itemReads > 1
+      )
+        item.qty = 2;
+      return records;
+    }
+    return (host.stores[store] || []).map((record) => ({ ...record }));
+  };
+
+  await assert.rejects(
+    manager.deleteItems({ itemIds: [2] }),
+    /Stock changed before deletion/,
+  );
+  assert.notEqual(host.stores.items.find((item) => item.id === 2).status, "deleted");
 });
 
 test("merge rejects negative stock before modifying any record", async () => {

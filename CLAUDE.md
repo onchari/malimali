@@ -14,12 +14,20 @@ Offline-first inventory & point-of-sale PWA for Mandela General Stores (a small 
 | `index.html` | Shared SPA shell, navigation, and component mount points |
 | `app.js` | Shared application logic and services |
 | `app.css` | Shared application styles |
+| `core/database.js` | IndexedDB schema/open logic and `dbAll`/`dbGet` read helpers |
+| `src/transactions/transaction-service.js` | Shared local mutation/outbox transaction service (`_writeLocal`, `dbAdd`, `dbPut`, `dbDelete`) |
+| `core/utilities.js` | Shared formatting, escaping, and product-code normalization |
+| `Inventory/categories.js` | Category lookup, hierarchy traversal, active-state checks, and type filtering |
+| `Inventory/footwear.js` | Footwear classification, shared shoe-size APIs, tracking/restock mutations, edit resolution, and size deletion |
+| `core/photo-viewer.js` | Shared photo pan/zoom and lightbox behavior |
+| `Inventory/stock-ledger.js` | Stock movement IDs/writes, canonical `getAvailableStock` reads, atomic standard-item restock, audit logging, quantity derivation, footwear tracking, and ledger integrity |
 | `Inventory/inventory.html` | Inventory pages and inventory-specific sheets, loaded by the shell |
 | `Inventory/navigation.js` | Inventory page and tab navigation |
 | `Inventory/inventory-items.js` | Item forms, stock list, item details, and footwear sizes |
 | `Inventory/inventory-planning.js` | Wishlist, purchase planning, and photo-based stock import |
 | `Inventory/inventory.css` | Inventory tab and page-layout styles |
 | `Sales/sales.html` | Sales pages and sales-specific sheets, loaded by the shell |
+| `Sales/sales-service.js` | Atomic sale create/edit/void persistence, stock, ledger, sync, and outbox effects |
 | `Sales/sales.js` | Sale entry, sales history, exports, and sale record editing |
 | `Sales/sales.css` | Sales tab, history, and sale-sheet styles |
 | `plugins/sync-core/src/sync-engine.js` | Always-on Firebase sync engine, loaded before `app.js` |
