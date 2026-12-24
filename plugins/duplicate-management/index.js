@@ -2453,6 +2453,27 @@
         throw new Error("Duplicate Manager navigation is unavailable.");
       return api.openManager(options || {});
     },
+    async getPendingJournals() {
+      const api = requireHost();
+      if (!api.hasStore("dup_journal")) return [];
+      return (await api.dbAll("dup_journal")).filter((journal) =>
+        ["local_applied", "sync_pending", "recovery_required"].includes(
+          journal.status,
+        ),
+      );
+    },
+    async retryPendingJournals() {
+      const api = requireHost();
+      if (api.withSyncLock) await api.withSyncLock(recoverJournals);
+      else await recoverJournals();
+      if (api.scheduleSync) api.scheduleSync(50);
+      if (!api.hasStore("dup_journal")) return [];
+      return (await api.dbAll("dup_journal")).filter((journal) =>
+        ["local_applied", "sync_pending", "recovery_required"].includes(
+          journal.status,
+        ),
+      );
+    },
     async getSettings(entity) {
       const api = requireHost();
       const existing = (await api.dbGet("dup_settings", entity)) || {};

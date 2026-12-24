@@ -1180,7 +1180,7 @@ test("an applied ledger cutover repairs old unqueued baselines once", async () =
       STOCK_LEDGER_OUTBOX_REPAIR_KEY: "stock_ledger_outbox_repair",
       dbGet: async (store, key) =>
         store === "sync_meta" && key === "stock_ledger_migration"
-          ? { key, version: 1 }
+          ? { key, version: 2 }
           : undefined,
       dbAll: async (store) =>
         store === "stock_moves" ? [baseline] : [],
@@ -1203,6 +1203,68 @@ test("an applied ledger cutover repairs old unqueued baselines once", async () =
     assert.equal(result.outboxRepaired, 1, name);
     assert.equal(queuedRecords.length, 1, name);
     assert.equal(queuedRecords[0].fbId, baseline.fbId, name);
+  }
+});
+
+test("stock-ledger cutover repairs missing and stale current balances", async () => {
+  for (const [name, source] of [
+    ["production", appSource],
+    ["staging", stagingAppSource],
+  ]) {
+    const items = [
+      { id: 1, qty: 0, isRecord: false },
+      { id: 2, qty: 0, isRecord: false, isShoe: true },
+      { id: 3, qty: 0, isRecord: true },
+      { id: 4, qty: 5, isRecord: false },
+    ];
+    const sizes = [
+      { id: 21, itemId: 2, qty: 4, isRecord: false },
+    ];
+    const moves = [
+      { itemId: 1, sizeId: null, delta: -3 },
+      { itemId: 2, sizeId: "21", delta: -1 },
+      { itemId: 3, sizeId: null, delta: 2 },
+      { itemId: 4, sizeId: null, delta: 5 },
+    ];
+    let queued = [];
+    const context = vm.createContext({
+      dbAll: async (store) =>
+        store === "items" ? items : store === "shoe_sizes" ? sizes : moves,
+      isStockRecordOnly: (item, size) =>
+        size?.isRecord != null ? size.isRecord : Boolean(item?.isRecord),
+      _stockMoveId: ({ reason, refId, itemId, sizeId }) =>
+        `${reason}:${refId}:${itemId}:${sizeId ?? "_"}`,
+      _nextHlc: () => ({ wall: 1, counter: 0, clientId: "test" }),
+      _queueStockLedgerBaselineRecords: async (records) => {
+        queued = records;
+        return records.length;
+      },
+    });
+    vm.runInContext(
+      "async " + extractFunction(source, "reconcileStockLedgerCurrentBalances"),
+      context,
+    );
+
+    const repairs = await context.reconcileStockLedgerCurrentBalances();
+
+    assert.deepEqual(
+      JSON.parse(
+        JSON.stringify(
+          repairs.map(({ itemId, sizeId, delta }) => ({
+            itemId,
+            sizeId,
+            delta,
+          })),
+        ),
+      ),
+      [
+        { itemId: "1", sizeId: null, delta: 3 },
+        { itemId: "3", sizeId: null, delta: -2 },
+        { itemId: "2", sizeId: "21", delta: 5 },
+      ],
+      name,
+    );
+    assert.equal(queued.length, 3, name);
   }
 });
 

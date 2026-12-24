@@ -125,6 +125,150 @@ function createContext(functionSources, globals = {}) {
   return context;
 }
 
+test("missing sale items can be recovered from sale snapshots without replacing a conflicting product", async () => {
+  const context = createContext(
+    [extractFunction(appSource, "buildMissingSaleItemRecovery")],
+    {
+      dbAll: async () => [],
+      types: [{ name: "Footwear" }],
+      currentUser: { username: "reviewer" },
+    },
+  );
+  const recovered = await context.buildMissingSaleItemRecovery({
+    id: 33,
+    itemId: 44,
+    itemFbId: "item-cloud-44",
+    itemCode: "SHOE-44",
+    itemName: "Runner",
+    itemSize: 42,
+    buyPrice: 40,
+    priceUsed: 80,
+    qty: 1,
+  });
+
+  assert.equal(recovered.created, true);
+  assert.equal(recovered.item.id, 44);
+  assert.equal(recovered.item.code, "SHOE-44");
+  assert.equal(recovered.item.type, "Footwear");
+  assert.equal(recovered.item.isShoe, true);
+  assert.equal(recovered.item.isRecord, false);
+  assert.equal(recovered.item.qty, 0);
+  assert.equal(recovered.item.buyPrice, 40);
+  assert.equal(recovered.item.sellPrice, 80);
+  assert.equal(recovered.item.fbId, "item-cloud-44");
+
+  context.dbAll = async () => [{ id: 99, code: "shoe-44" }];
+  await assert.rejects(
+    context.buildMissingSaleItemRecovery({
+      itemId: 44,
+      itemCode: "SHOE-44",
+      itemName: "Runner",
+    }),
+    /already uses this product code/,
+  );
+});
+
+test("sale void commits a recovered footwear item and size with its stock movement", async () => {
+  const operations = [];
+  let tx;
+  const stores = new Set([
+    "items",
+    "shoe_sizes",
+    "sales",
+    "stock_moves",
+    "finances",
+    "wishlist",
+  ]);
+  const context = createContext(
+    [
+      extractFunction(appSource, "isStockRecordOnly"),
+      "async " + extractFunction(appSource, "persistSaleVoidAtomically"),
+    ],
+    {
+      _dbReady: () => true,
+      _appDbReady: false,
+      _syncOutboxEnabled: () => false,
+      _syncClock: 0,
+      _saleStockMoveId: () => "void-move",
+      _nextHlc: () => ({ wallTime: 1, counter: 0, clientId: "test" }),
+      _notifySyncLocalChange: () => {},
+      stableSaleFbId: () => "sale-cloud-5",
+      currentUser: { username: "reviewer" },
+      db: {
+        objectStoreNames: { contains: (name) => stores.has(name) },
+        transaction(names) {
+          tx = {
+            error: null,
+            objectStore(name) {
+              return {
+                add(record) {
+                  operations.push({ type: "add", store: name, record });
+                  const request = {};
+                  const result = name === "items" ? 44 : 81;
+                  queueMicrotask(() => {
+                    request.onsuccess?.({ target: { result } });
+                  });
+                  return request;
+                },
+                put(record) {
+                  operations.push({ type: "put", store: name, record });
+                  if (name === "sales") {
+                    setTimeout(() => tx.oncomplete?.(), 0);
+                  }
+                },
+                delete(id) {
+                  operations.push({ type: "delete", store: name, id });
+                },
+              };
+            },
+          };
+          tx.storeNames = names;
+          return tx;
+        },
+      },
+    },
+  );
+  const recoveredItem = {
+    id: 44,
+    code: "SHOE-44",
+    isShoe: true,
+    isRecord: false,
+    qty: 2,
+  };
+  const recoveredSize = {
+    itemId: 44,
+    itemCode: "SHOE-44",
+    codeSize: "SHOE-44_42",
+    size: 42,
+    qty: 2,
+    isRecord: false,
+  };
+  const sale = { id: 5, itemId: 44, qty: 2, isRecord: false };
+
+  await context.persistSaleVoidAtomically({
+    sale,
+    item: recoveredItem,
+    createItem: true,
+    shoeSize: recoveredSize,
+    restoreQty: 2,
+  });
+
+  assert.deepEqual(
+    operations.slice(0, 2).map(({ type, store }) => [type, store]),
+    [
+      ["add", "items"],
+      ["add", "shoe_sizes"],
+    ],
+  );
+  assert.equal(operations[2].store, "stock_moves");
+  assert.equal(operations[2].record.sizeId, "81");
+  assert.equal(operations[3].store, "sales");
+  assert.equal(sale.status, "cancelled");
+  assert.ok(tx.storeNames.includes("items"));
+  assert.ok(tx.storeNames.includes("shoe_sizes"));
+  assert.ok(tx.storeNames.includes("stock_moves"));
+});
+
 for (const [environment, source] of [
   ["production", engineSource],
   ["Staging", stagingEngineSource],
@@ -1132,4 +1276,107 @@ test("sales history resolves merged child sales to the active mother for reports
     ).id,
     1,
   );
+});
+
+test("tracked sales reconcile missing baselines and reject overselling atomically", async () => {
+  async function persist({ stock, moves, delta }) {
+    const writes = [];
+    let aborted = false;
+    let completionScheduled = false;
+    let tx;
+    const request = (result) => {
+      const current = {};
+      queueMicrotask(() =>
+        current.onsuccess?.({ target: { result } }),
+      );
+      return current;
+    };
+    const store = (name) => ({
+      add: () => request(18),
+      get: () => request(name === "items" ? { id: 8, qty: stock } : null),
+      put(record) {
+        writes.push({ store: name, record: { ...record } });
+        if (!completionScheduled) {
+          completionScheduled = true;
+          setTimeout(() => tx.oncomplete?.(), 0);
+        }
+        return {};
+      },
+      index: () => ({ getAll: () => request(moves) }),
+    });
+    const context = vm.createContext({
+      _dbReady: () => true,
+      _appDbReady: false,
+      _syncOutboxEnabled: () => false,
+      _stockMoveItemKeys: (itemId) => [String(itemId)],
+      _syncClient: () => "test",
+      _nextHlc: () => ({ wall: 1, counter: 0, clientId: "test" }),
+      _notifySyncLocalChange() {},
+      isStockRecordOnly: (item) => Boolean(item?.isRecord),
+      console,
+      setTimeout,
+      queueMicrotask,
+      db: {
+        objectStoreNames: {
+          contains: (name) =>
+            ["items", "sales", "stock_moves"].includes(name),
+        },
+        transaction() {
+          tx = {
+            objectStore: (name) => store(name),
+            abort() {
+              aborted = true;
+              setTimeout(() => tx.onabort?.(), 0);
+            },
+          };
+          return tx;
+        },
+      },
+    });
+    vm.runInContext(
+      [
+        extractFunction(appSource, "_saleStockMoveId"),
+        "function stableSaleFbId(sale) { return sale.fbId; }",
+        "function _prepareSyncRecord() {}",
+        "function _queueRecord() { return {}; }",
+        "function _syncUuid() { return 'mutation'; }",
+        extractFunction(appSource, "persistSaleAtomically"),
+      ].join("\n"),
+      context,
+    );
+
+    try {
+      await context.persistSaleAtomically({
+        item: { id: 8, qty: Math.max(0, stock + delta), isRecord: false },
+        sale: { fbId: "sale-test", qty: -delta },
+        delta,
+      });
+      return { writes, aborted, rejected: false };
+    } catch (error) {
+      return { writes, aborted, rejected: true, error };
+    }
+  }
+
+  const firstSale = await persist({ stock: 1, moves: [], delta: -1 });
+  assert.equal(firstSale.rejected, false);
+  assert.equal(
+    firstSale.writes.find((entry) => entry.store === "items").record.qty,
+    0,
+  );
+  assert.deepEqual(
+    firstSale.writes
+      .filter((entry) => entry.store === "stock_moves")
+      .map((entry) => entry.record.delta),
+    [1, -1],
+  );
+
+  const oversell = await persist({
+    stock: 1,
+    moves: [{ itemId: "8", sizeId: null, delta: 1 }],
+    delta: -2,
+  });
+  assert.equal(oversell.rejected, true);
+  assert.equal(oversell.aborted, true);
+  assert.match(oversell.error.message, /Only 1 in stock/);
+  assert.equal(oversell.writes.length, 0);
 });

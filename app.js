@@ -714,7 +714,13 @@ function persistSaleAtomically({
       const itemStore = tx.objectStore("items");
       const saleStore = tx.objectStore("sales");
       const ledgerStore = hasLedger ? tx.objectStore("stock_moves") : null;
+      const shoeSizeStore = hasShoeSize ? tx.objectStore("shoe_sizes") : null;
       const saleRequest = saleStore.add(sale);
+      const itemRequest = itemStore.get(item.id);
+      const shoeSizeRequest = hasShoeSize
+        ? shoeSizeStore.get(shoeSize.id)
+        : null;
+      const shoeSizesRequest = hasShoeSize ? shoeSizeStore.getAll() : null;
       const movesRequests = hasLedger
         ? _stockMoveItemKeys(item.id).map((key) =>
             ledgerStore.index("idx_item_id").getAll(key),
@@ -726,100 +732,199 @@ function persistSaleAtomically({
       let saleId;
       let moves = [];
       let state;
+      let persistedItem;
+      let persistedShoeSize;
+      let persistedShoeSizes = [];
+      let itemReady = false;
+      let shoeSizeReady = !hasShoeSize;
+      let shoeSizesReady = !hasShoeSize;
       let loadedMoveRequests = 0;
       let finalized = false;
+      let operationError = null;
+
+      const fail = (error) => {
+        operationError =
+          error instanceof Error ? error : new Error(String(error));
+        try {
+          tx.abort();
+        } catch (_) {
+          reject(operationError);
+        }
+      };
 
       const finalize = () => {
         if (
           finalized ||
           saleId == null ||
+          !itemReady ||
+          !shoeSizeReady ||
+          !shoeSizesReady ||
           loadedMoveRequests < movesRequests.length ||
           (syncable && state === undefined)
         )
           return;
         finalized = true;
-        sale.id = saleId;
-        sale.fbId = sale.fbId || stableSaleFbId(sale);
-        if (!syncable) saleStore.put(sale);
+        try {
+          if (!persistedItem || (hasShoeSize && !persistedShoeSize)) {
+            fail(new Error("Inventory item is no longer available"));
+            return;
+          }
+          const currentStockRecord = hasShoeSize
+            ? persistedShoeSize
+            : persistedItem;
+          const currentQty = Math.max(0, Number(currentStockRecord.qty) || 0);
+          const saleDelta = Number(delta);
+          if (!Number.isFinite(saleDelta)) {
+            fail(new Error("Sale quantity is invalid"));
+            return;
+          }
+          if (saleDelta < 0) {
+            if (isStockRecordOnly(persistedItem, persistedShoeSize)) {
+              fail(new Error("Stock tracking changed. Reopen the sale and try again."));
+              return;
+            }
+            if (currentQty + saleDelta < 0) {
+              fail(
+                new Error(
+                  "Only " + currentQty + " in stock - cannot sell " + -saleDelta,
+                ),
+              );
+              return;
+            }
+          }
 
-        const saleRef = `sale:${sale.fbId}`;
-        const moveId = _saleStockMoveId("sale", sale.fbId);
-        const move = {
-          id: moveId,
-          itemId: String(item.id),
-          sizeId: hasShoeSize ? String(shoeSize.id) : null,
-          saleFbId: sale.fbId,
-          delta: Number(delta),
-          reason: "sale",
-          refId: saleRef,
-          actor: String(actor || _syncClient()),
-          source: "app",
-          createdAt: new Date().toISOString(),
-          _hlc: _nextHlc(),
-          _serverUpdatedAt: new Date().toISOString(),
-          fbId: moveId,
-        };
-
-        const matchingMoves = moves.filter(
-          (existing) =>
-            String(existing.itemId) === String(item.id) &&
-            (hasShoeSize
-              ? String(existing.sizeId) === String(shoeSize.id)
-              : existing.sizeId == null || existing.sizeId === ""),
-        );
-        const derivedQty = matchingMoves.length
-          ? matchingMoves.reduce(
-              (total, existing) => total + Number(existing.delta || 0),
-              0,
-            ) + Number(delta)
-          : Number(hasShoeSize ? shoeSize.qty : item.qty);
-        if (hasShoeSize) shoeSize.qtyCache = Number(derivedQty || 0);
-        item.qtyCache = hasShoeSize
-          ? moves
-              .filter((existing) => String(existing.itemId) === String(item.id))
-              .reduce(
-                (total, existing) => total + Number(existing.delta || 0),
-                0,
-              ) + Number(delta)
-          : Number(item.qty || 0);
-
-        itemStore.put(item);
-        if (hasShoeSize) tx.objectStore("shoe_sizes").put(shoeSize);
-        if (hasLedger) ledgerStore.put(move);
-
-        if (syncable) {
-          const meta = state || {
-            key: "state",
-            clock: 0,
-            clientId: _syncClient(),
-          };
-          let clock = Math.max(Number(meta.clock) || 0, _syncClock);
+          sale.id = saleId;
+          sale.fbId = sale.fbId || stableSaleFbId(sale);
+          const saleRef = `sale:${sale.fbId}`;
           const now = new Date().toISOString();
-          const queue = (store, record) => {
-            _prepareSyncRecord(store, record);
-            clock += 1;
-            record._syncMutationId = _syncUuid();
-            record._syncVersion = clock;
-            record._syncClient = _syncClient();
-            record._syncUpdatedAt = now;
-            record._syncDeleted = false;
-            tx.objectStore(store).put(record);
-            tx.objectStore("sync_queue").add(
-              _queueRecord(store, record, "upsert", clock, now),
+          const nextQty = Math.max(0, currentQty + saleDelta);
+          const persistedItemToSave = { ...persistedItem, ...item };
+          let persistedShoeSizeToSave = null;
+          if (hasShoeSize) {
+            persistedShoeSizeToSave = {
+              ...persistedShoeSize,
+              ...shoeSize,
+              qty: nextQty,
+              qtyCache: nextQty,
+            };
+            const currentSizeId = String(persistedShoeSize.id);
+            persistedItemToSave.qty = persistedShoeSizes.reduce(
+              (total, size) => {
+                if (String(size.itemId) !== String(persistedItem.id)) return total;
+                const qty =
+                  String(size.id) === currentSizeId
+                    ? nextQty
+                    : Number(size.qty || 0);
+                return (
+                  total +
+                  (isStockRecordOnly(persistedItemToSave, size) ? 0 : qty)
+                );
+              },
+              0,
             );
+            persistedItemToSave.qtyCache = persistedItemToSave.qty;
+          } else if (saleDelta < 0) {
+            persistedItemToSave.qty = nextQty;
+            persistedItemToSave.qtyCache = nextQty;
+          }
+
+          const matchingMoves = moves.filter(
+            (existing) =>
+              String(existing.itemId) === String(persistedItem.id) &&
+              (hasShoeSize
+                ? String(existing.sizeId) === String(persistedShoeSize.id)
+                : existing.sizeId == null || existing.sizeId === ""),
+          );
+          const ledgerQty = matchingMoves.reduce(
+            (total, existing) => total + Number(existing.delta || 0),
+            0,
+          );
+          const balanceDelta = currentQty - ledgerQty;
+          let balanceMove = null;
+          if (hasLedger && Math.abs(balanceDelta) >= 0.000001) {
+            const balanceMoveId = _saleStockMoveId(
+              "reconcile",
+              sale.fbId,
+            );
+            balanceMove = {
+              id: balanceMoveId,
+              itemId: String(persistedItem.id),
+              sizeId: hasShoeSize ? String(persistedShoeSize.id) : null,
+              saleFbId: sale.fbId,
+              delta: balanceDelta,
+              reason: "reconcile",
+              refId: saleRef + ":balance",
+              actor: String(actor || _syncClient()),
+              source: "repair",
+              createdAt: now,
+              _hlc: _nextHlc(),
+              _serverUpdatedAt: now,
+              fbId: balanceMoveId,
+            };
+          }
+          const moveId = _saleStockMoveId("sale", sale.fbId);
+          const move = {
+            id: moveId,
+            itemId: String(persistedItem.id),
+            sizeId: hasShoeSize ? String(persistedShoeSize.id) : null,
+            saleFbId: sale.fbId,
+            delta: saleDelta,
+            reason: "sale",
+            refId: saleRef,
+            actor: String(actor || _syncClient()),
+            source: "app",
+            createdAt: now,
+            _hlc: _nextHlc(),
+            _serverUpdatedAt: now,
+            fbId: moveId,
           };
-          queue("items", item);
-          if (hasShoeSize) queue("shoe_sizes", shoeSize);
-          queue("sales", sale);
-          if (hasLedger) queue("stock_moves", move);
-          tx.objectStore("sync_meta").put({
-            ...meta,
-            key: "state",
-            clock,
-            clientId: _syncClient(),
-            updatedAt: now,
-          });
-          _syncClock = clock;
+
+          itemStore.put(persistedItemToSave);
+          if (hasShoeSize) shoeSizeStore.put(persistedShoeSizeToSave);
+          if (!syncable) saleStore.put(sale);
+          if (hasLedger) {
+            if (balanceMove) ledgerStore.put(balanceMove);
+            ledgerStore.put(move);
+          }
+
+          if (syncable) {
+            const meta = state || {
+              key: "state",
+              clock: 0,
+              clientId: _syncClient(),
+            };
+            let clock = Math.max(Number(meta.clock) || 0, _syncClock);
+            const queue = (store, record) => {
+              _prepareSyncRecord(store, record);
+              clock += 1;
+              record._syncMutationId = _syncUuid();
+              record._syncVersion = clock;
+              record._syncClient = _syncClient();
+              record._syncUpdatedAt = now;
+              record._syncDeleted = false;
+              tx.objectStore(store).put(record);
+              tx.objectStore("sync_queue").add(
+                _queueRecord(store, record, "upsert", clock, now),
+              );
+            };
+            queue("items", persistedItemToSave);
+            if (hasShoeSize) queue("shoe_sizes", persistedShoeSizeToSave);
+            queue("sales", sale);
+            if (hasLedger) {
+              if (balanceMove) queue("stock_moves", balanceMove);
+              queue("stock_moves", move);
+            }
+            tx.objectStore("sync_meta").put({
+              ...meta,
+              key: "state",
+              clock,
+              clientId: _syncClient(),
+              updatedAt: now,
+            });
+            _syncClock = clock;
+          }
+        } catch (error) {
+          fail(error);
         }
       };
 
@@ -827,6 +932,23 @@ function persistSaleAtomically({
         saleId = event.target.result;
         finalize();
       };
+      itemRequest.onsuccess = (event) => {
+        persistedItem = event.target.result;
+        itemReady = true;
+        finalize();
+      };
+      if (shoeSizeRequest) {
+        shoeSizeRequest.onsuccess = (event) => {
+          persistedShoeSize = event.target.result;
+          shoeSizeReady = true;
+          finalize();
+        };
+        shoeSizesRequest.onsuccess = (event) => {
+          persistedShoeSizes = event.target.result || [];
+          shoeSizesReady = true;
+          finalize();
+        };
+      }
       for (const movesRequest of movesRequests) {
         movesRequest.onsuccess = (event) => {
           const records = event.target.result || [];
@@ -850,9 +972,16 @@ function persistSaleAtomically({
       } else {
         state = null;
       }
-      tx.onerror = (event) => reject(event.target.error || tx.error);
+      tx.onerror = (event) => {
+        if (operationError) return;
+        reject(event.target.error || tx.error || new Error("Stock read failed"));
+      };
       tx.onabort = () =>
-        reject(tx.error || new Error("Sale transaction aborted"));
+        reject(
+          operationError ||
+            tx.error ||
+            new Error("Sale transaction aborted"),
+        );
       tx.oncomplete = () => {
         _notifySyncLocalChange("sales");
         resolve(sale.id);
@@ -1652,6 +1781,7 @@ function persistSaleEditAtomically({
 function persistSaleVoidAtomically({
   sale,
   item = null,
+  createItem = false,
   shoeSize = null,
   restoreQty = 0,
   finances = [],
@@ -1659,7 +1789,9 @@ function persistSaleVoidAtomically({
 } = {}) {
   return new Promise((resolve, reject) => {
     if (!_dbReady(reject)) return;
+    const itemWasAdded = !!createItem && !!item;
     const hasSize = !!shoeSize && db.objectStoreNames.contains("shoe_sizes");
+    const shoeSizeWasAdded = hasSize && shoeSize.id == null;
     const saleRecordOnly =
       sale.isRecord == null
         ? isStockRecordOnly(item, shoeSize)
@@ -1684,29 +1816,26 @@ function persistSaleVoidAtomically({
       const tx = db.transaction([...new Set(stores)], "readwrite");
       const now = new Date().toISOString();
       sale.fbId = sale.fbId || stableSaleFbId(sale);
-      const movementRef = `sale:${sale.fbId}`;
-      const moveId = hasLedger
-        ? _saleStockMoveId("void", sale.fbId)
-        : null;
-      const move = hasLedger
-        ? {
-            id: moveId,
-            itemId: String(item.id),
-            sizeId: hasSize ? String(shoeSize.id) : null,
-            saleFbId: sale.fbId,
-            delta: Number(restoreQty),
-            reason: "void",
-            refId: movementRef,
-            actor: currentUser ? currentUser.username : "system",
-            source: "app",
-            createdAt: now,
-            _hlc: _nextHlc(),
-            _serverUpdatedAt: now,
-            fbId: moveId,
-          }
-        : null;
-
       const commit = (meta) => {
+        const movementRef = `sale:${sale.fbId}`;
+        const moveId = hasLedger ? _saleStockMoveId("void", sale.fbId) : null;
+        const move = hasLedger
+          ? {
+              id: moveId,
+              itemId: String(item.id),
+              sizeId: hasSize ? String(shoeSize.id) : null,
+              saleFbId: sale.fbId,
+              delta: Number(restoreQty),
+              reason: "void",
+              refId: movementRef,
+              actor: currentUser ? currentUser.username : "system",
+              source: "app",
+              createdAt: now,
+              _hlc: _nextHlc(),
+              _serverUpdatedAt: now,
+              fbId: moveId,
+            }
+          : null;
         let clock = Math.max(Number(meta?.clock) || 0, _syncClock);
         const queue = (collection, record, operation) => {
           if (operation === "upsert") _prepareSyncRecord(collection, record);
@@ -1722,8 +1851,9 @@ function persistSaleVoidAtomically({
           );
         };
 
-        if (item) tx.objectStore("items").put(item);
-        if (hasSize) tx.objectStore("shoe_sizes").put(shoeSize);
+        if (item && !itemWasAdded) tx.objectStore("items").put(item);
+        if (hasSize && !shoeSizeWasAdded)
+          tx.objectStore("shoe_sizes").put(shoeSize);
         if (move) tx.objectStore("stock_moves").put(move);
         sale.status = "cancelled";
         sale.cancelled = true;
@@ -1759,12 +1889,41 @@ function persistSaleVoidAtomically({
         }
       };
 
+      let metaReady = !syncable;
+      let meta = null;
+      let itemReady = !itemWasAdded;
+      let sizeReady = !shoeSizeWasAdded;
+      let committed = false;
+      const tryCommit = () => {
+        if (!committed && metaReady && itemReady && sizeReady) {
+          committed = true;
+          commit(meta);
+        }
+      };
+      if (itemWasAdded) {
+        const addRequest = tx.objectStore("items").add(item);
+        addRequest.onsuccess = () => {
+          itemReady = true;
+          tryCommit();
+        };
+      }
+      if (shoeSizeWasAdded) {
+        const addRequest = tx.objectStore("shoe_sizes").add(shoeSize);
+        addRequest.onsuccess = (event) => {
+          shoeSize.id = event.target.result;
+          sizeReady = true;
+          tryCommit();
+        };
+      }
       if (syncable) {
         const request = tx.objectStore("sync_meta").get("state");
-        request.onsuccess = () => commit(request.result || null);
-      } else {
-        commit(null);
+        request.onsuccess = () => {
+          meta = request.result || null;
+          metaReady = true;
+          tryCommit();
+        };
       }
+      tryCommit();
       tx.onerror = (event) => reject(event.target.error || tx.error);
       tx.onabort = () =>
         reject(tx.error || new Error("Sale void transaction aborted"));
@@ -1861,6 +2020,10 @@ window.isStockRecordOnly = isStockRecordOnly;
 
 async function readableStockQty(item, sizeId = null) {
   if (!item) return 0;
+  const nonNegativeQty = (qty) => {
+    const value = Number(qty);
+    return Number.isFinite(value) ? Math.max(0, value) : 0;
+  };
   if (sizeId != null && sizeId !== "") {
     let recordOnly = item.isRecord;
     if (recordOnly == null && item.itemId != null) {
@@ -1874,8 +2037,9 @@ async function readableStockQty(item, sizeId = null) {
       const hasLedgerMoves = moves.some(
         (move) => String(move.sizeId) === String(sizeId),
       );
-      if (hasLedgerMoves) return deriveQty(itemId, sizeId);
-      return Number(item.qty ?? 0);
+      if (hasLedgerMoves)
+        return nonNegativeQty(await deriveQty(itemId, sizeId));
+      return nonNegativeQty(item.qty);
     }
     if (item.id != null || item.itemId != null) {
       const moves = await _stockMovesForItem(itemId);
@@ -1883,10 +2047,10 @@ async function readableStockQty(item, sizeId = null) {
         (move) => String(move.sizeId) === String(sizeId),
       );
       return hasLedgerMoves
-        ? await deriveQty(itemId, sizeId)
-        : Number(item.qty ?? 0);
+        ? nonNegativeQty(await deriveQty(itemId, sizeId))
+        : nonNegativeQty(item.qty);
     }
-    return Number(item.qty || 0);
+    return nonNegativeQty(item.qty);
   }
   if (item.isRecord) return 0;
   if (item.qtyCache != null && Number.isFinite(Number(item.qtyCache))) {
@@ -1894,8 +2058,9 @@ async function readableStockQty(item, sizeId = null) {
     const hasLedgerMoves = moves.some(
       (move) => move.sizeId == null || move.sizeId === "",
     );
-    if (hasLedgerMoves) return deriveQty(item.id, null);
-    return Number(item.qty ?? 0);
+    if (hasLedgerMoves)
+      return nonNegativeQty(await deriveQty(item.id, null));
+    return nonNegativeQty(item.qty);
   }
   if (item.id != null) {
     const moves = await _stockMovesForItem(item.id);
@@ -1903,10 +2068,101 @@ async function readableStockQty(item, sizeId = null) {
       (move) => move.sizeId == null || move.sizeId === "",
     );
     return hasLedgerMoves
-      ? await deriveQty(item.id, null)
-      : Number(item.qty ?? 0);
+      ? nonNegativeQty(await deriveQty(item.id, null))
+      : nonNegativeQty(item.qty);
   }
-  return Number(item.qty || 0);
+  return nonNegativeQty(item.qty);
+}
+
+function stockQtyKey(itemId, sizeId = null) {
+  return (
+    String(itemId) +
+    "::" +
+    (sizeId == null || sizeId === "" ? "_" : String(sizeId))
+  );
+}
+
+function stockSizeQtyKey(sizeId) {
+  return "size::" + String(sizeId);
+}
+
+function buildStockQuantitySnapshot(items, shoeSizes, stockMoves) {
+  const ledgerBalances = new Map();
+  for (const move of stockMoves || []) {
+    const key = stockQtyKey(move.itemId, move.sizeId);
+    ledgerBalances.set(
+      key,
+      (ledgerBalances.get(key) || 0) + Number(move.delta || 0),
+    );
+  }
+  const itemsById = new Map(items.map((item) => [String(item.id), item]));
+  const itemsByCode = new Map(
+    items.map((item) => [String(item.code || ""), item]),
+  );
+  const sizesByItemId = new Map();
+  const sizesByItemCode = new Map();
+  for (const size of shoeSizes) {
+    const itemKey = String(size.itemId ?? "");
+    if (itemKey) {
+      if (!sizesByItemId.has(itemKey)) sizesByItemId.set(itemKey, []);
+      sizesByItemId.get(itemKey).push(size);
+    } else {
+      const codeKey = String(size.itemCode || "");
+      if (!sizesByItemCode.has(codeKey)) sizesByItemCode.set(codeKey, []);
+      sizesByItemCode.get(codeKey).push(size);
+    }
+  }
+  const quantities = new Map();
+  const readQty = (record, itemId, sizeId, item) => {
+    if (isStockRecordOnly(item, sizeId == null ? null : record)) return 0;
+    const key = stockQtyKey(itemId, sizeId);
+    const raw = ledgerBalances.has(key) ? ledgerBalances.get(key) : record.qty;
+    const quantity = Number(raw);
+    return Number.isFinite(quantity) ? Math.max(0, quantity) : 0;
+  };
+
+  for (const size of shoeSizes) {
+    const item =
+      itemsById.get(String(size.itemId)) ||
+      itemsByCode.get(String(size.itemCode || ""));
+    const itemId = size.itemId ?? item?.id;
+    if (itemId == null) continue;
+    quantities.set(
+      stockQtyKey(itemId, size.id),
+      readQty(size, itemId, size.id, item),
+    );
+    quantities.set(
+      stockSizeQtyKey(size.id),
+      quantities.get(stockQtyKey(itemId, size.id)),
+    );
+  }
+  for (const item of items) {
+    if (item.isShoe) {
+      const itemSizes =
+        sizesByItemId.get(String(item.id)) ||
+        sizesByItemCode.get(String(item.code || "")) ||
+        [];
+      const total = itemSizes.reduce(
+        (sum, size) =>
+          sum + (quantities.get(stockQtyKey(item.id, size.id)) || 0),
+        0,
+      );
+      quantities.set(stockQtyKey(item.id), total);
+    } else {
+      quantities.set(
+        stockQtyKey(item.id),
+        readQty(item, item.id, null, item),
+      );
+    }
+  }
+  return quantities;
+}
+
+function stockQuantityFromSnapshot(snapshot, itemId, sizeId, record) {
+  if (snapshot?.has(stockQtyKey(itemId, sizeId)))
+    return snapshot.get(stockQtyKey(itemId, sizeId));
+  const value = Number(record.qty ?? 0);
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
 async function displayStockQty(item) {
@@ -2082,6 +2338,75 @@ async function backfillStockMovesFromCurrentQty({ dryRun = false } = {}) {
   return { dryRun: false, items: records.length, queued, records };
 }
 
+async function reconcileStockLedgerCurrentBalances() {
+  const [items, sizes, moves] = await Promise.all([
+    dbAll("items"),
+    dbAll("shoe_sizes"),
+    dbAll("stock_moves"),
+  ]);
+  const ledgerBalances = new Map();
+  for (const move of moves) {
+    const key =
+      String(move.itemId) +
+      "::" +
+      (move.sizeId == null || move.sizeId === "" ? "_" : String(move.sizeId));
+    ledgerBalances.set(
+      key,
+      (ledgerBalances.get(key) || 0) + Number(move.delta || 0),
+    );
+  }
+
+  const repairs = [];
+  const addRepair = (itemId, sizeId, qty) => {
+    const key =
+      String(itemId) +
+      "::" +
+      (sizeId == null || sizeId === "" ? "_" : String(sizeId));
+    const currentQty = ledgerBalances.get(key) || 0;
+    const targetQty = Math.max(0, Number(qty) || 0);
+    const delta = targetQty - currentQty;
+    if (!Number.isFinite(delta) || Math.abs(delta) < 0.000001) return;
+    const refId =
+      "cutover-v2:" +
+      String(itemId) +
+      ":" +
+      (sizeId == null || sizeId === "" ? "_" : String(sizeId));
+    const id = _stockMoveId({ reason: "reconcile", refId, itemId, sizeId });
+    repairs.push({
+      id,
+      itemId: String(itemId),
+      sizeId: sizeId == null || sizeId === "" ? null : String(sizeId),
+      delta,
+      reason: "reconcile",
+      refId,
+      actor: "migration",
+      source: "repair",
+      createdAt: new Date().toISOString(),
+      _hlc: _nextHlc(),
+      _serverUpdatedAt: new Date().toISOString(),
+      fbId: id,
+    });
+    ledgerBalances.set(key, targetQty);
+  };
+
+  const itemsById = new Map(items.map((item) => [String(item.id), item]));
+  for (const item of items) {
+    if (item.isShoe) continue;
+    addRepair(item.id, null, item.isRecord ? 0 : item.qty);
+  }
+  for (const size of sizes) {
+    const item = itemsById.get(String(size.itemId));
+    addRepair(
+      size.itemId,
+      size.id,
+      isStockRecordOnly(item, size) ? 0 : size.qty,
+    );
+  }
+
+  await _queueStockLedgerBaselineRecords(repairs);
+  return repairs;
+}
+
 async function runStockLedgerMigrationCutover({
   dryRun = false,
   force = false,
@@ -2090,7 +2415,7 @@ async function runStockLedgerMigrationCutover({
     throw new Error("Database is not ready yet");
   }
   const meta = (await dbGet("sync_meta", "stock_ledger_migration")) || null;
-  if (!force && meta && Number(meta.version || 0) >= 1) {
+  if (!force && meta && Number(meta.version || 0) >= 2) {
     const outboxRepaired = await _repairStockLedgerBaselineOutbox();
     return {
       dryRun,
@@ -2113,6 +2438,7 @@ async function runStockLedgerMigrationCutover({
     };
   }
 
+  const repaired = await reconcileStockLedgerCurrentBalances();
   const items = await dbAll("items");
   const allSizes = await dbAll("shoe_sizes");
   for (const item of items) {
@@ -2129,10 +2455,17 @@ async function runStockLedgerMigrationCutover({
     await dbPut("shoe_sizes", size);
   }
 
+  const migration = await dbGet("sync_meta", "stock_ledger_migration");
+  if (migration) {
+    migration.version = 2;
+    migration.updatedAt = new Date().toISOString();
+    await dbPut("sync_meta", migration);
+  }
   const summary = {
     dryRun: false,
     baseline,
     backfill,
+    repaired: repaired.length,
     migration: await dbGet("sync_meta", "stock_ledger_migration"),
     derivedApplied: true,
   };
@@ -3960,9 +4293,17 @@ let types = [];
 let allItems = [];
 let activeTypeFilter = "all";
 let activeTrackingFilter = "all";
+let _inventoryVisibleItemCount = 50;
+let _inventoryListFilterKey = null;
+const INVENTORY_LIST_PAGE_SIZE = 50;
+let _pendingInventoryOperationCount = 0;
 let selectedEmoji = "📦";
 const currency = "KES";
 let currentDetailId = null;
+let _detailOpenGeneration = 0;
+let _restockViewGeneration = 0;
+let _stockListRenderGeneration = 0;
+let _stockMonitorRenderGeneration = 0;
 
 // ===== HELPERS =====
 function fmtN(n) {
@@ -4104,7 +4445,7 @@ function mountInventoryPage() {
 }
 
 function showInventoryTab(tab) {
-  _activeInventoryTab = [
+  const nextTab = [
     "stock",
     "stock-control",
     "wishlist",
@@ -4115,6 +4456,9 @@ function showInventoryTab(tab) {
     : tab === "monitor"
       ? "stock-control"
       : "stock";
+  if (nextTab !== _activeInventoryTab)
+    dismissTransientWindows("inventory");
+  _activeInventoryTab = nextTab;
   mountInventoryPage();
   const selectedTab =
     _activeInventoryTab === "add" ? "stock" : _activeInventoryTab;
@@ -4288,6 +4632,42 @@ function showPage(id) {
 // Guard: wrap showPage to enforce tab access by role
 // Defined immediately after showPage so _origShowPage is available at startup
 const _origShowPage = showPage;
+function dismissTransientWindows(destination) {
+  _stockListRenderGeneration += 1;
+  _stockMonitorRenderGeneration += 1;
+  if (destination !== "item-detail") {
+    _detailOpenGeneration += 1;
+    document
+      .getElementById("detail-sheet")
+      ?.classList.remove("active", "open");
+    const restockPanel = document.getElementById("restock-panel");
+    if (restockPanel) restockPanel.style.display = "none";
+    currentDetailId = null;
+  }
+  if (destination !== "sell-form") {
+    if (typeof closeSellModal === "function") closeSellModal(true);
+    document
+      .getElementById("sell-modal")
+      ?.classList.remove("active", "open");
+  }
+  if (typeof closeInventoryItemMenu === "function")
+    closeInventoryItemMenu();
+  if (typeof closeShoeSizeActions === "function") closeShoeSizeActions();
+  if (typeof closeBulkShoeRestock === "function") closeBulkShoeRestock();
+  if (typeof closeStockMonitor === "function") closeStockMonitor();
+  if (typeof closeWishlistDetail === "function") closeWishlistDetail();
+  if (typeof closePhotoImport === "function") closePhotoImport();
+  if (typeof closeSaleDetailSheet === "function") closeSaleDetailSheet();
+  if (typeof closePastSessionSheet === "function") closePastSessionSheet();
+  if (typeof closeDuplicateDecisionDialog === "function")
+    closeDuplicateDecisionDialog();
+  document
+    .querySelectorAll(".sheet-overlay.open, .sheet-overlay.active")
+    .forEach((sheet) => {
+      sheet.classList.remove("open", "active");
+    });
+}
+
 showPage = function (id) {
   if (typeof window.persistSalesCartDraft === "function")
     window.persistSalesCartDraft();
@@ -4297,6 +4677,7 @@ showPage = function (id) {
   }
   if (currentUser) localStorage.setItem(KEY_LAST_PAGE, navAccessKey(id));
   clearDayTabLocks();
+  dismissTransientWindows(resolvePageRoute(id));
   _origShowPage(id);
 };
 
@@ -5084,8 +5465,16 @@ function showRestockView(meta) {
   setCell("rs-size", meta.size != null ? String(meta.size) : "");
   const stockEl = document.getElementById("rs-stock");
   if (stockEl) {
-    const stock = meta.stock != null ? meta.stock : null;
-    stockEl.textContent = stock != null ? stock + (meta.stockUnit || "") : "-";
+    const stock =
+      meta.stock != null && Number.isFinite(Number(meta.stock))
+        ? Math.max(0, Number(meta.stock))
+        : null;
+    const stockUnit = meta.stockUnit || "";
+    if (view) {
+      view.dataset.stock = stock == null ? "" : String(stock);
+      view.dataset.stockUnit = stockUnit;
+    }
+    stockEl.textContent = stock != null ? fmtN(stock) + stockUnit : "-";
     stockEl.classList.toggle("rs-stock-out", stock === 0);
     stockEl.classList.toggle("rs-stock-ok", stock != null && stock > 0);
   }
@@ -5128,14 +5517,62 @@ function showRestockView(meta) {
       el.style.cursor = "";
     }
   });
-  setTimeout(() => qtyEl?.focus(), 120);
+  updateRestockPreview();
+  const generation = ++_restockViewGeneration;
+  setTimeout(() => {
+    if (
+      generation === _restockViewGeneration &&
+      document.getElementById("page-add")?.classList.contains("active")
+    )
+      qtyEl?.focus();
+  }, 120);
 }
 
+function updateRestockPreview() {
+  const update = (inputId, containerId, outputId) => {
+    const input = document.getElementById(inputId);
+    const container = document.getElementById(containerId);
+    const output = document.getElementById(outputId);
+    if (!input || !container || !output || container.dataset.stock == null)
+      return;
+    const current = Math.max(0, Number(container.dataset.stock) || 0);
+    const added = Number(input.value);
+    const next = current + (Number.isInteger(added) && added > 0 ? added : 0);
+    output.textContent = fmtN(next) + (container.dataset.stockUnit || "");
+  };
+  update("f-qty", "restock-view", "rs-after-stock");
+  update("restock-qty", "restock-panel", "restock-after-stock");
+}
+
+function adjustRestockQty(inputId, amount) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const current = Number(input.value);
+  const next = Math.max(
+    0,
+    Math.min(
+      999999,
+      (Number.isInteger(current) && current > 0 ? current : 0) +
+        Number(amount || 0),
+    ),
+  );
+  input.value = next > 0 ? String(next) : "";
+  updateRestockPreview();
+  if (inputId === "f-qty") updateProfitPreview();
+}
+window.updateRestockPreview = updateRestockPreview;
+window.adjustRestockQty = adjustRestockQty;
+
 function hideRestockView() {
+  _restockViewGeneration += 1;
   const page = document.getElementById("page-add");
   if (page) page.classList.remove("restock-mode");
   const view = document.getElementById("restock-view");
-  if (view) view.hidden = true;
+  if (view) {
+    view.hidden = true;
+    delete view.dataset.stock;
+    delete view.dataset.stockUnit;
+  }
   _unmountRestockPricingSection();
   const flow = document.querySelector("#page-add .add-flow");
   if (flow) {
@@ -8473,7 +8910,8 @@ async function saveItem(addNew = false) {
         ? sell
         : sizeRec.sellPrice || item?.sellPrice || item?.sell || 0;
       if (!Validate.price(nextBuy, nextSell, "f-buy", "f-sell")) return;
-      const newQty = (sizeRec.qty || 0) + addQty;
+      const currentQty = await readableStockQty(sizeRec, sizeRec.id);
+      const newQty = currentQty + addQty;
       if (newQty > 999999) {
         toast("Warning: Exceeds max 999,999", "err");
         return;
@@ -8524,6 +8962,7 @@ async function saveItem(addNew = false) {
       renderList();
       renderDashboard();
       updateHeader();
+      await renderStockMonitorSummary();
       scheduleSync();
       toast("\U0001f4e6 Size " + size + ": +" + addQty + " to " + newQty, "ok");
       showPage("list");
@@ -8605,6 +9044,7 @@ async function saveItem(addNew = false) {
       renderList();
       renderDashboard();
       updateHeader();
+      await renderStockMonitorSummary();
       scheduleSync();
       toast("Size " + size + " updated - " + qty + " pcs - " + fmt(sell), "ok");
       showPage("list");
@@ -8634,12 +9074,14 @@ async function saveItem(addNew = false) {
         !confirm("Adding " + addQty + " units - confirm?")
       )
         return;
-      const newQty = existing.qty + addQty;
+      const currentQty = await readableStockQty(existing);
+      const newQty = currentQty + addQty;
       if (newQty > 999999) {
         toast("Warning: Exceeds max 999,999", "err");
         return;
       }
       existing.qty = newQty;
+      existing.qtyCache = newQty;
       existing.updatedAt = new Date().toISOString();
       await dbPut("items", existing);
       await appendStockMove({
@@ -9451,8 +9893,11 @@ function cancelEdit() {
 }
 
 function findInventoryDuplicateGroups(items, shoeSizes, sales) {
-  if (typeof window !== "undefined" && window.DuplicateManager) {
-    if (!window.DuplicateManager.active) return [];
+  let managerGroups = [];
+  if (
+    typeof window !== "undefined" &&
+    window.DuplicateManager?.active
+  ) {
     const enrichedItems = items.map((item) => {
       if (!item.isShoe) return item;
       const sizes = shoeSizes
@@ -9461,12 +9906,16 @@ function findInventoryDuplicateGroups(items, shoeSizes, sales) {
         .filter((size) => size != null);
       return { ...item, sizeSet: item.sizeSet || sizes.join(",") };
     });
-    return window.DuplicateManager.detectProducts(enrichedItems, { sales }).map((group) => {
+    managerGroups = window.DuplicateManager.detectProducts(enrichedItems, {
+      sales,
+    }).map((group) => {
       if (!group.exact) return group;
       const item = group.items[0];
       const code = String(item.code || "").trim().toLowerCase();
       const variant = item.isShoe
-        ? "shoe:" + String(item.sizeSet || "").split(/[,;]/)
+        ? "shoe:" +
+          String(item.sizeSet || "")
+            .split(/[,;]/)
             .map((size) => size.trim().toLowerCase())
             .filter(Boolean)
             .sort()
@@ -9537,22 +9986,40 @@ function findInventoryDuplicateGroups(items, shoeSizes, sales) {
     }
     groups.get(key).items.push(item);
   }
-  return [...groups.values()]
+  const exactGroups = [...groups.values()]
     .filter((group) => group.items.length > 1)
     .sort((left, right) =>
       String(left.code || "").localeCompare(String(right.code || "")),
     );
+  const completeGroups = [...managerGroups];
+  for (const exactGroup of exactGroups) {
+    const exactIds = new Set(exactGroup.items.map((item) => String(item.id)));
+    const covered = managerGroups.some((group) =>
+      [...exactIds].every((id) =>
+        group.items.some((item) => String(item.id) === id),
+      ),
+    );
+    if (!covered) completeGroups.push(exactGroup);
+  }
+  return completeGroups;
 }
 
-function updateInventoryDuplicateIndicators(groups, archivedCount) {
+function updateInventoryDuplicateIndicators(
+  groups,
+  archivedCount,
+  pendingOperationCount = 0,
+) {
   const duplicateCount = groups.reduce(
     (total, group) => total + group.items.length - 1,
     0,
   );
+  const attentionCount = duplicateCount + pendingOperationCount;
   const tab = document.getElementById("inventory-tab-duplicates");
   const tabCount = document.getElementById("inventory-duplicates-tab-count");
-  if (tab) tab.hidden = duplicateCount === 0 && archivedCount === 0;
-  if (tabCount) tabCount.textContent = duplicateCount ? String(duplicateCount) : "";
+  if (tab)
+    tab.hidden = attentionCount === 0 && archivedCount === 0;
+  if (tabCount)
+    tabCount.textContent = attentionCount ? String(attentionCount) : "";
 }
 
 function _duplicateReviewId(groupKey) {
@@ -9783,7 +10250,99 @@ async function _loadDuplicateGroup(groupKey) {
   );
 }
 
+async function renderInventoryOperationRecovery() {
+  const panel = document.getElementById("inventory-operation-recovery");
+  if (!panel) return;
+  if (!db.objectStoreNames.contains("dup_journal")) {
+    _pendingInventoryOperationCount = 0;
+    panel.hidden = true;
+    panel.innerHTML = "";
+    return;
+  }
+  const journals = (await dbAll("dup_journal")).filter((journal) =>
+    ["local_applied", "sync_pending", "recovery_required"].includes(
+      journal.status,
+    ),
+  );
+  _pendingInventoryOperationCount = journals.length;
+  if (!journals.length) {
+    panel.hidden = true;
+    panel.innerHTML = "";
+    return;
+  }
+  panel.hidden = false;
+  const retryable =
+    Boolean(window.DuplicateManager?.active) &&
+    journals.some((journal) =>
+      ["local_applied", "sync_pending"].includes(journal.status),
+    );
+  panel.innerHTML =
+    "<h3>Inventory operations needing attention</h3>" +
+    "<p>These changes were saved locally but may need sync or manual recovery.</p>" +
+    journals
+      .map((journal) => {
+        const status =
+          journal.status === "recovery_required"
+            ? "Manual recovery required"
+            : "Cloud sync pending";
+        const details = [
+          journal.action || "Inventory operation",
+          "Journal " + journal.id,
+          status,
+          journal.error || "",
+        ]
+          .filter(Boolean)
+          .map(escapeHtml)
+          .join(" · ");
+        return (
+          '<article class="inventory-operation-recovery-row">' +
+          "<div><strong>" +
+          details +
+          "</strong><small>" +
+          escapeHtml(journal.createdAt || journal.startedAt || "") +
+          "</small></div>" +
+          (journal.status === "recovery_required"
+            ? '<span class="tag tag-red">Do not repeat this operation</span>'
+            : "") +
+          "</article>"
+        );
+      })
+      .join("") +
+    (retryable
+      ? '<button type="button" class="inventory-duplicate-action" onclick="retryPendingInventoryJournals()">Retry pending sync</button>'
+      : "");
+}
+
+async function retryPendingInventoryJournals() {
+  const manager = window.DuplicateManager;
+  if (
+    !manager?.active ||
+    typeof manager.retryPendingJournals !== "function"
+  ) {
+    toast("Inventory recovery service is unavailable", "err");
+    return;
+  }
+  try {
+    const pending = await manager.retryPendingJournals();
+    await renderInventoryOperationRecovery();
+    await renderList();
+    if (pending.length) {
+      toast(
+        "Some inventory operations still need attention. Review the recovery panel.",
+        "err",
+      );
+    } else {
+      toast("Pending inventory sync operations were queued", "ok");
+    }
+  } catch (error) {
+    console.error("[retryPendingInventoryJournals]", error);
+    await renderInventoryOperationRecovery();
+    toast("Could not retry inventory sync: " + error.message, "err");
+  }
+}
+
 async function renderDuplicateReviewPage() {
+  await renderInventoryOperationRecovery();
   const items = await dbAll("items");
   const shoeSizes = db.objectStoreNames.contains("shoe_sizes")
     ? await dbAll("shoe_sizes")
@@ -9877,8 +10436,29 @@ async function renderDuplicateReviewPage() {
       return false;
     return _duplicateGroupHasPendingPairs(group, review);
   });
+  const duplicateItemIds = new Set(
+    groups.flatMap((group) => group.items.map((item) => String(item.id))),
+  );
+  const duplicateItems = items.filter((item) =>
+    duplicateItemIds.has(String(item.id)),
+  );
+  const duplicateSizes = shoeSizes.filter((size) =>
+    duplicateItemIds.has(String(size.itemId)),
+  );
+  const duplicateMoves = await Promise.all(
+    duplicateItems.map((item) => _stockMovesForItem(item.id)),
+  );
+  const duplicateStockQuantities = buildStockQuantitySnapshot(
+    duplicateItems,
+    duplicateSizes,
+    duplicateMoves.flat(),
+  );
   const archived = items.filter((item) => item.archived);
-  updateInventoryDuplicateIndicators(groups, archived.length);
+  updateInventoryDuplicateIndicators(
+    groups,
+    archived.length,
+    _pendingInventoryOperationCount,
+  );
 
   const list = document.getElementById("inventory-duplicates-list");
   if (list) {
@@ -9944,10 +10524,17 @@ async function renderDuplicateReviewPage() {
                   .filter((size) => String(size.itemId) === String(item.id))
                   .reduce(
                     (sum, size) =>
-                      sum + Number(size.qtyCache ?? size.qty ?? 0),
+                      sum +
+                      Number(
+                        duplicateStockQuantities.get(
+                          stockQtyKey(item.id, size.id),
+                        ) || 0,
+                      ),
                     0,
                   )
-              : Number(item.qtyCache ?? item.qty ?? 0),
+              : Number(
+                  duplicateStockQuantities.get(stockQtyKey(item.id)) || 0,
+                ),
           );
           const stockBefore = groupQuantities.reduce(
             (sum, quantity) => sum + quantity,
@@ -9981,7 +10568,11 @@ async function renderDuplicateReviewPage() {
                 String(item.id) === String(group.motherId || firstItem.id);
               const qty = item.isRecord
                 ? "Record Only"
-                : fmtN(Number(item.qtyCache ?? item.qty ?? 0));
+                : fmtN(
+                    Number(
+                      duplicateStockQuantities.get(stockQtyKey(item.id)) || 0,
+                    ),
+                  );
               const itemVariant = item.isShoe
                 ? group.variant.replace(/^shoe:/, "Sizes ")
                 : item.variant || item.size || "Standard";
@@ -10057,10 +10648,20 @@ async function renderDuplicateReviewPage() {
                         (size) =>
                           String(size.size) +
                           ": " +
-                          fmtN(Number(size.qtyCache ?? size.qty ?? 0)),
+                          fmtN(
+                            Number(
+                              duplicateStockQuantities.get(
+                                stockQtyKey(item.id, size.id),
+                              ) || 0,
+                            ),
+                          ),
                       )
                       .join(", ") || "No sizes"
-                  : fmtN(Number(item.qtyCache ?? item.qty ?? 0));
+                  : fmtN(
+                      Number(
+                        duplicateStockQuantities.get(stockQtyKey(item.id)) || 0,
+                      ),
+                    );
               const itemVariant = item.isShoe
                 ? group.variant.replace(/^shoe:/, "Sizes ")
                 : item.variant || item.size || "Standard";
@@ -11693,11 +12294,51 @@ function bindInventoryItemLongPress(list) {
   });
 }
 
+function getVisibleInventoryItems(filtered, limit) {
+  const visible = [];
+  const includedTypeGroups = new Set();
+  for (const item of filtered) {
+    if (item.isShoe) {
+      visible.push(item);
+    } else {
+      const type = getTypeObj(item.type);
+      if (type?.parentId) {
+        const groupId = String(type.parentId);
+        if (includedTypeGroups.has(groupId)) continue;
+        includedTypeGroups.add(groupId);
+        visible.push(
+          ...filtered.filter((candidate) => {
+            if (candidate.isShoe) return false;
+            const candidateType = getTypeObj(candidate.type);
+            return String(candidateType?.parentId || "") === groupId;
+          }),
+        );
+      } else {
+        visible.push(item);
+      }
+    }
+    if (visible.length >= limit) break;
+  }
+  return visible;
+}
+
 async function renderList() {
+  const renderGeneration = ++_stockListRenderGeneration;
   const allItemRecords = await dbAll("items");
+  if (renderGeneration !== _stockListRenderGeneration) return;
   const shoeSizesForDuplicates = db.objectStoreNames.contains("shoe_sizes")
     ? await dbAll("shoe_sizes")
     : [];
+  if (renderGeneration !== _stockListRenderGeneration) return;
+  const pendingJournals = db.objectStoreNames.contains("dup_journal")
+    ? await dbAll("dup_journal")
+    : [];
+  if (renderGeneration !== _stockListRenderGeneration) return;
+  _pendingInventoryOperationCount = pendingJournals.filter((journal) =>
+    ["local_applied", "sync_pending", "recovery_required"].includes(
+      journal.status,
+    ),
+  ).length;
   const duplicateGroups = findInventoryDuplicateGroups(
     allItemRecords,
     shoeSizesForDuplicates,
@@ -11705,6 +12346,7 @@ async function renderList() {
   updateInventoryDuplicateIndicators(
     duplicateGroups,
     allItemRecords.filter((item) => item.archived).length,
+    _pendingInventoryOperationCount,
   );
   allItems = allItemRecords.filter(
     (item) => !item.archived && !["merged", "deleted"].includes(item.status),
@@ -11743,11 +12385,20 @@ async function renderList() {
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
     });
 
+  const filterKey = [search, activeTypeFilter, activeTrackingFilter].join("|");
+  if (_inventoryListFilterKey !== filterKey) {
+    _inventoryListFilterKey = filterKey;
+    _inventoryVisibleItemCount = INVENTORY_LIST_PAGE_SIZE;
+  }
+  const visibleFiltered = getVisibleInventoryItems(
+    filtered,
+    _inventoryVisibleItemCount,
+  );
+
   updateHeader();
   const stockListCount = UI.el("stock-list-count");
   if (stockListCount)
-    stockListCount.textContent =
-      filtered.length + " of " + allItems.length + " items";
+    stockListCount.textContent = `Showing ${visibleFiltered.length} of ${filtered.length} matching items`;
 
   const lists = document.querySelectorAll("[data-stocklist-items]");
   if (!lists.length) return;
@@ -11791,6 +12442,7 @@ async function renderList() {
 
   // Sales index for profit display
   const allSales = await dbAll("sales");
+  if (renderGeneration !== _stockListRenderGeneration) return;
   const salesByItem = {};
   const salesBySize = {}; // for shoe sizes: key = "CODE_size"
   allSales.forEach((s) => {
@@ -11806,19 +12458,41 @@ async function renderList() {
 
   // Load all shoe sizes once
   const allSizes = await dbAll("shoe_sizes");
+  if (renderGeneration !== _stockListRenderGeneration) return;
+  const visibleItemIds = new Set(visibleFiltered.map((item) => String(item.id)));
+  const visibleItemCodes = new Set(
+    visibleFiltered.map((item) => String(item.code || "")),
+  );
+  const visibleSizes = allSizes.filter(
+    (size) =>
+      visibleItemIds.has(String(size.itemId)) ||
+      (size.itemId == null && visibleItemCodes.has(String(size.itemCode || ""))),
+  );
+  const visibleStockItemIds = [
+    ...new Set(visibleFiltered.map((item) => item.id)),
+  ];
+  const stockMoveGroups = db.objectStoreNames.contains("stock_moves")
+    ? await Promise.all(visibleStockItemIds.map(_stockMovesForItem))
+    : [];
+  if (renderGeneration !== _stockListRenderGeneration) return;
+  const stockQuantities = buildStockQuantitySnapshot(
+    visibleFiltered,
+    visibleSizes,
+    stockMoveGroups.flat(),
+  );
   const ledgerSizeQty = new Map(
-    await Promise.all(
-      allSizes.map(async (size) => [
-        size.id,
-        await readableStockQty(size, size.id),
-      ]),
-    ),
+    visibleSizes.map((size) => [
+      size.id,
+      stockQuantities.get(stockSizeQtyKey(size.id)) || 0,
+    ]),
   );
   const ledgerItemQty = new Map(
-    await Promise.all(
-      filtered.map(async (item) => [item.id, await displayStockQty(item)]),
-    ),
+    visibleFiltered.map((item) => [
+      item.id,
+      stockQuantities.get(stockQtyKey(item.id)) || 0,
+    ]),
   );
+  if (renderGeneration !== _stockListRenderGeneration) return;
 
   const cards = [];
 
@@ -11826,7 +12500,7 @@ async function renderList() {
   const _typeGroupMap = {};
   const _seenTypeGroups = new Set();
   const _groupedItemIds = new Set();
-  for (const _gi of filtered) {
+  for (const _gi of visibleFiltered) {
     if (_gi.isShoe) continue;
     const _gtObj = getTypeObj(_gi.type);
     if (_gtObj && _gtObj.parentId) {
@@ -11840,7 +12514,7 @@ async function renderList() {
     }
   }
 
-  for (const item of filtered) {
+  for (const item of visibleFiltered) {
     const t = getTypeObj(item.type);
 
     if (item.isShoe) {
@@ -12207,11 +12881,24 @@ async function renderList() {
     }
   }
 
+  if (renderGeneration !== _stockListRenderGeneration) return;
+  const remainingCount = Math.max(
+    0,
+    filtered.length - visibleFiltered.length,
+  );
+  const moreMarkup = remainingCount
+    ? `<div class="inventory-load-more"><button type="button" onclick="showMoreInventoryItems()">Load ${Math.min(INVENTORY_LIST_PAGE_SIZE, remainingCount)} more</button><span>Showing ${visibleFiltered.length} of ${filtered.length}</span></div>`
+    : "";
   lists.forEach((list) => {
     list.style.border = "";
-    list.innerHTML = cards.join("");
+    list.innerHTML = cards.join("") + moreMarkup;
   });
   renderStockMonitorSummary();
+}
+
+function showMoreInventoryItems() {
+  _inventoryVisibleItemCount += INVENTORY_LIST_PAGE_SIZE;
+  renderList();
 }
 
 async function getStockMonitorRows() {
@@ -12316,6 +13003,7 @@ function closeStockMonitor() {
 }
 
 async function renderStockMonitor() {
+  const renderGeneration = ++_stockMonitorRenderGeneration;
   const targets = [
     {
       list: document.getElementById("stock-monitor-list"),
@@ -12330,6 +13018,7 @@ async function renderStockMonitor() {
   ].filter((t) => t.list);
   if (!targets.length) return;
   const allRows = await getStockMonitorRows();
+  if (renderGeneration !== _stockMonitorRenderGeneration) return;
   const rows = allRows.filter(
     (row) => row.kind === "out" || row.kind === "unaccounted",
   );
@@ -12981,7 +13670,7 @@ async function startWishlistRestock(wishId) {
   _wishStockingFromId = wishId;
   showPage("add");
   const photo = getWishPhoto(wishId);
-  setTimeout(() => {
+  setTimeout(async () => {
     setItemMode(false);
     if (existing && _purchaseProcessing?.wishId === wishId) {
       UI.el("edit-id").value = "restock_" + existing.id;
@@ -12994,7 +13683,7 @@ async function startWishlistRestock(wishId) {
         code: existing.code,
         name: existing.name,
         type: existing.type,
-        stock: existing.qty || 0,
+        stock: await readableStockQty(existing),
         buy: existing.buyPrice || wish.estimatedCost || 0,
         sell: existing.sellPrice || 0,
       });
@@ -13349,6 +14038,7 @@ async function openSheet(id, shoeSize = null) {
     return;
   }
 
+  const openGeneration = ++_detailOpenGeneration;
   const detailPage = document.getElementById("detail-sheet");
   if (!detailPage?.classList.contains("active")) {
     const activePage = document.querySelector(".page.active");
@@ -13362,9 +14052,11 @@ async function openSheet(id, shoeSize = null) {
   }
   currentDetailId = id;
   const item = await dbGet("items", id);
+  if (openGeneration !== _detailOpenGeneration) return;
   if (!item) return;
   const t = getTypeObj(item.type);
   const sales = await dbAll("sales");
+  if (openGeneration !== _detailOpenGeneration) return;
   let itemSales = sales.filter(
     (sale) =>
       String(sale.itemId) === String(id) &&
@@ -13436,6 +14128,7 @@ async function openSheet(id, shoeSize = null) {
 
   if (item.isShoe) {
     const freshSizes = await getShoeSizes(item.code);
+    if (openGeneration !== _detailOpenGeneration) return;
     const sizeQtys = await Promise.all(
       freshSizes.map((size) => readableStockQty(size, size.id)),
     );
@@ -13593,6 +14286,7 @@ async function openSheet(id, shoeSize = null) {
   set("sh-revenue", fmt(revenue));
   set("sh-profit-made", fmt(profitMade));
 
+  if (openGeneration !== _detailOpenGeneration) return;
   showPage("item-detail");
 
   const restockPanel = document.getElementById("restock-panel");
@@ -13797,13 +14491,19 @@ async function editItem() {
     closeSheet();
 
     if (item.isShoe) {
-      const size = _selectedShoeSize;
-      if (!size) {
-        toast("Warning: Select a size first before editing", "err");
-        setTimeout(() => openSheet(item.id), 100);
+      const sizes = await getShoeSizes(item.code);
+      const defaultSize =
+        sizes.find((sizeRec) => !isStockRecordOnly(item, sizeRec)) ||
+        sizes[0];
+      const size =
+        _selectedShoeSize == null
+          ? defaultSize?.size
+          : _selectedShoeSize;
+      if (size == null) {
+        toast("No footwear sizes are available to edit", "err");
         return;
       }
-      const sizes = await getShoeSizes(item.code);
+      _selectedShoeSize = Number(size);
       const sizeRec =
         findShoeSizeRecord(sizes, size) ||
         (await ensureShoeSizeRecord(item, size));
@@ -13821,8 +14521,10 @@ async function editItem() {
       UI.el("f-notes").value = item.notes || "";
       UI.el("f-size").value = size;
       UI.el("f-qty").value = sizeRec.qty ?? "";
-      UI.el("f-buy").value = sizeRec.buyPrice || item.defaultBuy || "";
-      UI.el("f-sell").value = sizeRec.sellPrice || item.defaultSell || "";
+      UI.el("f-buy").value =
+        sizeRec.buyPrice ?? item.defaultBuy ?? "";
+      UI.el("f-sell").value =
+        sizeRec.sellPrice ?? item.defaultSell ?? "";
       showPage("add");
       ["f-code", "f-name", "f-size"].forEach((id) => {
         const el = document.getElementById(id);
@@ -17955,14 +18657,28 @@ async function openDay() {
 
   if (!bday.opened_at) {
     // First open of the day - snapshot opening stock value
-    const [items, shoeSizes] = await Promise.all([
+    const [items, shoeSizes, stockMoves] = await Promise.all([
       dbAll("items"),
       dbAll("shoe_sizes"),
+      dbAll("stock_moves"),
     ]);
-    const openingStock = businessLedgerStockValue(items, shoeSizes);
+    const stockQuantitySnapshot = buildStockQuantitySnapshot(
+      items,
+      shoeSizes,
+      stockMoves,
+    );
+    const openingStock = businessLedgerStockValue(
+      items,
+      shoeSizes,
+      stockQuantitySnapshot,
+    );
     bday.openingStockCost = openingStock.value;
     bday.openingStockUnknownCostCount = openingStock.unknownCostCount;
-    bday.openingStockRetail = businessLedgerStockRetailValue(items, shoeSizes);
+    bday.openingStockRetail = businessLedgerStockRetailValue(
+      items,
+      shoeSizes,
+      stockQuantitySnapshot,
+    );
   }
 
   bday.status = "OPEN";
@@ -18003,13 +18719,23 @@ async function closeDay() {
   const revenue = totals.revenue;
   const profit = totals.profit;
   const itemsSold = totals.itemsSold;
-  const [items, shoeSizes, finances] = await Promise.all([
+  const [items, shoeSizes, finances, stockMoves] = await Promise.all([
     dbAll("items"),
     dbAll("shoe_sizes"),
     dbAll("finances"),
+    dbAll("stock_moves"),
   ]);
   const purchases = businessLedgerStockPurchaseSummary(finances, _dayDate);
-  const closingStock = businessLedgerStockValue(items, shoeSizes);
+  const stockQuantitySnapshot = buildStockQuantitySnapshot(
+    items,
+    shoeSizes,
+    stockMoves,
+  );
+  const closingStock = businessLedgerStockValue(
+    items,
+    shoeSizes,
+    stockQuantitySnapshot,
+  );
   const closingStockCost = closingStock.value;
   if (todayDateStr() !== _dayDate) {
     await loadActiveDay();
@@ -18157,13 +18883,23 @@ async function confirmCloseDay() {
   const _dayDate = activeDay.businessDate || activeDay.business_date;
   const daySales = sales.filter((s) => _historySaleDate(s) === _dayDate);
   const totals = _businessDaySalesTotals(daySales);
-  const [items, shoeSizes, finances] = await Promise.all([
+  const [items, shoeSizes, finances, stockMoves] = await Promise.all([
     dbAll("items"),
     dbAll("shoe_sizes"),
     dbAll("finances"),
+    dbAll("stock_moves"),
   ]);
   const purchases = businessLedgerStockPurchaseSummary(finances, _dayDate);
-  const closingStock = businessLedgerStockValue(items, shoeSizes);
+  const stockQuantitySnapshot = buildStockQuantitySnapshot(
+    items,
+    shoeSizes,
+    stockMoves,
+  );
+  const closingStock = businessLedgerStockValue(
+    items,
+    shoeSizes,
+    stockQuantitySnapshot,
+  );
 
   if (todayDateStr() !== _dayDate) {
     await loadActiveDay();
@@ -18277,6 +19013,71 @@ async function voidSale(saleId) {
   }
 }
 
+async function buildMissingSaleItemRecovery(sale) {
+  const itemId = Number(sale.itemId);
+  if (!Number.isSafeInteger(itemId) || itemId < 1)
+    throw new Error("The sale has no valid original item ID to recover.");
+  const code = String(sale.itemCode || "").trim();
+  if (!code)
+    throw new Error(
+      "The sale has no product code, so its item cannot be recovered automatically.",
+    );
+  const items = await dbAll("items");
+  const existingIdMatch = items.find(
+    (item) => String(item.id) === String(itemId),
+  );
+  if (existingIdMatch) return { item: existingIdMatch, created: false };
+  const duplicateCore =
+    typeof window !== "undefined" ? window.DuplicateManagerCore : null;
+  const normalizeCode =
+    duplicateCore?.normalizer?.normalizeCode ||
+    ((value) => String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, ""));
+  const normalizedCode = normalizeCode(code);
+  if (
+    items.some(
+      (item) =>
+        normalizeCode(item.code) === normalizedCode,
+    )
+  )
+    throw new Error(
+      "Another item already uses this product code. Resolve the match in Duplicate Manager before voiding.",
+    );
+  const rawSize = sale.itemSize ?? sale.size;
+  const footwearSize =
+    rawSize != null &&
+    String(rawSize).trim() !== "" &&
+    Number.isInteger(Number(rawSize))
+      ? Number(rawSize)
+      : null;
+  const buyPrice = Number(sale.buyPrice);
+  const sellPrice = Number(sale.priceUsed ?? sale.sellPrice);
+  const now = new Date().toISOString();
+  return {
+    item: {
+      id: itemId,
+      code,
+      name: String(sale.itemName || code),
+      type:
+        String(sale.itemType || sale.type || "") ||
+        types[0]?.name ||
+        "Recovered",
+      buyPrice: Number.isFinite(buyPrice) ? Math.max(0, buyPrice) : 0,
+      sellPrice: Number.isFinite(sellPrice) ? Math.max(0, sellPrice) : 0,
+      qty: 0,
+      qtyCache: 0,
+      isRecord: Boolean(sale.isRecord),
+      isShoe: footwearSize != null,
+      hasVariants: false,
+      recoveredFromSaleId: sale.id,
+      createdAt: sale.date || now,
+      updatedAt: now,
+      updatedBy: currentUser ? currentUser.username : "system",
+      ...(sale.itemFbId ? { fbId: String(sale.itemFbId) } : {}),
+    },
+    created: true,
+  };
+}
+
 async function _voidSaleUnlocked(saleId, expectedRevision) {
   let voidCommitted = false;
   try {
@@ -18307,9 +19108,24 @@ async function _voidSaleUnlocked(saleId, expectedRevision) {
       return;
     }
     let item = sale.itemId == null ? null : await dbGet("items", sale.itemId);
+    let recoveredMissingItem = false;
     if (sale.itemId != null && !item) {
-      toast("Cannot void sale: original inventory item is missing", "err");
-      return;
+      const restoreMessage = sale.isRecord
+        ? "The original inventory item is missing. Recreate it from this sale's saved product details and then void the sale?"
+        : "The original inventory item is missing. Recreate it from this sale's saved product details and then void the sale? Stock will be restored to the recovered item.";
+      const restoreOriginal = confirm(
+        restoreMessage,
+      );
+      if (!restoreOriginal) {
+        toast(
+          "Sale was not voided. Restore the original item and try again.",
+          "info",
+        );
+        return;
+      }
+      const recovery = await buildMissingSaleItemRecovery(sale);
+      item = recovery.item;
+      recoveredMissingItem = recovery.created;
     }
     if (item?.status === "merged")
       item = await resolveMergedInventoryItem(item);
@@ -18317,11 +19133,41 @@ async function _voidSaleUnlocked(saleId, expectedRevision) {
     if (item?.isShoe && (sale.itemSize || sale.size)) {
       const sizes = await getShoeSizes(item.code);
       shoeSize = sizes.find(
-        (record) => record.size === parseInt(sale.itemSize || sale.size, 10),
+        (record) =>
+          Number(record.size) === Number(sale.itemSize || sale.size),
       );
       if (!shoeSize) {
-        toast("Cannot void sale: original shoe size is missing", "err");
-        return;
+        if (!recoveredMissingItem) {
+          toast("Cannot void sale: original shoe size is missing", "err");
+          return;
+        }
+        const size = Number(sale.itemSize || sale.size);
+        if (!Number.isInteger(size)) {
+          toast("Cannot recover sale: footwear size is invalid", "err");
+          return;
+        }
+        const codeSize = item.code + "_" + size;
+        const conflictingSize = (await dbAll("shoe_sizes")).find(
+          (record) => record.codeSize === codeSize,
+        );
+        if (conflictingSize) {
+          toast(
+            "Cannot recover sale: the footwear size code is already in use.",
+            "err",
+          );
+          return;
+        }
+        shoeSize = {
+          itemId: item.id,
+          itemCode: item.code,
+          codeSize,
+          size,
+          buyPrice: item.buyPrice,
+          sellPrice: item.sellPrice,
+          qty: 0,
+          qtyCache: 0,
+          isRecord: item.isRecord,
+        };
       }
     }
     const saleRecordOnly =
@@ -18338,22 +19184,28 @@ async function _voidSaleUnlocked(saleId, expectedRevision) {
       return;
     }
 
-    let stockItem = null;
-    let stockSize = null;
+    let stockItem = recoveredMissingItem ? item : null;
+    let stockSize = recoveredMissingItem ? shoeSize : null;
     if (item && !saleRecordOnly) {
       if (shoeSize) {
-        const available = await readableStockQty(
-          { ...shoeSize, isRecord: false },
-          shoeSize.id,
-        );
+        const available =
+          shoeSize.id == null
+            ? 0
+            : await readableStockQty(
+                { ...shoeSize, isRecord: false },
+                shoeSize.id,
+              );
         shoeSize.qty = available + restoreQty;
         shoeSize.qtyCache = shoeSize.qty;
         shoeSize.updatedAt = new Date().toISOString();
         const allSizes = await getShoeSizes(item.code);
+        if (!allSizes.includes(shoeSize)) allSizes.push(shoeSize);
         item.qty = allSizes.reduce(
           (total, size) =>
             total +
-            (String(size.id) === String(shoeSize.id)
+            (size === shoeSize ||
+            (shoeSize.id != null &&
+              String(size.id) === String(shoeSize.id))
               ? shoeSize.qty
               : isStockRecordOnly(item, size)
                 ? 0
@@ -18387,6 +19239,7 @@ async function _voidSaleUnlocked(saleId, expectedRevision) {
     await persistSaleVoidAtomically({
       sale,
       item: stockItem,
+      createItem: recoveredMissingItem,
       shoeSize: stockSize,
       restoreQty,
       finances,
@@ -19111,13 +19964,21 @@ async function exportPastSessionTransactions(date) {
 async function toggleRestock() {
   const panel = document.getElementById("restock-panel");
   if (!panel) return;
-  const item = currentDetailId ? await dbGet("items", currentDetailId) : null;
+  const detailId = currentDetailId;
+  const item = detailId ? await dbGet("items", detailId) : null;
+  if (detailId !== currentDetailId) return;
   if (item?.isShoe) {
     toast("Pick a size from the grid, then restock that size", "err");
     return;
   }
   panel.style.display = panel.style.display === "none" ? "block" : "none";
   if (panel.style.display !== "block") return;
+  const stock = item ? await readableStockQty(item) : 0;
+  if (detailId !== currentDetailId) return;
+  panel.dataset.stock = String(stock);
+  panel.dataset.stockUnit = " pcs";
+  const currentStockEl = document.getElementById("restock-current-stock");
+  if (currentStockEl) currentStockEl.textContent = fmtN(stock) + " pcs";
   const buyEl = document.getElementById("restock-buy");
   const sellEl = document.getElementById("restock-sell");
   const qtyEl = document.getElementById("restock-qty");
@@ -19126,6 +19987,7 @@ async function toggleRestock() {
   if (item && sellEl)
     sellEl.value = item.sellPrice ?? item.sell ?? item.defaultSell ?? "";
   if (qtyEl) qtyEl.value = "";
+  updateRestockPreview();
   updateDetailRestockBtnLabel();
   (qtyEl || buyEl)?.focus();
 }
@@ -19163,6 +20025,12 @@ async function confirmRestock() {
       toast("Restock a shoe size from the size list", "err");
       return;
     }
+    const currentQty = await readableStockQty(item);
+    const nextQty = currentQty + qty;
+    if (nextQty > 999999) {
+      toast("Warning: Exceeds max 999,999", "err");
+      return;
+    }
     const unitBuy = buyRaw !== null ? buyRaw : item.buyPrice || item.buy || 0;
     if (sellRaw !== null) {
       item.sellPrice = sellRaw;
@@ -19170,7 +20038,8 @@ async function confirmRestock() {
     if (buyRaw !== null) {
       item.buyPrice = buyRaw;
     }
-    item.qty += qty;
+    item.qty = nextQty;
+    item.qtyCache = nextQty;
     item.updatedAt = new Date().toISOString();
     await persistStockMutationAtomically({
       item,
@@ -19189,14 +20058,24 @@ async function confirmRestock() {
     set("sh-buy", fmt(item.buyPrice || item.buy || 0));
     set("sh-sell", fmt(item.sellPrice || item.sell || 0));
     set("sh-qty", item.qty + " pcs");
-    const panel = document.getElementById("restock-panel");
-    if (panel) panel.style.display = "none";
+    const currentStockEl = document.getElementById("restock-current-stock");
+    if (currentStockEl)
+      currentStockEl.textContent = fmtN(item.qty) + " pcs";
+    const panelEl = document.getElementById("restock-panel");
+    if (panelEl) {
+      panelEl.dataset.stock = String(item.qty);
+      panelEl.style.display = "none";
+    }
+    updateRestockPreview();
     allItems = await dbAll("items");
     await enrichShoeItems(allItems);
     renderList();
     renderDashboard();
     updateHeader();
     updateLowStockBadge();
+    await renderStockMonitorSummary();
+    if (_activeInventoryTab === "stock-control")
+      await renderStockMonitor();
     toast("Added " + qty + " pcs to " + (item.name || item.code), "ok");
   } catch (e) {
     console.error("[confirmRestock]", e);
@@ -22270,12 +23149,22 @@ async function _doCloseDay(expectedDate) {
   if (today !== expectedDate) return false;
   const allSales = await dbAll("sales");
   const daySales = allSales.filter((s) => _historySaleDate(s) === today);
-  const [items, shoeSizes, finances] = await Promise.all([
+  const [items, shoeSizes, finances, stockMoves] = await Promise.all([
     dbAll("items"),
     dbAll("shoe_sizes"),
     dbAll("finances"),
+    dbAll("stock_moves"),
   ]);
-  const closingStock = businessLedgerStockValue(items, shoeSizes);
+  const stockQuantitySnapshot = buildStockQuantitySnapshot(
+    items,
+    shoeSizes,
+    stockMoves,
+  );
+  const closingStock = businessLedgerStockValue(
+    items,
+    shoeSizes,
+    stockQuantitySnapshot,
+  );
   const purchases = businessLedgerStockPurchaseSummary(finances, today);
   if (
     todayDateStr() !== expectedDate ||
@@ -23465,7 +24354,7 @@ function businessLedgerRecordedValue(...values) {
   return value === undefined ? NaN : Number(value);
 }
 
-function businessLedgerStockValue(items, shoeSizes) {
+function businessLedgerStockValue(items, shoeSizes, stockQuantitySnapshot = null) {
   const sizesByItem = new Map();
   for (const size of shoeSizes) {
     const key = String(size.itemId || "");
@@ -23483,8 +24372,12 @@ function businessLedgerStockValue(items, shoeSizes) {
     if (item.isShoe) {
       for (const size of sizesByItem.get(String(item.id)) || []) {
         if (isStockRecordOnly(item, size)) continue;
-        const rawQty = size.qtyCache ?? size.qty ?? 0;
-        const qty = rawQty === "" ? NaN : Number(rawQty);
+        const qty = stockQuantityFromSnapshot(
+          stockQuantitySnapshot,
+          size.itemId,
+          size.id,
+          size,
+        );
         const cost = businessLedgerRecordedValue(
           size.buyPrice,
           size.buy,
@@ -23497,8 +24390,12 @@ function businessLedgerStockValue(items, shoeSizes) {
       continue;
     }
     if (item.isRecord) continue;
-    const rawQty = item.qtyCache ?? item.qty ?? 0;
-    const qty = rawQty === "" ? NaN : Number(rawQty);
+    const qty = stockQuantityFromSnapshot(
+      stockQuantitySnapshot,
+      item.id,
+      null,
+      item,
+    );
     if (!Number.isFinite(qty) || qty <= 0) continue;
     if (Number.isFinite(unitCost) && unitCost >= 0) value += qty * unitCost;
     else unknownCostCount += 1;
@@ -23522,10 +24419,7 @@ function businessLedgerStockValuationAtDate(
     }
   }
   for (const move of stockMoves || []) {
-    const key =
-      String(move.itemId) +
-      "::" +
-      (move.sizeId == null ? "_" : String(move.sizeId));
+    const key = stockQtyKey(move.itemId, move.sizeId);
     if (!movesByStockKey.has(key)) movesByStockKey.set(key, []);
     movesByStockKey.get(key).push(move);
   }
@@ -23541,8 +24435,7 @@ function businessLedgerStockValuationAtDate(
     ).slice(0, 10);
   };
   const stockQuantityAtDate = (item, size, storedQty) => {
-    const key =
-      String(item.id) + "::" + (size ? String(size.id) : "_");
+    const key = stockQtyKey(item.id, size ? size.id : null);
     const moves = movesByStockKey.get(key) || [];
     const createdDate = String(item.createdAt || "").slice(0, 10);
     if (createdDate && createdDate > targetDate) return { quantity: 0 };
@@ -23597,8 +24490,14 @@ function businessLedgerStockValuationAtDate(
       };
     }
 
-    if (targetDate >= todayDateStr())
-      return { quantity: Math.max(0, Number(storedQty || 0)) };
+    if (targetDate >= todayDateStr()) {
+      const currentQty = moves.length
+        ? moves.reduce((total, move) => total + Number(move.delta || 0), 0)
+        : Number(storedQty || 0);
+      return {
+        quantity: Number.isFinite(currentQty) ? Math.max(0, currentQty) : 0,
+      };
+    }
     return { unavailable: true };
   };
 
@@ -23656,16 +24555,20 @@ function businessLedgerStockValuationAtDate(
     if (item.isShoe) {
       for (const size of sizesByItem.get(String(item.id)) || []) {
         if (!isStockRecordOnly(item, size))
-          addRow(item, size, size.qtyCache ?? size.qty);
+          addRow(item, size, size.qty);
       }
     } else if (!item.isRecord) {
-      addRow(item, null, item.qtyCache ?? item.qty);
+      addRow(item, null, item.qty);
     }
   }
   return { value, unknownHistoryCount, unknownCostCount, rows };
 }
 
-function businessLedgerStockRetailValue(items, shoeSizes) {
+function businessLedgerStockRetailValue(
+  items,
+  shoeSizes,
+  stockQuantitySnapshot = null,
+) {
   const sizesByItem = new Map();
   for (const size of shoeSizes) {
     const key = String(size.itemId || "");
@@ -23686,11 +24589,26 @@ function businessLedgerStockRetailValue(items, shoeSizes) {
           .map((size) => {
             const rawPrice = size.sellPrice ?? size.sell;
             return {
-              qty: size.qtyCache ?? size.qty ?? 0,
+              qty: stockQuantityFromSnapshot(
+                stockQuantitySnapshot,
+                size.itemId,
+                size.id,
+                size,
+              ),
               price: businessLedgerRecordedValue(rawPrice, unitPrice),
             };
           })
-      : [{ qty: item.qtyCache ?? item.qty ?? 0, price: unitPrice }];
+      : [
+          {
+            qty: stockQuantityFromSnapshot(
+              stockQuantitySnapshot,
+              item.id,
+              null,
+              item,
+            ),
+            price: unitPrice,
+          },
+        ];
     for (const stock of quantities) {
       const qty = stock.qty === "" ? NaN : Number(stock.qty);
       const price =
@@ -23709,6 +24627,7 @@ function buildBusinessLedgerData(
   items = [],
   shoeSizes = [],
   businessDays = [],
+  stockQuantitySnapshot = null,
 ) {
   const entries = [];
   const totals = {
@@ -24037,7 +24956,11 @@ function buildBusinessLedgerData(
       new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime() ||
       String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
   );
-  const stock = businessLedgerStockValue(items, shoeSizes);
+  const stock = businessLedgerStockValue(
+    items,
+    shoeSizes,
+    stockQuantitySnapshot,
+  );
   const netBusinessPosition = businessLedgerNetPosition(accountBalances, {
     ...totals,
     stockValue: stock.value,
@@ -24561,6 +25484,7 @@ async function showBusinessLedgerCardEntries(cardKey) {
       items,
       shoeSizes,
       businessDays,
+      buildStockQuantitySnapshot(items, shoeSizes, stockMoves),
     );
     const today = todayDateStr();
     const filters = businessLedgerFilters(today);
@@ -24911,6 +25835,11 @@ async function renderFinanceLog() {
       dbAll("shoe_sizes"),
       dbAll("business_days"),
     ]);
+  const stockQuantitySnapshot = buildStockQuantitySnapshot(
+    items,
+    shoeSizes,
+    stockMoves,
+  );
   const data = buildBusinessLedgerData(
     finances,
     sales,
@@ -24918,6 +25847,7 @@ async function renderFinanceLog() {
     items,
     shoeSizes,
     businessDays,
+    stockQuantitySnapshot,
   );
   const today = todayDateStr();
   const periodStart =
@@ -26701,7 +27631,7 @@ async function saveShoeItems(baseCode, baseName, type) {
     const sizeIsRecord = existingSize
       ? isStockRecordOnly(product, existingSize)
       : recordOnly;
-    await upsertShoeSize(
+    const savedSize = await upsertShoeSize(
       {
         itemCode: baseCode,
         itemId: product.id,
@@ -26717,6 +27647,16 @@ async function saveShoeItems(baseCode, baseName, type) {
       },
       { addQty: true },
     );
+    if (!sizeIsRecord && qty > 0) {
+      await appendStockMove({
+        itemId: product.id,
+        sizeId: savedSize.id,
+        delta: qty,
+        reason: "receive",
+        refId: `shoe-stock:${savedSize.id}:${savedSize.updatedAt}`,
+        actor: currentUser ? currentUser.username : "system",
+      });
+    }
     saved++;
     if (!sizeIsRecord) {
       stockCost += qty * buy;
@@ -26787,6 +27727,7 @@ async function openShoeSizeRestock(itemId, size) {
   closeShoeSizeActions();
   closeSheet();
   showPage("add");
+  const stock = await readableStockQty(sizeRec, sizeRec.id);
   setTimeout(() => {
     setAddFormType(item.type || "", { skipTypeChange: true });
     UI.el("f-code").value = item.code || "";
@@ -26802,7 +27743,7 @@ async function openShoeSizeRestock(itemId, size) {
       name: item.name,
       type: item.type,
       size,
-      stock: sizeRec.qty || 0,
+      stock,
       stockUnit: " pcs",
       buy: sizeRec.buyPrice || item.buyPrice || 0,
       sell: sizeRec.sellPrice || item.sellPrice || 0,

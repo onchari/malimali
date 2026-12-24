@@ -104,6 +104,7 @@
               </div>
             </form>
           </details>
+          <section id="inventory-operation-recovery" class="inventory-operation-recovery" hidden aria-live="polite"></section>
           <div class="inventory-duplicate-filters" role="search" aria-label="Filter duplicate groups">
             <label>Search name<input id="duplicate-filter-name" type="search" oninput="filterDuplicateReviewGroups()"></label>
             <label>Code<input id="duplicate-filter-code" type="search" oninput="filterDuplicateReviewGroups()"></label>
@@ -520,6 +521,10 @@
                   <td id="rs-stock">-</td>
                 </tr>
                 <tr>
+                  <th scope="row">After restock</th>
+                  <td id="rs-after-stock">-</td>
+                </tr>
+                <tr>
                   <th scope="row">Buy</th>
                   <td id="rs-buy">-</td>
                 </tr>
@@ -780,17 +785,31 @@
           <div id="std-pricing-section" class="add-entry-pricing">
             <div class="add-entry-stock-row" id="f-stock-row">
               <div class="add-field" id="f-qty-field">
-                <input
-                  class="add-input add-mono"
-                  id="f-qty"
-                  type="number"
-                  placeholder="QTY (required)"
-                  min="0"
-                  inputmode="numeric"
-                  aria-label="Quantity in stock"
-                  oninput="updateProfitPreview()"
-                  required
-                />
+                <div class="restock-qty-stepper">
+                  <button
+                    type="button"
+                    class="restock-qty-step"
+                    aria-label="Decrease restock quantity"
+                    onclick="adjustRestockQty('f-qty', -1)"
+                  >−</button>
+                  <input
+                    class="add-input add-mono"
+                    id="f-qty"
+                    type="number"
+                    placeholder="QTY (required)"
+                    min="0"
+                    inputmode="numeric"
+                    aria-label="Quantity in stock"
+                    oninput="updateProfitPreview(); updateRestockPreview()"
+                    required
+                  />
+                  <button
+                    type="button"
+                    class="restock-qty-step"
+                    aria-label="Increase restock quantity"
+                    onclick="adjustRestockQty('f-qty', 1)"
+                  >+</button>
+                </div>
               </div>
               <div class="add-field">
                 <input id="f-unit" type="hidden" value="" />
@@ -1138,15 +1157,36 @@
                 aria-label="Sell price"
                 class="detail-restock-field"
               />
-              <input
-                id="restock-qty"
-                type="number"
-                min="1"
-                placeholder="Qty to add"
-                inputmode="numeric"
-                aria-label="Restock quantity"
-                class="detail-restock-field"
-              />
+              <div class="detail-restock-qty-stepper">
+                <button
+                  type="button"
+                  class="restock-qty-step"
+                  aria-label="Decrease restock quantity"
+                  onclick="adjustRestockQty('restock-qty', -1)"
+                >−</button>
+                <input
+                  id="restock-qty"
+                  type="number"
+                  min="1"
+                  placeholder="Qty to add"
+                  inputmode="numeric"
+                  aria-label="Restock quantity"
+                  class="detail-restock-field"
+                  oninput="updateRestockPreview()"
+                />
+                <button
+                  type="button"
+                  class="restock-qty-step"
+                  aria-label="Increase restock quantity"
+                  onclick="adjustRestockQty('restock-qty', 1)"
+                >+</button>
+              </div>
+            </div>
+            <div class="detail-restock-preview">
+              <span>Current stock</span>
+              <strong id="restock-current-stock">-</strong>
+              <span>After restock</span>
+              <strong id="restock-after-stock">-</strong>
             </div>
             <div class="detail-restock-actions">
               <button

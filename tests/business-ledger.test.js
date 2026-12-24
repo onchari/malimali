@@ -114,6 +114,10 @@ function loadLedgerModel(source) {
       extractFunction(source, "openBusinessLedgerStockEntry"),
       extractFunction(source, "normalizeBusinessLedgerAccount"),
       extractFunction(source, "businessLedgerRecordedValue"),
+      extractFunction(source, "stockQtyKey"),
+      extractFunction(source, "stockSizeQtyKey"),
+      extractFunction(source, "buildStockQuantitySnapshot"),
+      extractFunction(source, "stockQuantityFromSnapshot"),
       extractFunction(source, "businessLedgerStockValue"),
       extractFunction(source, "businessLedgerStockValuationAtDate"),
       extractFunction(source, "businessLedgerStockRetailValue"),
@@ -1662,6 +1666,65 @@ for (const appPath of [
         ),
         [false, true],
       );
+    });
+
+    test("stock valuation prefers ledger quantities over stale cached quantities", () => {
+      const source = fs.readFileSync(appPath, "utf8");
+      const context = loadLedgerModel(source);
+      const item = {
+        id: 12,
+        isRecord: false,
+        qty: 9,
+        qtyCache: 99,
+        buyPrice: 4,
+        sellPrice: 10,
+      };
+      const quantities = new Map([[context.stockQtyKey(item.id), 3]]);
+
+      assert.deepEqual(
+        { ...context.businessLedgerStockValue([item], []) },
+        { value: 36, unknownCostCount: 0 },
+      );
+      assert.deepEqual(
+        {
+          ...context.businessLedgerStockValue([item], [], quantities),
+        },
+        { value: 12, unknownCostCount: 0 },
+      );
+      assert.equal(
+        context.businessLedgerStockRetailValue([item], [], quantities),
+        30,
+      );
+    });
+
+    test("current stock valuation derives quantity from stock movements", () => {
+      const source = fs.readFileSync(appPath, "utf8");
+      const context = loadLedgerModel(source);
+      const item = {
+        id: 13,
+        name: "Rice",
+        isRecord: false,
+        qty: 9,
+        qtyCache: 9,
+        buyPrice: 4,
+      };
+      const valuation = context.businessLedgerStockValuationAtDate(
+        [item],
+        [],
+        [
+          {
+            itemId: 13,
+            delta: 3,
+            reason: "restock",
+            businessDate: "2026-12-23",
+          },
+        ],
+        [],
+        "2026-12-23",
+      );
+
+      assert.equal(valuation.rows[0].quantity, 3);
+      assert.equal(valuation.value, 12);
     });
 
     test(`footwear tracking can be toggled per size without losing quantity in ${path.relative(root, appPath)}`, async () => {

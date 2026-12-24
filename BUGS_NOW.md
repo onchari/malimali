@@ -1,8 +1,25 @@
-# Bugs Now: Inventory CRUD and Void Operations
+# Inventory CRUD and Void Operations: Current Status
 
 Static audit of Inventory add/edit/restock/delete/void behavior. Findings marked
 confirmed are supported directly by the current code; items marked risk require
-runtime or concurrency reproduction.
+runtime or concurrency reproduction. Status updated 2026-12-24.
+
+## Latest fixes
+
+- Inventory and footwear stock lists now use ledger-backed quantity snapshots
+  and render in batches of 50; exact duplicate identities remain flagged even
+  when Duplicate Manager detection is disabled.
+- Pending inventory operation journals are visible from Inventory > Duplicates;
+  safe sync-pending journals can be retried, while rollback failures are clearly
+  marked for manual recovery.
+- Voiding a sale with a missing item stays blocked unless the operator confirms
+  recovery from the sale snapshot. Recreated records and the void are committed
+  atomically; conflicting product codes are not overwritten.
+- Business Ledger stock valuation uses ledger balances when available and
+  current stored quantities only when no ledger movement exists.
+
+These changes have focused automated coverage. Browser-level, multi-device,
+large-catalogue, and partial-failure validation is still required.
 
 ## Fix status
 
@@ -43,14 +60,20 @@ below rather than claimed as proven bugs fixed.
 | Delete sync-pending reporting/retry scheduling | Implemented |
 | Sale void missing quantity handling | Missing quantities are rejected instead of defaulted |
 | Sale edit compensation identity | Stable edit timestamp/event key used |
-| Raw qty / qtyCache / ledger quantity reads | Canonical readable stock helper retained; legacy direct reads remain and need broad migration |
+| Stock list and current stock valuation | Ledger-backed snapshot; remaining legacy readers still need review |
 | Duplicate/concurrent add check | Rechecked under the sync lock on canonical add |
-| Large catalogue pagination | Not implemented; remains a performance validation gap |
+| Large catalogue rendering | 50-item batches; performance benchmark remains |
+| Pending delete/stock sync status | Visible and retryable from Inventory > Duplicates |
+| Missing-item sale void | Explicit snapshot recovery; code conflicts remain blocked |
 | Browser partial-failure/concurrency proof | Not claimed; requires runtime testing |
 
-## High priority
+## Historical audit findings from an earlier code snapshot
 
-1. **Inventory writes are non-atomic**
+The numbered findings below predate later fixes and are retained as audit
+history, not as a current list of confirmed bugs. Use the status table above
+and the validation gaps below for current state.
+
+1. **Inventory writes were non-atomic**
    - Item/size records are saved before stock movements, photos, investments,
      wishlist updates, and sync work complete.
    - A failure after the item or size write can leave stock and ledger

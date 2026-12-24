@@ -204,6 +204,206 @@ for (const appPath of [
     );
   });
 
+  test("restock steppers preview the remaining quantity accurately", () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const elements = {
+      "f-qty": { value: "4" },
+      "restock-view": { dataset: { stock: "7", stockUnit: " pcs" } },
+      "rs-after-stock": { textContent: "" },
+      "restock-qty": { value: "2" },
+      "restock-panel": { dataset: { stock: "3", stockUnit: " pcs" } },
+      "restock-after-stock": { textContent: "" },
+    };
+    let profitPreviewUpdates = 0;
+    const context = vm.createContext({
+      document: { getElementById: (id) => elements[id] || null },
+      fmtN: (value) => String(value),
+      updateProfitPreview: () => { profitPreviewUpdates += 1; },
+    });
+    vm.runInContext(
+      [
+        extractFunction(source, "updateRestockPreview"),
+        extractFunction(source, "adjustRestockQty"),
+      ].join("\n"),
+      context,
+    );
+
+    context.updateRestockPreview();
+    assert.equal(elements["rs-after-stock"].textContent, "11 pcs");
+    assert.equal(elements["restock-after-stock"].textContent, "5 pcs");
+    context.adjustRestockQty("f-qty", 1);
+    assert.equal(elements["f-qty"].value, "5");
+    assert.equal(elements["rs-after-stock"].textContent, "12 pcs");
+    context.adjustRestockQty("restock-qty", -1);
+    assert.equal(elements["restock-qty"].value, "1");
+    assert.equal(elements["restock-after-stock"].textContent, "4 pcs");
+    assert.equal(profitPreviewUpdates, 1);
+  });
+
+  test("negative ledger balances display as zero stock", async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = vm.createContext({
+      _stockMovesForItem: async () => [
+        { sizeId: null },
+        { sizeId: "21" },
+      ],
+      deriveQty: async () => -6,
+      dbGet: async () => null,
+    });
+    vm.runInContext(
+      "async " + extractFunction(source, "readableStockQty"),
+      context,
+    );
+
+    assert.equal(
+      await context.readableStockQty(
+        { id: 21, itemId: 8, qty: 0, qtyCache: 0 },
+        21,
+      ),
+      0,
+    );
+    assert.equal(
+      await context.readableStockQty({ id: 8, qty: 0, qtyCache: 0 }),
+      0,
+    );
+  });
+
+  test("stock quantity snapshots prefer ledger balances and sum tracked footwear sizes", () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const context = vm.createContext({});
+    vm.runInContext(
+      [
+        extractFunction(source, "isStockRecordOnly"),
+        extractFunction(source, "stockQtyKey"),
+        extractFunction(source, "stockSizeQtyKey"),
+        extractFunction(source, "buildStockQuantitySnapshot"),
+      ].join("\n"),
+      context,
+    );
+    const items = [
+      { id: 1, qty: 8, qtyCache: 8, isRecord: false },
+      { id: 2, code: "SH-2", isShoe: true, isRecord: true },
+    ];
+    const sizes = [
+      { id: 21, itemId: 2, itemCode: "SH-2", qty: 5, isRecord: false },
+      { id: 22, itemId: 2, itemCode: "SH-2", qty: 7, isRecord: true },
+    ];
+    const quantities = context.buildStockQuantitySnapshot(items, sizes, [
+      { itemId: "1", sizeId: null, delta: 4 },
+      { itemId: "2", sizeId: "21", delta: 3 },
+    ]);
+
+    assert.equal(quantities.get(context.stockQtyKey(1)), 4);
+    assert.equal(quantities.get(context.stockSizeQtyKey(21)), 3);
+    assert.equal(quantities.get(context.stockSizeQtyKey(22)), 0);
+    assert.equal(quantities.get(context.stockQtyKey(2)), 3);
+  });
+
+  test("editing a footwear parent selects a size and restores its saved prices", async () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const fields = Object.fromEntries(
+      ["edit-id", "f-code", "f-name", "f-notes", "f-size", "f-qty", "f-buy", "f-sell"]
+        .map((id) => [id, { value: "" }]),
+    );
+    const elements = {
+      "shoe-size-panel": { style: {} },
+      "std-pricing-section": { style: {} },
+      "f-size-field": { style: {} },
+    };
+    const item = { id: 8, code: "SH-1", type: "Footwear", isShoe: true };
+    const sizes = [
+      {
+        id: 21,
+        itemId: 8,
+        size: 40,
+        qty: 0,
+        isRecord: true,
+        buyPrice: 0,
+        sellPrice: 1200,
+      },
+    ];
+    const context = vm.createContext({
+      currentDetailId: 8,
+      _selectedShoeSize: null,
+      dbGet: async () => item,
+      getShoeSizes: async () => sizes,
+      isStockRecordOnly: (_item, size) => Boolean(size.isRecord),
+      findShoeSizeRecord: (records, size) =>
+        records.find((record) => String(record.size) === String(size)),
+      closeSheet() {},
+      setAddFormType() {},
+      renderItemUnitOptions() {},
+      setItemMode() {},
+      showPage() {},
+      setAddTypeLocked() {},
+      setSaveBtnLabel() {},
+      updateProfitPreview() {},
+      getItemPhoto: () => null,
+      applyAddFormPhotoPreview() {},
+      toast() {},
+      UI: { el: (id) => fields[id] || elements[id] || null },
+      document: { getElementById: (id) => fields[id] || elements[id] || null },
+    });
+    vm.runInContext(
+      "async " + extractFunction(source, "editItem"),
+      context,
+    );
+
+    await context.editItem();
+
+    assert.equal(context._selectedShoeSize, 40);
+    assert.equal(fields["f-size"].value, 40);
+    assert.equal(fields["f-buy"].value, 0);
+    assert.equal(fields["f-sell"].value, 1200);
+  });
+
+  test("leaving a page closes transient views and invalidates an unfinished detail load", () => {
+    const source = fs.readFileSync(appPath, "utf8");
+    const classes = new Set(["active", "open"]);
+    const detailClasses = {
+      remove(...names) {
+        names.forEach((name) => classes.delete(name));
+      },
+    };
+    const detailSheet = { classList: detailClasses };
+    const restockPanel = { style: { display: "block" } };
+    const sellModal = { classList: { remove() {} } };
+    const overlay = { classList: detailClasses };
+    let closeSellCalled = false;
+    const context = vm.createContext({
+      _detailOpenGeneration: 7,
+      _stockListRenderGeneration: 3,
+      _stockMonitorRenderGeneration: 4,
+      currentDetailId: 8,
+      closeSellModal(suppressNavigation) {
+        closeSellCalled = suppressNavigation;
+      },
+      document: {
+        getElementById: (id) =>
+          ({
+            "detail-sheet": detailSheet,
+            "restock-panel": restockPanel,
+            "sell-modal": sellModal,
+          })[id] || null,
+        querySelectorAll: () => [overlay],
+      },
+    });
+    vm.runInContext(
+      extractFunction(source, "dismissTransientWindows"),
+      context,
+    );
+
+    context.dismissTransientWindows("inventory");
+
+    assert.equal(context._detailOpenGeneration, 8);
+    assert.equal(context._stockListRenderGeneration, 4);
+    assert.equal(context._stockMonitorRenderGeneration, 5);
+    assert.equal(context.currentDetailId, null);
+    assert.equal(restockPanel.style.display, "none");
+    assert.deepEqual([...classes], []);
+    assert.equal(closeSellCalled, true);
+  });
+
   test("inventory floating actions mount outside the scrolling stock list", () => {
     const source = fs.readFileSync(appPath, "utf8");
     const actions = {};
@@ -559,8 +759,95 @@ test("duplicate review tab shows extra-record counts and hides when unused", () 
   context.updateInventoryDuplicateIndicators([], 0);
   assert.equal(elements["inventory-tab-duplicates"].hidden, true);
   assert.equal(elements["inventory-duplicates-tab-count"].textContent, "");
+  context.updateInventoryDuplicateIndicators([], 0, 2);
+  assert.equal(elements["inventory-tab-duplicates"].hidden, false);
+  assert.equal(elements["inventory-duplicates-tab-count"].textContent, "2");
+  context.updateInventoryDuplicateIndicators([], 0);
+  assert.equal(elements["inventory-tab-duplicates"].hidden, true);
   context.updateInventoryDuplicateIndicators([], 1);
   assert.equal(elements["inventory-tab-duplicates"].hidden, false);
+});
+
+test("exact duplicate products remain flagged when Duplicate Manager is disabled", () => {
+  const source = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  const context = vm.createContext({
+    window: {
+      DuplicateManager: { active: false, detectProducts: () => [] },
+    },
+  });
+  vm.runInContext(
+    extractFunction(source, "findInventoryDuplicateGroups"),
+    context,
+  );
+  const groups = context.findInventoryDuplicateGroups(
+    [
+      { id: 1, code: "OFFLINE-1", variant: "Standard" },
+      { id: 2, code: "offline-1", variant: " standard " },
+    ],
+    [],
+  );
+
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(groups.map((group) => group.items.map((item) => item.id)))),
+    [[1, 2]],
+  );
+  context.window.DuplicateManager.active = true;
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        context
+          .findInventoryDuplicateGroups(
+            [
+              { id: 1, code: "OFFLINE-1", variant: "Standard" },
+              { id: 2, code: "offline-1", variant: " standard " },
+            ],
+            [],
+          )
+          .map((group) => group.items.map((item) => item.id)),
+      ),
+    ),
+    [[1, 2]],
+  );
+});
+
+test("inventory recovery panel exposes pending sync and safe manual-recovery status", async () => {
+  const source = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  const panel = { hidden: true, innerHTML: "" };
+  const context = vm.createContext({
+    db: { objectStoreNames: { contains: () => true } },
+    dbAll: async () => [
+      {
+        id: "sync-1",
+        action: "delete",
+        status: "sync_pending",
+        error: "<offline>",
+      },
+      {
+        id: "recovery-1",
+        action: "stock",
+        status: "recovery_required",
+      },
+    ],
+    document: { getElementById: () => panel },
+    escapeHtml: (value) =>
+      String(value).replace(/[&<>"]/g, (character) =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[
+          character
+        ],
+      ),
+    window: { DuplicateManager: { active: true } },
+  });
+  vm.runInContext(
+    "async " + extractFunction(source, "renderInventoryOperationRecovery"),
+    context,
+  );
+
+  await context.renderInventoryOperationRecovery();
+
+  assert.equal(panel.hidden, false);
+  assert.match(panel.innerHTML, /Retry pending sync/);
+  assert.match(panel.innerHTML, /Manual recovery required/);
+  assert.match(panel.innerHTML, /&lt;offline&gt;/);
 });
 
 test("duplicate comparison shows item details and sales-use icons", async () => {
@@ -624,6 +911,7 @@ test("duplicate comparison shows item details and sales-use icons", async () => 
       },
     },
     dbAll: async (store) => stores[store] || [],
+    _stockMovesForItem: async () => [],
     document: {
       getElementById: (id) => elements[id] || null,
       querySelector: () => comparisonButton,
@@ -646,12 +934,18 @@ test("duplicate comparison shows item details and sales-use icons", async () => 
   vm.runInContext(
     [
       extractFunction(source, "findInventoryDuplicateGroups"),
+      extractFunction(source, "isStockRecordOnly"),
+      extractFunction(source, "stockQtyKey"),
+      extractFunction(source, "stockSizeQtyKey"),
+      extractFunction(source, "buildStockQuantitySnapshot"),
       extractFunction(source, "_duplicateGroupFingerprint"),
       extractFunction(source, "_duplicateItemFingerprint"),
       extractFunction(source, "_duplicatePairReviewKey"),
       extractFunction(source, "_duplicateGroupHasPendingPairs"),
       extractFunction(source, "updateInventoryDuplicateIndicators"),
       extractFunction(source, "toggleDuplicateComparison"),
+      "let _pendingInventoryOperationCount = 0;",
+      "async " + extractFunction(source, "renderInventoryOperationRecovery"),
       "async " + extractFunction(source, "renderDuplicateReviewPage"),
     ].join("\n"),
     context,
@@ -1102,73 +1396,51 @@ test("selected category chips are brought fully into the category rail", () => {
   assert.match(source, /behavior:\s*"smooth"/);
 });
 
-test("inventory list renders every filtered item without pagination", async () => {
-  const source = fs.readFileSync(
-    path.join(root, "Inventory", "inventory-items.js"),
-    "utf8",
-  );
+test("inventory list reveals products in bounded batches without splitting type groups", () => {
   const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
   const items = Array.from({ length: 51 }, (_, index) => ({
     id: index + 1,
-    code: `GEN-${index + 1}`,
-    name: `General item ${index + 1}`,
-    type: "General",
-    createdAt: new Date(2026, 0, index + 1).toISOString(),
-    qty: 2,
-    buyPrice: 1,
-    sellPrice: 2,
+    type: "Standard",
   }));
-  items.push({
-    id: 52,
-    code: "SH-1",
-    name: "Shoes",
-    type: "Shoes",
-    createdAt: new Date(2026, 0, 52).toISOString(),
-    qty: 3,
-    buyPrice: 2,
-    sellPrice: 4,
-  });
-  const list = {
-    innerHTML: "",
-    style: {},
-    querySelectorAll: () => [],
-  };
   const context = vm.createContext({
-    activeTrackingFilter: "all",
-    activeTypeFilter: "General",
-    allItems: [],
-    dbAll: async (store) => (store === "items" ? items : []),
-    document: {
-      querySelector: () => null,
-      querySelectorAll: (selector) =>
-        selector === "[data-stocklist-items]" ? [list] : [],
-    },
-    displayStockQty: async (item) => item.qty,
-    escapeHtml: (value) => String(value || ""),
-    fmt: String,
-    fmtN: String,
-    getItemPhoto: () => "",
-    getTypeObj: () => ({ emoji: "📦" }),
-    itemMatchesTrackingFilter: () => true,
-    itemMatchesTypeFilter: (item, filter) =>
-      filter === "all" || item.type === filter,
-    LOW_STOCK_LEVEL: 5,
-    renderStockMonitorSummary() {},
-    renderTypeChips() {},
-    readableStockQty: async (size) => size.qty,
-    UI: { el: () => null },
-    updateHeader() {},
-    _gscScore: () => 0,
+    getTypeObj: (type) =>
+      ["Shoes", "Footwear"].includes(type) ? { parentId: 7 } : null,
   });
-  vm.runInContext(extractFunction(appSource, "isStockRecordOnly"), context);
+  vm.runInContext(extractFunction(appSource, "getVisibleInventoryItems"), context);
+
+  assert.equal(context.getVisibleInventoryItems(items, 50).length, 50);
+
+  const groupedItems = [
+    { id: 1, type: "Standard" },
+    { id: 2, type: "Shoes" },
+    { id: 3, type: "Footwear" },
+    { id: 4, type: "Standard" },
+  ];
+  assert.deepEqual(
+    [...context.getVisibleInventoryItems(groupedItems, 2)].map(
+      (item) => item.id,
+    ),
+    [1, 2, 3],
+  );
+});
+
+test("loading more inventory advances one batch and rerenders", () => {
+  const source = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  let renderCount = 0;
+  const context = vm.createContext({
+    INVENTORY_LIST_PAGE_SIZE: 50,
+    _inventoryVisibleItemCount: 50,
+    renderList() {
+      renderCount += 1;
+    },
+  });
   vm.runInContext(
-    `async ${extractFunction(source, "renderInventoryStockTable")}`,
+    extractFunction(source, "showMoreInventoryItems"),
     context,
   );
 
-  await context.renderInventoryStockTable();
+  context.showMoreInventoryItems();
 
-  assert.equal((list.innerHTML.match(/data-item-id="/g) || []).length, 51);
-  assert.doesNotMatch(list.innerHTML, /inventory-pagination|Page\s+\d+\s+of/);
-  assert.doesNotMatch(list.innerHTML, /SH-1/);
+  assert.equal(context._inventoryVisibleItemCount, 100);
+  assert.equal(renderCount, 1);
 });

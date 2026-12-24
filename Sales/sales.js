@@ -1074,14 +1074,15 @@ async function openSellModal(itemId) {
   }
 }
 
-function closeSellModal() {
+function closeSellModal(suppressNavigation = false) {
   const modal = document.getElementById("sell-modal");
   const wasActive = modal?.classList.contains("active");
   currentSellItemId = null;
   _isShoeSale = false;
   _sellShoeItem = null;
   _sellShoeSize = null;
-  if (wasActive) showPage(window._sellFormReturnPage || "sell");
+  if (wasActive && !suppressNavigation)
+    showPage(window._sellFormReturnPage || "sell");
 }
 
 async function updateSellModal() {

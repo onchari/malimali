@@ -140,6 +140,41 @@ test("duplicate normalizers unify product codes, measures, phone numbers, and em
   assert.equal(core.normalizer.normalizeEmail(" Shop@Example.COM "), "shop@example.com");
 });
 
+test("pending inventory journals are visible and retryable without replaying recovery-required work", async () => {
+  const host = createManagerHost({ dup_journal: [] });
+  let scheduled = 0;
+  host.scheduleSync = () => {
+    scheduled += 1;
+  };
+  const manager = await createManager(host);
+  await host.dbPut("dup_journal", {
+    id: "pending-sync",
+    action: "delete",
+    status: "sync_pending",
+    syncWrites: [{ store: "items", record: { id: 8, status: "deleted" } }],
+  });
+  await host.dbPut("dup_journal", {
+    id: "needs-manual-recovery",
+    action: "stock",
+    status: "recovery_required",
+  });
+
+  assert.deepEqual(
+    (await manager.getPendingJournals())
+      .map((journal) => journal.id)
+      .sort(),
+    ["needs-manual-recovery", "pending-sync"],
+  );
+  const remaining = await manager.retryPendingJournals();
+
+  assert.deepEqual(
+    remaining.map((journal) => journal.id),
+    ["needs-manual-recovery"],
+  );
+  assert.equal(host.queued.length, 1);
+  assert.equal(scheduled, 1);
+});
+
 test("variant comparison distinguishes measures, counts, model numbers, colours, and shoe ranges", () => {
   const core = createCore();
   const variants = core.variants;

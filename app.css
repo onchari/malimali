@@ -692,10 +692,40 @@
 .restock-summary-table td.rs-stock-ok {
   color: var(--green);
 }
+.restock-qty-stepper {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+}
+.restock-qty-step {
+  display: none;
+  min-width: 40px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface2);
+  color: var(--text);
+  font: 800 20px/1 var(--sans);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.restock-qty-step:active {
+  transform: scale(0.96);
+}
 #page-add.restock-mode .add-entry-card > .add-entry-toolbar,
 #page-add.restock-mode .add-entry-card > .add-entry-fields,
 #page-add.restock-mode .add-entry-card > #shoe-size-panel {
   display: none !important;
+}
+#page-add.restock-mode .restock-qty-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+#page-add.restock-mode #f-qty {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
 }
 #page-add.footwear-add-mode:not(.restock-mode):not(.record-only-mode)
   #shoe-size-panel {
@@ -12514,6 +12544,60 @@ body.photo-lightbox-open {
   font-size: 14px;
   font-family: var(--mono);
   box-sizing: border-box;
+}
+.detail-restock-qty-stepper {
+  display: flex;
+  min-width: 0;
+  gap: 4px;
+}
+.detail-restock-qty-stepper .restock-qty-step {
+  display: inline-flex;
+  min-width: 34px;
+  align-items: center;
+  justify-content: center;
+}
+.detail-restock-qty-stepper .detail-restock-field {
+  min-width: 0;
+  text-align: center;
+}
+.detail-restock-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px 12px;
+  padding: 10px 12px;
+  margin: 0 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface2);
+  font-size: 12px;
+}
+.detail-restock-preview span {
+  color: var(--muted);
+}
+.detail-restock-preview strong {
+  color: var(--text);
+  font-family: var(--mono);
+  text-align: right;
+}
+.inventory-load-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 18px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.inventory-load-more button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 .detail-sell-wrap {
   padding: 4px 12px 16px;

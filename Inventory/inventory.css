@@ -630,6 +630,36 @@
   margin: 0 auto;
   padding: 12px 14px 28px;
 }
+.inventory-operation-recovery {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: 10px;
+  background: var(--md-surface);
+}
+.inventory-operation-recovery h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.inventory-operation-recovery > p {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.inventory-operation-recovery-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--md-outline-variant);
+  font-size: 12px;
+}
+.inventory-operation-recovery-row small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+}
 .inventory-duplicate-filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
