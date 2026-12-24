@@ -152,7 +152,7 @@ For footwear: delegates to `saveShoeItems(baseCode, baseName, type)` (line ~1004
 - **No build step** — edit files directly; changes are live immediately in the browser.
 - The shell loads `Inventory/inventory.html`, mounts its templates, then loads the inventory scripts, sync core, Duplicate Manager core and entry point, and `app.js` in order. The sync core owns Firebase orchestration; `app.js` retains schema and atomic local outbox writes.
 - **Schema changes:** increment `DB_VER` (currently `21`) and add a migration branch in `initDB()`'s `onupgradeneeded` handler.
-- **Environments:** localhost/private-network addresses default to `development` (`InventoryApp_dev`, cloud sync disabled); Settings can switch local testing to `staging` (`InventoryApp_staging`, `stage_` Firestore collections). Production is unavailable locally. The published site contains only the Production app; there is no `/staging/` app in this branch.
+- **Environments:** localhost/private-network addresses default to `development` (`InventoryApp_dev`, cloud sync disabled); Settings can switch local testing to `staging` (`InventoryApp_staging`, `stage_` Firestore collections). The published Production app stays at `/malimali/`; `/malimali/staging3/` is a development-only snapshot from the `staging3` branch and is forced to `development` with cloud sync disabled. Refresh that published snapshot from the branch when updating the remote development replica.
 - **`window.xxx` exports** are at the bottom of `app.js` (~line 9165+) — required for `onclick=` handlers in `index.html`.
 
 ## Known Patterns

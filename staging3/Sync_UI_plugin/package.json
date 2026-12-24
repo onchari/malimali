@@ -1,0 +1,12 @@
+{
+  "name": "malimali-sync-ui-plugin",
+  "version": "1.0.0",
+  "description": "Reusable framework-free synchronization status UI for MaliMali POS",
+  "type": "module",
+  "main": "./src/sync-plugin.js",
+  "exports": {
+    ".": "./src/sync-plugin.js",
+    "./styles.css": "./src/sync-plugin.css"
+  },
+  "license": "UNLICENSED"
+}
