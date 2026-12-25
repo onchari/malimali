@@ -2,7 +2,7 @@
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
 const APP_VERSION = "1.3";
-const DEV_SEED_DATA_VERSION = "1.0";
+const DEV_SEED_DATA_VERSION = "1.1";
 const DEV_SEED_STATE_KEY = "dev_seed_state";
 function _devSeedReleaseId() {
   return "seed:" + APP_VERSION + ":" + DEV_SEED_DATA_VERSION;
@@ -5506,6 +5506,78 @@ const DEV_SEED_SHOE_ITEMS = [
   },
 ];
 
+const STAGING_SEED_STANDARD_ITEMS = [
+  {
+    type: "Clothes",
+    code: "STG-CL-001",
+    name: "Demo T-Shirt",
+    notes: "Lightweight cotton shirt for Staging checks",
+    buy: 300,
+    sell: 550,
+    qty: 8,
+  },
+  {
+    type: "Plastics",
+    code: "STG-PL-001",
+    name: "Demo Bucket",
+    notes: "Small plastic bucket for Staging checks",
+    buy: 180,
+    sell: 300,
+    qty: 5,
+  },
+  {
+    type: "Electronics",
+    code: "STG-EL-001",
+    name: "Demo LED Bulb",
+    notes: "Low-watt LED bulb for Staging checks",
+    buy: 120,
+    sell: 220,
+    qty: 10,
+  },
+  {
+    type: "General",
+    code: "STG-GE-001",
+    name: "Demo Notebook",
+    notes: "A5 notebook for Staging checks",
+    buy: 40,
+    sell: 80,
+    qty: 12,
+  },
+  {
+    type: "Food",
+    code: "STG-FD-001",
+    name: "Demo Maize Flour",
+    notes: "Two-kilogram maize flour for Staging checks",
+    buy: 130,
+    sell: 170,
+    qty: 6,
+  },
+];
+
+const STAGING_SEED_SHOE_ITEMS = [
+  {
+    code: "STG-SH-001",
+    name: "Demo Canvas Shoes",
+    notes: "Basic canvas shoes for Staging checks",
+    buy: 650,
+    sell: 950,
+    sizes: [
+      { size: "38", qty: 2 },
+      { size: "40", qty: 3 },
+      { size: "42", qty: 1 },
+    ],
+  },
+];
+
+const STAGING_SEED_WISHLIST_NAMES = [
+  "Staging Demo: Rain Boots",
+  "Staging Demo: Reusable Shopping Bag",
+  "Staging Demo: USB-C Cable",
+  "Staging Demo: Storage Jar",
+  "Staging Demo: School Socks",
+  "Staging Demo: Rechargeable Torch",
+];
+
 // Local (not UTC) YYYY-MM-DD, matching todayDateStr()'s convention - avoids
 // the day drifting by the local UTC offset when building past seed dates.
 function _seedLocalDateStr(d) {
@@ -5517,6 +5589,16 @@ function _seedLocalDateStr(d) {
 
 async function seedDevDatabase(options = {}) {
   const preserveSales = options.preserveSales === true;
+  const isStagingSeed = options.profile === "staging";
+  const standardSeedItems = isStagingSeed
+    ? STAGING_SEED_STANDARD_ITEMS
+    : DEV_SEED_STANDARD_ITEMS;
+  const shoeSeedItems = isStagingSeed
+    ? STAGING_SEED_SHOE_ITEMS
+    : DEV_SEED_SHOE_ITEMS;
+  const historyDays = isStagingSeed ? 6 : 20;
+  const seedLabel = isStagingSeed ? "Staging sample" : "Development sample";
+  const seedNamePrefix = isStagingSeed ? "C-" : "L-";
   const now = new Date();
   const soldItems = []; // flattened sellable lines: standard items + each shoe size
   const seedDate = (daysAgo) => {
@@ -5528,24 +5610,28 @@ async function seedDevDatabase(options = {}) {
   for (const budget of [
     {
       key: "active",
-      name: "October Restock Plan",
-      amount: 85000,
+      name: isStagingSeed ? "Staging Quick Restock" : "October Restock Plan",
+      amount: isStagingSeed ? 15000 : 85000,
       status: "active",
       startDaysAgo: 3,
       endDaysAhead: 14,
     },
     {
       key: "completed",
-      name: "Previous Household Order",
-      amount: 42000,
+      name: isStagingSeed
+        ? "Staging Previous Test Order"
+        : "Previous Household Order",
+      amount: isStagingSeed ? 8000 : 42000,
       status: "completed",
       startDaysAgo: 20,
       endDaysAhead: 0,
     },
     {
       key: "recycled",
-      name: "Archived Electronics Plan",
-      amount: 30000,
+      name: isStagingSeed
+        ? "Staging Archived Test Plan"
+        : "Archived Electronics Plan",
+      amount: isStagingSeed ? 5000 : 30000,
       status: "recycled",
       startDaysAgo: 35,
       endDaysAhead: 0,
@@ -5589,12 +5675,12 @@ async function seedDevDatabase(options = {}) {
   _selectedPurchaseBudgetId = purchaseBudgets.active.id;
 
   // ── Standard items ──────────────────────────────────────────────
-  for (const s of DEV_SEED_STANDARD_ITEMS) {
+  for (const s of standardSeedItems) {
     const profit = s.sell - s.buy;
     const id = await dbAdd("items", {
       type: s.type,
       code: s.code,
-      name: s.name,
+      name: seedNamePrefix + s.name,
       notes: s.notes || "",
       variant: s.variant || "",
       buyPrice: s.buy,
@@ -5608,7 +5694,7 @@ async function seedDevDatabase(options = {}) {
     soldItems.push({
       id,
       code: s.code,
-      name: s.name,
+      name: seedNamePrefix + s.name,
       type: s.type,
       buyPrice: s.buy,
       sellPrice: s.sell,
@@ -5617,36 +5703,38 @@ async function seedDevDatabase(options = {}) {
   }
 
   // ── Performance and boundary fixtures ─────────────────────
-  for (let index = 1; index <= 300; index += 1) {
-    const quantity =
-      index % 20 === 0 ? 999999 : index % 11 === 0 ? 0 : (index * 7) % 120;
-    const buy = 50 + ((index * 13) % 1800);
-    const sell = buy + 50 + ((index * 29) % 900);
-    const code = "PERF-" + String(index).padStart(4, "0");
-    await dbAdd("items", {
-      type: index % 9 === 0 ? "Electronics" : "General",
-      code,
-      name: "Performance Fixture " + index,
-      notes: "Generated seed item for filtering, sorting, and large-list tests",
-      variant: index % 7 === 0 ? "Large" : index % 5 === 0 ? "Small" : "",
-      hasVariants: index % 7 === 0 || index % 5 === 0,
-      buyPrice: buy,
-      sellPrice: sell,
-      profit: sell - buy,
-      qty: quantity,
-      isRecord: index % 37 === 0,
-      incomplete: index % 101 === 0,
-      missingFields: index % 101 === 0 ? ["sellPrice"] : [],
-      createdAt: new Date(now.getTime() - index * 60000).toISOString(),
-    });
+  if (!isStagingSeed) {
+    for (let index = 1; index <= 300; index += 1) {
+      const quantity =
+        index % 20 === 0 ? 999999 : index % 11 === 0 ? 0 : (index * 7) % 120;
+      const buy = 50 + ((index * 13) % 1800);
+      const sell = buy + 50 + ((index * 29) % 900);
+      const code = "PERF-" + String(index).padStart(4, "0");
+      await dbAdd("items", {
+        type: index % 9 === 0 ? "Electronics" : "General",
+        code,
+        name: seedNamePrefix + "Performance Fixture " + index,
+        notes: "Generated seed item for filtering, sorting, and large-list tests",
+        variant: index % 7 === 0 ? "Large" : index % 5 === 0 ? "Small" : "",
+        hasVariants: index % 7 === 0 || index % 5 === 0,
+        buyPrice: buy,
+        sellPrice: sell,
+        profit: sell - buy,
+        qty: quantity,
+        isRecord: index % 37 === 0,
+        incomplete: index % 101 === 0,
+        missingFields: index % 101 === 0 ? ["sellPrice"] : [],
+        createdAt: new Date(now.getTime() - index * 60000).toISOString(),
+      });
+    }
   }
 
   // ── Footwear items + per-size stock ─────────────────────────────
-  for (const s of DEV_SEED_SHOE_ITEMS) {
+  for (const s of shoeSeedItems) {
     const totalQty = s.sizes.reduce((t, sz) => t + sz.qty, 0);
     const pid = await dbAdd("items", {
       code: s.code,
-      name: s.name,
+      name: seedNamePrefix + s.name,
       type: "Footwear",
       category: "Footwear",
       isShoe: true,
@@ -5673,7 +5761,7 @@ async function seedDevDatabase(options = {}) {
       soldItems.push({
         id: pid,
         code: s.code,
-        name: s.name + " (Size " + sz.size + ")",
+        name: seedNamePrefix + s.name + " (Size " + sz.size + ")",
         type: "Footwear",
         buyPrice: s.buy,
         sellPrice: s.sell,
@@ -5686,142 +5774,155 @@ async function seedDevDatabase(options = {}) {
   const paymentCycle = ["cash", "cash", "cash", "mpesa"];
   let saleSeq = 0;
   const salesByBusinessDate = new Map();
-  if (!preserveSales) for (let dayOffset = 20; dayOffset >= 0; dayOffset--) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - dayOffset);
-    const businessDate = _seedLocalDateStr(d);
-    const dow = d.getDay();
-    let salesToday = dow === 0 || dow === 6 ? 6 : 3; // busier on weekends
-    if (dayOffset === 10) salesToday = 0; // one quiet/no-sale day for realism
+  if (!preserveSales) {
+    for (let dayOffset = historyDays; dayOffset >= 0; dayOffset--) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - dayOffset);
+      const businessDate = _seedLocalDateStr(d);
+      const dow = d.getDay();
+      let salesToday = isStagingSeed
+        ? dow === 0 || dow === 6
+          ? 3
+          : 2
+        : dow === 0 || dow === 6
+          ? 6
+          : 3;
+      if (dayOffset === Math.floor(historyDays / 2))
+        salesToday = 0; // one quiet/no-sale day for realism
 
-    for (let i = 0; i < salesToday; i++) {
-      const pick = soldItems[(saleSeq * 7 + i * 3) % soldItems.length];
-      const qty = 1 + (saleSeq % 3);
-      const overridden = saleSeq % 5 === 0;
-      const actualPrice = overridden
-        ? Math.max(
-            pick.buyPrice,
-            pick.sellPrice - Math.round(pick.sellPrice * 0.1),
-          )
-        : pick.sellPrice;
-      const revenue = qty * actualPrice;
-      const profit = qty * (actualPrice - pick.buyPrice);
-      const saleTime = new Date(d);
-      saleTime.setHours(9 + (i % 9), (i * 17) % 60, 0, 0);
+      for (let i = 0; i < salesToday; i++) {
+        const pick = soldItems[(saleSeq * 7 + i * 3) % soldItems.length];
+        const qty = 1 + (saleSeq % 3);
+        const overridden = saleSeq % 5 === 0;
+        const actualPrice = overridden
+          ? Math.max(
+              pick.buyPrice,
+              pick.sellPrice - Math.round(pick.sellPrice * 0.1),
+            )
+          : pick.sellPrice;
+        const revenue = qty * actualPrice;
+        const profit = qty * (actualPrice - pick.buyPrice);
+        const saleTime = new Date(d);
+        saleTime.setHours(9 + (i % 9), (i * 17) % 60, 0, 0);
 
-      const sale = {
-        itemId: pick.id,
-        itemCode: pick.code,
-        itemName: pick.name,
-        itemType: pick.type,
-        itemSize: pick.size || "",
-        qty,
-        buyPrice: pick.buyPrice,
-        sellPrice: pick.sellPrice,
-        priceUsed: actualPrice,
-        actualPrice,
-        revenue,
-        profit,
-        overridden,
-        paymentMethod: paymentCycle[saleSeq % paymentCycle.length],
-        soldBy: ["onchari", "vanice", "trevor"][saleSeq % 3],
-        businessDate,
-        date: saleTime.toISOString(),
-      };
-      await dbAdd("sales", sale);
-      const dayStats = salesByBusinessDate.get(businessDate) || {
+        const sale = {
+          itemId: pick.id,
+          itemCode: pick.code,
+          itemName: pick.name,
+          itemType: pick.type,
+          itemSize: pick.size || "",
+          qty,
+          buyPrice: pick.buyPrice,
+          sellPrice: pick.sellPrice,
+          priceUsed: actualPrice,
+          actualPrice,
+          revenue,
+          profit,
+          overridden,
+          paymentMethod: paymentCycle[saleSeq % paymentCycle.length],
+          soldBy: ["onchari", "vanice", "trevor"][saleSeq % 3],
+          businessDate,
+          date: saleTime.toISOString(),
+        };
+        await dbAdd("sales", sale);
+        const dayStats = salesByBusinessDate.get(businessDate) || {
+          salesCount: 0,
+          revenue: 0,
+          profit: 0,
+          itemsSold: 0,
+        };
+        dayStats.salesCount++;
+        dayStats.revenue += revenue;
+        dayStats.profit += profit;
+        dayStats.itemsSold += qty;
+        salesByBusinessDate.set(businessDate, dayStats);
+        saleSeq++;
+      }
+    }
+  }
+
+  // ── Business day history with one currently open development day ──
+  if (!preserveSales) {
+    for (let dayOffset = historyDays; dayOffset >= 0; dayOffset--) {
+      const date = seedDate(dayOffset);
+      const businessDate = _seedLocalDateStr(date);
+      const isToday = dayOffset === 0;
+      const openedAt = isToday ? new Date(now) : new Date(date);
+      if (!isToday) openedAt.setHours(8, 0, 0, 0);
+      const closedAt = new Date(date);
+      closedAt.setHours(18, 0, 0, 0);
+      const stats = salesByBusinessDate.get(businessDate) || {
         salesCount: 0,
         revenue: 0,
         profit: 0,
         itemsSold: 0,
       };
-      dayStats.salesCount++;
-      dayStats.revenue += revenue;
-      dayStats.profit += profit;
-      dayStats.itemsSold += qty;
-      salesByBusinessDate.set(businessDate, dayStats);
-      saleSeq++;
+      await dbAdd("business_days", {
+        businessDate,
+        business_date: businessDate,
+        status: isToday ? "OPEN" : "LOCKED",
+        openedAt: openedAt.toISOString(),
+        opened_at: openedAt.toISOString(),
+        last_opened_at: openedAt.toISOString(),
+        closedAt: isToday ? null : closedAt.toISOString(),
+        closed_at: isToday ? null : closedAt.toISOString(),
+        final_locked_at: isToday
+          ? null
+          : new Date(closedAt.getTime() + 60000).toISOString(),
+        reopenedCount: 0,
+        reopened_count: 0,
+        openingCash: 5000,
+        openingTill: 8000,
+        openingMpesa: 2500,
+        cashCounted: isToday ? null : 5000 + Math.round(stats.revenue * 0.4),
+        tillCounted: isToday ? null : 8000 + Math.round(stats.revenue * 0.35),
+        mpesaCounted: isToday ? null : 2500 + Math.round(stats.revenue * 0.25),
+        salesCount: stats.salesCount,
+        revenue: stats.revenue,
+        profit: stats.profit,
+        itemsSold: stats.itemsSold,
+        notes: isToday ? seedLabel + " day" : seedLabel + " session",
+        createdAt: openedAt.toISOString(),
+      });
     }
   }
 
-  // ── Business day history with one currently open development day ──
-  if (!preserveSales) for (let dayOffset = 20; dayOffset >= 0; dayOffset--) {
-    const date = seedDate(dayOffset);
-    const businessDate = _seedLocalDateStr(date);
-    const isToday = dayOffset === 0;
-    const openedAt = isToday ? new Date(now) : new Date(date);
-    if (!isToday) openedAt.setHours(8, 0, 0, 0);
-    const closedAt = new Date(date);
-    closedAt.setHours(18, 0, 0, 0);
-    const stats = salesByBusinessDate.get(businessDate) || {
-      salesCount: 0,
-      revenue: 0,
-      profit: 0,
-      itemsSold: 0,
-    };
-    await dbAdd("business_days", {
-      businessDate,
-      business_date: businessDate,
-      status: isToday ? "OPEN" : "LOCKED",
-      openedAt: openedAt.toISOString(),
-      opened_at: openedAt.toISOString(),
-      last_opened_at: openedAt.toISOString(),
-      closedAt: isToday ? null : closedAt.toISOString(),
-      closed_at: isToday ? null : closedAt.toISOString(),
-      final_locked_at: isToday
-        ? null
-        : new Date(closedAt.getTime() + 60000).toISOString(),
-      reopenedCount: 0,
-      reopened_count: 0,
-      openingCash: 5000,
-      openingTill: 8000,
-      openingMpesa: 2500,
-      cashCounted: isToday ? null : 5000 + Math.round(stats.revenue * 0.4),
-      tillCounted: isToday ? null : 8000 + Math.round(stats.revenue * 0.35),
-      mpesaCounted: isToday ? null : 2500 + Math.round(stats.revenue * 0.25),
-      salesCount: stats.salesCount,
-      revenue: stats.revenue,
-      profit: stats.profit,
-      itemsSold: stats.itemsSold,
-      notes: isToday ? "Development sample day" : "Development sample session",
-      createdAt: openedAt.toISOString(),
-    });
-  }
-
   // ── Wishlist entries ─────────────────────────────────────────────
-  const wishNames = [
-    "Solar Lamp - Rechargeable",
-    "School Bag - Junior",
-    "Motorcycle Helmet",
-    "LED Bulb 12W",
-    "Extension Cable 5m",
-    "Phone Charger Type C",
-    "USB Flash Drive 32GB",
-    "Earphones Wired",
-    "Water Bottle 1L",
-    "Stainless Flask 500ml",
-    "Kitchen Knife Set",
-    "Plastic Storage Box",
-    "Laundry Basket",
-    "Bath Towel Large",
-    "School Shoes Black",
-    "Canvas Sneakers",
-    "Plain T-Shirt",
-    "Denim Trousers",
-    "Rain Jacket",
-    "Umbrella Medium",
-    "Torch Rechargeable",
-    "Power Bank 10000mAh",
-    "Bluetooth Speaker",
-    "Notebook A5",
-    "Ballpoint Pens Pack",
-    "School Uniform Shirt",
-    "Lunch Box",
-    "Rice Cooker 2L",
-    "Water Filter Jug",
-    "Batteries AA Pack",
-    "Cleaning Bucket",
-  ];
+  const wishNames = isStagingSeed
+    ? STAGING_SEED_WISHLIST_NAMES
+    : [
+        "Solar Lamp - Rechargeable",
+        "School Bag - Junior",
+        "Motorcycle Helmet",
+        "LED Bulb 12W",
+        "Extension Cable 5m",
+        "Phone Charger Type C",
+        "USB Flash Drive 32GB",
+        "Earphones Wired",
+        "Water Bottle 1L",
+        "Stainless Flask 500ml",
+        "Kitchen Knife Set",
+        "Plastic Storage Box",
+        "Laundry Basket",
+        "Bath Towel Large",
+        "School Shoes Black",
+        "Canvas Sneakers",
+        "Plain T-Shirt",
+        "Denim Trousers",
+        "Rain Jacket",
+        "Umbrella Medium",
+        "Torch Rechargeable",
+        "Power Bank 10000mAh",
+        "Bluetooth Speaker",
+        "Notebook A5",
+        "Ballpoint Pens Pack",
+        "School Uniform Shirt",
+        "Lunch Box",
+        "Rice Cooker 2L",
+        "Water Filter Jug",
+        "Batteries AA Pack",
+        "Cleaning Bucket",
+      ];
   const wishNotes = [
     "Add to next stock order",
     "Compare prices before buying",
@@ -5855,7 +5956,7 @@ async function seedDevDatabase(options = {}) {
   const wishSources = ["app", "manual", "sale-monitor", "backfill"];
   const wishSeed = [];
 
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < (isStagingSeed ? wishNames.length : 60); i++) {
     const baseName = wishNames[i % wishNames.length];
     const name =
       i < wishNames.length
@@ -6044,7 +6145,7 @@ async function seedDevDatabase(options = {}) {
     ),
   };
 
-  const savedLists = [
+  const savedListSeeds = [
     {
       name: "Electronics Run",
       category: "Electronics",
@@ -6111,7 +6212,10 @@ async function seedDevDatabase(options = {}) {
         .slice(0, 10)
         .map((item) => item.id),
     },
-  ].map((list) => ({
+  ];
+  const savedLists = (
+    isStagingSeed ? savedListSeeds.slice(0, 2) : savedListSeeds
+  ).map((list) => ({
     ...list,
     id:
       "wish-list-" +
@@ -6169,7 +6273,7 @@ async function seedDevDatabase(options = {}) {
       daysAgo: 1,
     },
   ];
-  for (const f of financeSeed) {
+  for (const f of isStagingSeed ? financeSeed.slice(0, 2) : financeSeed) {
     const d = new Date(now);
     d.setDate(d.getDate() - f.daysAgo);
     const cat =
@@ -6286,7 +6390,9 @@ async function seedDevDatabase(options = {}) {
       ],
     },
   ];
-  for (const customerSeed of customerSeeds) {
+  for (const customerSeed of isStagingSeed
+    ? customerSeeds.slice(0, 2)
+    : customerSeeds) {
     const createdAt = seedDate(12).toISOString();
     const customer = {
       customerId: customerSeed.customerId,
@@ -6332,7 +6438,7 @@ async function seedDevDatabase(options = {}) {
             ? -totalValue
             : totalValue,
         paymentMethod: entry.paymentMethod || "",
-        note: "Development sample transaction",
+        note: seedLabel + " transaction",
         date: transactionDate,
         createdAt: seedDate(entry.daysAgo).toISOString(),
         fbId: "",
@@ -6534,7 +6640,7 @@ async function rebuildStagingDatabaseWithSeed() {
   const input = prompt(
     "RESET LOCAL STAGING DATABASE\n\n" +
       "This permanently replaces the local Staging database on this device " +
-      "with the Development sample dataset. Unsent local Staging changes " +
+      "with the lean Staging sample dataset, separate from Development. Unsent local Staging changes " +
       "will be removed.\n\n" +
       "Staging cloud data is not deleted. The sample changes may sync to " +
       "Staging only; Production is blocked.\n\n" +
@@ -6582,7 +6688,7 @@ async function rebuildStagingDatabaseWithSeed() {
         _clearAllDayReconKeys();
 
         await loadTypes();
-        await seedDevDatabase();
+        await seedDevDatabase({ profile: "staging" });
         await runStockLedgerMigrationCutover();
         await loadActiveDay();
       }),
@@ -6600,7 +6706,7 @@ async function rebuildStagingDatabaseWithSeed() {
     renderDayState();
     await renderSyncHistory();
     updateSyncDot();
-    toast("Local Staging database rebuilt with sample data.", "ok");
+    toast("Local Staging database rebuilt with the lean sample data.", "ok");
   } catch (error) {
     toast("Error: Staging seed reset failed: " + error.message, "err");
     console.error("[STAGING SEED]", error);
