@@ -1,3 +1,375 @@
+// ===================================================================
+// DATABASE SCHEMA  v17 -  Mandela General Stores
+// ===================================================================
+const APP_VERSION = "1.3";
+const DEV_SEED_DATA_VERSION = "1.0";
+const DEV_SEED_STATE_KEY = "dev_seed_state";
+function _devSeedReleaseId() {
+  return "seed:" + APP_VERSION + ":" + DEV_SEED_DATA_VERSION;
+}
+
+// ===================================================================
+// APPLICATION RELEASE
+// Keep this separate from DB_VER: code releases do not imply schema changes.
+// ===================================================================
+let db;
+// DB_NAME is resolved per-environment in initDB().
+let DB_NAME = "InventoryApp";
+const DB_VER = 19;
+
+const KEY_SESSION = "mg_session";
+const KEY_LAST_PAGE = "mg_last_page";
+const KEY_LAST_VIEW = "mg_last_view";
+const KEY_FIREBASE_ENV = "mg_firebase_env";
+const KEY_INSTALLED_PLUGINS = "mgs_installed_plugins_v1";
+const KEY_SYNC_LAST_SUCCESS = "mgs_sync_last_success_at_v1";
+const KEY_SHOE_GROUPS = "mgs_shoe_groups";
+const KEY_DELETED_FIN = "mgs_deleted_finances";
+const KEY_DELETED_SALE = "mgs_deleted_sales";
+
+function initDB() {
+  // Each environment uses a separate local database.
+  const env = getFirebaseEnv();
+  DB_NAME =
+    env === "development"
+      ? "InventoryApp_dev"
+      : env === "staging"
+        ? "InventoryApp_staging"
+        : "InventoryApp";
+  const req = indexedDB.open(DB_NAME, DB_VER);
+
+  req.onupgradeneeded = (e) => {
+    const d = e.target.result;
+    const old = e.oldVersion;
+
+    // ── items ──────────────────────────────────────────────────────
+    // One record per product SKU.
+    // Normalized fields:
+    //   buyPrice  (was: buy / defaultBuy)
+    //   sellPrice (was: sell / defaultSell)
+    //   variant   (was: size - only for non-shoe items)
+    //   isShoe    - true to sizes stored in shoe_sizes
+    if (!d.objectStoreNames.contains("items")) {
+      const s = d.createObjectStore("items", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      s.createIndex("idx_code", "code", { unique: false });
+      s.createIndex("idx_type", "type", { unique: false });
+      s.createIndex("idx_fbid", "fbId", { unique: false });
+      s.createIndex("idx_is_shoe", "isShoe", { unique: false });
+    }
+
+    // ── shoe_sizes ─────────────────────────────────────────────────
+    // One record per item_code + size. FK: itemCode to items.code
+    if (!d.objectStoreNames.contains("shoe_sizes")) {
+      const ss = d.createObjectStore("shoe_sizes", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      ss.createIndex("idx_item_code", "itemCode", { unique: false });
+      ss.createIndex("idx_code_size", "codeSize", { unique: true }); // "CODE_42"
+      ss.createIndex("idx_item_id", "itemId", { unique: false });
+      ss.createIndex("idx_fbid", "fbId", { unique: false });
+    }
+
+    // ── stock_moves ────────────────────────────────────────────────
+    // Append-only ledger: each stock-affecting action records a delta.
+    // This is the source of truth for derived stock after migration.
+    if (!d.objectStoreNames.contains("stock_moves")) {
+      const sm = d.createObjectStore("stock_moves", {
+        keyPath: "id",
+      });
+      sm.createIndex("idx_item_id", "itemId", { unique: false });
+      sm.createIndex("idx_size_id", "sizeId", { unique: false });
+      sm.createIndex("idx_reason", "reason", { unique: false });
+      sm.createIndex("idx_ref", "refId", { unique: false });
+      sm.createIndex("idx_hlc", "_hlc", { unique: false });
+    }
+
+    if (!d.objectStoreNames.contains("sync_audit")) {
+      const sa = d.createObjectStore("sync_audit", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      sa.createIndex("idx_type", "type", { unique: false });
+      sa.createIndex("idx_created_at", "createdAt", { unique: false });
+    }
+
+    // ── sales ──────────────────────────────────────────────────────
+    // One record per transaction line.
+    // businessDate (normalized, was: business_date in old records)
+    if (!d.objectStoreNames.contains("sales")) {
+      const sa = d.createObjectStore("sales", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      sa.createIndex("idx_item_id", "itemId", { unique: false });
+      sa.createIndex("idx_item_code", "itemCode", { unique: false });
+      sa.createIndex("idx_business_date", "businessDate", { unique: false });
+      sa.createIndex("idx_date", "date", { unique: false });
+      sa.createIndex("idx_sold_by", "soldBy", { unique: false });
+      sa.createIndex("idx_payment", "paymentMethod", { unique: false });
+      sa.createIndex("idx_fbid", "fbId", { unique: false });
+    }
+
+    // ── finances ───────────────────────────────────────────────────
+    // Money flow: investments, expenses, withdrawals
+    if (!d.objectStoreNames.contains("finances")) {
+      const fi = d.createObjectStore("finances", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      fi.createIndex("idx_type", "type", { unique: false });
+      fi.createIndex("idx_date", "date", { unique: false });
+      fi.createIndex("idx_created_by", "createdBy", { unique: false });
+      fi.createIndex("idx_fbid", "fbId", { unique: false });
+    }
+
+    // ── business_days ──────────────────────────────────────────────
+    // Daily session records. All fields camelCase.
+    if (!d.objectStoreNames.contains("business_days")) {
+      const bd = d.createObjectStore("business_days", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      bd.createIndex("idx_business_date", "businessDate", { unique: true }); // one per day
+      bd.createIndex("idx_status", "status", { unique: false });
+      bd.createIndex("idx_fbid", "fbId", { unique: false });
+    }
+
+    // ── types ──────────────────────────────────────────────────────
+    if (!d.objectStoreNames.contains("types")) {
+      d.createObjectStore("types", { keyPath: "id", autoIncrement: true });
+    }
+
+    // Prospective items the business wants to stock later.
+    if (!d.objectStoreNames.contains("wishlist")) {
+      const wl = d.createObjectStore("wishlist", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      wl.createIndex("idx_status", "status", { unique: false });
+      wl.createIndex("idx_type", "type", { unique: false });
+      wl.createIndex("idx_created_at", "createdAt", { unique: false });
+      wl.createIndex("idx_fbid", "fbId", { unique: false });
+    }
+
+    // Purchase budgets for planned and actual stock spending.
+    if (!d.objectStoreNames.contains("purchase_budgets")) {
+      const pb = d.createObjectStore("purchase_budgets", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      pb.createIndex("idx_status", "status", { unique: false });
+      pb.createIndex("idx_start_date", "startDate", { unique: false });
+      pb.createIndex("idx_fbid", "fbId", { unique: false });
+    }
+
+    // Compressed item/wish photos (JPEG/WebP data URLs). key: "item_12" | "wish_3"
+    if (!d.objectStoreNames.contains("photos")) {
+      d.createObjectStore("photos", { keyPath: "key" });
+    }
+
+    // Active sales-cart draft. Local-only and not sent to Firebase.
+    if (!d.objectStoreNames.contains("sales_cart_drafts")) {
+      d.createObjectStore("sales_cart_drafts", { keyPath: "id" });
+    }
+
+    // NOTE: day_sessions store (legacy) intentionally NOT created in v9.
+    //       Existing data migrated to business_days by migrateData().
+
+    // ── v13: persistent Firebase sync queue ───────────────────────
+    if (!d.objectStoreNames.contains("sync_queue")) {
+      const sq = d.createObjectStore("sync_queue", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      sq.createIndex("idx_status", "status", { unique: false });
+      sq.createIndex("idx_collection", "collection", { unique: false });
+      sq.createIndex("idx_record", "recordKey", { unique: false });
+      sq.createIndex("idx_created", "createdAt", { unique: false });
+      sq.createIndex("idx_op", "opId", { unique: false });
+      sq.createIndex("idx_next_attempt", "nextAttemptAt", { unique: false });
+    }
+
+    // ── v14: durable sync metadata and recovery state ─────────────
+    if (!d.objectStoreNames.contains("sync_meta")) {
+      d.createObjectStore("sync_meta", { keyPath: "key" });
+    }
+    if (!d.objectStoreNames.contains("sync_dead_letters")) {
+      const dl = d.createObjectStore("sync_dead_letters", {
+        keyPath: "id",
+        autoIncrement: true,
+      });
+      dl.createIndex("idx_collection", "collection", { unique: false });
+      dl.createIndex("idx_record", "recordKey", { unique: false });
+      dl.createIndex("idx_created", "createdAt", { unique: false });
+      dl.createIndex("idx_failed_at", "failedAt", { unique: false });
+    }
+    if (old >= 13 && d.objectStoreNames.contains("sync_queue")) {
+      const sq = req.transaction.objectStore("sync_queue");
+      if (!sq.indexNames.contains("idx_op"))
+        sq.createIndex("idx_op", "opId", { unique: false });
+      if (!sq.indexNames.contains("idx_next_attempt"))
+        sq.createIndex("idx_next_attempt", "nextAttemptAt", { unique: false });
+    }
+
+    // ── v19: natural-key indexes and variant-safe item codes ─────
+    if (d.objectStoreNames.contains("items")) {
+      const items = req.transaction.objectStore("items");
+      if (items.indexNames.contains("idx_code"))
+        items.deleteIndex("idx_code");
+      if (!items.indexNames.contains("idx_code"))
+        items.createIndex("idx_code", "code", { unique: false });
+      if (!items.indexNames.contains("idx_dedup_key"))
+        items.createIndex("idx_dedup_key", "dedupKey", { unique: false });
+    }
+    for (const [storeName, indexName] of [
+      ["sales", "dedupKey"],
+      ["finances", "dedupKey"],
+      ["business_days", "dedupKey"],
+      ["wishlist", "dedupKey"],
+      ["purchase_budgets", "dedupKey"],
+      ["customers", "dedupKey"],
+      ["customer_txns", "dedupKey"],
+    ]) {
+      if (d.objectStoreNames.contains(storeName)) {
+        const store = req.transaction.objectStore(storeName);
+        if (!store.indexNames.contains("idx_dedup_key"))
+          store.createIndex("idx_dedup_key", indexName, { unique: false });
+      }
+    }
+
+    // ── v12: customers & customer_txns ────────────────────────────
+    if (old < 12) {
+      if (!d.objectStoreNames.contains("customers")) {
+        const cu = d.createObjectStore("customers", {
+          keyPath: "id",
+          autoIncrement: true,
+        });
+        cu.createIndex("idx_customerId", "customerId", { unique: true });
+        cu.createIndex("idx_name", "name", { unique: false });
+        cu.createIndex("idx_fbid", "fbId", { unique: false });
+      }
+      if (!d.objectStoreNames.contains("customer_txns")) {
+        const ct = d.createObjectStore("customer_txns", {
+          keyPath: "id",
+          autoIncrement: true,
+        });
+        ct.createIndex("idx_customer", "customerId", { unique: false });
+        ct.createIndex("idx_date", "date", { unique: false });
+        ct.createIndex("idx_fbid", "fbId", { unique: false });
+      }
+    }
+
+    // ── v17: normalize wishlist fields ────────────────────────────
+    if (old < 17 && d.objectStoreNames.contains("wishlist")) {
+      const wl = req.transaction.objectStore("wishlist");
+      wl.openCursor().onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (!cursor) return;
+        const wish = cursor.value;
+        if (!wish.unit) wish.unit = "Pcs";
+        delete wish.priority;
+        cursor.update(wish);
+        cursor.continue();
+      };
+    }
+  };
+
+  req.onerror = (e) => {
+    console.error("[DB] Open error:", e.target.error);
+    toast("Database error - try refreshing", "err");
+    setLoginReady(true);
+  };
+
+  req.onblocked = () => {
+    // Another tab has the DB open at an older version — ask user to close other tabs
+    console.warn("[DB] Upgrade blocked — close other tabs");
+    toast("Please close other tabs of this app and refresh", "err");
+  };
+
+  req.onsuccess = (e) => {
+    db = e.target.result;
+    db.onerror = (ev) =>
+      console.error("[DB] Unhandled error:", ev.target.error);
+
+    loadTypes()
+      .then(async () => {
+        updateCurrencyUI();
+        await migrateData();
+        if (db.objectStoreNames.contains("stock_moves")) {
+          try {
+            await runStockLedgerMigrationCutover();
+          } catch (ledgerError) {
+            console.warn(
+              "[stock-ledger] startup migration failed:",
+              ledgerError.message,
+            );
+          }
+        }
+        await initPhotoStore();
+        _appDbReady = true;
+        try {
+          await _reconcileInterruptedSync();
+        } catch (reconcileError) {
+          console.warn(
+            "[SYNC] interrupted sync reconciliation failed:",
+            reconcileError.message,
+          );
+        }
+        if (getFirebaseEnv() === "development") {
+          try {
+            await _ensureDevSeedDataCurrent();
+          } catch (seedError) {
+            console.warn(
+              "[DEV SEED] automatic seed update failed:",
+              seedError.message,
+            );
+          }
+        }
+        try {
+          await backfillWishlistSyncOutbox();
+        } catch (syncBackfillError) {
+          console.warn(
+            "[SYNC] wishlist backfill failed:",
+            syncBackfillError.message,
+          );
+        }
+        setLoginReady(true);
+        await bootstrapAppData();
+        if (typeof window.restoreSalesCartDraft === "function")
+          await window.restoreSalesCartDraft();
+        const sessionRestored = checkSession();
+        if (sessionRestored && currentUser) {
+          restoreLastView();
+          _origShowPage(
+            resolveLandingPage(
+              currentUser,
+              localStorage.getItem(KEY_LAST_PAGE),
+            ),
+          );
+        }
+      })
+      .catch((err) => {
+        console.error("[DB] Bootstrap error:", err);
+        toast("Database setup failed - refresh the page", "err");
+        setLoginReady(true);
+      });
+  };
+}
+
+// Migrate old field names to normalized v9 names
+// ── IndexedDB helpers ─────────────────────────────────────────────
+function _dbReady(rej) {
+  if (!db) {
+    const e = new Error("Database not ready");
+    if (rej) rej(e);
+    return false;
+  }
+  return true;
+}
 const _SYNCABLE_STORES = Object.freeze([
   "items",
   "sales",
@@ -9,14 +381,6 @@ const _SYNCABLE_STORES = Object.freeze([
   "purchase_budgets",
   "customers",
   "customer_txns",
-  "duplicate_reviews",
-  "duplicate_review_events",
-  "dup_settings",
-  "dup_exceptions",
-  "dup_groups",
-  "dup_decisions",
-  "dup_tasks",
-  "dup_audit",
 ]);
 function _syncOutboxEnabled() {
   return (
@@ -87,14 +451,6 @@ async function ensureSyncMetaClientId() {
   await dbPut("sync_meta", existing);
   return clientId;
 }
-window.ensureSyncMetaClientId = ensureSyncMetaClientId;
-
-const STOCK_LEDGER_MIGRATION_HLC = Object.freeze({
-  wall: 0,
-  counter: 0,
-  clientId: "migration",
-});
-const STOCK_LEDGER_OUTBOX_REPAIR_KEY = "stock_ledger_outbox_repair";
 
 function _nextHlc() {
   const state = _readHlcState();
@@ -160,6 +516,924 @@ function _observeHlc(remoteHlc) {
   return next;
 }
 
+
+
+
+
+
+
+
+
+
+
+function persistSaleAtomically({
+  item,
+  shoeSize = null,
+  sale,
+  delta,
+  actor,
+} = {}) {
+  return new Promise((resolve, reject) => {
+    if (!_dbReady(reject)) return;
+    const hasShoeSize =
+      !!shoeSize && db.objectStoreNames.contains("shoe_sizes");
+    const hasLedger =
+      db.objectStoreNames.contains("stock_moves") && Number(delta) !== 0;
+    const syncable =
+      _appDbReady &&
+      _syncOutboxEnabled();
+    const stores = ["items", "sales"];
+    if (hasShoeSize) stores.push("shoe_sizes");
+    if (hasLedger) stores.push("stock_moves");
+    if (syncable) stores.push("sync_queue", "sync_meta");
+
+    try {
+      const tx = db.transaction(stores, "readwrite");
+      const itemStore = tx.objectStore("items");
+      const saleStore = tx.objectStore("sales");
+      const ledgerStore = hasLedger ? tx.objectStore("stock_moves") : null;
+      const saleRequest = saleStore.add(sale);
+      const movesRequests = hasLedger
+        ? _stockMoveItemKeys(item.id).map((key) =>
+            ledgerStore.index("idx_item_id").getAll(key),
+          )
+        : [];
+      const stateRequest = syncable
+        ? tx.objectStore("sync_meta").get("state")
+        : null;
+      let saleId;
+      let moves = [];
+      let state;
+      let loadedMoveRequests = 0;
+      let finalized = false;
+
+      const finalize = () => {
+        if (
+          finalized ||
+          saleId == null ||
+          loadedMoveRequests < movesRequests.length ||
+          (syncable && state === undefined)
+        )
+          return;
+        finalized = true;
+        sale.id = saleId;
+        sale.fbId = sale.fbId || stableSaleFbId(sale);
+        if (!syncable) saleStore.put(sale);
+
+        const saleRef = `sale:${sale.fbId}`;
+        const moveId = _saleStockMoveId("sale", sale.fbId);
+        const move = {
+          id: moveId,
+          itemId: String(item.id),
+          sizeId: hasShoeSize ? String(shoeSize.id) : null,
+          saleFbId: sale.fbId,
+          delta: Number(delta),
+          reason: "sale",
+          refId: saleRef,
+          actor: String(actor || _syncClient()),
+          source: "app",
+          createdAt: new Date().toISOString(),
+          _hlc: _nextHlc(),
+          _serverUpdatedAt: new Date().toISOString(),
+          fbId: moveId,
+        };
+
+        const matchingMoves = moves.filter(
+          (existing) =>
+            String(existing.itemId) === String(item.id) &&
+            (hasShoeSize
+              ? String(existing.sizeId) === String(shoeSize.id)
+              : existing.sizeId == null || existing.sizeId === ""),
+        );
+        const derivedQty = matchingMoves.length
+          ? matchingMoves.reduce(
+              (total, existing) => total + Number(existing.delta || 0),
+              0,
+            ) + Number(delta)
+          : Number(hasShoeSize ? shoeSize.qty : item.qty);
+        if (hasShoeSize) shoeSize.qtyCache = Number(derivedQty || 0);
+        item.qtyCache = hasShoeSize
+          ? moves
+              .filter((existing) => String(existing.itemId) === String(item.id))
+              .reduce(
+                (total, existing) => total + Number(existing.delta || 0),
+                0,
+              ) + Number(delta)
+          : Number(item.qty || 0);
+
+        itemStore.put(item);
+        if (hasShoeSize) tx.objectStore("shoe_sizes").put(shoeSize);
+        if (hasLedger) ledgerStore.put(move);
+
+        if (syncable) {
+          const meta = state || {
+            key: "state",
+            clock: 0,
+            clientId: _syncClient(),
+          };
+          let clock = Math.max(Number(meta.clock) || 0, _syncClock);
+          const now = new Date().toISOString();
+          const queue = (store, record) => {
+            _prepareSyncRecord(store, record);
+            clock += 1;
+            record._syncMutationId = _syncUuid();
+            record._syncVersion = clock;
+            record._syncClient = _syncClient();
+            record._syncUpdatedAt = now;
+            record._syncDeleted = false;
+            tx.objectStore(store).put(record);
+            tx.objectStore("sync_queue").add(
+              _queueRecord(store, record, "upsert", clock, now),
+            );
+          };
+          queue("items", item);
+          if (hasShoeSize) queue("shoe_sizes", shoeSize);
+          queue("sales", sale);
+          if (hasLedger) queue("stock_moves", move);
+          tx.objectStore("sync_meta").put({
+            ...meta,
+            key: "state",
+            clock,
+            clientId: _syncClient(),
+            updatedAt: now,
+          });
+          _syncClock = clock;
+        }
+      };
+
+      saleRequest.onsuccess = (event) => {
+        saleId = event.target.result;
+        finalize();
+      };
+      for (const movesRequest of movesRequests) {
+        movesRequest.onsuccess = (event) => {
+          const records = event.target.result || [];
+          const byId = new Map(moves.map((move) => [String(move.id), move]));
+          for (const move of records) byId.set(String(move.id), move);
+          moves = Array.from(byId.values());
+          loadedMoveRequests += 1;
+          finalize();
+        };
+      }
+      if (!movesRequests.length) finalize();
+      if (stateRequest) {
+        stateRequest.onsuccess = (event) => {
+          state = event.target.result || {
+            key: "state",
+            clock: 0,
+            clientId: _syncClient(),
+          };
+          finalize();
+        };
+      } else {
+        state = null;
+      }
+      tx.onerror = (event) => reject(event.target.error || tx.error);
+      tx.onabort = () =>
+        reject(tx.error || new Error("Sale transaction aborted"));
+      tx.oncomplete = () => {
+        _notifySyncLocalChange("sales");
+        resolve(sale.id);
+      };
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function persistQuickSaleWithoutInventory(sale) {
+  return new Promise((resolve, reject) => {
+    if (!_dbReady(reject)) return;
+    const syncable =
+      _appDbReady &&
+      _syncOutboxEnabled();
+    const stores = ["sales"];
+    if (syncable) stores.push("sync_queue", "sync_meta");
+    try {
+      const tx = db.transaction(stores, "readwrite");
+      const salesStore = tx.objectStore("sales");
+      const saleRequest = salesStore.add(sale);
+      const stateRequest = syncable
+        ? tx.objectStore("sync_meta").get("state")
+        : null;
+      let saleId;
+      let state;
+      let saleReady = false;
+      let stateReady = !syncable;
+      let finalized = false;
+      let operationError = null;
+      let result = null;
+
+      const fail = (error) => {
+        operationError =
+          error instanceof Error ? error : new Error(String(error));
+        try {
+          tx.abort();
+        } catch (_) {
+          reject(operationError);
+        }
+      };
+      const finalize = () => {
+        if (finalized || !saleReady || !stateReady) return;
+        finalized = true;
+        try {
+          sale.id = saleId;
+          sale.fbId = stableSaleFbId(sale);
+          if (syncable) {
+            const meta = state || {
+              key: "state",
+              clock: 0,
+              clientId: _syncClient(),
+            };
+            const clock = Math.max(Number(meta.clock) || 0, _syncClock) + 1;
+            const now = new Date().toISOString();
+            _prepareSyncRecord("sales", sale);
+            sale._syncMutationId = _syncUuid();
+            sale._syncVersion = clock;
+            sale._syncClient = _syncClient();
+            sale._syncUpdatedAt = now;
+            sale._syncDeleted = false;
+            tx.objectStore("sync_queue").add(
+              _queueRecord("sales", sale, "upsert", clock, now),
+            );
+            tx.objectStore("sync_meta").put({
+              ...meta,
+              key: "state",
+              clock,
+              clientId: _syncClient(),
+              updatedAt: now,
+            });
+            _syncClock = clock;
+          }
+          salesStore.put(sale);
+          result = sale;
+        } catch (error) {
+          fail(error);
+        }
+      };
+
+      saleRequest.onsuccess = (event) => {
+        saleId = event.target.result;
+        saleReady = true;
+        finalize();
+      };
+      if (stateRequest) {
+        stateRequest.onsuccess = (event) => {
+          state = event.target.result || null;
+          stateReady = true;
+          finalize();
+        };
+      }
+      tx.onerror = (event) => reject(event.target.error || tx.error);
+      tx.onabort = () =>
+        reject(
+          operationError ||
+            tx.error ||
+            new Error("Quick sale transaction aborted"),
+        );
+      tx.oncomplete = () => {
+        _notifySyncLocalChange("sales");
+        resolve(result);
+      };
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function persistQuickSellAtomically({
+  item,
+  sale,
+  addToInventory = true,
+} = {}) {
+  if (!addToInventory && item.id == null) {
+    Object.assign(sale, {
+      itemId: null,
+      itemCode: String(item.code || "").trim(),
+      itemName: item.name,
+      itemType: String(item.type || "").trim(),
+      buyPrice: item.buyPrice == null ? null : Number(item.buyPrice),
+      profit:
+        item.buyPrice == null
+          ? 0
+          : Number(sale.qty) * (Number(sale.sellPrice) - Number(item.buyPrice)),
+      unaccounted: true,
+      offStock: true,
+      soldBy: currentUser ? currentUser.username : "system",
+      businessDate:
+        sale.businessDate ||
+        (() => {
+          const parts = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Africa/Nairobi",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).formatToParts(new Date());
+          const values = Object.fromEntries(
+            parts.map((part) => [part.type, part.value]),
+          );
+          return `${values.year}-${values.month}-${values.day}`;
+        })(),
+      date: new Date().toISOString(),
+    });
+    return persistQuickSaleWithoutInventory(sale).then((savedSale) => ({
+      item: null,
+      sale: savedSale,
+    }));
+  }
+  return new Promise((resolve, reject) => {
+    if (!_dbReady(reject)) return;
+    const syncable =
+      _appDbReady &&
+      _syncOutboxEnabled();
+    const stores = ["items", "sales", "wishlist"];
+    if (syncable) stores.push("sync_queue", "sync_meta");
+    try {
+      const tx = db.transaction(stores, "readwrite");
+      const itemStore = tx.objectStore("items");
+      const itemsRequest = itemStore.getAll();
+      const stateRequest = syncable
+        ? tx.objectStore("sync_meta").get("state")
+        : null;
+      let records;
+      let state;
+      let recordsReady = false;
+      let stateReady = !syncable;
+      let finalized = false;
+      let operationError = null;
+      let result = null;
+      const fail = (error) => {
+        operationError =
+          error instanceof Error ? error : new Error(String(error));
+        try {
+          tx.abort();
+        } catch (_) {
+          reject(operationError);
+        }
+      };
+      const queueSyncRecords = (entries) => {
+        if (!syncable) return;
+        const meta = state || {
+          key: "state",
+          clock: 0,
+          clientId: _syncClient(),
+        };
+        let clock = Math.max(Number(meta.clock) || 0, _syncClock);
+        const now = new Date().toISOString();
+        entries.forEach(([collection, record]) => {
+          _prepareSyncRecord(collection, record);
+          clock += 1;
+          record._syncMutationId = _syncUuid();
+          record._syncVersion = clock;
+          record._syncClient = _syncClient();
+          record._syncUpdatedAt = now;
+          record._syncDeleted = false;
+          tx.objectStore(collection).put(record);
+          tx.objectStore("sync_queue").add(
+            _queueRecord(collection, record, "upsert", clock, now),
+          );
+        });
+        tx.objectStore("sync_meta").put({
+          ...meta,
+          key: "state",
+          clock,
+          clientId: _syncClient(),
+          updatedAt: now,
+        });
+        _syncClock = clock;
+      };
+      const finalize = () => {
+        if (finalized || !recordsReady || !stateReady) return;
+        finalized = true;
+        try {
+          const normalizeName = (value) =>
+            String(value || "")
+              .trim()
+              .replace(/\s+/g, " ")
+              .toLowerCase();
+          const selectedId = item.id == null ? null : Number(item.id);
+          const selected =
+            selectedId == null
+              ? null
+              : records.find((record) => Number(record.id) === selectedId);
+          if (selectedId != null && (!selected || !selected.incomplete))
+            throw new Error(
+              "This item is no longer incomplete. Search inventory again.",
+            );
+          const duplicate = records.find(
+            (record) => normalizeName(record.name) === normalizeName(item.name),
+          );
+          if (
+            selected &&
+            duplicate &&
+            Number(duplicate.id) !== Number(selected.id)
+          )
+            throw new Error("Another inventory item already has that name.");
+          if (!selected && duplicate && !duplicate.incomplete)
+            throw new Error(
+              "This item is already in inventory. Search for it and sell it from there.",
+            );
+          const finalItem = selected ||
+            duplicate || { createdAt: new Date().toISOString() };
+          const creating = !selected && !duplicate;
+          const updateItem = creating || !!selected || !!duplicate?.incomplete;
+          const isRecord = item.isRecord !== false;
+          const stockQty = Number(item.stockQty ?? 0);
+          const saleQty = Number(sale.qty);
+          if (!isRecord && (!Number.isInteger(stockQty) || stockQty < saleQty))
+            throw new Error(
+              "Stock quantity must be at least the quantity being sold.",
+            );
+          if (creating) {
+            finalItem.name = item.name;
+            finalItem.qty = isRecord ? 0 : stockQty - saleQty;
+            finalItem.isRecord = isRecord;
+            finalItem.source = "off-stock-sale";
+          } else if (updateItem) {
+            finalItem.name = item.name;
+            finalItem.isRecord = isRecord;
+            finalItem.qty = isRecord ? 0 : stockQty - saleQty;
+          }
+          const suppliedCode = String(item.code || "").trim();
+          if (suppliedCode) {
+            const codeOwner = records.find(
+              (record) =>
+                record.code === suppliedCode &&
+                Number(record.id) !== Number(finalItem.id),
+            );
+            if (codeOwner)
+              throw new Error(
+                "That code is already assigned to another inventory item.",
+              );
+            finalItem.code = suppliedCode;
+          } else if (creating) {
+            delete finalItem.code;
+          }
+          const suppliedType = String(item.type || "").trim();
+          if (suppliedType) {
+            const selectedType = types.find(
+              (type) => type.name === suppliedType,
+            );
+            if (
+              !selectedType ||
+              !isCategoryActive(selectedType) ||
+              _categoryHasActiveChildren(selectedType.id)
+            )
+              throw new Error("Choose an active item category.");
+            finalItem.type = selectedType.name;
+          } else if (creating) {
+            delete finalItem.type;
+          }
+          if (item.buyPrice !== null && item.buyPrice !== undefined) {
+            finalItem.buyPrice = Number(item.buyPrice);
+            finalItem.buy = Number(item.buyPrice);
+          } else if (updateItem) {
+            finalItem.buyPrice = null;
+            finalItem.buy = null;
+          }
+          if (updateItem) {
+            finalItem.sellPrice = Number(item.sellPrice);
+            finalItem.sell = Number(item.sellPrice);
+            const knownBuy = finalItem.buyPrice ?? finalItem.buy;
+            finalItem.profit =
+              knownBuy == null ||
+              !Number.isFinite(Number(knownBuy)) ||
+              Number(knownBuy) < 0
+                ? 0
+                : Number(item.sellPrice) - Number(knownBuy);
+          }
+          const knownBuyPrice = finalItem.buyPrice ?? finalItem.buy;
+          const knownSellPrice = finalItem.sellPrice ?? finalItem.sell;
+          const requiredMissing = [];
+          if (!String(finalItem.name || "").trim())
+            requiredMissing.push("name");
+          if (!String(finalItem.type || "").trim())
+            requiredMissing.push("category");
+          if (!String(finalItem.code || "").trim())
+            requiredMissing.push("code");
+          if (
+            knownBuyPrice == null ||
+            !Number.isFinite(Number(knownBuyPrice)) ||
+            Number(knownBuyPrice) < 0
+          )
+            requiredMissing.push("buyPrice");
+          if (
+            knownSellPrice == null ||
+            !Number.isFinite(Number(knownSellPrice)) ||
+            Number(knownSellPrice) < 0
+          )
+            requiredMissing.push("sellPrice");
+          if (updateItem) {
+            finalItem.incomplete = requiredMissing.length > 0;
+            finalItem.missingFields = requiredMissing;
+            finalItem.updatedAt = new Date().toISOString();
+            finalItem.updatedBy = currentUser ? currentUser.username : "system";
+            finalItem.source = finalItem.source || "off-stock-sale";
+            if (!finalItem.fbId) {
+              finalItem.fbId = finalItem.code
+                ? stableItemFbId(finalItem)
+                : "itm_offstock_" + _syncUuid();
+            }
+          }
+
+          const buyKnown =
+            knownBuyPrice != null &&
+            Number.isFinite(Number(knownBuyPrice)) &&
+            Number(knownBuyPrice) >= 0;
+          const saleBuyPrice = buyKnown ? Number(knownBuyPrice) : null;
+          Object.assign(sale, {
+            itemId: finalItem.id == null ? null : finalItem.id,
+            itemCode: finalItem.code || "",
+            itemName: finalItem.name || item.name,
+            itemType: finalItem.type || "",
+            buyPrice: saleBuyPrice,
+            profit: buyKnown
+              ? Number(sale.qty) * (Number(sale.sellPrice) - saleBuyPrice)
+              : 0,
+            unaccounted: true,
+            offStock: true,
+            soldBy: currentUser ? currentUser.username : "system",
+            businessDate:
+              sale.businessDate ||
+              (() => {
+                const parts = new Intl.DateTimeFormat("en-CA", {
+                  timeZone: "Africa/Nairobi",
+                  year: "numeric",
+                  month: "2-digit",
+                  day: "2-digit",
+                }).formatToParts(new Date());
+                const values = Object.fromEntries(
+                  parts.map((part) => [part.type, part.value]),
+                );
+                return `${values.year}-${values.month}-${values.day}`;
+              })(),
+            date: new Date().toISOString(),
+          });
+          const monitorRow = {
+            monitorId: null,
+            saleId: null,
+            itemId: finalItem.id == null ? null : finalItem.id,
+            name: finalItem.name || item.name,
+            code: finalItem.code || "",
+            type: finalItem.type || "",
+            qty: Number(sale.qty),
+            estimatedCost: buyKnown ? saleBuyPrice * Number(sale.qty) : null,
+            note: "Sold before stock count",
+            status: "needs-restock",
+            source: "sale-monitor",
+            createdAt: new Date().toISOString(),
+            createdBy: currentUser ? currentUser.username : "system",
+          };
+          if (creating) {
+            const addItemRequest = itemStore.add(finalItem);
+            addItemRequest.onsuccess = (event) => {
+              finalItem.id = event.target.result;
+              sale.itemId = finalItem.id;
+              monitorRow.itemId = finalItem.id;
+              if (!finalItem.code)
+                finalItem.fbId =
+                  "itm_offstock_" + String(finalItem.id) + "_" + _syncUuid();
+              else finalItem.fbId = stableItemFbId(finalItem);
+              itemStore.put(finalItem);
+              addSaleAndMonitor(finalItem, monitorRow);
+            };
+          } else {
+            sale.itemId = finalItem.id;
+            monitorRow.itemId = finalItem.id;
+            if (updateItem) itemStore.put(finalItem);
+            addSaleAndMonitor(finalItem, monitorRow, updateItem);
+          }
+        } catch (error) {
+          fail(error);
+        }
+      };
+
+      const addSaleAndMonitor = (finalItem, monitorRow, includeItem = true) => {
+        try {
+          const saleRequest = tx.objectStore("sales").add(sale);
+          saleRequest.onsuccess = (event) => {
+            sale.id = event.target.result;
+            sale.fbId = stableSaleFbId(sale);
+            monitorRow.saleId = sale.id;
+            monitorRow.monitorId = "sale-monitor:" + sale.id;
+            monitorRow.fbId = "wish_sale_monitor_" + sale.id;
+            const monitorRequest = tx.objectStore("wishlist").add(monitorRow);
+            monitorRequest.onsuccess = (monitorEvent) => {
+              monitorRow.id = monitorEvent.target.result;
+              queueSyncRecords([
+                ...(includeItem ? [["items", finalItem]] : []),
+                ["sales", sale],
+                ["wishlist", monitorRow],
+              ]);
+              result = { item: finalItem, sale, monitorRow };
+            };
+          };
+        } catch (error) {
+          fail(error);
+        }
+      };
+
+      itemsRequest.onsuccess = (event) => {
+        records = event.target.result || [];
+        recordsReady = true;
+        finalize();
+      };
+      if (stateRequest) {
+        stateRequest.onsuccess = (event) => {
+          state = event.target.result || {
+            key: "state",
+            clock: 0,
+            clientId: _syncClient(),
+          };
+          stateReady = true;
+          finalize();
+        };
+      }
+      tx.onerror = (event) => reject(event.target.error || tx.error);
+      tx.onabort = () =>
+        reject(
+          operationError ||
+            tx.error ||
+            new Error("Quick sale transaction aborted"),
+        );
+      tx.oncomplete = () => {
+        _notifySyncLocalChange("items");
+        _notifySyncLocalChange("sales");
+        _notifySyncLocalChange("wishlist");
+        resolve(result);
+      };
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+
+
+
+
+function persistSaleEditAtomically({
+  item = null,
+  shoeSize = null,
+  sale,
+  delta,
+  actor,
+  monitorRows = [],
+  businessDay = null,
+} = {}) {
+  return new Promise((resolve, reject) => {
+    if (!_dbReady(reject)) return;
+    const hasSize =
+      !!item && !!shoeSize && db.objectStoreNames.contains("shoe_sizes");
+    const hasLedger =
+      !!item &&
+      db.objectStoreNames.contains("stock_moves") &&
+      Number(delta) !== 0;
+    const hasMonitorRows =
+      monitorRows.length > 0 && db.objectStoreNames.contains("wishlist");
+    const hasBusinessDay =
+      !!businessDay && db.objectStoreNames.contains("business_days");
+    const syncable =
+      _appDbReady &&
+      _syncOutboxEnabled();
+    const stores = ["sales"];
+    if (item) stores.push("items");
+    if (hasSize) stores.push("shoe_sizes");
+    if (hasLedger) stores.push("stock_moves");
+    if (hasMonitorRows) stores.push("wishlist");
+    if (hasBusinessDay) stores.push("business_days");
+    if (syncable) stores.push("sync_queue", "sync_meta");
+    try {
+      const tx = db.transaction(stores, "readwrite");
+      sale.fbId = sale.fbId || stableSaleFbId(sale);
+      const editEventId = _syncUuid();
+      const movementRef = `sale:${sale.fbId}:edit:${editEventId}`;
+      const moveId = hasLedger
+        ? _saleStockMoveId("sale_edit", sale.fbId, editEventId)
+        : null;
+      const move = hasLedger
+        ? {
+            id: moveId,
+            itemId: String(item.id),
+            sizeId: hasSize ? String(shoeSize.id) : null,
+            saleFbId: sale.fbId,
+            delta: Number(delta),
+            reason: "sale_edit",
+            refId: movementRef,
+            actor: String(actor || _syncClient()),
+            source: "app",
+            createdAt: new Date().toISOString(),
+            _hlc: _nextHlc(),
+            _serverUpdatedAt: new Date().toISOString(),
+            fbId: moveId,
+          }
+        : null;
+      if (item) tx.objectStore("items").put(item);
+      if (hasSize) tx.objectStore("shoe_sizes").put(shoeSize);
+      tx.objectStore("sales").put(sale);
+      if (hasBusinessDay)
+        tx.objectStore("business_days").put(businessDay);
+      if (hasMonitorRows)
+        for (const row of monitorRows) tx.objectStore("wishlist").put(row);
+      if (move) tx.objectStore("stock_moves").put(move);
+      if (syncable) {
+        const stateRequest = tx.objectStore("sync_meta").get("state");
+        stateRequest.onsuccess = () => {
+          const meta = stateRequest.result || {
+            key: "state",
+            clock: 0,
+            clientId: _syncClient(),
+          };
+          let clock = Math.max(Number(meta.clock) || 0, _syncClock);
+          const now = new Date().toISOString();
+          const queue = (collection, record) => {
+            _prepareSyncRecord(collection, record);
+            clock += 1;
+            record._syncMutationId = _syncUuid();
+            record._syncVersion = clock;
+            record._syncClient = _syncClient();
+            record._syncUpdatedAt = now;
+            record._syncDeleted = false;
+            tx.objectStore(collection).put(record);
+            tx.objectStore("sync_queue").add(
+              _queueRecord(collection, record, "upsert", clock, now),
+            );
+          };
+          if (item) queue("items", item);
+          if (hasSize) queue("shoe_sizes", shoeSize);
+          queue("sales", sale);
+          if (hasBusinessDay) queue("business_days", businessDay);
+          if (hasMonitorRows)
+            for (const row of monitorRows) queue("wishlist", row);
+          if (move) queue("stock_moves", move);
+          tx.objectStore("sync_meta").put({
+            ...meta,
+            key: "state",
+            clock,
+            clientId: _syncClient(),
+            updatedAt: now,
+          });
+          _syncClock = clock;
+        };
+      }
+      tx.onerror = (event) => reject(event.target.error || tx.error);
+      tx.onabort = () =>
+        reject(tx.error || new Error("Sale edit transaction aborted"));
+      tx.oncomplete = () => {
+        _notifySyncLocalChange("sales");
+        resolve();
+      };
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function persistSaleVoidAtomically({
+  sale,
+  item = null,
+  shoeSize = null,
+  restoreQty = 0,
+  finances = [],
+  monitorRows = [],
+} = {}) {
+  return new Promise((resolve, reject) => {
+    if (!_dbReady(reject)) return;
+    const hasSize = !!shoeSize && db.objectStoreNames.contains("shoe_sizes");
+    const hasLedger =
+      !!item &&
+      !item.isRecord &&
+      Number(restoreQty) > 0 &&
+      db.objectStoreNames.contains("stock_moves");
+    const syncable =
+      _appDbReady &&
+      _syncOutboxEnabled();
+    const stores = ["sales"];
+    if (item) stores.push("items");
+    if (hasSize) stores.push("shoe_sizes");
+    if (hasLedger) stores.push("stock_moves");
+    if (db.objectStoreNames.contains("finances")) stores.push("finances");
+    if (db.objectStoreNames.contains("wishlist")) stores.push("wishlist");
+    if (syncable) stores.push("sync_queue", "sync_meta");
+
+    try {
+      const tx = db.transaction([...new Set(stores)], "readwrite");
+      const now = new Date().toISOString();
+      sale.fbId = sale.fbId || stableSaleFbId(sale);
+      const movementRef = `sale:${sale.fbId}`;
+      const moveId = hasLedger
+        ? _saleStockMoveId("void", sale.fbId)
+        : null;
+      const move = hasLedger
+        ? {
+            id: moveId,
+            itemId: String(item.id),
+            sizeId: hasSize ? String(shoeSize.id) : null,
+            saleFbId: sale.fbId,
+            delta: Number(restoreQty),
+            reason: "void",
+            refId: movementRef,
+            actor: currentUser ? currentUser.username : "system",
+            source: "app",
+            createdAt: now,
+            _hlc: _nextHlc(),
+            _serverUpdatedAt: now,
+            fbId: moveId,
+          }
+        : null;
+
+      const commit = (meta) => {
+        let clock = Math.max(Number(meta?.clock) || 0, _syncClock);
+        const queue = (collection, record, operation) => {
+          if (operation === "upsert") _prepareSyncRecord(collection, record);
+          else if (!record.fbId) return;
+          clock += 1;
+          record._syncMutationId = _syncUuid();
+          record._syncVersion = clock;
+          record._syncClient = _syncClient();
+          record._syncUpdatedAt = now;
+          if (operation === "upsert") record._syncDeleted = false;
+          tx.objectStore("sync_queue").add(
+            _queueRecord(collection, record, operation, clock, now),
+          );
+        };
+
+        if (item) tx.objectStore("items").put(item);
+        if (hasSize) tx.objectStore("shoe_sizes").put(shoeSize);
+        if (move) tx.objectStore("stock_moves").put(move);
+        tx.objectStore("sales").delete(sale.id);
+        for (const finance of finances) {
+          if (db.objectStoreNames.contains("finances"))
+            tx.objectStore("finances").delete(finance.id);
+        }
+        for (const row of monitorRows) {
+          if (db.objectStoreNames.contains("wishlist"))
+            tx.objectStore("wishlist").delete(row.id);
+        }
+
+        if (syncable) {
+          sale.fbId = sale.fbId || stableSaleFbId(sale);
+          queue("sales", sale, "delete");
+          if (item) queue("items", item, "upsert");
+          if (hasSize) queue("shoe_sizes", shoeSize, "upsert");
+          if (move) queue("stock_moves", move, "upsert");
+          for (const finance of finances) queue("finances", finance, "delete");
+          for (const row of monitorRows) queue("wishlist", row, "delete");
+          tx.objectStore("sync_meta").put({
+            ...(meta || {}),
+            key: "state",
+            clock,
+            clientId: _syncClient(),
+            updatedAt: now,
+          });
+          _syncClock = clock;
+        }
+      };
+
+      if (syncable) {
+        const request = tx.objectStore("sync_meta").get("state");
+        request.onsuccess = () => commit(request.result || null);
+      } else {
+        commit(null);
+      }
+      tx.onerror = (event) => reject(event.target.error || tx.error);
+      tx.onabort = () =>
+        reject(tx.error || new Error("Sale void transaction aborted"));
+      tx.oncomplete = () => {
+        _notifySyncLocalChange("sales");
+        resolve();
+      };
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+window.ensureSyncMetaClientId = ensureSyncMetaClientId;
 
 function _syncIdentity(store, record) {
   if (!record) return "";
@@ -245,24 +1519,191 @@ function _queueRecord(store, record, operation, clock, now) {
   };
 }
 
-async function backfillWishlistSyncOutbox() {
-  if (getFirebaseEnv() === "development") return 0;
+function _writeLocal(
+  store,
+  operation,
+  data,
+  id,
+  skipQueue = false,
+  skipNoopCheck = false,
+  forceQueue = false,
+) {
   if (
-    !db.objectStoreNames.contains("wishlist") ||
-    !db.objectStoreNames.contains("sync_meta")
-  )
-    return 0;
-  if (await dbGet("sync_meta", "wishlist_sync_backfill_v1")) return 0;
-
-  const wishes = await dbAll("wishlist");
-  for (const wish of wishes) await _queueSync("wishlist", wish);
-  await dbPut("sync_meta", {
-    key: "wishlist_sync_backfill_v1",
-    completedAt: new Date().toISOString(),
-    count: wishes.length,
+    !forceQueue &&
+    !skipNoopCheck &&
+    operation === "put" &&
+    data &&
+    data.id != null &&
+    _SYNCABLE_STORES.includes(store)
+  ) {
+    return dbGet(store, data.id).then((existing) => {
+      const unchanged =
+        existing && _localDataValue(existing) === _localDataValue(data);
+      return _writeLocal(store, operation, data, id, unchanged, true);
+    });
+  }
+  return new Promise((resolve, reject) => {
+    if (!_dbReady(reject)) return;
+    try {
+      const hasQueueStores =
+        db.objectStoreNames.contains("sync_queue") &&
+        db.objectStoreNames.contains("sync_meta");
+      const development =
+        typeof getFirebaseEnv === "function" &&
+        getFirebaseEnv() === "development";
+      if (
+        forceQueue &&
+        (development ||
+          skipQueue ||
+          !hasQueueStores ||
+          !_SYNCABLE_STORES.includes(store))
+      ) {
+        reject(
+          new Error(
+            development
+              ? "Cannot queue cloud sync mutations in Development"
+              : "Cannot force sync without the durable outbox",
+          ),
+        );
+        return;
+      }
+      const syncable =
+        !skipQueue &&
+        _SYNCABLE_STORES.includes(store) &&
+        _syncOutboxEnabled() &&
+        (_appDbReady || forceQueue);
+      const txStores = syncable ? [store, "sync_queue", "sync_meta"] : [store];
+      const tx = db.transaction(txStores, "readwrite");
+      const os = tx.objectStore(store);
+      const isDelete = operation === "delete";
+      let request;
+      if (isDelete) {
+        request = os.get(id);
+      } else {
+        if (syncable) _prepareSyncRecord(store, data);
+        request = operation === "add" ? os.add(data) : os.put(data);
+      }
+      let result;
+      request.onsuccess = (e) => {
+        result = isDelete ? e.target.result : e.target.result;
+        if (operation === "add" && data && data.id == null) data.id = result;
+        if (!syncable || (_syncWriteContext > 0 && !forceQueue)) {
+          if (isDelete) os.delete(id);
+          return;
+        }
+        const metaReq = tx.objectStore("sync_meta").get("state");
+        metaReq.onsuccess = (me) => {
+          const meta = me.target.result || {
+            key: "state",
+            clock: 0,
+            clientId: _syncClient(),
+          };
+          const clock = Math.max(Number(meta.clock) || 0, _syncClock) + 1;
+          _syncClock = clock;
+          const now = new Date().toISOString();
+          if (isDelete && !result) {
+            os.delete(id);
+            return;
+          }
+          const record = isDelete ? result : data;
+          if (isDelete) {
+            if (!record || !record.fbId) {
+              const stableId =
+                store === "wishlist" && typeof stableWishFbId === "function"
+                  ? stableWishFbId(record)
+                  : _syncIdentity(store, record);
+              if (record && stableId) record.fbId = String(stableId);
+            }
+            record._syncMutationId = _syncUuid();
+            os.delete(id);
+          } else {
+            record._syncMutationId = _syncUuid();
+            record._syncVersion = clock;
+            record._syncClient = _syncClient();
+            record._syncUpdatedAt = now;
+            record._syncDeleted = false;
+            tx.objectStore(store).put(record);
+          }
+          tx.objectStore("sync_meta").put({
+            ...meta,
+            key: "state",
+            clock,
+            clientId: _syncClient(),
+            updatedAt: now,
+          });
+          tx.objectStore("sync_queue").add(
+            _queueRecord(
+              store,
+              record,
+              isDelete ? "delete" : "upsert",
+              clock,
+              now,
+            ),
+          );
+        };
+      };
+      tx.onerror = (e) => reject(e.target.error || tx.error);
+      tx.onabort = (e) =>
+        reject(
+          e.target.error ||
+            tx.error ||
+            new Error("IndexedDB transaction aborted"),
+        );
+      tx.oncomplete = () => {
+        if (!isDelete && result === undefined) result = data && data.id;
+        _notifySyncLocalChange(store);
+        resolve(isDelete ? undefined : result);
+      };
+    } catch (e) {
+      reject(e);
+    }
   });
-  return wishes.length;
 }
+function dbAll(store) {
+  return new Promise((res, rej) => {
+    if (!_dbReady(rej)) return;
+    // Guard: return [] for stores that don't exist yet (e.g. new stores not yet migrated)
+    if (!db.objectStoreNames.contains(store)) {
+      res([]);
+      return;
+    }
+    try {
+      const tx = db.transaction(store, "readonly");
+      tx.objectStore(store).getAll().onsuccess = (e) =>
+        res(e.target.result || []);
+      tx.onerror = (e) => rej(e.target.error);
+    } catch (e) {
+      rej(e);
+    }
+  });
+}
+function dbGet(store, id) {
+  return new Promise((res, rej) => {
+    if (!_dbReady(rej)) return;
+    if (!db.objectStoreNames.contains(store)) {
+      res(undefined);
+      return;
+    }
+    try {
+      const tx = db.transaction(store, "readonly");
+      tx.objectStore(store).get(id).onsuccess = (e) => res(e.target.result);
+      tx.onerror = (e) => rej(e.target.error);
+    } catch (e) {
+      rej(e);
+    }
+  });
+}
+function dbAdd(store, data) {
+  return _writeLocal(store, "add", data);
+}
+function dbPut(store, data) {
+  return _writeLocal(store, "put", data);
+}
+function dbDelete(store, id) {
+  return _writeLocal(store, "delete", null, id);
+}
+
+
 
 async function cascadeDeleteRecord(store, id, record = null) {
   if (!db.objectStoreNames.contains(store)) return;
@@ -309,7 +1750,7 @@ async function cascadeDeleteRecord(store, id, record = null) {
 // 6. CONST: STORES, CSS  - no magic strings
 // ===================================================================
 
-// â”€â”€ Standard 6: Named constants - no magic strings â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Standard 6: Named constants - no magic strings ─────────────────
 const STORES = Object.freeze({
   ITEMS: "items",
   SALES: "sales",
@@ -319,8 +1760,6 @@ const STORES = Object.freeze({
   TYPES: "types",
   WISHLIST: "wishlist",
   PURCHASE_BUDGETS: "purchase_budgets",
-  DUPLICATE_REVIEWS: "duplicate_reviews",
-  DUPLICATE_REVIEW_EVENTS: "duplicate_review_events",
   SESSIONS: "day_sessions",
 });
 
@@ -335,7 +1774,7 @@ const CSS = Object.freeze({
   SG_ACTIVE: "sg-active",
 });
 
-// â”€â”€ Standard 1: DB class - wraps IndexedDB, single place for DB access
+// ── Standard 1: DB class - wraps IndexedDB, single place for DB access
 class DB {
   static all(store) {
     return dbAll(store);
@@ -384,7 +1823,7 @@ class DB {
   }
 }
 
-// â”€â”€ Standard 2: UI class - all DOM access in one place â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Standard 2: UI class - all DOM access in one place ─────────────
 class UI {
   // Get element (cached per session, cleared on page transition)
   static el(id) {
@@ -448,256 +1887,74 @@ class UI {
   }
 }
 
-function getAddCascadePathRecords() {
-  return _getCascadePathFromWrap(document.getElementById("f-type-cascade"))
-    .map((id) => getTypeById(id))
-    .filter(Boolean);
-}
+// ── Core shoe helpers - defined early so all functions can use them ─
 
-function _getAddCascadePathIds() {
-  return _getCascadePathFromWrap(document.getElementById("f-type-cascade"));
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /** True when a category row (or its ancestors) is footwear / size-grid mode. */
-function categoryRecordIsFootwear(rec) {
-  if (!rec) return false;
-  if (rec.isFootwear === true) return true;
-  if (rec.isFootwear === false) {
-    return getCategoryAncestors(rec).some((a) => a.isFootwear === true);
-  }
-  return isFootwearType(rec.name);
-}
 
-function _pathIdsIndicateFootwear(pathIds) {
-  if (!pathIds || !pathIds.length) return false;
-  return pathIds.some((id) => {
-    const rec = getTypeById(id);
-    return rec && categoryRecordIsFootwear(rec);
-  });
-}
-
-function _addTypeBreadcrumbIndicatesFootwear() {
-  const el = document.getElementById("f-type-breadcrumb");
-  if (!el || el.hidden) return false;
-  const t = (el.textContent || "").toLowerCase();
-  return /\bfootwear\b/.test(t) || t.includes("ðŸ‘Ÿ");
-}
 
 /** Keep cascade wrap in sync so footwear mode survives rerenders. */
-function syncAddCascadeFootwearDataset(pathIds) {
-  const wrap = document.getElementById("f-type-cascade");
-  if (!wrap) return;
-  const ids = pathIds || _getAddCascadePathIds();
-  const typeVal = (UI.el("f-type")?.value || "").trim();
-  const footwear = !!(
-    (typeVal && isFootwearType(typeVal)) ||
-    _pathIdsIndicateFootwear(ids) ||
-    _addTypeBreadcrumbIndicatesFootwear()
-  );
-  if (footwear) wrap.dataset.footwearMode = "1";
-  else delete wrap.dataset.footwearMode;
-}
+
 
 /** Footwear UI on Add: committed leaf OR any category picked in the cascade path (e.g. parent Footwear). */
-function isAddFormFootwearContext() {
-  const wrap = document.getElementById("f-type-cascade");
-  if (wrap?.dataset.footwearMode === "1") return true;
 
-  const type = (UI.el("f-type")?.value || "").trim();
-  if (type && isFootwearType(type)) return true;
-
-  const pathIds = _getAddCascadePathIds();
-  if (_pathIdsIndicateFootwear(pathIds)) return true;
-
-  if (getAddCascadePathRecords().some(categoryRecordIsFootwear)) return true;
-  if (_addTypeBreadcrumbIndicatesFootwear()) return true;
-
-  return false;
-}
-
-function _isFootwearAddFormActive() {
-  return !!document
-    .getElementById("page-add")
-    ?.classList.contains("footwear-add-mode");
-}
 
 /** Keep footwear quantity and pricing visible whenever footwear is active. */
-function showShoePricingPanel() {
-  if (!_isFootwearAddFormActive()) return;
-  const rowsWrap = document.getElementById("shoe-rows-wrap");
-  const sharedWrap = document.getElementById("shoe-shared-wrap");
-  if (rowsWrap) rowsWrap.style.display = "block";
-  if (sharedWrap && !_shoeState.perSizeMode)
-    sharedWrap.style.display = "block";
-}
+
 
 /** Render the fixed footwear size list. */
-function prepareShoeSizePickerUI() {
-  renderShoeSizeButtons();
-  showShoePricingPanel();
-}
 
-function revealShoeSizePickerUI() {
-  prepareShoeSizePickerUI();
-}
 
-function applyAddFormFootwearUI(isShoe) {
-  const pageAdd = document.getElementById("page-add");
-  if (pageAdd) pageAdd.classList.toggle("footwear-add-mode", !!isShoe);
-  const shoePanel = UI.el("shoe-size-panel");
-  const stdPricing = UI.el("std-pricing-section");
-  const sizeField = document.getElementById("f-size-field");
-  const modeToggle = document.getElementById("item-mode-toggle");
-  const inRestock = pageAdd?.classList.contains("restock-mode");
-  if (inRestock) {
-    if (shoePanel) shoePanel.style.display = "none";
-    if (stdPricing) stdPricing.style.display = "block";
-    if (modeToggle) modeToggle.style.display = "none";
-    return;
-  }
-  if (modeToggle) modeToggle.style.removeProperty("display");
-  const showShoePanel = !!isShoe;
-  if (shoePanel) shoePanel.style.display = showShoePanel ? "block" : "none";
-  if (stdPricing) stdPricing.style.display = showShoePanel ? "none" : "";
-  // Hide the text size/variant field for footwear (sizes tracked externally)
-  if (sizeField) sizeField.style.display = showShoePanel ? "none" : "";
-  const sharedQtyField = document
-    .getElementById("shoe-shared-qty")
-    ?.closest(".shoe-form-field");
-  if (sharedQtyField)
-    sharedQtyField.style.display = _addFormIsRecord ? "none" : "";
-  if (showShoePanel) {
-    prepareShoeSizePickerUI();
-    document
-      .querySelectorAll('#shoe-rows input[id^="shr-qty-"]')
-      .forEach((input) => {
-        input.style.display = _addFormIsRecord ? "none" : "";
-      });
-  }
-}
 
-function itemMatchesTrackingFilter(item, filterName, shoeSizes = []) {
-  if (filterName === "all") return true;
-  const sizes = item.isShoe
-    ? shoeSizes.filter(
-        (size) =>
-          String(size.itemId) === String(item.id) ||
-          size.itemCode === item.code,
-      )
-    : [];
-  const isRecord = sizes.length
-    ? sizes.every((size) => isStockRecordOnly(item, size))
-    : Boolean(item.isRecord);
-  if (filterName === "record") return isRecord;
-  if (filterName === "track") return !isRecord;
-  return false;
-}
 
-async function repairShoeSizeRecords() {
-  const items = await dbAll("items");
-  const sizes = await dbAll("shoe_sizes");
-  const sales = await dbAll("sales");
-  let repaired = 0;
 
-  const grouped = new Map();
-  for (const size of sizes) {
-    const code = String(size.itemCode || "").trim().toLowerCase();
-    if (!code) continue;
-    const key = code + ":" + normalizeShoeSizeValue(size.size);
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key).push(size);
-  }
 
-  for (const duplicates of grouped.values()) {
-    if (duplicates.length < 2) continue;
-    const winner = duplicates[0];
-    const qty = duplicates.reduce(
-      (total, record) => total + Number(record.qty || 0),
-      0,
-    );
-    winner.qty = qty;
-    await dbPut("shoe_sizes", winner);
-    for (const loser of duplicates.slice(1))
-      await dbDelete("shoe_sizes", loser.id);
-    repaired++;
-  }
 
-  for (const item of items) {
-    if (!item.isShoe) continue;
-    const code = String(item.code || "").trim();
-    if (!code) continue;
-    const current = await getShoeSizes(code);
-    const derived = new Set();
 
-    for (const sale of sales) {
-      if (
-        String(sale.itemCode || "").trim().toLowerCase() === code.toLowerCase() &&
-        (sale.itemSize || sale.size)
-      ) {
-        derived.add(normalizeShoeSizeValue(sale.itemSize || sale.size));
-      }
-    }
 
-    for (const field of [item.variant, item.size, item.sizeSet]) {
-      if (field == null) continue;
-      String(field)
-        .split(/[,;]/)
-        .forEach((value) => {
-          const normalized = normalizeShoeSizeValue(value);
-          if (normalized) derived.add(normalized);
-        });
-    }
-    if (Array.isArray(item.sizes)) {
-      item.sizes.forEach((size) =>
-        derived.add(normalizeShoeSizeValue(size.size || size)),
-      );
-    }
-    const range = String(item.name || "").match(/(\d{1,3})\s*[-“]\s*(\d{1,3})/);
-    if (range) {
-      let low = Number(range[1]);
-      let high = Number(range[2]);
-      if (low <= high && high - low <= 40) {
-        for (let size = low; size <= high; size++) derived.add(String(size));
-      }
-    }
 
-    if (!current.length) {
-      for (const size of derived) await ensureShoeSizeRecord(item, size);
-    } else {
-      for (const size of current) {
-        const normalized = {
-          ...size,
-          itemId: item.id,
-          itemCode: item.code,
-          size: normalizeShoeSizeValue(size.size),
-          codeSize: item.code + "_" + normalizeShoeSizeValue(size.size),
-        };
-        normalized.size = Number(normalized.size) || normalized.size;
-        await dbPut("shoe_sizes", normalized);
-      }
-    }
-  }
-  return repaired;
-}
-window.repairShoeSizeRecords = repairShoeSizeRecords;
 
-async function enrichShoeItems(items) {
-  const allSz = await dbAll("shoe_sizes");
-  items.forEach((item) => {
-    if (item.isShoe) {
-      const code = String(item.code || "").trim().toLowerCase();
-      const sizes = allSz.filter(
-        (s) =>
-          String(s.itemCode || "").trim().toLowerCase() === code,
-      );
-      item.qty = sizes.reduce((t, s) => t + (s.qty || 0), 0);
-    }
-  });
-}
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+
+
+
+
+
+
+
+
+
+
+
+// ═══════════════════════════════════════════════════════════
 // VALIDATION HELPERS
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 const Validate = {
   // Highlight a field red and focus it
   _shake(id) {
@@ -840,16 +2097,10 @@ const Validate = {
     return true;
   },
 
-  /** Opening day - at least one pocket entered; empty â‰  zero */
-  dayOpening(cash, till, mpesa, pochi, bank) {
-    const vals = [cash, till, mpesa, pochi, bank];
-    const ids = [
-      "op-cash",
-      "op-till",
-      "op-mpesa",
-      "op-pochi",
-      "op-bank",
-    ];
+  /** Opening day - at least one pocket entered; empty ≠ zero */
+  dayOpening(cash, till, mpesa) {
+    const vals = [cash, till, mpesa];
+    const ids = ["op-cash", "op-till", "op-mpesa"];
     if (vals.every((v) => v === null)) {
       return this.fail(
         "Enter opening balances - type 0 if a pocket is empty",
@@ -867,18 +2118,12 @@ const Validate = {
   },
 
   /** Closing physical count - cash/till/mpesa required (not all blank) */
-  dayClosingPhysical(cash, till, mpesa, pochi, bank) {
-    const vals = [cash, till, mpesa, pochi, bank];
-    const ids = [
-      "cl-cash",
-      "cl-till",
-      "cl-mpesa",
-      "cl-pochi",
-      "cl-bank",
-    ];
+  dayClosingPhysical(cash, till, mpesa) {
+    const vals = [cash, till, mpesa];
+    const ids = ["cl-cash", "cl-till", "cl-mpesa"];
     if (vals.every((v) => v === null)) {
       return this.fail(
-        "Enter closing balances - type 0 if a pocket is empty",
+        "Enter closing cash, till, or M-Pesa - type 0 if empty",
         "cl-cash",
       );
     }
@@ -953,19 +2198,14 @@ const Input = {
 async function _businessLedgerTotalsForDay(today) {
   const fins = await dbAll("finances");
   const day = (today || "").slice(0, 10);
-  const sumLegacyTypes = (types) =>
+  const sumType = (type) =>
     fins
       .filter(
         (e) =>
-          types.includes(e.type) &&
-          e.type !== "ledger_entry" &&
+          e.type === type &&
           (e.date || (e.createdAt || "").split("T")[0]).slice(0, 10) === day,
       )
-      .reduce(
-        (sum, entry) =>
-          sum + (entry.reversalOf ? -1 : 1) * Number(entry.amount || 0),
-        0,
-      );
+      .reduce((s, e) => s + (e.amount || 0), 0);
   const ledgerEntries = fins.filter(
     (entry) =>
       entry.type === "ledger_entry" &&
@@ -987,56 +2227,45 @@ async function _businessLedgerTotalsForDay(today) {
       }, 0);
   return {
     injection:
-      sumLegacyTypes(["injection", "investment"]) +
+      sumType("injection") +
       sumLedgerEffect(["injection", "investment"], "cash"),
     expense:
-      sumLegacyTypes(["expense", "wages", "rent", "damages"]) +
-      sumLedgerEffect(["expense", "wages", "rent", "damages"], "expenses"),
+      sumType("expense") + sumLedgerEffect(["expense", "wages"], "expenses"),
     withdrawal:
-      sumLegacyTypes(["withdrawal", "personal_usage"]) +
-      sumLedgerEffect(
-        ["withdrawal", "personal_usage"],
-        "ownerEquity",
-        -1,
-      ),
+      sumType("withdrawal") +
+      sumLedgerEffect(["withdrawal"], "ownerEquity", -1),
   };
 }
 
 function businessLedgerCashMovementsForDay(entries, today) {
   const day = (today || "").slice(0, 10);
-  const countedAccounts = BUSINESS_MONEY_POOL_ACCOUNTS;
+  const countedAccounts = new Set(["cash", "mpesa", "till"]);
   return entries
-    .flatMap((entry) => {
-      if ((entry.date || "").slice(0, 10) !== day) return [];
-      if (entry.ledgerType === "opening_balance") return [];
-      if (entry.accountAdjustments) {
-        return Object.entries(entry.accountAdjustments)
-          .filter(
-            ([account, movement]) =>
-              countedAccounts.has(account) && Number(movement || 0) !== 0,
-          )
-          .map(([account, movement]) => ({
-            entry: { ...entry, account },
-            movement: Number(movement),
-            amount: Math.abs(Number(movement)),
-          }));
-      }
+    .filter((entry) => {
+      if ((entry.date || "").slice(0, 10) !== day) return false;
+      if (entry.ledgerType === "opening_balance") return false;
       if (entry.ledgerType === "account_transfer") {
         const fromAccount = normalizeBusinessLedgerAccount(entry.fromAccount);
         const toAccount = normalizeBusinessLedgerAccount(entry.toAccount);
-        if (!countedAccounts.has(fromAccount) && !countedAccounts.has(toAccount))
-          return [];
+        return countedAccounts.has(fromAccount) || countedAccounts.has(toAccount);
+      }
+      return countedAccounts.has(entry.account) && Number(entry.cashEffect || 0) !== 0;
+    })
+    .map((entry) => {
+      const isTransfer = entry.ledgerType === "account_transfer";
+      if (isTransfer) {
         const amount = Number(entry.amount) || 0;
+        const fromAccount = normalizeBusinessLedgerAccount(
+          entry.fromAccount,
+        );
+        const toAccount = normalizeBusinessLedgerAccount(entry.toAccount);
         const movement =
           (countedAccounts.has(toAccount) ? amount : 0) -
           (countedAccounts.has(fromAccount) ? amount : 0);
-        return [{ entry, movement, amount }];
+        return { entry, movement, amount };
       }
-      const account = normalizeBusinessLedgerAccount(entry.account);
-      if (!countedAccounts.has(account) || Number(entry.cashEffect || 0) === 0)
-        return [];
       const movement = Number(entry.cashEffect || 0);
-      return [{ entry, movement, amount: Math.abs(movement) }];
+      return { entry, movement, amount: Math.abs(movement) };
     });
 }
 
@@ -1071,36 +2300,10 @@ async function _businessLedgerCashFlowsForDay(today) {
   );
 }
 
-// â”€â”€ Standard 3: ShoeState class - encapsulates all shoe form state â”€â”€
-class ShoeState {
-  constructor() {
-    this.reset();
-  }
+// ── Standard 3: ShoeState class - encapsulates all shoe form state ──
 
-  reset() {
-    this.sizes = new Set(); // selected size numbers
-    this.perSizeMode = false; // true = per-size pricing
-    this.lockedSizes = new Set(); // sizes already in stock - not selectable (restock-mode)
-  }
 
-  // Add or remove a size
-  toggleSize(s) {
-    if (this.sizes.has(s)) this.sizes.delete(s);
-    else this.sizes.add(s);
-  }
-
-  // Sorted array of selected sizes
-  get sortedSizes() {
-    return [...this.sizes].sort((a, b) => a - b);
-  }
-
-  // True if at least one size selected
-  get hasSelection() {
-    return this.sizes.size > 0;
-  }
-}
-
-// â”€â”€ Standard 4: SavingOverlay class - progress UI â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Standard 4: SavingOverlay class - progress UI ──────────────────
 class SavingOverlay {
   constructor() {
     this._timer = null;
@@ -1157,17 +2360,16 @@ class SavingOverlay {
   }
 }
 
-// â”€â”€ Singleton instances â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Singleton instances ─────────────────────────────────────────────
 const _overlay = new SavingOverlay();
-const _shoeState = new ShoeState();
 
-// â”€â”€ Standard 5: DRY - single UI refresh chain â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Standard 5: DRY - single UI refresh chain ──────────────────────
 // Replaces 15+ repeated blocks of:
 //   allItems = await dbAll('items');
 //   await enrichShoeItems(allItems);
 //   renderList(); renderDashboard(); updateHeader();
 //   scheduleSync();
-async function refreshUI(opts) {
+async function refreshUI(opts = {}) {
   const {
     sync = true,
     dashboard = true,
@@ -1220,12 +2422,12 @@ function _assertSaleFiguresPreserved(before, sale) {
 }
 
 async function migrateData() {
-  // â”€â”€ v9 migrations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── v9 migrations ────────────────────────────────────────────────
   // Runs on every startup; idempotent - safe to run multiple times.
   let fixed = 0;
 
   try {
-    // â”€â”€ 1. items: unify buy/sell fields â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── 1. items: unify buy/sell fields ────────────────────────────
     // Old: { buy, sell } for standard; { defaultBuy, defaultSell } for shoes
     // New: { buyPrice, sellPrice } for ALL items (unified)
     const items = await dbAll("items");
@@ -1306,7 +2508,7 @@ async function migrateData() {
     }
     console.log(`[MIGRATE v9] items: ${fixed} updated`);
 
-    // â”€â”€ 2. shoe_sizes: ensure all required fields â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── 2. shoe_sizes: ensure all required fields ──────────────────
     const sizes = await dbAll("shoe_sizes");
     let szFixed = 0;
     for (const sz of sizes) {
@@ -1365,7 +2567,7 @@ async function migrateData() {
         console.log(`[MIGRATE] wishlist vendorQuotes: ${wFixed} initialized`);
     }
 
-    // â”€â”€ 3. sales: normalize metadata only; never alter financial figures â”€
+    // ── 3. sales: normalize metadata only; never alter financial figures ─
     const sales = await dbAll("sales");
     let sFixed = 0;
     const salesChanges = [];
@@ -1413,7 +2615,7 @@ async function migrateData() {
     }
     console.log(`[MIGRATE v9] sales: ${sFixed} updated`);
 
-    // â”€â”€ 4. business_days: normalize to camelCase â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── 4. business_days: normalize to camelCase ───────────────────
     const bdays = await dbAll("business_days");
     let bdFixed = 0;
     for (const bd of bdays) {
@@ -1444,7 +2646,7 @@ async function migrateData() {
     }
     console.log(`[MIGRATE v9] business_days: ${bdFixed} updated`);
 
-    // â”€â”€ 5. finances: ensure required fields â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── 5. finances: ensure required fields ────────────────────────
     const finances = await dbAll("finances");
     let fFixed = 0;
     for (const f of finances) {
@@ -1486,23 +2688,44 @@ async function migrateData() {
 }
 
 // ===== STATE =====
-let types = [];
-let allItems = [];
-let activeTypeFilter = "all";
-let activeTrackingFilter = "all";
-let _inventoryVisibleItemCount = 50;
-let _inventoryListFilterKey = null;
-const INVENTORY_LIST_PAGE_SIZE = 50;
-let _pendingInventoryOperationCount = 0;
-let selectedEmoji = "ðŸ“¦";
 const currency = "KES";
-let currentDetailId = null;
-let _detailOpenGeneration = 0;
-let _restockViewGeneration = 0;
-let _stockListRenderGeneration = 0;
-let _stockMonitorRenderGeneration = 0;
 
 // ===== HELPERS =====
+function fmtN(n) {
+  return Number(n || 0).toLocaleString();
+}
+
+// ── Core utilities ─────────────────────────────────────────────────
+function escapeHtml(s) {
+  if (s == null) return "";
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sanitiseCode(raw) {
+  return (raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9\-.]/g, "");
+}
+
+function fmt(n) {
+  const cur = typeof currency !== "undefined" ? currency : "KES";
+  const val = parseFloat(n) || 0;
+  return (
+    cur +
+    " " +
+    val.toLocaleString("en-KE", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    })
+  );
+}
+
 function toast(msg, type = "") {
   const t = document.getElementById("toast");
   if (!t) return;
@@ -1513,23 +2736,10 @@ function toast(msg, type = "") {
     t.className = "toast";
   }, 2800);
 }
-function getTypeObj(name) {
-  return (
-    types.find((t) => t.name === name) || {
-      name,
-      emoji: "ðŸ“¦",
-      color: "#334155",
-    }
-  );
-}
+
 
 // ===== PAGES =====
 let _operationsMounted = false;
-let _activeFinanceTab = "ledger";
-let _activeFinanceSection = "";
-let _financeLogFilter = "all";
-let _inventoryMounted = false;
-let _activeInventoryTab = "stock";
 let _activeSalesTab = "sell";
 
 function saveLastView() {
@@ -1572,111 +2782,18 @@ function restoreLastView() {
   } catch (_) {}
 }
 
-function mountInventoryPage() {
-  if (_inventoryMounted) return;
-  const stockSlot = document.getElementById("inventory-stock-slot");
-  const wishSlot = document.getElementById("inventory-wishlist-slot");
-  const controlSlot = document.getElementById("inventory-stock-control-slot");
-  const addSlot = document.getElementById("inventory-add-slot");
-  const duplicatesSlot = document.getElementById("inventory-duplicates-slot");
-  const stockPage = document.getElementById("page-list");
-  const wishPage = document.getElementById("page-wishlist");
-  const addPage = document.getElementById("page-add");
-  if (
-    !stockSlot ||
-    !wishSlot ||
-    !controlSlot ||
-    !addSlot ||
-    !duplicatesSlot ||
-    !stockPage ||
-    !wishPage ||
-    !addPage
-  )
-    return;
 
-  [stockPage, wishPage, addPage].forEach((page) => {
-    page.classList.remove("active");
-    page.classList.add("inv-module");
-  });
-  const stockActions = stockPage.querySelector(".inventory-floating-actions");
-  stockSlot.appendChild(stockPage);
-  wishSlot.appendChild(wishPage);
-  addSlot.appendChild(addPage);
-  if (stockActions) document.body.appendChild(stockActions);
-  _inventoryMounted = true;
-}
 
-function showInventoryTab(tab) {
-  const nextTab = [
-    "stock",
-    "stock-control",
-    "wishlist",
-    "add",
-    "duplicates",
-  ].includes(tab)
-    ? tab
-    : tab === "monitor"
-      ? "stock-control"
-      : "stock";
-  if (nextTab !== _activeInventoryTab)
-    dismissTransientWindows("inventory");
-  _activeInventoryTab = nextTab;
-  mountInventoryPage();
-  const selectedTab =
-    _activeInventoryTab === "add" ? "stock" : _activeInventoryTab;
-  ["stock", "stock-control", "wishlist", "add", "duplicates"].forEach((name) => {
-    const btn = document.getElementById("inventory-tab-" + name);
-    const slot = document.getElementById("inventory-" + name + "-slot");
-    if (btn) btn.classList.toggle("active", name === selectedTab);
-    if (slot) slot.classList.toggle("active", name === _activeInventoryTab);
-    if (btn) btn.setAttribute("aria-selected", String(name === selectedTab));
-  });
-  const sub = document.getElementById("inventory-sub");
-  if (sub) {
-    sub.textContent =
-      {
-        stock:
-          "Browse products currently in stock, check quantities, and update item details.",
-        "stock-control":
-          "Review items that are out of stock or need attention.",
-        wishlist: "Keep a list of products you may want to purchase.",
-        add: "Add a new product or record incoming stock.",
-        duplicates: "Review matching inventory records and choose how to resolve them.",
-      }[_activeInventoryTab] || "";
-  }
-  if (_activeInventoryTab === "stock") renderList();
-  if (
-    _activeInventoryTab === "wishlist" &&
-    typeof showWishlistSection === "function"
-  )
-    showWishlistSection("list");
-  if (_activeInventoryTab === "stock-control") renderStockMonitor();
-  if (_activeInventoryTab === "duplicates") {
-    renderDuplicateReviewPage().catch((error) => {
-      console.error("[inventory] duplicate review failed to load:", error);
-      toast("Could not load duplicate review: " + (error.message || String(error)), "err");
-    });
-  }
-  if (_activeInventoryTab === "add") {
-    renderTypeSelect();
-    updateProfitPreview();
-    onTypeChange();
-  }
-  saveLastView();
-}
 
-function showStockControlTab(tab) {
-  showInventoryTab(tab === "wishlist" ? "wishlist" : "stock-control");
-}
+
+
 
 function mountOperationsPage() {
   if (_operationsMounted) return;
   const financesSlot = document.getElementById("ops-finances-slot");
-  const entrySlot = document.getElementById("finance-entry-slot");
-  const logSlot = document.getElementById("finance-log-slot");
   const dayPage = document.getElementById("page-day");
   const ledgerPage = document.getElementById("page-business-ledger");
-  if (!financesSlot || !entrySlot || !logSlot || !dayPage || !ledgerPage) return;
+  if (!financesSlot || !dayPage || !ledgerPage) return;
 
   dayPage.classList.remove("active");
   ledgerPage.classList.remove("active");
@@ -1685,52 +2802,19 @@ function mountOperationsPage() {
   financesSlot.appendChild(ledgerPage);
   financesSlot.appendChild(dayPage);
   const ledgerEntryPanel = document.getElementById("ledger-entry-panel");
-  if (ledgerEntryPanel) entrySlot.appendChild(ledgerEntryPanel);
+  const cashFlowFormSlot = document.getElementById("day-cash-flow-form-slot");
+  if (ledgerEntryPanel && cashFlowFormSlot)
+    cashFlowFormSlot.appendChild(ledgerEntryPanel);
   _operationsMounted = true;
-}
-
-function showFinanceTab(tab) {
-  mountOperationsPage();
-  const allowed = ["ledger", "day", "entry", "log"];
-  const activeTab = allowed.includes(tab) ? tab : "ledger";
-  _activeFinanceTab = activeTab;
-  const ledgerPage = document.getElementById("page-business-ledger");
-  const dayPage = document.getElementById("page-day");
-  const entrySlot = document.getElementById("finance-entry-slot");
-  const logSlot = document.getElementById("finance-log-slot");
-  if (ledgerPage) ledgerPage.classList.toggle("active", activeTab === "ledger");
-  if (dayPage) dayPage.classList.toggle("active", activeTab === "day");
-  if (entrySlot) {
-    entrySlot.hidden = activeTab !== "entry";
-    if (activeTab === "entry") {
-      entrySlot.querySelector("#ledger-entry-panel")?.removeAttribute("hidden");
-      if (!_activeFinanceSection) filterBalanceSheetEntryTypes(null);
-    }
-  }
-  if (logSlot) logSlot.hidden = activeTab !== "log";
-  for (const name of allowed) {
-    const button = document.getElementById("finance-tab-" + name);
-    if (button) {
-      const selected = name === activeTab;
-      button.classList.toggle("active", selected);
-      button.setAttribute("aria-selected", selected ? "true" : "false");
-    }
-  }
-  if (activeTab === "day") {
-    updateDayLiveStats();
-    renderDaySessionsList();
-    renderDayState();
-  } else if (activeTab === "ledger") {
-    renderBusinessLedger();
-  } else if (activeTab === "log") {
-    renderFinanceLog();
-  }
-  saveLastView();
 }
 
 function showOperationsTab() {
   mountOperationsPage();
-  showFinanceTab(_activeFinanceTab);
+  updateDayLiveStats();
+  renderDaySessionsList();
+  renderDayState();
+  renderBusinessLedger();
+  saveLastView();
 }
 
 function resolvePageRoute(id) {
@@ -1794,1693 +2878,102 @@ function showPage(id) {
 // Guard: wrap showPage to enforce tab access by role
 // Defined immediately after showPage so _origShowPage is available at startup
 const _origShowPage = showPage;
-function dismissTransientWindows(destination) {
-  _stockListRenderGeneration += 1;
-  _stockMonitorRenderGeneration += 1;
-  if (destination !== "item-detail") {
-    _detailOpenGeneration += 1;
-    document
-      .getElementById("detail-sheet")
-      ?.classList.remove("active", "open");
-    const restockPanel = document.getElementById("restock-panel");
-    if (restockPanel) restockPanel.style.display = "none";
-    currentDetailId = null;
-  }
-  if (destination !== "sell-form") {
-    if (typeof closeSellModal === "function") closeSellModal(true);
-    document
-      .getElementById("sell-modal")
-      ?.classList.remove("active", "open");
-  }
-  if (typeof closeInventoryItemMenu === "function")
-    closeInventoryItemMenu();
-  if (typeof closeShoeSizeActions === "function") closeShoeSizeActions();
-  if (typeof closeBulkShoeRestock === "function") closeBulkShoeRestock();
-  if (typeof closeStockMonitor === "function") closeStockMonitor();
-  if (typeof closeWishlistDetail === "function") closeWishlistDetail();
-  if (typeof closePhotoImport === "function") closePhotoImport();
-  if (typeof closeSaleDetailSheet === "function") closeSaleDetailSheet();
-  if (typeof closePastSessionSheet === "function") closePastSessionSheet();
-  if (typeof closeDuplicateDecisionDialog === "function")
-    closeDuplicateDecisionDialog();
-  document
-    .querySelectorAll(".sheet-overlay.open, .sheet-overlay.active")
-    .forEach((sheet) => {
-      sheet.classList.remove("open", "active");
-    });
-}
-
 showPage = function (id) {
   if (typeof window.persistSalesCartDraft === "function")
     window.persistSalesCartDraft();
-  if (!currentUser) {
-    const login = document.getElementById("login-screen");
-    if (login) login.style.display = "flex";
-    return;
-  }
   if (currentUser && !userCanAccessNav(id, currentUser)) {
     toast("Access denied", "err");
     return;
   }
   if (currentUser) localStorage.setItem(KEY_LAST_PAGE, navAccessKey(id));
   clearDayTabLocks();
-  dismissTransientWindows(resolvePageRoute(id));
   _origShowPage(id);
 };
 
-function navigateToInventory() {
-  if (typeof closeSheet === "function") closeSheet();
-  if (typeof closeSellModal === "function") closeSellModal();
-  if (typeof closeShoeSizeActions === "function") closeShoeSizeActions();
-  if (typeof closeBulkShoeRestock === "function") closeBulkShoeRestock();
-  if (typeof closeStockMonitor === "function") closeStockMonitor();
-  if (typeof closeWishlistDetail === "function") closeWishlistDetail();
-  if (typeof closePhotoImport === "function") closePhotoImport();
-  if (typeof closeSaleDetailSheet === "function") closeSaleDetailSheet();
-  if (typeof closePastSessionSheet === "function") closePastSessionSheet();
-  if (typeof closeDuplicateDecisionDialog === "function")
-    closeDuplicateDecisionDialog();
-  document
-    .querySelectorAll(".sheet-overlay.open, .sheet-overlay.active")
-    .forEach((sheet) => {
-      sheet.classList.remove("open");
-      sheet.classList.remove("active");
-    });
-
-  _selectedShoeSize = null;
-  _selectedShoeSizes.clear();
-  _activeInventoryTab = "stock";
-  showPage("inventory");
-}
-window.navigateToInventory = navigateToInventory;
-
-function navigateToStock() {
-  goDashNav("stock");
-}
-window.navigateToStock = navigateToStock;
 
 // ===== TYPES =====
-const DEFAULT_TYPES = [
-  {
-    name: "Footwear",
-    emoji: "ðŸ‘Ÿ",
-    color: "#1e3a5f",
-    active: true,
-    parentId: null,
-    isFootwear: true,
-    sortOrder: 1,
-  },
-  {
-    name: "Clothes",
-    emoji: "ðŸ‘•",
-    color: "#2d1b4e",
-    active: true,
-    parentId: null,
-    isFootwear: false,
-    sortOrder: 2,
-  },
-  {
-    name: "Plastics",
-    emoji: "ðŸª£",
-    color: "#1a3a2a",
-    active: true,
-    parentId: null,
-    isFootwear: false,
-    sortOrder: 3,
-  },
-  {
-    name: "Gas",
-    emoji: "â›½",
-    color: "#1e7a3e",
-    active: true,
-    parentId: null,
-    isFootwear: false,
-    sortOrder: 4,
-  },
-  {
-    name: "Electronics",
-    emoji: "ðŸ“±",
-    color: "#1e2a3a",
-    active: true,
-    parentId: null,
-    isFootwear: false,
-    sortOrder: 5,
-  },
-  {
-    name: "Food",
-    emoji: "ðŸ±",
-    color: "#3a2a1a",
-    active: true,
-    parentId: null,
-    isFootwear: false,
-    sortOrder: 6,
-  },
-  {
-    name: "Cosmetics",
-    emoji: "ðŸ’„",
-    color: "#3a1a2a",
-    active: true,
-    parentId: null,
-    isFootwear: false,
-    sortOrder: 7,
-  },
-  {
-    name: "General",
-    emoji: "ðŸ“¦",
-    color: "#1e293b",
-    active: true,
-    parentId: null,
-    isFootwear: false,
-    sortOrder: 8,
-  },
-];
 
-async function normalizeTypeRecords() {
-  types = await dbAll("types");
-  for (const t of types) {
-    let changed = false;
-    if (t.active == null) {
-      t.active = true;
-      changed = true;
-    }
-    if (t.parentId === undefined || t.parentId === "") {
-      if (t.parentId !== null) {
-        t.parentId = null;
-        changed = true;
-      }
-    } else {
-      const pid = _normTypeId(t.parentId);
-      if (pid !== t.parentId) {
-        t.parentId = pid;
-        changed = true;
-      }
-    }
-    if (t.isFootwear == null) {
-      t.isFootwear = _legacyFootwearName(t.name);
-      changed = true;
-    }
-    if (t.sortOrder == null) {
-      t.sortOrder = t.id || 0;
-      changed = true;
-    }
-    if (changed) await dbPut("types", t);
-  }
-  types = await dbAll("types");
-}
 
-async function loadTypes() {
-  try {
-    types = await dbAll("types");
-    if (types.length === 0) {
-      for (const t of DEFAULT_TYPES) await dbAdd("types", { ...t });
-      types = await dbAll("types");
-    }
-    await normalizeTypeRecords();
-    if (!types.some((t) => isFootwearType(t.name))) {
-      await dbAdd("types", { ...DEFAULT_TYPES[0] });
-      types = await dbAll("types");
-      await normalizeTypeRecords();
-    }
-    renderAllTypeDropdowns();
-  } catch (e) {
-    console.error("[loadTypes]", e);
-    toast("Error: " + e.message, "err");
-  }
-}
 
-function _categoryHasActiveChildren(typeId) {
-  return _activeChildTypes(typeId).length > 0;
-}
 
-function _activeChildTypes(parentId) {
-  return types
-    .filter(
-      (t) => _typeParentMatches(t.parentId, parentId) && isCategoryActive(t),
-    )
-    .sort(_sortTypes);
-}
 
-function _typePathToRoot(typeName) {
-  const rec = getTypeRecord(typeName);
-  if (!rec) return [];
-  return [...getCategoryAncestors(rec).reverse(), rec];
-}
 
-function _typePathFromId(typeId) {
-  const rec = getTypeById(typeId);
-  if (!rec) return [];
-  return [...getCategoryAncestors(rec).reverse(), rec];
-}
 
-function _getCascadePathFromWrap(wrap) {
-  if (!wrap) return [];
-  try {
-    return JSON.parse(wrap.dataset.pathIds || "[]")
-      .map((n) => _normTypeId(n))
-      .filter((id) => id != null);
-  } catch (_) {
-    return [];
-  }
-}
 
-function _setCascadePathOnWrap(wrap, ids) {
-  if (wrap) wrap.dataset.pathIds = JSON.stringify(ids || []);
-}
 
-function _syncCascadeValueEl(config, rec) {
-  const el = config.valueEl;
-  if (!el || !rec) {
-    if (el) el.value = "";
-    return;
-  }
-  const val = config.valueMode === "id" ? String(rec.id) : rec.name;
-  if (el.tagName === "SELECT") {
-    let opt = Array.from(el.options).find((o) => o.value === val);
-    if (!opt) {
-      opt = document.createElement("option");
-      opt.value = val;
-      opt.textContent = val;
-      el.appendChild(opt);
-    }
-    el.value = val;
-  } else {
-    el.value = val;
-  }
-}
+
+
+
+
+
+
+
+
+
+
 
 /** Committed category from cascade (hidden field or completed path). */
-function getCascadeCommittedValue(idPrefix, opts) {
-  const requireLeaf = opts?.requireLeaf !== false;
-  const valueMode = opts?.valueMode || "name";
-  const valueEl = document.getElementById(idPrefix);
-  const wrap = document.getElementById(idPrefix + "-cascade");
-  const direct = (valueEl?.value || "").trim();
-  if (direct) return direct;
-  if (!wrap) return "";
-  const pathIds = _getCascadePathFromWrap(wrap);
-  if (!pathIds.length) return "";
-  const deepest = getTypeById(pathIds[pathIds.length - 1]);
-  if (!deepest) return "";
-  if (requireLeaf && _categoryHasActiveChildren(deepest.id)) return "";
-  return valueMode === "id" ? String(deepest.id) : deepest.name;
-}
 
-function _resolveCascadePathIds(config, selectedValue, preservePath) {
-  const wrap = config.wrap;
-  if (selectedValue) {
-    if (config.valueMode === "id") {
-      const path = _typePathFromId(_normTypeId(selectedValue));
-      const ids = path.map((x) => x.id);
-      _setCascadePathOnWrap(wrap, ids);
-      return ids;
-    }
-    const path = _typePathToRoot(selectedValue);
-    const ids = path.map((x) => x.id);
-    _setCascadePathOnWrap(wrap, ids);
-    return ids;
-  }
-  if (preservePath) return _getCascadePathFromWrap(wrap);
-  _setCascadePathOnWrap(wrap, []);
-  return [];
-}
 
-function _updateCascadeBreadcrumb(config, pathIds, committed) {
-  const breadcrumb = config.breadcrumbEl;
-  if (!breadcrumb) return;
-  const pathRecs = pathIds.map((id) => getTypeById(id)).filter(Boolean);
-  if (committed && pathRecs.length) {
-    breadcrumb.hidden = false;
-    breadcrumb.textContent = pathRecs
-      .map((t) => (t.emoji || "ðŸ“¦") + " " + t.name)
-      .join(" > ");
-  } else if (pathRecs.length) {
-    breadcrumb.hidden = false;
-    breadcrumb.textContent =
-      pathRecs.map((t) => (t.emoji || "ðŸ“¦") + " " + t.name).join(" > ") +
-      " >...";
-  } else {
-    breadcrumb.hidden = true;
-    breadcrumb.textContent = "";
-  }
-}
 
-function _catPickBtnHtml(placeholder, selected) {
-  if (selected && selected.name) {
-    return (
-      '<span class="cat-pick-val">' +
-      (selected.emoji || "ðŸ“¦") +
-      " " +
-      escapeHtml(selected.name) +
-      "</span>" +
-      '<span class="cat-pick-chevron" aria-hidden="true"><i class="fa-solid fa-chevron-right"></i></span>'
-    );
-  }
-  return (
-    '<span class="cat-pick-ph">' +
-    escapeHtml(placeholder) +
-    "</span>" +
-    '<span class="cat-pick-chevron" aria-hidden="true"><i class="fa-solid fa-chevron-right"></i></span>'
-  );
-}
 
-function _appendCascadePickButton(
-  wrap,
-  config,
-  depth,
-  parentId,
-  currentId,
-  currentRec,
-) {
-  const ph0 = config.placeholder || "Choose category...";
-  const phN = config.placeholderSub || "Choose sub-category...";
-  const placeholder = depth === 0 ? ph0 : phN;
-  const children = _activeChildTypes(parentId);
-  const useNativeSelect = ["f-type", "off-type"].includes(config.idPrefix);
-  const step = document.createElement("div");
-  step.className = "add-cascade-step";
-  if (depth > 0 && !useNativeSelect) {
-    const lbl = document.createElement("span");
-    lbl.className = "add-cascade-step-lbl";
-    lbl.textContent = depth === 1 ? "Sub-category" : "Sub-category " + depth;
-    step.appendChild(lbl);
-  }
 
-  const onSelect = (id) => {
-    const newPath = _getCascadePathFromWrap(wrap).slice(0, depth);
-    if (id) newPath.push(_normTypeId(id));
-    _setCascadePathOnWrap(wrap, newPath);
-    syncAddCascadeFootwearDataset(newPath);
-    const deepest = newPath.length
-      ? getTypeById(newPath[newPath.length - 1])
-      : null;
-    if (
-      deepest &&
-      (!config.requireLeaf || !_categoryHasActiveChildren(deepest.id))
-    ) {
-      _syncCascadeValueEl(config, deepest);
-    } else if (config.requireLeaf) {
-      if (config.valueEl) config.valueEl.value = "";
-    }
-    if (config.idPrefix === "f-type")
-      applyAddFormFootwearUI(isAddFormFootwearContext());
-    let rerenderValue = "";
-    if (
-      config.requireLeaf &&
-      deepest &&
-      !_categoryHasActiveChildren(deepest.id)
-    ) {
-      rerenderValue =
-        config.valueMode === "id" ? String(deepest.id) : deepest.name;
-    } else if (config.valueEl && config.valueEl.value) {
-      rerenderValue = config.valueEl.value;
-    }
-    config.rerender(rerenderValue, { preservePath: true });
-    syncAddCascadeFootwearDataset(newPath);
-    if (config.idPrefix === "f-type") onTypeChange();
-  };
 
-  if (useNativeSelect) {
-    const select = document.createElement("select");
-    select.className = "add-select cat-pick-native";
-    select.id = config.idPrefix + (depth === 0 ? "-parent" : "-sub-" + depth);
-    select.setAttribute("data-depth", String(depth));
-    select.setAttribute(
-      "aria-label",
-      depth === 0 ? "Category" : "Sub-category",
-    );
-    const placeholderOption = document.createElement("option");
-    placeholderOption.value = "";
-    placeholderOption.textContent = placeholder;
-    select.appendChild(placeholderOption);
-    children.forEach((child) => {
-      const option = document.createElement("option");
-      option.value = String(child.id);
-      option.textContent = (child.emoji || "ðŸ“¦") + " " + child.name;
-      select.appendChild(option);
-    });
-    select.value = currentId != null ? String(currentId) : "";
-    select.addEventListener("change", () => onSelect(select.value));
-    step.appendChild(select);
-  } else {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "cat-pick-btn" + (currentRec ? " has-value" : "");
-    btn.id = config.idPrefix + (depth === 0 ? "-parent" : "-sub-" + depth);
-    btn.setAttribute("data-depth", String(depth));
-    btn.innerHTML = currentRec
-      ? _catPickBtnHtml("", { name: currentRec.name, emoji: currentRec.emoji })
-      : _catPickBtnHtml(placeholder, null);
-    btn.addEventListener("click", () => {
-      if (!children.length) {
-        toast(
-          depth === 0 ? "No categories available" : "No sub-categories here",
-          "err",
-        );
-        return;
-      }
-      let subtitle =
-        depth === 0 ? "Pick the main category" : "Pick the next level";
-      if (parentId) {
-        const parentRec = getTypeById(parentId);
-        if (parentRec)
-          subtitle =
-            "Under: " + (parentRec.emoji || "ðŸ“¦") + " " + parentRec.name;
-      }
-      openCategoryPicker({
-        compact: config.idPrefix === "wish-type",
-        title: depth === 0 ? "Choose category" : "Choose sub-category",
-        subtitle,
-        items: children.map((t) => ({
-          id: String(t.id),
-          name: t.name,
-          emoji: t.emoji || "ðŸ“¦",
-          hint: _categoryHasActiveChildren(t.id)
-            ? "Has more sub-categories"
-            : "Use this category",
-          hasChildren: _categoryHasActiveChildren(t.id),
-        })),
-        currentId: currentId ? String(currentId) : "",
-        allowClear: true,
-        onSelect,
-      });
-    });
-    step.appendChild(btn);
-  }
 
-  wrap.appendChild(step);
-}
 
-function renderCategoryCascade(config, selectedValue, opts) {
-  const wrap = config.wrap;
-  if (!wrap) return;
-  const preservePath = !!(opts && opts.preservePath);
-  const pathIds = _resolveCascadePathIds(config, selectedValue, preservePath);
 
-  wrap.innerHTML = "";
-  let parentId = null;
-  let depth = 0;
 
-  while (depth < pathIds.length) {
-    const rec = getTypeById(pathIds[depth]);
-    if (!rec) break;
-    _appendCascadePickButton(wrap, config, depth, parentId, rec.id, rec);
-    parentId = rec.id;
-    depth += 1;
-  }
 
-  if (_activeChildTypes(parentId).length) {
-    _appendCascadePickButton(wrap, config, depth, parentId, null, null);
-  }
 
-  const deepestId = pathIds.length ? pathIds[pathIds.length - 1] : null;
-  const deepestRec = deepestId ? getTypeById(deepestId) : null;
-  const isComplete =
-    deepestRec &&
-    (!config.requireLeaf || !_categoryHasActiveChildren(deepestId));
 
-  if (isComplete) {
-    _syncCascadeValueEl(config, deepestRec);
-  } else if (config.requireLeaf && config.valueEl) {
-    config.valueEl.value = "";
-  }
 
-  _updateCascadeBreadcrumb(
-    config,
-    pathIds,
-    !!(isComplete && config.valueEl && config.valueEl.value),
-  );
-  wrap.classList.toggle("is-locked", !!config.locked);
 
-  if (config.idPrefix === "f-type") syncAddCascadeFootwearDataset(pathIds);
 
-  if (!(opts && opts.skipChange) && config.onChange) config.onChange();
-}
 
-function _makeCascadeConfig(base) {
-  const idPrefix = base.idPrefix || "cat";
-  const wrap = base.wrap || document.getElementById(idPrefix + "-cascade");
-  return {
-    wrap,
-    valueEl: base.valueEl,
-    valueMode: base.valueMode || "name",
-    requireLeaf: base.requireLeaf !== false,
-    breadcrumbEl:
-      base.breadcrumbEl || document.getElementById(idPrefix + "-breadcrumb"),
-    idPrefix,
-    placeholder: base.placeholder || "Choose category...",
-    placeholderSub: base.placeholderSub || "Choose sub-category...",
-    locked: !!base.locked,
-    onChange: base.onChange || null,
-    rerender(selectedValue, opts) {
-      renderCategoryCascade(this, selectedValue, opts);
-    },
-  };
-}
 
-function mountCategoryCascadeField(opts) {
-  if (!opts || !opts.valueEl) return;
-  const idPrefix = opts.idPrefix || opts.valueEl.id;
-  let wrap = opts.wrap || document.getElementById(idPrefix + "-cascade");
-  if (!wrap && opts.valueEl.parentNode) {
-    wrap = document.createElement("div");
-    wrap.id = idPrefix + "-cascade";
-    wrap.className = "add-cascade";
-    opts.valueEl.classList.add("cat-pick-hidden-select");
-    opts.valueEl.parentNode.insertBefore(wrap, opts.valueEl);
-  }
-  opts.valueEl.classList.add("cat-pick-hidden-select");
-  opts.valueEl.setAttribute("tabindex", "-1");
-  opts.valueEl.setAttribute("aria-hidden", "true");
-  const config = _makeCascadeConfig({ ...opts, wrap, idPrefix });
-  renderCategoryCascade(config, opts.valueEl.value || "", { skipChange: true });
-  return config;
-}
 
-function mountWishTypeCascade() {
-  mountCategoryCascadeField({
-    wrap: document.getElementById("wish-type-cascade"),
-    valueEl: document.getElementById("wish-type"),
-    breadcrumbEl: document.getElementById("wish-type-breadcrumb"),
-    idPrefix: "wish-type",
-    valueMode: "name",
-    requireLeaf: true,
-    placeholder: "Category...",
-  });
-}
 
-function mountOffTypeCascade() {
-  mountCategoryCascadeField({
-    wrap: document.getElementById("off-type-cascade"),
-    valueEl: document.getElementById("off-type"),
-    idPrefix: "off-type",
-    valueMode: "name",
-    requireLeaf: true,
-    placeholder: "Category?",
-    placeholderSub: "Sub-category?",
-  });
-}
 
-function mountNewSubParentCascade() {
-  mountCategoryCascadeField({
-    wrap: document.getElementById("new-sub-parent-cascade"),
-    valueEl: document.getElementById("new-sub-parent"),
-    breadcrumbEl: document.getElementById("new-sub-parent-breadcrumb"),
-    idPrefix: "new-sub-parent",
-    valueMode: "id",
-    requireLeaf: false,
-    placeholder: "Parent category (optional - leave blank for top-level)",
-  });
-}
 
-function renderAddTypeCascade(selectedTypeName, opts) {
-  const hidden = UI.el("f-type");
-  if (!hidden) return;
-  const config = _makeCascadeConfig({
-    wrap: document.getElementById("f-type-cascade"),
-    valueEl: hidden,
-    valueMode: "name",
-    requireLeaf: true,
-    breadcrumbEl: document.getElementById("f-type-breadcrumb"),
-    idPrefix: "f-type",
-    locked: hidden.disabled,
-    placeholder: "Category?",
-    placeholderSub: "Sub-category?",
-    // Do not close over opts.skipTypeChange - config.rerender() reuses this callback after
-    // renderTypeSelect({ skipTypeChange: true }), which would block onTypeChange forever.
-    onChange: () => onTypeChange(),
-  });
-  const selectedName =
-    selectedTypeName != null ? selectedTypeName : hidden.value || "";
-  const cascadeOpts = Object.assign({}, opts || {}, {
-    skipChange: !!(opts && opts.skipTypeChange),
-  });
-  renderCategoryCascade(config, selectedName, cascadeOpts);
-}
 
-function closeCategoryPicker() {
-  const el = document.getElementById("category-picker-sheet");
-  if (el) el.remove();
-}
-window.closeCategoryPicker = closeCategoryPicker;
 
-function openCategoryPicker(opts) {
-  closeCategoryPicker();
-  const items = (opts && opts.items) || [];
-  const sheet = document.createElement("div");
-  sheet.id = "category-picker-sheet";
-  sheet.className =
-    "cat-picker-overlay" + (opts.compact ? " cat-picker-compact" : "");
-  sheet.setAttribute("role", "dialog");
-  sheet.setAttribute("aria-modal", "true");
-
-  const renderList = (filter) => {
-    const q = (filter || "").trim().toLowerCase();
-    const filtered = q
-      ? items.filter((it) => (it.name || "").toLowerCase().includes(q))
-      : items;
-    if (!filtered.length) {
-      return '<div class="cat-picker-empty">No categories match your search.</div>';
-    }
-    return filtered
-      .map((it) => {
-        const depth = it.depth || 0;
-        const pad = depth
-          ? ' style="padding-left:' + (12 + depth * 14) + 'px;"'
-          : "";
-        const sel =
-          String(opts.currentId || "") === String(it.id) ? " selected" : "";
-        return (
-          '<button type="button" class="cat-picker-item' +
-          sel +
-          '" data-id="' +
-          escapeHtml(String(it.id)) +
-          '"' +
-          pad +
-          ">" +
-          '<span class="cat-picker-emoji">' +
-          (it.emoji || "ðŸ“¦") +
-          "</span>" +
-          '<span class="cat-picker-body">' +
-          '<span class="cat-picker-name">' +
-          escapeHtml(it.name || "") +
-          "</span>" +
-          (it.hint
-            ? '<span class="cat-picker-hint">' + escapeHtml(it.hint) + "</span>"
-            : "") +
-          "</span>" +
-          (it.hasChildren ? '<span class="cat-picker-tag">Sub</span>' : "") +
-          "</button>"
-        );
-      })
-      .join("");
-  };
-
-  sheet.innerHTML =
-    '<div class="cat-picker-panel">' +
-    '<div class="cat-picker-handle"></div>' +
-    '<div class="cat-picker-header">' +
-    '<div class="cat-picker-title">' +
-    escapeHtml(opts.title || "Choose category") +
-    "</div>" +
-    (opts.subtitle
-      ? '<div class="cat-picker-sub">' + escapeHtml(opts.subtitle) + "</div>"
-      : "") +
-    "</div>" +
-    '<div class="cat-picker-search-wrap">' +
-    '<i class="fa-solid fa-magnifying-glass cat-picker-search-icon"></i>' +
-    '<input type="search" class="cat-picker-search" placeholder="Search categories..." autocomplete="off" spellcheck="false">' +
-    "</div>" +
-    '<div class="cat-picker-list">' +
-    renderList("") +
-    "</div>" +
-    (opts.allowClear
-      ? '<button type="button" class="cat-picker-clear">Clear selection</button>'
-      : "") +
-    '<button type="button" class="cat-picker-cancel">Cancel</button>' +
-    "</div>";
-
-  sheet.addEventListener("click", (e) => {
-    if (e.target === sheet) closeCategoryPicker();
-  });
-  sheet
-    .querySelector(".cat-picker-panel")
-    .addEventListener("click", (e) => e.stopPropagation());
-
-  const listEl = sheet.querySelector(".cat-picker-list");
-  const searchEl = sheet.querySelector(".cat-picker-search");
-
-  listEl.addEventListener("click", (e) => {
-    const btn = e.target.closest(".cat-picker-item");
-    if (!btn) return;
-    const id = btn.getAttribute("data-id");
-    closeCategoryPicker();
-    if (opts.onSelect) opts.onSelect(id || "");
-  });
-
-  searchEl.addEventListener("input", () => {
-    listEl.innerHTML = renderList(searchEl.value);
-  });
-
-  const clearBtn = sheet.querySelector(".cat-picker-clear");
-  if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
-      closeCategoryPicker();
-      if (opts.onSelect) opts.onSelect("");
-    });
-  }
-  sheet
-    .querySelector(".cat-picker-cancel")
-    .addEventListener("click", closeCategoryPicker);
-
-  document.body.appendChild(sheet);
-  requestAnimationFrame(() => {
-    sheet.classList.add("open");
-    if (opts.focusSearch) searchEl.focus();
-  });
-}
-window.openCategoryPicker = openCategoryPicker;
-
-function setAddFormSubtitle(text) {
-  const el = document.getElementById("add-form-sub");
-  if (!el) return;
-  const t = (text || "").trim();
-  el.textContent = t;
-  el.hidden = !t;
-}
-
-function setSaveBtnLabel(label, icon) {
-  const sb = UI.el("save-btn");
-  if (sb) {
-    const ic = icon || "fa-check";
-    sb.innerHTML = '<i class="fa-solid ' + ic + '"></i> ' + escapeHtml(label);
-  }
-  const saveOnlyBtn = UI.el("save-only-btn");
-  if (saveOnlyBtn) {
-    const editId = UI.el("edit-id")?.value || "";
-    saveOnlyBtn.hidden =
-      !!editId ||
-      label === "Save" ||
-      label === "Save new sizes";
-  }
-}
-
-function setRestockBanner(show, message) {
-  const banner = document.getElementById("restock-mode-banner");
-  if (!banner) return;
-  banner.style.display = "none";
-}
 
 const _RESTOCK_PRICING_TITLE =
   '<span class="add-step-badge">3</span> Stock &amp; pricing';
 const _RESTOCK_QTY_TITLE = "Add to stock";
 
-function _mountRestockPricingSection() {
-  const view = document.getElementById("restock-view");
-  const stdPricing = document.getElementById("std-pricing-section");
-  if (!view || !stdPricing) return;
-  if (!view.contains(stdPricing)) view.appendChild(stdPricing);
-  stdPricing.style.display = "block";
-  const shoePanel = document.getElementById("shoe-size-panel");
-  if (shoePanel) shoePanel.style.display = "none";
-}
 
-function _unmountRestockPricingSection() {
-  const flow = document.querySelector("#page-add .add-flow");
-  const stdPricing = document.getElementById("std-pricing-section");
-  if (!flow || !stdPricing) return;
-  const entryCard = flow.querySelector(".add-entry-card");
-  const view = document.getElementById("restock-view");
-  if (entryCard && view?.contains(stdPricing)) {
-    const footer = entryCard.querySelector(".add-footer");
-    entryCard.insertBefore(stdPricing, footer || null);
-  }
-  stdPricing.style.removeProperty("display");
-}
 
-function showRestockView(meta) {
-  const page = document.getElementById("page-add");
-  const view = document.getElementById("restock-view");
-  const flow = document.querySelector("#page-add .add-flow");
-  if (page) page.classList.add("restock-mode");
-  if (view) view.hidden = false;
-  if (flow) {
-    const entryCard = flow.querySelector(".add-entry-card");
-    if (entryCard) {
-      entryCard.style.removeProperty("display");
-      entryCard
-        .querySelectorAll(".add-entry-toolbar, .add-entry-fields, #shoe-size-panel")
-        .forEach((el) => {
-          el.style.display = "none";
-        });
-    }
-  }
-  _mountRestockPricingSection();
 
-  const setCell = (id, val) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = val != null && val !== "" ? val : "-";
-  };
-  setCell("rs-code", meta.code);
-  setCell("rs-name", meta.name);
-  const typeObj = meta.type ? getTypeObj(meta.type) : null;
-  setCell(
-    "rs-category",
-    typeObj ? (typeObj.emoji || "ðŸ“¦") + " " + meta.type : meta.type,
-  );
-  const sizeRow = document.getElementById("rs-size-row");
-  if (sizeRow) sizeRow.hidden = meta.size == null;
-  setCell("rs-size", meta.size != null ? String(meta.size) : "");
-  const stockEl = document.getElementById("rs-stock");
-  if (stockEl) {
-    const stock =
-      meta.stock != null && Number.isFinite(Number(meta.stock))
-        ? Math.max(0, Number(meta.stock))
-        : null;
-    const stockUnit = meta.stockUnit || "";
-    if (view) {
-      view.dataset.stock = stock == null ? "" : String(stock);
-      view.dataset.stockUnit = stockUnit;
-    }
-    stockEl.textContent = stock != null ? fmtN(stock) + stockUnit : "-";
-    stockEl.classList.toggle("rs-stock-out", stock === 0);
-    stockEl.classList.toggle("rs-stock-ok", stock != null && stock > 0);
-  }
-  setCell("rs-buy", meta.buy != null ? fmt(meta.buy) : "-");
-  setCell("rs-sell", meta.sell != null ? fmt(meta.sell) : "-");
 
-  setRestockBanner(false);
-  const ml = UI.el("form-mode-label");
-  if (ml) {
-    ml.hidden = false;
-    ml.textContent =
-      meta.size != null ? "Restock - Size " + meta.size : "Restock";
-  }
-  setAddFormSubtitle(
-    meta.code ? meta.code + (meta.name ? " - " + meta.name : "") : "",
-  );
 
-  const sizeLabel = meta.size != null ? String(meta.size) : "";
-  setSaveBtnLabel(
-    sizeLabel ? "RESTOCK (" + sizeLabel + ")" : "RESTOCK",
-    "fa-boxes-stacked",
-  );
-  const pricingTitle = document.querySelector(
-    "#std-pricing-section .add-card-title",
-  );
-  if (pricingTitle) pricingTitle.innerHTML = _RESTOCK_QTY_TITLE;
 
-  const qtyEl = UI.el("f-qty");
-  if (qtyEl) {
-    qtyEl.placeholder = "Qty to add *";
-    qtyEl.disabled = false;
-    qtyEl.style.opacity = "1";
-    qtyEl.style.cursor = "";
-  }
-  ["f-buy", "f-sell"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.disabled = false;
-      el.style.opacity = "1";
-      el.style.cursor = "";
-    }
-  });
-  updateRestockPreview();
-  const generation = ++_restockViewGeneration;
-  setTimeout(() => {
-    if (
-      generation === _restockViewGeneration &&
-      document.getElementById("page-add")?.classList.contains("active")
-    )
-      qtyEl?.focus();
-  }, 120);
-}
 
-function updateRestockPreview() {
-  const update = (inputId, containerId, outputId) => {
-    const input = document.getElementById(inputId);
-    const container = document.getElementById(containerId);
-    const output = document.getElementById(outputId);
-    if (!input || !container || !output || container.dataset.stock == null)
-      return;
-    const current = Math.max(0, Number(container.dataset.stock) || 0);
-    const added = Number(input.value);
-    const next = current + (Number.isInteger(added) && added > 0 ? added : 0);
-    output.textContent = fmtN(next) + (container.dataset.stockUnit || "");
-  };
-  update("f-qty", "restock-view", "rs-after-stock");
-  update("restock-qty", "restock-panel", "restock-after-stock");
-}
 
-function adjustRestockQty(inputId, amount) {
-  const input = document.getElementById(inputId);
-  if (!input) return;
-  const current = Number(input.value);
-  const next = Math.max(
-    0,
-    Math.min(
-      999999,
-      (Number.isInteger(current) && current > 0 ? current : 0) +
-        Number(amount || 0),
-    ),
-  );
-  input.value = next > 0 ? String(next) : "";
-  updateRestockPreview();
-  if (inputId === "f-qty") updateProfitPreview();
-}
-window.updateRestockPreview = updateRestockPreview;
-window.adjustRestockQty = adjustRestockQty;
 
-function hideRestockView() {
-  _restockViewGeneration += 1;
-  const page = document.getElementById("page-add");
-  if (page) page.classList.remove("restock-mode");
-  const view = document.getElementById("restock-view");
-  if (view) {
-    view.hidden = true;
-    delete view.dataset.stock;
-    delete view.dataset.stockUnit;
-  }
-  _unmountRestockPricingSection();
-  const flow = document.querySelector("#page-add .add-flow");
-  if (flow) {
-    const entryCard = flow.querySelector(".add-entry-card");
-    if (entryCard) {
-      entryCard.style.removeProperty("display");
-      entryCard
-        .querySelectorAll(".add-entry-toolbar, .add-entry-fields, #shoe-size-panel")
-        .forEach((el) => {
-          el.style.removeProperty("display");
-        });
-    }
-  }
-  const pricingTitle = document.querySelector(
-    "#std-pricing-section .add-card-title",
-  );
-  if (pricingTitle) pricingTitle.innerHTML = _RESTOCK_PRICING_TITLE;
-  const qtyEl = UI.el("f-qty");
-  if (qtyEl) qtyEl.placeholder = "How many items are in stock?";
-  if (typeof onTypeChange === "function") onTypeChange();
-}
 
-function resetShoeUiPanels() {
-  _shoeState.perSizeMode = false;
-  if (typeof setShoeMode === "function") setShoeMode("shared");
-  const picker = document.getElementById("shoe-size-picker");
-  if (picker) picker.hidden = true;
-  const sharedWrap = document.getElementById("shoe-shared-wrap");
-  const perSizeWrap = document.getElementById("shoe-per-size-wrap");
-  if (sharedWrap) sharedWrap.style.display = "block";
-  if (perSizeWrap) perSizeWrap.style.display = "none";
-  const szWrap = UI.el("shoe-rows-wrap");
-  if (!_isFootwearAddFormActive() && szWrap) szWrap.style.display = "none";
-  renderShoeSizeButtons();
-  showShoePricingPanel();
-}
 
-function setAddFormType(typeName, opts) {
-  const hidden = UI.el("f-type");
-  if (!hidden) return;
-  hidden.value = typeName || "";
-  renderAddTypeCascade(typeName || "", {
-    skipTypeChange: opts && opts.skipTypeChange,
-  });
-}
 
-function setAddTypeLocked(locked) {
-  const hidden = UI.el("f-type");
-  if (hidden) hidden.disabled = !!locked;
-  const wrap = document.getElementById("f-type-cascade");
-  if (wrap) wrap.classList.toggle("is-locked", !!locked);
-}
 
-function renderAllTypeDropdowns() {
-  renderAddTypeCascade(UI.el("f-type")?.value || "", { skipTypeChange: true });
-  mountWishTypeCascade();
-  mountOffTypeCascade();
-  mountNewSubParentCascade();
-  renderTypeChips();
-}
 
-function renderTypeSelect() {
-  renderAddTypeCascade(UI.el("f-type")?.value || "", { skipTypeChange: true });
-}
 
-function updateCategoryScrollButtons(navigation) {
-  const scroller = navigation.querySelector("[data-category-filter-scroll]");
-  const backwardButton = navigation.querySelector('[data-category-scroll="-1"]');
-  const forwardButton = navigation.querySelector('[data-category-scroll="1"]');
-  if (!scroller || !backwardButton || !forwardButton) return;
 
-  const maxScrollLeft = Math.max(
-    0,
-    scroller.scrollWidth - scroller.clientWidth,
-  );
-  backwardButton.disabled = maxScrollLeft <= 1 || scroller.scrollLeft <= 1;
-  forwardButton.disabled =
-    maxScrollLeft <= 1 || scroller.scrollLeft >= maxScrollLeft - 1;
-}
 
-window.addEventListener("resize", () => {
-  document
-    .querySelectorAll(".inventory-category-navigation")
-    .forEach(updateCategoryScrollButtons);
-});
 
-function handleCategoryScrollClick(event) {
-  const button = event.target.closest("[data-category-scroll]");
-  if (!button || button.disabled) return;
-  const navigation = button.closest(".inventory-category-navigation");
-  const scroller = navigation?.querySelector("[data-category-filter-scroll]");
-  if (!scroller) return;
 
-  const direction = Number(button.dataset.categoryScroll);
-  scroller.scrollBy({
-    left: direction * Math.max(scroller.clientWidth * 0.8, 120),
-    behavior: "auto",
-  });
-}
-
-document.addEventListener("click", handleCategoryScrollClick);
-
-function renderTypeChips() {
-  const chipContainers = document.querySelectorAll("[data-stocklist-chips]");
-  if (!chipContainers.length) return;
-  const topActive = types
-    .filter((t) => t.parentId == null && isCategoryActive(t))
-    .sort(_sortTypes);
-  const options = [
-    { value: "all", label: "All items" },
-    {
-      value: "incomplete",
-      label: "Incomplete",
-    },
-    ...topActive.map((type) => ({
-      value: type.name,
-      label: type.name,
-    })),
-  ];
-  const selectedOption =
-    options.find((option) => option.value === activeTypeFilter) || options[0];
-  const pinnedOption = options[0];
-  const scrollableOptions = options.slice(1);
-  if (activeTypeFilter !== selectedOption.value)
-    activeTypeFilter = selectedOption.value;
-  chipContainers.forEach((chips) => {
-    chips.innerHTML = `
-      <div class="inventory-category-filter-group">
-        <div class="inventory-category-navigation">
-          <button
-            type="button"
-            class="inventory-category-chip inventory-category-chip-pinned${activeTypeFilter === pinnedOption.value ? " active" : ""}"
-            data-type-filter="${escapeHtml(pinnedOption.value)}"
-            aria-pressed="${activeTypeFilter === pinnedOption.value}"
-          >${escapeHtml(pinnedOption.label)}</button>
-          <button
-            type="button"
-            class="inventory-category-scroll-button"
-            data-category-scroll="-1"
-            aria-label="Scroll categories backward"
-            title="Previous categories"
-            disabled
-          ><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
-          <div class="inventory-filter-bar" data-category-filter-scroll role="group" aria-label="Filter stock by category">
-          ${scrollableOptions
-            .map(
-              (option) => `
-                <button
-                  type="button"
-                  class="inventory-category-chip${activeTypeFilter === option.value ? " active" : ""}"
-                  data-type-filter="${escapeHtml(option.value)}"
-                  aria-pressed="${activeTypeFilter === option.value}"
-                >${escapeHtml(option.label)}</button>`,
-            )
-            .join("")}
-          </div>
-          <button
-            type="button"
-            class="inventory-category-scroll-button"
-            data-category-scroll="1"
-            aria-label="Scroll categories forward"
-            title="Next categories"
-            disabled
-          ><span aria-hidden="true">&gt;</span></button>
-        </div>
-      </div>`;
-    chips.querySelectorAll("[data-type-filter]").forEach((button) => {
-      button.addEventListener("click", () =>
-        setTypeFilter(button.dataset.typeFilter),
-      );
-    });
-    chips
-      .querySelectorAll(".inventory-category-navigation")
-      .forEach((navigation) => {
-        const scroller = navigation.querySelector(
-          "[data-category-filter-scroll]",
-        );
-        scroller.addEventListener(
-          "scroll",
-          () => updateCategoryScrollButtons(navigation),
-          { passive: true },
-        );
-        updateCategoryScrollButtons(navigation);
-      });
-  });
-}
-
-function setTrackingFilter(name) {
-  if (!["all", "record", "track"].includes(name)) return;
-  activeTrackingFilter = name;
-  renderList();
-}
-
-function setTypeFilter(name) {
-  activeTypeFilter = name;
-  renderList();
-  requestAnimationFrame(() => {
-    document
-      .querySelectorAll('[data-category-filter-scroll]')
-      .forEach((scroller) => {
-        const button = Array.from(
-          scroller.querySelectorAll("[data-type-filter]"),
-        ).find(
-          (chip) => chip.dataset.typeFilter === name,
-        );
-        if (!button) return;
-        const scrollerRect = scroller.getBoundingClientRect();
-        const buttonRect = button.getBoundingClientRect();
-        if (
-          buttonRect.left < scrollerRect.left ||
-          buttonRect.right > scrollerRect.right
-        ) {
-          scroller.scrollTo({
-            left:
-              scroller.scrollLeft +
-              buttonRect.left -
-              scrollerRect.left -
-              (scrollerRect.width - buttonRect.width) / 2,
-            behavior: "smooth",
-          });
-        }
-      });
-  });
-}
-
-async function renderCategorySettings() {
-  try {
-    types = await dbAll("types");
-    await normalizeTypeRecords();
-    renderAllTypeDropdowns();
-    // Populate saved Gemini key status
-    const saved = getGeminiKey();
-    const keyInp = document.getElementById("gemini-api-key-input");
-    if (keyInp) keyInp.value = saved ? saved.slice(0, 8) + "••••••••••••" : "";
-    _aiUpdateKeyUI(!!saved);
-    const list = document.getElementById("categories-list");
-    if (!list) return;
-    if (!types.length) {
-      list.innerHTML =
-        '<div style="color:var(--muted);font-size:13px;padding:8px;">No categories yet</div>';
-      return;
-    }
-    mountNewSubParentCascade();
-
-    const countDescendants = (id) => collectCategoryDescendantIds(id).length;
-
-    const rowHtml = (t, depth) => {
-      const active = t.active !== false;
-      const footwear = isFootwearType(t.name);
-      const subCount = countDescendants(t.id);
-      const pad = 12 + Math.min(depth, 12) * 14;
-      return (
-        '<div class="cat-row' +
-        (depth ? " cat-sub" : "") +
-        '" data-id="' +
-        t.id +
-        '" style="padding-left:' +
-        pad +
-        'px;">' +
-        '<div class="cat-row-main">' +
-        '<span class="cat-emoji">' +
-        (t.emoji || "ðŸ“¦") +
-        "</span>" +
-        '<div class="cat-info">' +
-        '<div class="cat-name">' +
-        escapeHtml(t.name) +
-        (depth
-          ? ' <span class="cat-subcount">L' + (depth + 1) + "</span>"
-          : "") +
-        (subCount
-          ? ' <span class="cat-subcount">' + subCount + " nested</span>"
-          : "") +
-        "</div>" +
-        '<div class="cat-meta">' +
-        (active ? "Active in dropdowns" : "Hidden from dropdowns") +
-        (footwear ? " - Size-grid mode" : "") +
-        "</div>" +
-        "</div>" +
-        '<div class="cat-toggles">' +
-        '<button type="button" class="cat-toggle' +
-        (active ? " on" : "") +
-        '" onclick="toggleCategoryActive(' +
-        t.id +
-        ')" title="Show in dropdowns">' +
-        (active ? "ON" : "OFF") +
-        "</button>" +
-        '<button type="button" class="cat-toggle foot' +
-        (footwear ? " on" : "") +
-        '" onclick="toggleCategoryFootwear(' +
-        t.id +
-        ')" title="Use shoe size grid">' +
-        "Sizes</button>" +
-        '<button type="button" class="type-del" onclick="deleteType(' +
-        t.id +
-        ')">X</button>' +
-        "</div>" +
-        "</div>" +
-        "</div>"
-      );
-    };
-
-    let html = "";
-    walkCategoryTree((rec, depth) => {
-      html += rowHtml(rec, depth);
-    });
-    list.innerHTML = html;
-  } catch (e) {
-    console.error("[renderCategorySettings]", e);
-    toast("Error loading categories: " + e.message, "err");
-  }
-}
-
-window.renderCategorySettings = renderCategorySettings;
-window.renderTypes = renderCategorySettings;
-
-async function toggleCategoryActive(id) {
-  const t = types.find((x) => x.id === id);
-  if (!t) return;
-  t.active = t.active === false;
-  await dbPut("types", t);
-  await loadTypes();
-  renderCategorySettings();
-}
-
-async function toggleCategoryFootwear(id) {
-  const t = types.find((x) => x.id === id);
-  if (!t) return;
-  t.isFootwear = !t.isFootwear;
-  await dbPut("types", t);
-  await loadTypes();
-  renderCategorySettings();
-  toast(
-    t.isFootwear
-      ? "Size-grid mode ON for " + t.name
-      : "Size-grid mode OFF for " + t.name,
-    "ok",
-  );
-}
-window.toggleCategoryActive = toggleCategoryActive;
-window.toggleCategoryFootwear = toggleCategoryFootwear;
-
-function pickEmoji(el) {
-  document.querySelectorAll(".ep").forEach((e) => e.classList.remove("sel"));
-  el.classList.add("sel");
-  selectedEmoji = el.dataset.e;
-}
 
 // Single "Add category" form covers both cases: no parent selected in the
 // cascade -> top-level category; parent selected -> sub-category under it
 // (replaces the old separate addType()/addSubCategory() + their two forms).
-async function addCategoryOrSub() {
-  try {
-    const name = (document.getElementById("new-type-name")?.value || "").trim();
-    if (!name) {
-      toast("Enter a category name", "err");
-      return;
-    }
-    if (types.find((t) => t.name.toLowerCase() === name.toLowerCase())) {
-      toast("Category already exists", "err");
-      return;
-    }
-
-    const parentRaw = document.getElementById("new-sub-parent")?.value;
-    const parentId = parentRaw ? parseInt(parentRaw, 10) : null;
-    const parent = parentId ? getTypeById(parentId) : null;
-
-    const isFootwear = parent
-      ? isFootwearType(parent.name)
-      : document.getElementById("new-type-footwear")?.checked || false;
-    const sortOrder = parentId
-      ? types.filter((t) => _typeParentMatches(t.parentId, parentId)).length + 1
-      : types.length + 1;
-
-    await dbAdd("types", {
-      name,
-      emoji: parent?.emoji || selectedEmoji,
-      color: parent?.color || "#1e293b",
-      active: true,
-      parentId,
-      isFootwear,
-      sortOrder,
-    });
-
-    document.getElementById("new-type-name").value = "";
-    const ft = document.getElementById("new-type-footwear");
-    if (ft) ft.checked = false;
-
-    await loadTypes();
-    renderCategorySettings();
-    toast(parentId ? "Sub-category added" : "Category added", "ok");
-  } catch (e) {
-    console.error("[addCategoryOrSub]", e);
-    toast("Error: " + e.message, "err");
-  }
-}
-window.addCategoryOrSub = addCategoryOrSub;
-
-async function deleteType(id) {
-  try {
-    const allItems = await dbAll("items");
-    const typeObj = getTypeById(id);
-    const descIds = collectCategoryDescendantIds(id);
-    const descRecords = descIds.map((did) => getTypeById(did)).filter(Boolean);
-    const namesToCheck = [
-      typeObj?.name,
-      ...descRecords.map((t) => t.name),
-    ].filter(Boolean);
-    const inUse = allItems.filter((i) => namesToCheck.includes(i.type)).length;
-    let msg = 'Delete "' + (typeObj ? typeObj.name : "this category") + '"?';
-    if (descIds.length)
-      msg +=
-        "\n\nAlso deletes " +
-        descIds.length +
-        " nested sub-categor" +
-        (descIds.length === 1 ? "y" : "ies") +
-        ".";
-    if (inUse > 0)
-      msg +=
-        "\n\n" +
-        inUse +
-        " item(s) still use these names - they will keep the label.";
-    if (!confirm(msg)) return;
-    for (const did of descIds) await dbDelete("types", did);
-    await dbDelete("types", id);
-    await loadTypes();
-    await renderCategorySettings();
-    await renderList();
-    await renderDashboard();
-    updateHeader();
-    toast("Category deleted", "ok");
-  } catch (e) {
-    console.error("[deleteType]", e);
-    toast("Error: " + e.message, "err");
-  }
-}
 
 // ===== PROFIT PREVIEW =====
-function updateProfitPreview() {
-  const buy = parsePriceInput(UI.el("f-buy")?.value) || 0;
-  const sell = parsePriceInput(UI.el("f-sell")?.value) || 0;
-  const sellMin = parsePriceInput(UI.el("f-sell-min")?.value) || 0;
-  const qty = parseInt(UI.el("f-qty")?.value) || 0;
-  const preview = UI.el("profit-preview");
-  if (!preview) return;
 
-  if (buy > 0 && sell > 0) {
-    const profitMax = sell - buy;
-    const profitMin = sellMin > 0 ? sellMin - buy : profitMax;
-    const hasRange = sellMin > 0 && sellMin < sell;
-    const marginMax = ((profitMax / sell) * 100).toFixed(1);
-    const colorMax = profitMax >= 0 ? "var(--green)" : "var(--red)";
-    const colorMin = profitMin >= 0 ? "var(--green)" : "var(--red)";
 
-    const ppProfit = document.getElementById("pp-profit");
-    const ppMargin = document.getElementById("pp-margin");
-    const ppTotal = document.getElementById("pp-total");
-    const ppTotalRow = document.getElementById("pp-total-row");
 
-    if (ppProfit) {
-      ppProfit.textContent = hasRange
-        ? (profitMin >= 0 ? "+" : "") +
-          fmt(profitMin) +
-          " “ " +
-          (profitMax >= 0 ? "+" : "") +
-          fmt(profitMax)
-        : (profitMax >= 0 ? "+" : "") + fmt(profitMax);
-      ppProfit.style.color = colorMin;
-    }
-    if (ppMargin) {
-      ppMargin.textContent = marginMax + "%";
-      ppMargin.style.color = profitMax >= 0 ? "var(--accent)" : "var(--red)";
-    }
 
-    if (qty > 0) {
-      if (ppTotal) {
-        ppTotal.textContent = hasRange
-          ? (profitMin >= 0 ? "+" : "") +
-            fmt(profitMin * qty) +
-            " “ " +
-            (profitMax >= 0 ? "+" : "") +
-            fmt(profitMax * qty)
-          : (profitMax >= 0 ? "+" : "") + fmt(profitMax * qty);
-        ppTotal.style.color = colorMin;
-      }
-      if (ppTotalRow) ppTotalRow.style.display = "";
-    } else {
-      if (ppTotalRow) ppTotalRow.style.display = "none";
-    }
 
-    const ppBuy = document.getElementById("pp-buy");
-    const ppSell = document.getElementById("pp-sell");
-    if (ppBuy) ppBuy.textContent = fmt(buy);
-    if (ppSell)
-      ppSell.textContent = hasRange
-        ? fmt(sellMin) + " “ " + fmt(sell)
-        : fmt(sell);
 
-    preview.style.display = "block";
-  } else {
-    preview.style.display = "none";
-  }
-}
 
-// ===== PHOTO STORAGE & COMPRESSION =====
-// Photos live in IndexedDB ("photos" store) as compressed data URLs (WebP or JPEG).
-// An in-memory cache keeps getItemPhoto/getWishPhoto synchronous for list rendering.
-const PHOTO_PRESETS = Object.freeze({
-  item: Object.freeze({
-    maxW: 512,
-    maxH: 512,
-    maxBytes: 80000,
-    minQuality: 0.4,
-  }),
-  wish: Object.freeze({
-    maxW: 480,
-    maxH: 480,
-    maxBytes: 65000,
-    minQuality: 0.4,
-  }),
-});
-const _photoCache = new Map();
-let _photoMimeWebp = null;
-
-function _photoKey(kind, id) {
-  return kind + "_" + id;
-}
-
-function dataUrlByteLength(dataUrl) {
-  const base64 = (dataUrl || "").split(",")[1] || "";
-  return Math.ceil((base64.length * 3) / 4);
-}
-
-function _canvasSupportsMime(mime) {
-  if (mime !== "image/webp") return true;
-  if (_photoMimeWebp === null) {
-    const c = document.createElement("canvas");
-    c.width = c.height = 2;
-    _photoMimeWebp = c
-      .toDataURL("image/webp", 0.5)
-      .startsWith("data:image/webp");
-  }
-  return _photoMimeWebp;
-}
-
-function compressImageDataUrl(dataUrl, maxW, maxH, quality, mime) {
-  const maxHeight = maxH || maxW;
-  const outMime = mime || "image/jpeg";
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      const scale = Math.min(1, maxW / img.width, maxHeight / img.height);
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-      const useMime = _canvasSupportsMime(outMime) ? outMime : "image/jpeg";
-      resolve(canvas.toDataURL(useMime, quality));
-    };
-    img.onerror = () => reject(new Error("Invalid image"));
-    img.src = dataUrl;
-  });
-}
-
-async function compressImageForStorage(source, presetName) {
-  const preset = PHOTO_PRESETS[presetName] || PHOTO_PRESETS.item;
-  let dataUrl =
-    typeof source === "string"
-      ? source
-      : await compressImageFile(source, Math.max(preset.maxW, 640), 0.82);
-  const mimes = _canvasSupportsMime("image/webp")
-    ? ["image/webp", "image/jpeg"]
-    : ["image/jpeg"];
-  let best = dataUrl;
-  for (const mime of mimes) {
-    let quality = 0.78;
-    while (quality >= preset.minQuality) {
-      const candidate = await compressImageDataUrl(
-        dataUrl,
-        preset.maxW,
-        preset.maxH,
-        quality,
-        mime,
-      );
-      best = candidate;
-      if (dataUrlByteLength(candidate) <= preset.maxBytes) return candidate;
-      quality -= 0.07;
-    }
-  }
-  return best;
-}
-
-function compressImageFile(file, maxW, quality) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (ev) =>
-      compressImageDataUrl(ev.target.result, maxW, maxW, quality)
-        .then(resolve)
-        .catch(reject);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-async function initPhotoStore() {
-  if (!db || !db.objectStoreNames.contains("photos")) return;
-  try {
-    const rows = await dbAll("photos");
-    rows.forEach((r) => {
-      if (r && r.key && r.dataUrl) _photoCache.set(r.key, r.dataUrl);
-    });
-    await _migrateLegacyLocalStoragePhotos();
-  } catch (e) {
-    console.warn("[initPhotoStore]", e);
-  }
-}
-
-async function _migrateLegacyLocalStoragePhotos() {
-  const keys = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (k && (k.startsWith("item_photo_") || k.startsWith("wish_photo_")))
-      keys.push(k);
-  }
-  if (!keys.length) return;
-  for (const k of keys) {
-    const raw = localStorage.getItem(k);
-    if (!raw) {
-      localStorage.removeItem(k);
-      continue;
-    }
-    let storeKey = null;
-    let preset = "item";
-    if (k.startsWith("item_photo_")) {
-      storeKey = _photoKey("item", k.slice("item_photo_".length));
-    } else {
-      storeKey = _photoKey("wish", k.slice("wish_photo_".length));
-      preset = "wish";
-    }
-    if (_photoCache.has(storeKey)) {
-      localStorage.removeItem(k);
-      continue;
-    }
-    try {
-      await _persistPhoto(storeKey, raw, preset);
-    } catch (_) {
-      /* keep in localStorage if migrate fails */
-    }
-    localStorage.removeItem(k);
-  }
-}
-
-async function _persistPhoto(key, dataUrl, presetName) {
-  const compressed = await compressImageForStorage(dataUrl, presetName);
-  const mime = (compressed.match(/^data:([^;]+);/) || [])[1] || "image/jpeg";
-  const record = {
-    key,
-    dataUrl: compressed,
-    mime,
-    bytes: dataUrlByteLength(compressed),
-    updatedAt: new Date().toISOString(),
-  };
-  await dbPut("photos", record);
-  _photoCache.set(key, compressed);
-  return compressed;
-}
-
-function getItemPhoto(itemId) {
-  const key = _photoKey("item", itemId);
-  if (_photoCache.has(key)) return _photoCache.get(key);
-  return localStorage.getItem("item_photo_" + itemId) || null;
-}
-
-async function setItemPhoto(itemId, dataUrl) {
-  if (!dataUrl) return;
-  try {
-    await _persistPhoto(_photoKey("item", itemId), dataUrl, "item");
-    localStorage.removeItem("item_photo_" + itemId);
-  } catch (e) {
-    console.warn("[setItemPhoto]", e);
-    try {
-      const compressed = await compressImageForStorage(dataUrl, "item");
-      localStorage.setItem("item_photo_" + itemId, compressed);
-      _photoCache.set(_photoKey("item", itemId), compressed);
-    } catch (_) {
-      toast("Storage full - photo not saved", "err");
-    }
-  }
-}
-
-async function removeItemPhoto(itemId) {
-  const key = _photoKey("item", itemId);
-  _photoCache.delete(key);
-  localStorage.removeItem("item_photo_" + itemId);
-  if (db && db.objectStoreNames.contains("photos")) {
-    try {
-      await dbDelete("photos", key);
-    } catch (_) {
-      /* intentionally ignored */
-    }
-  }
-}
-
-function getWishPhoto(wishId) {
-  const key = _photoKey("wish", wishId);
-  if (_photoCache.has(key)) return _photoCache.get(key);
-  return localStorage.getItem("wish_photo_" + wishId) || null;
-}
-
-async function setWishPhoto(wishId, dataUrl) {
-  if (!dataUrl) return;
-  try {
-    await _persistPhoto(_photoKey("wish", wishId), dataUrl, "wish");
-    localStorage.removeItem("wish_photo_" + wishId);
-  } catch (e) {
-    console.warn("[setWishPhoto]", e);
-    try {
-      const compressed = await compressImageForStorage(dataUrl, "wish");
-      localStorage.setItem("wish_photo_" + wishId, compressed);
-      _photoCache.set(_photoKey("wish", wishId), compressed);
-    } catch (_) {
-      toast("Storage full - photo not saved", "err");
-    }
-  }
-}
-
-async function removeWishPhoto(wishId) {
-  const key = _photoKey("wish", wishId);
-  _photoCache.delete(key);
-  localStorage.removeItem("wish_photo_" + wishId);
-  if (db && db.objectStoreNames.contains("photos")) {
-    try {
-      await dbDelete("photos", key);
-    } catch (_) {
-      /* intentionally ignored */
-    }
-  }
-}
-
-function clearAllPhotoCache() {
-  _photoCache.clear();
-}
 
 function _closeImagePickerSheet() {
   const el = document.getElementById("image-picker-sheet");
@@ -3490,149 +2983,17 @@ function _closeImagePickerSheet() {
 let _clipboardPastePending = null;
 let _wishlistScreenshotWatchOn = false;
 
-async function _imageBlobToStorage(blob, preset) {
-  if (!blob || !blob.size) return null;
-  const type = blob.type || "image/png";
-  const rough = await compressImageFile(
-    new File([blob], "screenshot.jpg", { type }),
-    960,
-    0.82,
-  );
-  return compressImageForStorage(rough, preset);
-}
 
-async function _readImageFromClipboardItems(items, preset) {
-  for (const item of items) {
-    const types =
-      item.types && item.types.length
-        ? [...item.types]
-        : ["image/png", "image/jpeg", "image/webp"];
-    for (const type of types) {
-      if (!type.startsWith("image/")) continue;
-      try {
-        const blob = await item.getType(type);
-        const dataUrl = await _imageBlobToStorage(blob, preset);
-        if (dataUrl) return dataUrl;
-      } catch (_) {
-        /* try next type */
-      }
-    }
-  }
-  return null;
-}
 
-function _isWishlistVisible() {
-  const inv = document.getElementById("page-inventory");
-  if (
-    inv &&
-    inv.classList.contains("active") &&
-    _activeInventoryTab === "wishlist"
-  )
-    return true;
-  const wp = document.getElementById("page-wishlist");
-  return !!(wp && wp.classList.contains("active"));
-}
 
-function cancelClipboardScreenshotWait() {
-  if (!_clipboardPastePending) return;
-  document.removeEventListener(
-    "visibilitychange",
-    _clipboardPastePending.onVis,
-  );
-  window.removeEventListener("focus", _clipboardPastePending.onFocus);
-  window.removeEventListener("pageshow", _clipboardPastePending.onPageShow);
-  document.removeEventListener("paste", _clipboardPastePending.onPaste, true);
-  if (_clipboardPastePending.retryTimers) {
-    _clipboardPastePending.retryTimers.forEach((id) => clearTimeout(id));
-  }
-  if (_clipboardPastePending.timeoutId)
-    clearTimeout(_clipboardPastePending.timeoutId);
-  const el = document.getElementById("clipboard-wait-overlay");
-  if (el) el.remove();
-  _clipboardPastePending = null;
-}
-window.cancelClipboardScreenshotWait = cancelClipboardScreenshotWait;
 
-function _updateClipboardWaitOverlay(state) {
-  const el = document.getElementById("clipboard-wait-overlay");
-  if (!el) return;
-  const importBtn = el.querySelector("#clipboard-wait-import-btn");
-  const text = el.querySelector(".clipboard-wait-text");
-  if (state === "ready") {
-    if (importBtn) importBtn.classList.add("pulse");
-    if (text)
-      text.textContent =
-        "You're back - tap Import now to attach the screenshot.";
-  } else if (state === "waiting") {
-    if (importBtn) importBtn.classList.remove("pulse");
-    if (text)
-      text.innerHTML =
-        "Open another app, take your screenshot, tap <strong>Done</strong> or <strong>Complete</strong>, then switch back here.";
-  }
-}
 
-function _showClipboardWaitOverlay() {
-  let el = document.getElementById("clipboard-wait-overlay");
-  if (el) {
-    _updateClipboardWaitOverlay("waiting");
-    return el;
-  }
-  el = document.createElement("div");
-  el.id = "clipboard-wait-overlay";
-  el.className = "clipboard-wait-overlay";
-  el.innerHTML =
-    '<div class="clipboard-wait-card">' +
-    '<div class="clipboard-wait-icon"><i class="fa-solid fa-paste"></i></div>' +
-    '<div class="clipboard-wait-title">Waiting for screenshot</div>' +
-    '<p class="clipboard-wait-text">Open another app, take your screenshot, tap <strong>Done</strong> or <strong>Complete</strong>, then switch back here.</p>' +
-    '<button type="button" class="clipboard-wait-import" id="clipboard-wait-import-btn">Import now</button>' +
-    '<button type="button" class="clipboard-wait-gallery" id="clipboard-wait-gallery-btn">Pick from gallery instead</button>' +
-    '<button type="button" class="clipboard-wait-cancel" id="clipboard-wait-cancel-btn">Cancel</button>' +
-    "</div>";
-  el.querySelector("#clipboard-wait-cancel-btn").addEventListener(
-    "click",
-    () => {
-      cancelClipboardScreenshotWait();
-      toast("Screenshot import cancelled", "ok");
-    },
-  );
-  el.querySelector("#clipboard-wait-import-btn").addEventListener(
-    "click",
-    () => {
-      if (_clipboardPastePending && _clipboardPastePending.tryImport) {
-        _clipboardPastePending.tryImport(true);
-      }
-    },
-  );
-  el.querySelector("#clipboard-wait-gallery-btn").addEventListener(
-    "click",
-    () => {
-      const pending = _clipboardPastePending;
-      if (!pending) return;
-      const preset = pending.opts.photoPreset || "item";
-      const onPick = pending.opts.onPick;
-      cancelClipboardScreenshotWait();
-      const input = document.createElement("input");
-      input.type = "file";
-      input.accept = "image/*";
-      input.onchange = async (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (!file) return;
-        try {
-          const rough = await compressImageFile(file, 960, 0.82);
-          const dataUrl = await compressImageForStorage(rough, preset);
-          if (onPick) await onPick(dataUrl);
-          toast("Photo attached", "ok");
-        } catch (_) {
-          toast("Could not load image", "err");
-        }
-      };
-      input.click();
-    },
-  );
-  document.body.appendChild(el);
-  return el;
-}
+
+
+
+
+
+
 
 async function pasteImageFromClipboard(options) {
   const silent = options && options.silent;
@@ -3669,161 +3030,13 @@ async function pasteImageFromClipboard(options) {
 }
 window.pasteImageFromClipboard = pasteImageFromClipboard;
 
-async function _completeScreenshotImport(dataUrl) {
-  if (!dataUrl || !_clipboardPastePending) return false;
-  const onPick = _clipboardPastePending.opts.onPick;
-  cancelClipboardScreenshotWait();
-  if (onPick) await onPick(dataUrl);
-  toast("Screenshot imported", "ok");
-  return true;
-}
 
-function startClipboardScreenshotImport(opts) {
-  cancelClipboardScreenshotWait();
-  const pickOpts = {
-    photoPreset: opts.photoPreset || "item",
-    onPick: opts.onPick,
-  };
 
-  _showClipboardWaitOverlay();
 
-  let importing = false;
-  async function tryImport(fromUserTap) {
-    if (!_clipboardPastePending || importing) return false;
-    importing = true;
-    try {
-      const dataUrl = await pasteImageFromClipboard({
-        silent: !fromUserTap,
-        photoPreset: pickOpts.photoPreset,
-      });
-      if (dataUrl) {
-        await _completeScreenshotImport(dataUrl);
-        return true;
-      }
-      if (fromUserTap) {
-        toast(
-          "No screenshot in clipboard - try Gallery or take the screenshot again",
-          "err",
-        );
-      }
-      return false;
-    } finally {
-      importing = false;
-    }
-  }
 
-  async function tryImportFromPasteEvent(e) {
-    if (!_clipboardPastePending || importing) return;
-    const items = e.clipboardData && e.clipboardData.items;
-    if (!items || !items.length) return;
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (!item.type || item.type.indexOf("image") === -1) continue;
-      e.preventDefault();
-      const file = item.getAsFile();
-      if (!file) continue;
-      importing = true;
-      try {
-        const dataUrl = await _imageBlobToStorage(file, pickOpts.photoPreset);
-        if (dataUrl) await _completeScreenshotImport(dataUrl);
-      } finally {
-        importing = false;
-      }
-      return;
-    }
-  }
 
-  const retryDelays = [200, 600, 1200, 2200];
-  const retryTimers = [];
 
-  const onReturn = () => {
-    if (document.visibilityState && document.visibilityState !== "visible")
-      return;
-    _updateClipboardWaitOverlay("ready");
-    retryTimers.forEach((id) => clearTimeout(id));
-    retryDelays.forEach((ms) => {
-      retryTimers.push(
-        setTimeout(() => {
-          if (_clipboardPastePending) tryImport(false);
-        }, ms),
-      );
-    });
-  };
 
-  const onPaste = (e) => {
-    tryImportFromPasteEvent(e);
-  };
-
-  _clipboardPastePending = {
-    opts: pickOpts,
-    tryImport,
-    onVis: onReturn,
-    onFocus: onReturn,
-    onPageShow: onReturn,
-    onPaste,
-    retryTimers,
-    timeoutId: setTimeout(
-      () => {
-        if (_clipboardPastePending) {
-          cancelClipboardScreenshotWait();
-          toast("Screenshot import timed out", "err");
-        }
-      },
-      10 * 60 * 1000,
-    ),
-  };
-
-  document.addEventListener("visibilitychange", onReturn);
-  window.addEventListener("focus", onReturn);
-  window.addEventListener("pageshow", onReturn);
-  document.addEventListener("paste", onPaste, true);
-
-  tryImport(false).then((imported) => {
-    if (imported || !_clipboardPastePending) return;
-    toast("Take screenshot in another app, then return here", "ok");
-  });
-}
-window.startClipboardScreenshotImport = startClipboardScreenshotImport;
-
-function startWishlistScreenshotImport() {
-  startClipboardScreenshotImport({
-    photoPreset: "wish",
-    onPick: async (dataUrl) => {
-      _wishFormPhotoData = dataUrl;
-      updateWishPhotoPreview();
-    },
-  });
-}
-window.startWishlistScreenshotImport = startWishlistScreenshotImport;
-
-function initWishlistScreenshotWatch() {
-  if (_wishlistScreenshotWatchOn) return;
-  _wishlistScreenshotWatchOn = true;
-  const delays = [300, 900, 1800];
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") return;
-    if (!_isWishlistVisible() || _clipboardPastePending || _wishFormPhotoData)
-      return;
-    delays.forEach((ms) => {
-      setTimeout(async () => {
-        if (
-          !_isWishlistVisible() ||
-          _clipboardPastePending ||
-          _wishFormPhotoData
-        )
-          return;
-        const dataUrl = await pasteImageFromClipboard({
-          silent: true,
-          photoPreset: "wish",
-        });
-        if (!dataUrl) return;
-        _wishFormPhotoData = dataUrl;
-        updateWishPhotoPreview();
-        toast("Screenshot imported to wishlist", "ok");
-      }, ms);
-    });
-  });
-}
 
 function showImagePickerSheet(opts) {
   _closeImagePickerSheet();
@@ -3892,194 +3105,39 @@ function showImagePickerSheet(opts) {
 }
 window.showImagePickerSheet = showImagePickerSheet;
 
-function triggerPhotoUpload(itemId, event) {
-  event.stopPropagation();
-  showImagePickerSheet({
-    title: "Item photo",
-    photoPreset: "item",
-    onPick: async (dataUrl) => {
-      await setItemPhoto(itemId, dataUrl);
-      renderList();
-      toast("Photo saved", "ok");
-    },
-  });
-}
+
 
 // ===== ADD FORM PHOTO =====
 let _addFormPhotoData = null;
 
-function triggerAddPhotoUpload() {
-  showImagePickerSheet({
-    title: "Item photo",
-    photoPreset: "item",
-    onPick: async (dataUrl) => {
-      _addFormPhotoData = dataUrl;
-      const photoImg = document.getElementById("add-photo-img");
-      const placeholder = document.getElementById("add-photo-placeholder");
-      const removeBtn = document.getElementById("add-photo-remove");
-      if (photoImg) {
-        photoImg.src = _addFormPhotoData;
-        photoImg.style.display = "block";
-      }
-      if (placeholder) placeholder.style.display = "none";
-      if (removeBtn) removeBtn.style.display = "block";
-      const pv = _photoViewerRegistry.get("add");
-      if (pv) requestAnimationFrame(() => pv.reset());
-      toast("Photo ready", "ok");
-    },
-  });
-}
+
 
 // ===== WISHLIST PHOTO =====
 let _wishFormPhotoData = null;
 
 /** e.g. "YS5981-1 36-42.jpg" to { shoeCode: "YS5981-1", itemName: "YS5981-1 36-42" } */
-function parseWishPhotoFileName(fileName) {
-  if (!fileName || typeof fileName !== "string") return null;
-  const base = fileName
-    .trim()
-    .replace(/\.(jpe?g|png|gif|webp|heic|heif|bmp|avif)$/i, "")
-    .trim();
-  if (!base) return null;
 
-  const itemName = base;
-  const sizeRangeRe = /\d+\s*[-“-]\s*\d+/;
-  const normCode = (s) =>
-    String(s || "")
-      .trim()
-      .toUpperCase();
 
-  // "CODE-1 36-42" or "YS5981 36-42" (space before size range)
-  const spaced = base.match(/^(.+?)\s+(\d+\s*[-“-]\s*\d+)\s*$/);
-  if (spaced && sizeRangeRe.test(spaced[2])) {
-    const shoeCode = normCode(spaced[1]);
-    if (shoeCode) return { itemName, shoeCode };
-  }
 
-  // "YS5981-1-36-42" or "YS5981-36-42" (hyphen before size range at end)
-  const hyphenated = base.match(/^(.+?)[\s\-]+(\d+\s*[-“-]\s*\d+)\s*$/);
-  if (hyphenated) {
-    const shoeCode = normCode(hyphenated[1].replace(/[\s\-]+$/, ""));
-    if (shoeCode) return { itemName, shoeCode };
-  }
 
-  // Code-only filename (allows CODE-1 suffix)
-  const codeOnly = base.match(/^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/);
-  return {
-    itemName,
-    shoeCode: codeOnly ? normCode(codeOnly[1]) : "",
-  };
-}
 
-function applyWishPhotoFileName(fileName) {
-  const parsed = parseWishPhotoFileName(fileName);
-  if (!parsed) return false;
-  const nameEl = document.getElementById("wish-name");
-  if (nameEl) nameEl.value = parsed.itemName;
-  return true;
-}
 
-function handleWishPhotoPicked(dataUrl, meta) {
-  _wishFormPhotoData = dataUrl;
-  updateWishPhotoPreview();
-  const fromFile = meta?.fileName && applyWishPhotoFileName(meta.fileName);
-  toast(fromFile ? "Photo - name from filename" : "Photo attached", "ok");
-}
 
-function updateWishPhotoPreview() {
-  const photoImg = document.getElementById("wish-photo-img");
-  const placeholder = document.getElementById("wish-photo-placeholder");
-  const removeBtn = document.getElementById("wish-photo-remove");
-  if (_wishFormPhotoData) {
-    if (photoImg) {
-      photoImg.src = _wishFormPhotoData;
-      photoImg.style.display = "block";
-    }
-    if (placeholder) placeholder.style.display = "none";
-    if (removeBtn) removeBtn.style.display = "block";
-    const pv = _photoViewerRegistry.get("wish");
-    if (pv) requestAnimationFrame(() => pv.reset());
-  } else {
-    if (photoImg) {
-      photoImg.src = "";
-      photoImg.style.display = "none";
-    }
-    if (placeholder) placeholder.style.display = "flex";
-    if (removeBtn) removeBtn.style.display = "none";
-  }
-}
 
-function triggerWishPhotoUpload() {
-  showImagePickerSheet({
-    title: "Wishlist photo",
-    photoPreset: "wish",
-    onPick: async (dataUrl, meta) => handleWishPhotoPicked(dataUrl, meta),
-  });
-}
-window.triggerWishPhotoUpload = triggerWishPhotoUpload;
 
-function removeWishFormPhoto(event) {
-  if (event) event.stopPropagation();
-  _wishFormPhotoData = null;
-  updateWishPhotoPreview();
-}
 
-function clearWishPhotoForm() {
-  _wishFormPhotoData = null;
-  updateWishPhotoPreview();
-}
-window.removeWishFormPhoto = removeWishFormPhoto;
 
-function removeAddPhoto(event) {
-  event.stopPropagation();
-  _addFormPhotoData = null;
-  const photoImg = document.getElementById("add-photo-img");
-  const placeholder = document.getElementById("add-photo-placeholder");
-  const removeBtn = document.getElementById("add-photo-remove");
-  if (photoImg) {
-    photoImg.src = "";
-    photoImg.style.display = "none";
-  }
-  if (placeholder) placeholder.style.display = "flex";
-  if (removeBtn) removeBtn.style.display = "none";
-}
 
-function applyAddFormPhotoPreview(dataUrl) {
-  if (!dataUrl) {
-    clearAddFormPhoto();
-    return;
-  }
-  _addFormPhotoData = dataUrl;
-  const photoImg = document.getElementById("add-photo-img");
-  const placeholder = document.getElementById("add-photo-placeholder");
-  const removeBtn = document.getElementById("add-photo-remove");
-  if (photoImg) {
-    photoImg.src = dataUrl;
-    photoImg.style.display = "block";
-  }
-  if (placeholder) placeholder.style.display = "none";
-  if (removeBtn) removeBtn.style.display = "block";
-  const pv = _photoViewerRegistry.get("add");
-  if (pv) requestAnimationFrame(() => pv.reset());
-}
 
-function clearAddFormPhoto() {
-  _addFormPhotoData = null;
-  const el = document.getElementById("add-photo-img");
-  const ph = document.getElementById("add-photo-placeholder");
-  const rb = document.getElementById("add-photo-remove");
-  if (el) {
-    el.src = "";
-    el.style.display = "none";
-  }
-  if (ph) ph.style.display = "flex";
-  if (rb) rb.style.display = "none";
-}
+
+
+
+
+
+
 
 let _currentWishDetailId = null;
-let _wishStockingFromId = null;
 let _editingWishlistId = null;
-let _activeWishlistSection = "list";
 let _activeWishlistView = "saved";
 let _activeWishlistSavedList = "";
 let _wishlistAddToSavedListId = "";
@@ -4087,7523 +3145,266 @@ let _selectedSavedWishlistListId = "";
 const KEY_WISHLIST_SAVED_LISTS = "mgs_wishlist_saved_lists";
 const _selectedWishlistIds = new Set();
 
-function getSavedWishlistListForAdd() {
-  if (_activeWishlistView !== "saved") return null;
-  const lists = getSavedWishlistLists();
-  return lists.find((list) => list.name === _activeWishlistSavedList) || null;
-}
 
-function createSavedWishlistList() {
-  const rawName = window.prompt("Name this saved list", "");
-  if (rawName === null) return;
-  const name = String(rawName).trim();
-  if (!name) return toast("Enter a name for the list", "err");
-  const lists = getSavedWishlistLists();
-  if (lists.some((list) => list.name.toLowerCase() === name.toLowerCase())) {
-    return toast('"' + name + '" already exists', "info");
-  }
-  lists.push({
-    id:
-      "wish-list-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8),
-    name,
-    category: "",
-    supply: "",
-    budget: 0,
-    status: "planned",
-    dueDate: "",
-    itemIds: [],
-  });
-  persistSavedWishlistLists(lists);
-  renderWishlistPage();
-  toast('Stock list "' + name + '" created', "ok");
-}
-window.createSavedWishlistList = createSavedWishlistList;
 
-function editSavedWishlistList(listId) {
-  const lists = getSavedWishlistLists();
-  const list = lists.find((entry) => entry.id === listId);
-  if (!list) return toast("Saved list not found", "err");
-  const rawName = window.prompt("Rename saved list", list.name);
-  if (rawName === null) return;
-  const name = String(rawName).trim();
-  if (!name) return toast("Enter a name for the list", "err");
-  if (
-    lists.some(
-      (entry) =>
-        entry.id !== listId && entry.name.toLowerCase() === name.toLowerCase(),
-    )
-  ) {
-    return toast('"' + name + '" already exists', "info");
-  }
-  const previousName = list.name;
-  list.name = name;
-  if (_activeWishlistSavedList === previousName)
-    _activeWishlistSavedList = name;
-  persistSavedWishlistLists(lists);
-  renderWishlistPage();
-  toast("Saved list renamed", "ok");
-}
-window.editSavedWishlistList = editSavedWishlistList;
-window.renameSavedWishlistList = editSavedWishlistList;
 
-function duplicateSavedWishlistList(listId) {
-  const lists = getSavedWishlistLists();
-  const source = lists.find((list) => list.id === listId);
-  if (!source) return toast("Saved list not found", "err");
-  const copyName = source.name + " copy";
-  if (
-    lists.some((list) => list.name.toLowerCase() === copyName.toLowerCase())
-  ) {
-    return toast('"' + copyName + '" already exists', "info");
-  }
-  lists.push({
-    ...source,
-    id:
-      "wish-list-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8),
-    name: copyName,
-    status: "planned",
-    itemIds: [...source.itemIds],
-  });
-  persistSavedWishlistLists(lists);
-  renderWishlistPage();
-  toast('Stock list "' + copyName + '" duplicated', "ok");
-}
-window.duplicateSavedWishlistList = duplicateSavedWishlistList;
 
-async function deleteSavedWishlistList(listId) {
-  const lists = getSavedWishlistLists();
-  const list = lists.find((entry) => entry.id === listId);
-  if (!list) return toast("Saved list not found", "err");
-  const wishes = db.objectStoreNames.contains("wishlist")
-    ? await dbAll("wishlist")
-    : [];
-  const liveIds = (list.itemIds || []).filter((id) => {
-    const wish = wishes.find((entry) => String(entry.id) === String(id));
-    return (
-      wish && wishStatus(wish) !== "stocked" && wishStatus(wish) !== "discarded"
-    );
-  });
-  const stockedIds = (list.itemIds || []).filter((id) => {
-    const wish = wishes.find((entry) => String(entry.id) === String(id));
-    return wish && wishStatus(wish) === "stocked";
-  });
-  const transferMessage = [
-    "Items in this list will be moved across:",
-    liveIds.length +
-      " live item" +
-      (liveIds.length === 1 ? "" : "s") +
-      " to Main list",
-    stockedIds.length +
-      " item" +
-      (stockedIds.length === 1 ? "" : "s") +
-      " marked as stocked to Stocked list",
-  ].join("\n");
-  if (!confirm(transferMessage + '\n\nDelete wishlist "' + list.name + '"?'))
-    return;
-  removeWishlistItemsFromLists(lists, [...liveIds, ...stockedIds]);
-  persistSavedWishlistLists(lists.filter((entry) => entry.id !== listId));
-  if (_activeWishlistSavedList === list.name) {
-    _activeWishlistSavedList = "";
-    _activeWishlistView = "saved";
-  }
-  _selectedWishlistIds.clear();
-  await renderWishlistPage();
-  await renderStockMonitor();
-  await renderStockMonitorSummary();
-  const movedSummary = [
-    liveIds.length
-      ? liveIds.length +
-        " live item" +
-        (liveIds.length === 1 ? "" : "s") +
-        " moved to General List"
-      : "",
-    stockedIds.length
-      ? stockedIds.length +
-        " stocked item" +
-        (stockedIds.length === 1 ? "" : "s") +
-        " kept in Stocked"
-      : "",
-  ]
-    .filter(Boolean)
-    .join("; ");
-  toast(
-    movedSummary ? "Saved list deleted. " + movedSummary : "Saved list deleted",
-    "ok",
-  );
-}
-window.deleteSavedWishlistList = deleteSavedWishlistList;
 
-function setWishlistView(view, savedListName) {
-  const nextView = ["main", "stocked", "saved"].includes(view) ? view : "main";
-  _activeWishlistView = nextView;
-  if (nextView === "saved" && savedListName)
-    _activeWishlistSavedList = String(savedListName);
-  _selectedWishlistIds.clear();
-  renderWishlistPage();
-}
-window.setWishlistView = setWishlistView;
 
-function chooseWishlistSavedList() {
-  setWishlistView("saved", _activeWishlistSavedList);
-}
-window.chooseWishlistSavedList = chooseWishlistSavedList;
 
-function openSavedWishlistList(listId) {
-  const list = getSavedWishlistLists().find((entry) => entry.id === listId);
-  if (!list) return toast("Saved list not found", "err");
-  if (_activeWishlistSavedList === list.name) {
-    _activeWishlistSavedList = "";
-    _selectedWishlistIds.clear();
-    renderWishlistPage();
-    return;
-  }
-  setWishlistView("saved", list.name);
-}
-window.openSavedWishlistList = openSavedWishlistList;
 
-async function toggleSavedWishlistListSelection(listId, checked) {
-  const list = getSavedWishlistLists().find((entry) => entry.id === listId);
-  if (!list) return;
-  _selectedSavedWishlistListId = checked ? listId : "";
-  const wishes = db.objectStoreNames.contains("wishlist")
-    ? await dbAll("wishlist")
-    : [];
-  const liveIds = wishes
-    .filter(
-      (wish) =>
-        (list.itemIds || []).some((id) => String(id) === String(wish.id)) &&
-        wishStatus(wish) !== "stocked" &&
-        wishStatus(wish) !== "discarded",
-    )
-    .map((wish) => wish.id);
-  liveIds.forEach((id) => {
-    if (checked) _selectedWishlistIds.add(id);
-    else _selectedWishlistIds.delete(id);
-  });
-  renderWishlistPage();
-}
-window.toggleSavedWishlistListSelection = toggleSavedWishlistListSelection;
 
-function toggleSavedWishlistMoveButton(select) {
-  const button = select
-    ?.closest(".wish-saved-list-transfer")
-    ?.querySelector("button");
-  if (button) button.disabled = !select.value;
-}
-window.toggleSavedWishlistMoveButton = toggleSavedWishlistMoveButton;
 
-function moveAllItemsFromSavedWishlistList(sourceListId, targetListId) {
-  const lists = getSavedWishlistLists();
-  const source = lists.find((list) => list.id === sourceListId);
-  const target = lists.find(
-    (list) => list.id === targetListId && list.id !== sourceListId,
-  );
-  if (!source) return toast("Source list not found", "err");
-  if (!target) return toast("Choose another active list", "info");
-  const sourceIds = [
-    ...new Set(
-      (source.itemIds || [])
-        .map((id) => Number(id))
-        .filter((id) => Number.isInteger(id)),
-    ),
-  ];
-  if (!sourceIds.length)
-    return toast("There are no items in this list", "info");
-  const existingTargetIds = [...(target.itemIds || [])];
-  removeWishlistItemsFromLists(lists, sourceIds);
-  target.itemIds = [...new Set([...existingTargetIds, ...sourceIds])];
-  persistSavedWishlistLists(lists.filter((list) => list.id !== sourceListId));
-  _selectedSavedWishlistListId = "";
-  _selectedWishlistIds.clear();
-  _activeWishlistSavedList = target.name;
-  renderWishlistPage();
-  toast(
-    sourceIds.length +
-      " item" +
-      (sourceIds.length === 1 ? "" : "s") +
-      ' moved to "' +
-      target.name +
-      '". Empty source list deleted.',
-    "ok",
-  );
-}
-window.moveAllItemsFromSavedWishlistList = moveAllItemsFromSavedWishlistList;
 
-async function addActiveWishlistItemsToSavedList(listId) {
-  const lists = getSavedWishlistLists();
-  const list = lists.find((entry) => entry.id === listId);
-  if (!list) return toast("Saved list not found", "err");
-  const wishes = await dbAll("wishlist");
-  const activeIds = wishes
-    .filter(
-      (wish) =>
-        !isWishlistSaleMonitorEntry(wish) &&
-        wishStatus(wish) !== "stocked" &&
-        wishStatus(wish) !== "cancelled" &&
-        wishStatus(wish) !== "discarded",
-    )
-    .map((wish) => wish.id);
-  const existing = new Set(list.itemIds || []);
-  const added = activeIds.filter((id) => !existing.has(id));
-  for (const other of lists) {
-    other.itemIds = (other.itemIds || []).filter(
-      (id) => !activeIds.includes(id),
-    );
-  }
-  list.itemIds = [...new Set([...(list.itemIds || []), ...activeIds])];
-  persistSavedWishlistLists(lists);
-  renderWishlistPage();
-  toast(
-    added.length +
-      " active item" +
-      (added.length === 1 ? "" : "s") +
-      ' added to "' +
-      list.name +
-      '"',
-    "ok",
-  );
-}
-window.addActiveWishlistItemsToSavedList = addActiveWishlistItemsToSavedList;
-function getWishlistListMetrics(list, wishesById, includeStocked = false) {
-  const items = (list.itemIds || [])
-    .map((id) => wishesById.get(id))
-    .filter(
-      (wish) =>
-        wish &&
-        (includeStocked || wishStatus(wish) !== "stocked") &&
-        wishStatus(wish) !== "discarded",
-    );
-  const quantity = items.reduce((sum, wish) => sum + Number(wish.qty || 0), 0);
-  const estimated = items.reduce(
-    (sum, wish) =>
-      sum + Number(wish.qty || 0) * Number(wish.estimatedCost || 0),
-    0,
-  );
-  return {
-    items,
-    quantity,
-    estimated,
-    remaining: Math.max(0, Number(list.budget || 0) - estimated),
-    stocked: items.filter((wish) => wishStatus(wish) === "stocked").length,
-  };
-}
 
-function removeWishlistItemFromSavedList(listId, itemId) {
-  const lists = getSavedWishlistLists();
-  const list = lists.find((entry) => entry.id === listId);
-  if (!list) return;
-  list.itemIds = (list.itemIds || []).filter(
-    (id) => String(id) !== String(itemId),
-  );
-  persistSavedWishlistLists(lists);
-  renderWishlistPage();
-  toast("Item removed from list", "ok");
-}
-window.removeWishlistItemFromSavedList = removeWishlistItemFromSavedList;
 
-function clearStockedItemsFromSavedList(listId) {
-  const lists = getSavedWishlistLists();
-  const list = lists.find((entry) => entry.id === listId);
-  if (!list) return toast("Saved list not found", "err");
-  dbAll("wishlist").then((wishes) => {
-    const stocked = wishes.filter(
-      (wish) =>
-        list.itemIds.some((id) => String(id) === String(wish.id)) &&
-        wishStatus(wish) === "stocked",
-    );
-    if (!stocked.length) return toast("No stocked items to clear", "info");
-    const ids = new Set(stocked.map((wish) => String(wish.id)));
-    list.itemIds = list.itemIds.filter((id) => !ids.has(String(id)));
-    persistSavedWishlistLists(lists);
-    stocked.forEach((wish) => _selectedWishlistIds.delete(Number(wish.id)));
-    renderWishlistPage();
-    toast(
-      stocked.length +
-        " stocked item" +
-        (stocked.length === 1 ? "" : "s") +
-        " cleared from " +
-        list.name,
-      "ok",
-    );
-  });
-}
-window.clearStockedItemsFromSavedList = clearStockedItemsFromSavedList;
 
-function moveWishlistItemToList(itemId, targetListId, sourceListId) {
-  if (!targetListId) return;
-  const result = moveWishlistItemsToSavedList([itemId], targetListId);
-  if (!result.ok) return toast(result.reason, "info");
-  renderWishlistPage();
-  toast('Item moved to "' + result.target.name + '"', "ok");
-}
-window.moveWishlistItemToList = moveWishlistItemToList;
 
-function beginWishlistItemDrag(event, itemId) {
-  if (event.dataTransfer)
-    event.dataTransfer.setData("text/plain", String(itemId));
-}
 
-function dropWishlistItem(event, listId, beforeItemId) {
-  event.preventDefault();
-  const itemId = event.dataTransfer?.getData("text/plain");
-  if (!itemId || itemId === String(beforeItemId)) return;
-  const lists = getSavedWishlistLists();
-  const list = lists.find((entry) => entry.id === listId);
-  if (!list) return;
-  const current = (list.itemIds || []).find((id) => String(id) === itemId);
-  if (current === undefined) return;
-  list.itemIds = list.itemIds.filter((id) => String(id) !== itemId);
-  const index = list.itemIds.findIndex(
-    (id) => String(id) === String(beforeItemId),
-  );
-  list.itemIds.splice(index < 0 ? list.itemIds.length : index, 0, current);
-  persistSavedWishlistLists(lists);
-  renderWishlistPage();
-}
-window.beginWishlistItemDrag = beginWishlistItemDrag;
-window.dropWishlistItem = dropWishlistItem;
 
-function chooseWishlistShareOptions() {
-  const modal = document.getElementById("wish-share-modal");
-  if (!modal) return Promise.resolve(null);
-  const close = document.getElementById("wish-share-close");
-  const cancel = document.getElementById("wish-share-cancel");
-  const submit = document.getElementById("wish-share-submit");
-  const prices = document.getElementById("wish-share-include-prices");
-  const finish = (result) => {
-    modal.hidden = true;
-    modal.onkeydown = null;
-    return result;
-  };
-  modal.hidden = false;
-  document
-    .querySelector('input[name="wish-share-scope"][value="all"]')
-    ?.focus();
-  return new Promise((resolve) => {
-    close.onclick = () => resolve(finish(null));
-    cancel.onclick = () => resolve(finish(null));
-    modal.onclick = (event) => {
-      if (event.target === modal) resolve(finish(null));
-    };
-    submit.onclick = () => {
-      const scope =
-        document.querySelector('input[name="wish-share-scope"]:checked')
-          ?.value || "all";
-      resolve(finish({ scope, includePrices: !!prices?.checked }));
-    };
-    modal.onkeydown = (event) => {
-      if (event.key === "Escape") resolve(finish(null));
-    };
-  });
-}
-window.chooseWishlistShareOptions = chooseWishlistShareOptions;
 
-async function shareSavedWishlistListViaWhatsApp(listId) {
-  const list = getSavedWishlistLists().find((entry) => entry.id === listId);
-  if (!list) return toast("Saved list not found", "err");
-  const wishesById = new Map(
-    (await dbAll("wishlist")).map((wish) => [wish.id, wish]),
-  );
-  const shareOptions = await chooseWishlistShareOptions();
-  if (!shareOptions) return;
-  const allItems = (list.itemIds || [])
-    .map((id) => wishesById.get(id))
-    .filter(Boolean);
-  const items = allItems.filter(
-    (wish) =>
-      shareOptions.scope === "all" ||
-      (shareOptions.scope === "stocked" && wishStatus(wish) === "stocked") ||
-      (shareOptions.scope === "not-stocked" && wishStatus(wish) !== "stocked"),
-  );
-  if (!items.length) return toast("There are no items to share", "info");
-  const includePrices = shareOptions.includePrices;
-  const totalEstimated = items.reduce(
-    (sum, wish) =>
-      sum + Number(wish.qty || 0) * Number(wish.estimatedCost || 0),
-    0,
-  );
-  const stockedItems = items.filter((wish) => wishStatus(wish) === "stocked");
-  const notStockedItems = items.filter(
-    (wish) => wishStatus(wish) !== "stocked",
-  );
-  const dateParts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    })
-      .formatToParts(new Date())
-      .map((part) => [part.type, part.value]),
-  );
-  const sharedAt = dateParts.dayPeriod
-    ? dateParts.weekday +
-      " " +
-      dateParts.day +
-      ", " +
-      dateParts.month +
-      " " +
-      dateParts.year +
-      " “ " +
-      dateParts.hour +
-      ":" +
-      dateParts.minute +
-      dateParts.dayPeriod.toLowerCase()
-    : "";
-  const itemLine = (wish, index) => {
-    const qty = Number(wish.qty || 0);
-    const unit = String(wish.unit || "").trim();
-    const amount =
-      qty > 0 && Number(wish.estimatedCost || 0) > 0
-        ? fmt(qty * Number(wish.estimatedCost || 0))
-        : "";
-    const details = [String(wish.name || "Unnamed item")];
-    if (qty > 0) details.push(qty + (unit ? " " + unit : ""));
-    if (includePrices && amount) details.push(amount);
-    return index + 1 + ". *" + details.join(" ” ") + "*";
-  };
-  const lines = [
-    "*ðŸ  " + String(list.name || "Wishlist").toLocaleUpperCase() + "*",
-    "",
-  ];
-  if (sharedAt) lines.push("*" + sharedAt + "*", "");
-  if (stockedItems.length) {
-    lines.push("*Items Already Stocked:*", "");
-    stockedItems.forEach((wish, index) => lines.push(itemLine(wish, index)));
-    lines.push("");
-  }
-  if (notStockedItems.length) {
-    lines.push("*Items Not Yet Stocked:*", "");
-    notStockedItems.forEach((wish, index) => lines.push(itemLine(wish, index)));
-    lines.push("");
-  }
-  lines.push("ðŸ“¦ *Total Items:* " + items.length);
-  if (includePrices) lines.push("ðŸ’° *Estimated Total:* " + fmt(totalEstimated));
-  lines.push(
-    "âœ… *Stocked:* " + stockedItems.length,
-    "â³ *Not Yet Stocked:* " + notStockedItems.length,
-  );
-  const shareUrl =
-    "https://wa.me/?text=" + encodeURIComponent(lines.join("\n"));
-  const shareWindow = window.open(shareUrl, "_blank", "noopener,noreferrer");
-  if (!shareWindow) toast("Allow popups to share this list", "info");
-}
-window.shareSavedWishlistListViaWhatsApp = shareSavedWishlistListViaWhatsApp;
 
-function exportSavedWishlistList(listId) {
-  const list = getSavedWishlistLists().find((entry) => entry.id === listId);
-  if (!list) return;
-  dbAll("wishlist").then((wishes) => {
-    const byId = new Map(wishes.map((wish) => [wish.id, wish]));
-    const rows = [
-      [
-        "List",
-        "Item",
-        "Category",
-        "Supply",
-        "Quantity",
-        "Estimated price",
-        "Estimated amount",
-      ],
-    ];
-    (list.itemIds || []).forEach((id) => {
-      const wish = byId.get(id);
-      if (!wish) return;
-      const qty = Number(wish.qty || 0);
-      const price = Number(wish.estimatedCost || 0);
-      rows.push([
-        list.name,
-        wish.name || "",
-        wish.type || "",
-        wish.supplierId || wish.supplier || "",
-        qty,
-        price,
-        qty * price,
-      ]);
-    });
-    const csv = rows
-      .map((row) =>
-        row
-          .map((value) => '"' + String(value).replace(/"/g, '""') + '"')
-          .join(","),
-      )
-      .join("\r\n");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(
-      new Blob([csv], { type: "text/csv;charset=utf-8" }),
-    );
-    link.download =
-      list.name
-        .replace(/[^a-z0-9]+/gi, "-")
-        .replace(/^-|-$/g, "")
-        .toLowerCase() + ".csv";
-    link.click();
-    URL.revokeObjectURL(link.href);
-  });
-}
-window.exportSavedWishlistList = exportSavedWishlistList;
 
-function renderSavedWishlistListsPanel(savedLists, allWishes) {
-  const wishesById = new Map(allWishes.map((wish) => [wish.id, wish]));
-  const cards = savedLists
-    .map((list) => {
-      const isActive = _activeWishlistSavedList === list.name;
-      const metrics = getWishlistListMetrics(list, wishesById, isActive);
-      const items = [...metrics.items].sort((a, b) => {
-        const aStocked = wishStatus(a) === "stocked" ? 1 : 0;
-        const bStocked = wishStatus(b) === "stocked" ? 1 : 0;
-        return aStocked - bStocked;
-      });
-      const stockedItems = items.filter(
-        (wish) => wishStatus(wish) === "stocked",
-      );
-      const itemRows = items
-        .map((wish) => {
-          const qty = Number(wish.qty || 0);
-          const estimatedPrice = Number(wish.estimatedCost || 0);
-          const amount =
-            qty > 0 && estimatedPrice > 0 ? fmtN(qty * estimatedPrice) : "";
-          const unit = String(wish.unit || "").trim();
-          const itemName = wish.name || "Unnamed item";
-          const stockedClass =
-            wishStatus(wish) === "stocked" ? " is-stocked" : "";
-          return (
-            '<tr class="wish-saved-list-row' +
-            stockedClass +
-            '" draggable="true" onclick="openWishlistDetail(' +
-            wish.id +
-            ')" ondragstart="beginWishlistItemDrag(event,' +
-            wish.id +
-            ')" ondragover="event.preventDefault()" ondrop="dropWishlistItem(event,\'' +
-            escapeHtml(list.id) +
-            "'," +
-            wish.id +
-            ')"><td class="wish-table-check-cell"><input type="checkbox" class="wish-select-item" value="' +
-            wish.id +
-            '" aria-label="Select ' +
-            escapeHtml(itemName) +
-            '"' +
-            (_selectedWishlistIds.has(Number(wish.id)) ? " checked" : "") +
-            ' onchange="event.stopPropagation();updateWishlistSelection()"></td><td class="wish-table-name"><button type="button" class="wish-saved-list-item-name" onclick="event.stopPropagation();openWishlistDetail(' +
-            wish.id +
-            ')">' +
-            escapeHtml(itemName) +
-            "</button></td><td>" +
-            (qty > 0 ? qty + (unit ? " " + escapeHtml(unit) : "") : "") +
-            '</td><td class="wish-table-amount">' +
-            escapeHtml(amount) +
-            "</td></tr>"
-          );
-        })
-        .join("");
-      const clearStockedButton =
-        isActive && stockedItems.length
-          ? '<button type="button" class="wish-saved-list-clear-stocked" onclick="clearStockedItemsFromSavedList(\'' +
-            escapeHtml(list.id) +
-            '\')"><i class="fa-solid fa-broom"></i> Clear stocked</button>'
-          : "";
-      const itemPreview = isActive
-        ? '<div class="wish-saved-list-items">' +
-          (itemRows
-            ? '<div class="wish-table-wrap"><table class="wish-table wish-saved-list-table"><thead><tr><th scope="col">Select</th><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Est. amount</th></tr></thead><tbody>' +
-              itemRows +
-              '</tbody><tfoot><tr><th colspan="2">List totals</th><th>' +
-              fmtN(metrics.quantity) +
-              "</th><th>" +
-              fmtN(metrics.estimated) +
-              "</th></tr></tfoot></table></div>"
-            : "<span>No items in this list yet.</span>") +
-          clearStockedButton +
-          "</div>"
-        : "";
-      const listActions =
-        '<div class="wish-saved-list-actions"><button type="button" title="Edit list" aria-label="Edit list ' +
-        escapeHtml(list.name) +
-        '" onclick="editSavedWishlistList(\'' +
-        escapeHtml(list.id) +
-        '\')"><i class="fa-solid fa-pen"></i></button><button type="button" title="Delete list" aria-label="Delete list ' +
-        escapeHtml(list.name) +
-        '" onclick="deleteSavedWishlistList(\'' +
-        escapeHtml(list.id) +
-        '\')"><i class="fa-solid fa-trash"></i></button><button type="button" class="wish-saved-list-whatsapp" title="Share list via WhatsApp" aria-label="Share list ' +
-        escapeHtml(list.name) +
-        ' via WhatsApp" onclick="shareSavedWishlistListViaWhatsApp(\'' +
-        escapeHtml(list.id) +
-        '\')"><i class="fa-brands fa-whatsapp"></i></button></div>';
-      const moveOptions = savedLists
-        .filter((target) => target.id !== list.id)
-        .map(
-          (target) =>
-            '<option value="' +
-            escapeHtml(target.id) +
-            '">' +
-            escapeHtml(target.name) +
-            "</option>",
-        )
-        .join("");
-      const bulkActions = isActive
-        ? '<div class="wish-saved-list-bulk-actions" hidden>' +
-          '<button type="button" class="wish-saved-list-bulk-btn wish-saved-list-stock-btn" title="Mark selected stocked" aria-label="Mark selected stocked" onclick="markSelectedWishlistItemsStocked()"><i class="fa-solid fa-check"></i><span>Stocked</span></button>' +
-          (moveOptions
-            ? '<select class="wish-saved-list-bulk-select wish-saved-list-move-select" title="Move selected items" aria-label="Move selected items" onchange="if(this.value){moveSelectedSavedWishlistItemsToList(this.value);this.value=\'\';}"><option value="">Move to...</option>' +
-              moveOptions +
-              "</select>"
-            : "") +
-          '<button type="button" class="wish-saved-list-bulk-btn" title="Edit selected" aria-label="Edit selected" onclick="editSelectedWishlistItem()"><i class="fa-solid fa-pen"></i><span>Edit</span></button>' +
-          '<button type="button" class="wish-saved-list-bulk-btn danger" title="Delete selected" aria-label="Delete selected" onclick="deleteSelectedWishlistItems()"><i class="fa-solid fa-trash"></i><span>Delete</span></button>' +
-          "</div>"
-        : "";
-      const actionRow = isActive
-        ? '<div class="wish-saved-list-actions-row"><div class="wish-saved-list-add-group"><button type="button" class="wish-saved-list-add-items" onclick="showWishlistSection(\'add\')"><i class="fa-solid fa-plus"></i> Add item</button></div>' +
-          bulkActions +
-          "</div>"
-        : "";
-      const moveTargets = savedLists
-        .filter((target) => target.id !== list.id)
-        .map(
-          (target) =>
-            '<option value="' +
-            escapeHtml(target.id) +
-            '">' +
-            escapeHtml(target.name) +
-            "</option>",
-        )
-        .join("");
-      const listTransfer =
-        _selectedSavedWishlistListId === list.id && moveTargets
-          ? '<div class="wish-saved-list-transfer"><label for="wish-move-target-' +
-            escapeHtml(list.id) +
-            '">Move to</label><select id="wish-move-target-' +
-            escapeHtml(list.id) +
-            '" class="wish-saved-list-transfer-select" onchange="toggleSavedWishlistMoveButton(this)"><option value="">Choose list...</option>' +
-            moveTargets +
-            '</select><button type="button" class="wish-saved-list-transfer-btn" disabled onclick="moveAllItemsFromSavedWishlistList(\'' +
-            escapeHtml(list.id) +
-            "', this.closest('.wish-saved-list-transfer').querySelector('select').value)\">Move all</button></div>"
-          : "";
-      return (
-        '<article class="wish-saved-list-card' +
-        (isActive ? " active" : "") +
-        '"><div class="wish-saved-list-card-head"><input type="checkbox" class="wish-saved-list-select"' +
-        (_selectedSavedWishlistListId === list.id ? " checked" : "") +
-        ' aria-label="Select list ' +
-        escapeHtml(list.name) +
-        '" onchange="event.stopPropagation();toggleSavedWishlistListSelection(\'' +
-        escapeHtml(list.id) +
-        "',this.checked)\">" +
-        listActions +
-        '<button type="button" class="wish-saved-list-open" onclick="openSavedWishlistList(\'' +
-        escapeHtml(list.id) +
-        '\')"><span class="wish-saved-list-icon"><i class="fa-solid fa-list-check"></i></span><span class="wish-saved-list-copy"><strong>' +
-        escapeHtml(list.name) +
-        "</strong></span></button>" +
-        listTransfer +
-        "</div>" +
-        actionRow +
-        itemPreview +
-        "</article>"
-      );
-    })
-    .join("");
-  return (
-    '<div class="wish-saved-lists-panel"><div class="wish-saved-lists-head"><strong><i class="fa-solid fa-list-ul"></i> Wish lists</strong><button type="button" class="wish-filter-btn" onclick="createSavedWishlistList()"><i class="fa-solid fa-plus"></i> Add list</button></div><div class="wish-saved-list-grid">' +
-    (cards ||
-      '<div class="wish-saved-empty"><i class="fa-solid fa-list"></i><span>No saved lists yet.</span></div>') +
-    "</div></div>"
-  );
-}
 
-function addVisibleWishlistItemsToSavedList(selectedListName) {
-  const listName = String(selectedListName || "").trim();
-  if (!listName) {
-    toast("Choose a saved list first", "info");
-    return;
-  }
-  const visibleIds = [
-    ...document.querySelectorAll("#wishlist-list .wish-row[data-wish-id]"),
-  ]
-    .map((row) => Number(row.dataset.wishId))
-    .filter((id) => Number.isFinite(id));
-  if (!visibleIds.length) {
-    toast("There are no visible wishlist items to add", "info");
-    return;
-  }
-  const lists = getSavedWishlistLists();
-  const list = lists.find((entry) => entry.name === listName);
-  if (!list) {
-    toast("Saved list not found", "err");
-    return;
-  }
-  const result = moveWishlistItemsToSavedList(visibleIds, list.id);
-  if (!result.ok) return toast(result.reason, "info");
-  renderWishlistPage();
-  toast(
-    visibleIds.length +
-      " visible item" +
-      (visibleIds.length === 1 ? "" : "s") +
-      ' moved to "' +
-      listName +
-      '"',
-    "ok",
-  );
-}
-window.addVisibleWishlistItemsToSavedList = addVisibleWishlistItemsToSavedList;
 
-function toggleWishlistAddMenu(targetListId) {
-  const menu = document.getElementById("wish-add-menu-" + targetListId);
-  if (menu) menu.hidden = !menu.hidden;
-}
-window.toggleWishlistAddMenu = toggleWishlistAddMenu;
 
-function beginWishlistAddFromSource(targetListId, sourceListId) {
-  const lists = getSavedWishlistLists();
-  const target = lists.find((list) => list.id === targetListId);
-  if (!target) return toast("Saved list not found", "err");
-  _wishlistAddToSavedListId = target.id;
-  if (sourceListId === "general") {
-    _activeWishlistView = "main";
-    _activeWishlistSavedList = "";
-    _activeWishlistSection = "list";
-    _selectedWishlistIds.clear();
-    renderWishlistPage();
-    toast("Select General List items, then use Add to current list", "info");
-    return;
-  }
-  const source = lists.find(
-    (list) => list.id === sourceListId && list.id !== target.id,
-  );
-  if (!source) return toast("Source list not found", "err");
-  _activeWishlistView = "saved";
-  _activeWishlistSavedList = source.name;
-  _activeWishlistSection = "list";
-  _selectedWishlistIds.clear();
-  renderWishlistPage();
-  toast(
-    "Select items from " + source.name + ", then use Add to current list",
-    "info",
-  );
-}
-window.beginWishlistAddFromSource = beginWishlistAddFromSource;
 
-function addSelectedItemsToPendingWishlistList() {
-  if (!_wishlistAddToSavedListId)
-    return toast("Choose a destination list first", "info");
-  const ids = getSelectedWishlistIds();
-  if (!ids.length) return toast("Select wishlist items first", "info");
-  const result = moveWishlistItemsToSavedList(ids, _wishlistAddToSavedListId);
-  if (!result.ok) return toast(result.reason, "info");
-  _wishlistAddToSavedListId = "";
-  _selectedWishlistIds.clear();
-  _activeWishlistView = "saved";
-  _activeWishlistSavedList = result.target.name;
-  renderWishlistPage();
-  toast(
-    ids.length +
-      " item" +
-      (ids.length === 1 ? "" : "s") +
-      " moved to " +
-      result.target.name,
-    "ok",
-  );
-}
-window.addSelectedItemsToPendingWishlistList =
-  addSelectedItemsToPendingWishlistList;
 
-function getSelectedWishlistIds() {
-  const checkedIds = [...document.querySelectorAll(".wish-select-item:checked")]
-    .map((checkbox) => Number(checkbox.value))
-    .filter((id) => Number.isFinite(id));
-  return checkedIds.length
-    ? checkedIds
-    : [..._selectedWishlistIds].filter((id) => Number.isFinite(id));
-}
 
-function updateWishlistSelection() {
-  const visible = [...document.querySelectorAll(".wish-select-item")];
-  const visibleIds = new Set(
-    visible
-      .map((checkbox) => Number(checkbox.value))
-      .filter((id) => Number.isFinite(id)),
-  );
-  visible.forEach((checkbox) => {
-    const id = Number(checkbox.value);
-    if (checkbox.checked) _selectedWishlistIds.add(id);
-    else _selectedWishlistIds.delete(id);
-  });
-  const count = _selectedWishlistIds.size;
-  const bar = document.getElementById("wishlist-bulk-actions");
-  if (bar) bar.hidden = count === 0;
-  const addSelectedButton = document.getElementById(
-    "wishlist-add-selected-btn",
-  );
-  if (addSelectedButton)
-    addSelectedButton.hidden = count === 0 || !_wishlistAddToSavedListId;
-  const selectedRows = visible
-    .filter((checkbox) => checkbox.checked)
-    .map((checkbox) => checkbox.closest("tr"));
-  const hasUnstockedSelection = selectedRows.some(
-    (row) => !row?.classList.contains("is-stocked"),
-  );
-  const hasStockedSelection = selectedRows.some((row) =>
-    row?.classList.contains("is-stocked"),
-  );
-  const stockedAction = document.querySelector(".wish-bulk-stocked");
-  const stockedDestination = document.getElementById(
-    "wishlist-stocked-destination",
-  );
-  if (stockedAction) stockedAction.hidden = !hasUnstockedSelection;
-  if (stockedDestination) stockedDestination.hidden = !hasStockedSelection;
-  const savedListBulkActions = document.querySelector(
-    ".wish-saved-list-bulk-actions",
-  );
-  if (savedListBulkActions) {
-    const savedListSelection = [
-      ...document.querySelectorAll(
-        ".wish-saved-list-table .wish-select-item:checked",
-      ),
-    ];
-    const savedListSelectionCount = savedListSelection.length;
-    const hasUnstocked = savedListSelection.some(
-      (checkbox) => !checkbox.closest("tr")?.classList.contains("is-stocked"),
-    );
-    savedListBulkActions.hidden = savedListSelectionCount === 0;
-    const stockButton = savedListBulkActions.querySelector(
-      ".wish-saved-list-stock-btn",
-    );
-    const moveSelect = savedListBulkActions.querySelector(
-      ".wish-saved-list-move-select",
-    );
-    if (stockButton) stockButton.hidden = !hasUnstocked;
-    if (moveSelect) moveSelect.hidden = savedListSelectionCount === 0;
-  }
-  const selectAll = document.getElementById("wish-select-all");
-  if (selectAll) {
-    selectAll.checked =
-      visibleIds.size > 0 && visible.every((checkbox) => checkbox.checked);
-    selectAll.indeterminate =
-      visible.some((checkbox) => checkbox.checked) && !selectAll.checked;
-  }
-}
 
-function toggleAllWishlistSelection(checked) {
-  document.querySelectorAll(".wish-select-item").forEach((checkbox) => {
-    checkbox.checked = checked;
-  });
-  updateWishlistSelection();
-}
 
-async function markSelectedWishlistItemsStocked() {
-  const ids = getSelectedWishlistIds();
-  if (!ids.length) return toast("Select wishlist items first", "info");
-  const now = new Date().toISOString();
-  try {
-    await runAtomicWishlistOperation(
-      ids,
-      (wish) => {
-        wish.status = "stocked";
-        wish.stockedAt = now;
-      },
-      () => {},
-    );
-  } catch (_) {
-    return toast("Could not mark the selected items stocked", "err");
-  }
-  _selectedWishlistIds.clear();
-  scheduleSync();
-  await renderWishlistPage();
-  await renderStockMonitorSummary();
-  toast(
-    ids.length + " item" + (ids.length === 1 ? "" : "s") + " marked stocked",
-    "ok",
-  );
-}
-window.markSelectedWishlistItemsStocked = markSelectedWishlistItemsStocked;
 
-async function moveSelectedWishlistItemsToGeneral() {
-  const ids = getSelectedWishlistIds();
-  if (!ids.length) return toast("Select wishlist items first", "info");
-  const wishes = (
-    await Promise.all(ids.map((id) => dbGet("wishlist", id)))
-  ).filter(Boolean);
-  const movable = wishes.filter((wish) => wishStatus(wish) !== "discarded");
-  if (!movable.length)
-    return toast("Discarded items cannot move to the General List", "info");
-  const now = new Date().toISOString();
-  try {
-    await runAtomicWishlistOperation(
-      movable.map((wish) => wish.id),
-      (wish) => {
-        if (wishStatus(wish) === "stocked") {
-          wish.status = "planned";
-          wish.stockedAt = null;
-          wish.stockedItemId = null;
-          wish.dayPurchaseDate = null;
-          wish.updatedAt = now;
-        }
-      },
-      () => moveWishlistItemsToGeneralList(movable.map((wish) => wish.id)),
-    );
-  } catch (_) {
-    return toast("Could not move the selected items to General List", "err");
-  }
-  _selectedWishlistIds.clear();
-  scheduleSync();
-  await renderWishlistPage();
-  toast(
-    movable.length +
-      " item" +
-      (movable.length === 1 ? "" : "s") +
-      " moved to General List",
-    "ok",
-  );
-}
-window.moveSelectedWishlistItemsToGeneral = moveSelectedWishlistItemsToGeneral;
 
-function moveSelectedSavedWishlistItemsToList(targetListId) {
-  const ids = [
-    ...document.querySelectorAll(
-      ".wish-saved-list-table .wish-select-item:checked",
-    ),
-  ]
-    .map((checkbox) => Number(checkbox.value))
-    .filter((id) => Number.isInteger(id));
-  if (!ids.length) return toast("Select wishlist items first", "info");
-  const target = getSavedWishlistLists().find(
-    (list) => list.id === targetListId,
-  );
-  if (!target) return toast("Choose another saved list", "info");
-  const result = moveWishlistItemsToSavedList(ids, target.id);
-  if (!result.ok) return toast(result.reason, "info");
-  _selectedWishlistIds.clear();
-  _selectedSavedWishlistListId = "";
-  _activeWishlistView = "saved";
-  _activeWishlistSavedList = target.name;
-  renderWishlistPage();
-  toast(
-    ids.length +
-      " item" +
-      (ids.length === 1 ? "" : "s") +
-      ' moved to "' +
-      target.name +
-      '"',
-    "ok",
-  );
-}
-window.moveSelectedSavedWishlistItemsToList =
-  moveSelectedSavedWishlistItemsToList;
 
-async function moveSelectedStockedItemsToList(targetListId) {
-  const ids = getSelectedWishlistIds();
-  const wishes = (
-    await Promise.all(ids.map((id) => dbGet("wishlist", id)))
-  ).filter((wish) => wish && wishStatus(wish) === "stocked");
-  if (!wishes.length) return toast("Select stocked items first", "info");
-  const target =
-    targetListId === "general"
-      ? null
-      : getSavedWishlistLists().find((list) => list.id === targetListId);
-  if (targetListId !== "general" && !target)
-    return toast("Choose an active destination list", "info");
-  if (target) {
-    const duplicate = wishes.some((wish) =>
-      (target.itemIds || []).some((id) => String(id) === String(wish.id)),
-    );
-    if (duplicate)
-      return toast(
-        "One or more items already exist in the destination list",
-        "info",
-      );
-  }
-  const now = new Date().toISOString();
-  try {
-    await runAtomicWishlistOperation(
-      wishes.map((wish) => wish.id),
-      (wish) => {
-        wish.status = "planned";
-        wish.stockedAt = null;
-        wish.stockedItemId = null;
-        wish.dayPurchaseDate = null;
-        wish.updatedAt = now;
-      },
-      () => {
-        if (target)
-          moveWishlistItemsToSavedList(
-            wishes.map((wish) => wish.id),
-            target.id,
-          );
-        else moveWishlistItemsToGeneralList(wishes.map((wish) => wish.id));
-      },
-    );
-  } catch (_) {
-    return toast("Could not move the stocked items", "err");
-  }
-  _selectedWishlistIds.clear();
-  scheduleSync();
-  await renderWishlistPage();
-  toast(
-    wishes.length +
-      " item" +
-      (wishes.length === 1 ? "" : "s") +
-      " moved to " +
-      (target ? target.name : "General List"),
-    "ok",
-  );
-}
-window.moveSelectedStockedItemsToList = moveSelectedStockedItemsToList;
 
-async function discardSelectedWishlistItems() {
-  const ids = getSelectedWishlistIds();
-  if (!ids.length) return toast("Select stocked items first", "info");
-  const wishes = (
-    await Promise.all(ids.map((id) => dbGet("wishlist", id)))
-  ).filter(Boolean);
-  const stocked = wishes.filter((wish) => wishStatus(wish) === "stocked");
-  if (!stocked.length) return toast("Select stocked items to discard", "info");
-  if (
-    !confirm(
-      "Discard " +
-        stocked.length +
-        " stocked item" +
-        (stocked.length === 1 ? "" : "s") +
-        "?",
-    )
-  )
-    return;
-  const now = new Date().toISOString();
-  try {
-    await runAtomicWishlistOperation(
-      stocked.map((wish) => wish.id),
-      (wish) => {
-        wish.status = "discarded";
-        wish.discardedAt = now;
-        wish.updatedAt = now;
-      },
-      () => moveWishlistItemsToGeneralList(stocked.map((wish) => wish.id)),
-    );
-  } catch (_) {
-    return toast("Could not discard the selected items", "err");
-  }
-  _selectedWishlistIds.clear();
-  scheduleSync();
-  await renderWishlistPage();
-  toast(
-    stocked.length + " item" + (stocked.length === 1 ? "" : "s") + " discarded",
-    "ok",
-  );
-}
-window.discardSelectedWishlistItems = discardSelectedWishlistItems;
 
-async function deleteSelectedWishlistItems() {
-  const ids = getSelectedWishlistIds();
-  if (!ids.length) return toast("Select wishlist items first", "info");
-  if (
-    !confirm(
-      "Delete " +
-        ids.length +
-        " selected wishlist item" +
-        (ids.length === 1 ? "" : "s") +
-        "?",
-    )
-  )
-    return;
-  for (const id of ids) await deleteWishlistItem(id, true);
-  _selectedWishlistIds.clear();
-  await renderWishlistPage();
-  await renderStockMonitor();
-  await renderStockMonitorSummary();
-  toast(
-    ids.length + " item" + (ids.length === 1 ? "" : "s") + " deleted",
-    "ok",
-  );
-}
-window.deleteSelectedWishlistItems = deleteSelectedWishlistItems;
 
-async function editSelectedWishlistItem() {
-  const ids = getSelectedWishlistIds();
-  if (!ids.length) return toast("Select wishlist items first", "info");
-  if (ids.length === 1) return openEditWishlistItem(ids[0]);
-  await openWishlistBulkEdit(ids);
-}
-window.editSelectedWishlistItem = editSelectedWishlistItem;
 
-async function openWishlistBulkEdit(ids) {
-  const records = (
-    await Promise.all(ids.map((id) => dbGet("wishlist", id)))
-  ).filter(Boolean);
-  if (!records.length)
-    return toast("Selected wishlist items were not found", "err");
-  const fields = {
-    name: records.map((wish) => String(wish.name || "")),
-    unit: records.map((wish) => String(wish.unit || "Pcs")),
-    qty: records.map((wish) => String(Number(wish.qty || 0))),
-    estimatedCost: records.map((wish) =>
-      String(Number(wish.estimatedCost || 0)),
-    ),
-    status: records.map((wish) => normalizeWishlistStatus(wish.status)),
-    category: records.map((wish) => String(wish.type || wish.category || "")),
-    supplierId: records.map((wish) =>
-      String(wish.supplierId || wish.supplier || ""),
-    ),
-    note: records.map((wish) => String(wish.note || "")),
-  };
-  const values = {
-    name: document.getElementById("wish-bulk-name"),
-    unit: document.getElementById("wish-bulk-unit"),
-    qty: document.getElementById("wish-bulk-qty"),
-    estimatedCost: document.getElementById("wish-bulk-cost"),
-    status: document.getElementById("wish-bulk-status"),
-    category: document.getElementById("wish-bulk-category"),
-    supplierId: document.getElementById("wish-bulk-supplier"),
-    note: document.getElementById("wish-bulk-note"),
-  };
-  Object.entries(values).forEach(([field, input]) => {
-    if (!input) return;
-    const first = fields[field][0];
-    const common = fields[field].every((value) => value === first);
-    input.value = common ? first : "";
-    input.placeholder = common ? "" : "Mixed values";
-  });
-  document.querySelectorAll("[data-bulk-edit-field]").forEach((checkbox) => {
-    checkbox.checked = false;
-    const input = values[checkbox.dataset.bulkEditField];
-    if (input) input.disabled = false;
-  });
-  const sheet = document.getElementById("wishlist-bulk-edit-sheet");
-  if (sheet) sheet.classList.add("open");
-}
-window.openWishlistBulkEdit = openWishlistBulkEdit;
 
-function closeWishlistBulkEdit() {
-  const sheet = document.getElementById("wishlist-bulk-edit-sheet");
-  if (sheet) sheet.classList.remove("open");
-}
-window.closeWishlistBulkEdit = closeWishlistBulkEdit;
 
-async function saveWishlistBulkEdit() {
-  const ids = getSelectedWishlistIds();
-  const selectedFields = [
-    ...document.querySelectorAll("[data-bulk-edit-field]:checked"),
-  ].map((checkbox) => checkbox.dataset.bulkEditField);
-  if (!ids.length) return closeWishlistBulkEdit();
-  if (!selectedFields.length)
-    return toast("Choose at least one field to update", "info");
-  const statusRaw = document.getElementById("wish-bulk-status")?.value || "";
-  if (selectedFields.includes("status") && !statusRaw)
-    return toast("Choose a status before applying it", "info");
-  const values = {
-    name: Input.text("wish-bulk-name"),
-    unit: Input.text("wish-bulk-unit") || "Pcs",
-    qty: Number(document.getElementById("wish-bulk-qty")?.value || 0),
-    estimatedCost: Number(
-      document.getElementById("wish-bulk-cost")?.value || 0,
-    ),
-    status: normalizeWishlistStatus(statusRaw),
-    category: Input.text("wish-bulk-category"),
-    supplierId: Input.text("wish-bulk-supplier"),
-    note: Input.text("wish-bulk-note"),
-  };
-  const now = new Date().toISOString();
-  let updated = 0;
-  for (const id of ids) {
-    const wish = await dbGet("wishlist", id);
-    if (!wish) continue;
-    selectedFields.forEach((field) => {
-      if (field === "category") {
-        wish.category = values.category;
-        wish.type = values.category;
-      } else if (field === "supplierId") {
-        wish.supplierId = values.supplierId;
-      } else if (field === "qty") {
-        wish.qty = Math.max(0, values.qty);
-      } else if (field === "estimatedCost") {
-        wish.estimatedCost = Math.max(0, values.estimatedCost);
-      } else {
-        wish[field] = values[field];
-      }
-    });
-    wish.updatedAt = now;
-    wish.updatedBy = currentUser ? currentUser.username : "system";
-    await dbPut("wishlist", wish);
-    updated++;
-  }
-  if (selectedFields.includes("status") && values.status === "stocked") {
-    moveWishlistItemsToGeneralList(ids);
-  }
-  closeWishlistBulkEdit();
-  scheduleSync();
-  await renderWishlistPage();
-  await renderStockMonitorSummary();
-  toast(
-    updated + " wishlist item" + (updated === 1 ? "" : "s") + " updated",
-    "ok",
-  );
-}
-window.saveWishlistBulkEdit = saveWishlistBulkEdit;
 
-function addSelectedWishlistItemsToSavedList(selectedListName) {
-  const listName = String(selectedListName || "").trim();
-  const selectedIds = getSelectedWishlistIds();
-  if (!listName) return toast("Choose a saved list first", "info");
-  if (!selectedIds.length) return toast("Select wishlist items first", "info");
-  const list = getSavedWishlistLists().find((entry) => entry.name === listName);
-  if (!list) return toast("Saved list not found", "err");
-  const result = moveWishlistItemsToSavedList(selectedIds, list.id);
-  if (!result.ok) return toast(result.reason, "info");
-  _selectedWishlistIds.clear();
-  renderWishlistPage();
-  toast(
-    selectedIds.length +
-      " item" +
-      (selectedIds.length === 1 ? "" : "s") +
-      ' moved to "' +
-      listName +
-      '"',
-    "ok",
-  );
-}
-window.addSelectedWishlistItemsToSavedList =
-  addSelectedWishlistItemsToSavedList;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 let _selectedPurchaseBudgetId = "";
 let _purchaseProcessing = null;
 
-function normalizeWishlistStatus(value) {
-  const status = String(value || "")
-    .trim()
-    .toLowerCase();
-  if (status === "planned" || status === "prospective" || status === "new")
-    return "planned";
-  if (
-    status === "in_progress" ||
-    status === "in-progress" ||
-    status === "inprogress"
-  )
-    return "in_progress";
-  if (status === "stocked" || status === "completed") return "stocked";
-  if (status === "discarded") return "discarded";
-  if (status === "cancelled" || status === "canceled") return "cancelled";
-  return "planned";
-}
 
-function labelWishlistStatus(value) {
-  switch (normalizeWishlistStatus(value)) {
-    case "planned":
-      return "Planned";
-    case "in_progress":
-      return "In progress";
-    case "stocked":
-      return "Stocked";
-    case "discarded":
-      return "Discarded";
-    case "cancelled":
-      return "Cancelled";
-    default:
-      return "Planned";
-  }
-}
 
-function wishStatus(wish) {
-  return normalizeWishlistStatus(wish?.status);
-}
 
-function isWishlistSaleMonitorEntry(wish) {
-  return String(wish?.source || "") === "sale-monitor";
-}
 
-function wishDateLabel(value) {
-  if (!value) return "";
-  const date = new Date(value + (value.length === 10 ? "T00:00:00" : ""));
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleDateString(undefined, {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      });
-}
 
-async function markWishlistStockedById(
-  wishId,
-  itemId,
-  stockedQty,
-  actualBuyPrice,
-) {
-  if (!wishId || !db.objectStoreNames.contains("wishlist")) return;
-  const wish = await dbGet("wishlist", wishId);
-  if (!wish) return;
-  const now = new Date().toISOString();
-  const requestedQty = Number(wish.requestedQty || wish.qty || stockedQty || 0);
-  const purchaseQty = Number(stockedQty || requestedQty);
-  const previousPurchased = Number(wish.purchasedQty || 0);
-  const totalPurchased = previousPurchased + purchaseQty;
-  wish.requestedQty = requestedQty;
-  wish.purchasedQty = totalPurchased;
-  wish.qty = Math.max(0, requestedQty - totalPurchased);
-  wish.status = totalPurchased >= requestedQty ? "stocked" : "planned";
-  wish.purchaseStatus = totalPurchased >= requestedQty ? "stocked" : "partial";
-  wish.stockedAt =
-    totalPurchased >= requestedQty ? now : wish.stockedAt || null;
-  if (totalPurchased >= requestedQty) wish.dayPurchaseDate = null;
-  wish.stockedItemId = itemId || null;
-  if (
-    wish.purchaseBudgetId &&
-    db.objectStoreNames.contains("purchase_budgets")
-  ) {
-    const budget = await dbGet("purchase_budgets", wish.purchaseBudgetId);
-    if (budget) {
-      if (!Array.isArray(budget.purchaseHistory)) budget.purchaseHistory = [];
-      budget.purchaseHistory.push({
-        wishId: wish.id,
-        itemId: itemId || null,
-        name: wish.name || wish.code || "Item",
-        qty: purchaseQty,
-        actualBuyPrice: Number(actualBuyPrice || wish.estimatedCost || 0),
-        total: purchaseQty * Number(actualBuyPrice || wish.estimatedCost || 0),
-        date: now,
-        createdBy: currentUser ? currentUser.username : "system",
-      });
-      await dbPut("purchase_budgets", budget);
-    }
-  }
-  await dbPut("wishlist", wish);
-  scheduleSync();
-  if (totalPurchased >= requestedQty) {
-    removeWishFromAllPlanners(wishId);
-  }
-}
 
-function normalizeWishVendorQuotes(wish) {
-  if (!wish || !Array.isArray(wish.vendorQuotes)) return [];
-  return wish.vendorQuotes
-    .map((q) => ({
-      id:
-        q.id ||
-        "vq_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
-      vendor: String(q.vendor || "").trim(),
-      price: parseFloat(q.price),
-      updatedAt: q.updatedAt || q.createdAt || new Date().toISOString(),
-    }))
-    .filter((q) => q.vendor && Number.isFinite(q.price) && q.price >= 0);
-}
 
-function sortWishVendorQuotes(quotes) {
-  return [...quotes].sort(
-    (a, b) => a.price - b.price || a.vendor.localeCompare(b.vendor),
-  );
-}
 
-function getCheapestWishVendorQuote(quotes) {
-  const sorted = sortWishVendorQuotes(quotes);
-  return sorted.length ? sorted[0] : null;
-}
+
+
+
+
+
+
+
+
+
 
 /** Parse "... 36-42" from wish name to size numbers for grid. */
-function parseWishShoeSizeRange(text) {
-  const s = String(text || "");
-  const m = s.match(/(\d+)\s*[-“-]\s*(\d+)\s*$/);
-  if (!m) return null;
-  const min = parseInt(m[1], 10);
-  const max = parseInt(m[2], 10);
-  if (
-    !Number.isFinite(min) ||
-    !Number.isFinite(max) ||
-    min > max ||
-    max - min > 40
-  )
-    return null;
-  const sizes = [];
-  for (let i = min; i <= max; i++) sizes.push(i);
-  return { min, max, label: min + "“" + max, sizes };
-}
 
-function buildWishShoeOverlayHtml(wish) {
-  const range =
-    parseWishShoeSizeRange(wish?.name || "") ||
-    parseWishShoeSizeRange(wish?.code || "");
-  if (!range) return "";
-  return '<span class="wd-shoe-badge">' + escapeHtml(range.label) + "</span>";
-}
 
-function renderWishShoeOverlay(wish) {
-  const el = document.getElementById("wd-shoe-overlay");
-  if (!el) return;
-  const html = buildWishShoeOverlayHtml(wish);
-  if (html) {
-    el.innerHTML = html;
-    el.hidden = false;
-  } else {
-    el.innerHTML = "";
-    el.hidden = true;
-  }
-}
 
-function buildWishVendorDetailHtml(quotes) {
-  const sorted = sortWishVendorQuotes(quotes);
-  if (!sorted.length) {
-    return '<p class="wish-vendor-empty">No vendor prices yet - add one below, then Save</p>';
-  }
-  let html =
-    '<div class="wd-vendor-table">' +
-    '<div class="wd-vendor-row wd-vendor-row-hd"><span>Vendor</span><span>Amount</span></div>';
-  sorted.forEach((q, i) => {
-    const best = i === 0;
-    html +=
-      '<div class="wd-vendor-row' +
-      (best ? " wd-vendor-row-best" : "") +
-      '">' +
-      '<span class="wd-vendor-name">' +
-      escapeHtml(q.vendor) +
-      "</span>" +
-      '<span class="wd-vendor-amt">' +
-      fmt(q.price) +
-      (best ? '<span class="wd-best-tag">Best</span>' : "") +
-      "</span>" +
-      "</div>";
-  });
-  return html + "</div>";
-}
 
-function renderWishDetailItemInfo(wish) {
-  const el = document.getElementById("wd-item-details");
-  if (!el) return;
-  const rows = [
-    { label: "Name", value: wish.name, icon: "fa-tag" },
-    {
-      label: "Supply",
-      value: wish.supplierId || wish.supplier,
-      icon: "fa-truck",
-    },
-    { label: "Quantity", value: wish.qty > 0 ? wish.qty : "", icon: "fa-list" },
-    {
-      label: "Estimated Price",
-      value: wish.estimatedCost > 0 ? fmt(wish.estimatedCost) : "",
-      icon: "fa-coins",
-      className: "price",
-    },
-  ];
-  const html = rows
-    .filter((r) => r.value)
-    .map((r) => {
-      if (r.className === "price") {
-        return (
-          '<div class="wish-detail-dl-row price-row">' +
-          '<span class="wish-detail-price-icon">KSh</span>' +
-          '<div class="wish-detail-price-copy"><dt>' +
-          escapeHtml(r.label) +
-          "</dt>" +
-          "<dd>" +
-          escapeHtml(String(r.value)) +
-          "</dd></div>" +
-          "</div>"
-        );
-      }
-      return (
-        '<div class="wish-detail-dl-row">' +
-        '<span class="wish-detail-row-icon"><i class="fa-solid ' +
-        r.icon +
-        '"></i></span>' +
-        "<dt>" +
-        escapeHtml(r.label) +
-        "</dt>" +
-        '<dd class="' +
-        (r.className || "") +
-        '">' +
-        escapeHtml(String(r.value)) +
-        "</dd>" +
-        "</div>"
-      );
-    })
-    .join("");
-  el.innerHTML = html || '<p class="wish-vendor-empty">No details</p>';
-}
 
-function buildWishTableHtml(rows, wishById) {
-  const activeRows = rows.filter(
-    (row) => wishStatus(wishById.get(row.wishId) || {}) !== "stocked",
-  );
-  const totalQty = activeRows.reduce(
-    (sum, row) =>
-      sum + Number((wishById.get(row.wishId) || {}).qty || row.qty || 0),
-    0,
-  );
-  const totalAmount = activeRows.reduce((sum, row) => {
-    const wish = wishById.get(row.wishId) || {};
-    return (
-      sum + Number(wish.qty || row.qty || 0) * Number(wish.estimatedCost || 0)
-    );
-  }, 0);
-  const stockedMoveOptions = getSavedWishlistLists()
-    .map(
-      (list) =>
-        '<option value="' +
-        escapeHtml(list.id) +
-        '">' +
-        escapeHtml(list.name) +
-        "</option>",
-    )
-    .join("");
-  const bulkActions =
-    '<div id="wishlist-bulk-actions" class="wishlist-bulk-actions" hidden>' +
-    '<button type="button" id="wishlist-add-selected-btn" class="wish-bulk-btn" onclick="addSelectedItemsToPendingWishlistList()" hidden><i class="fa-solid fa-arrow-right"></i> Add to current list</button>' +
-    '<button type="button" class="wish-bulk-btn wish-bulk-stocked" onclick="markSelectedWishlistItemsStocked()"><i class="fa-solid fa-check"></i> Mark Stocked</button>' +
-    '<button type="button" class="wish-bulk-btn" onclick="moveSelectedWishlistItemsToGeneral()"><i class="fa-solid fa-arrow-left"></i> General List</button>' +
-    '<select id="wishlist-stocked-destination" class="wish-bulk-destination" aria-label="Move stocked items to active list" onchange="if(this.value){moveSelectedStockedItemsToList(this.value);this.value=\'\';}"><option value="">Move stocked to...</option><option value="general">General List</option>' +
-    stockedMoveOptions +
-    "</select>" +
-    '<button type="button" class="wish-bulk-btn" onclick="editSelectedWishlistItem()"><i class="fa-solid fa-pen"></i> Edit</button>' +
-    '<button type="button" class="wish-bulk-btn" onclick="deleteSelectedWishlistItems()"><i class="fa-solid fa-trash"></i> Delete</button>' +
-    "</div>";
-  return (
-    bulkActions +
-    '<div class="wish-table-wrap"><table class="wish-table"><thead><tr><th scope="col" style="width:8%;"><span class="wish-column-label">Sel.</span><input type="checkbox" id="wish-select-all" aria-label="Select all visible wishlist items" onchange="toggleAllWishlistSelection(this.checked)"></th><th scope="col">Item</th><th scope="col">Supplier</th><th scope="col">Qty</th><th scope="col">Est. amount</th></tr></thead><tbody>' +
-    rows
-      .map((row) => {
-        const wish = wishById.get(row.wishId) || {};
-        const stocked = wishStatus(wish) === "stocked";
-        const itemName = String(row.name || row.code || "").trim();
-        const supply = String(wish.supplierId || wish.supplier || "").trim();
-        const qty = Number(wish.qty || row.qty || 0);
-        const estimatedPrice = Number(wish.estimatedCost || 0);
-        const amount =
-          qty > 0 && estimatedPrice > 0 ? fmt(qty * estimatedPrice) : "";
-        const unit = String(wish.unit || "").trim();
-        const statusLabel = labelWishlistStatus(wishStatus(wish));
-        const statusClass =
-          wishStatus(wish) === "in_progress"
-            ? "wish-status-indicator in-progress"
-            : wishStatus(wish) === "stocked"
-              ? "wish-status-indicator stocked"
-              : wishStatus(wish) === "cancelled"
-                ? "wish-status-indicator cancelled"
-                : "wish-status-indicator planned";
-        const statusMarkup =
-          wishStatus(wish) === "stocked" || _activeWishlistView === "stocked"
-            ? ""
-            : '<div class="wish-row-status"><span class="' +
-              statusClass +
-              '">' +
-              escapeHtml(statusLabel) +
-              "</span></div>";
-        const isSelected = _selectedWishlistIds.has(Number(row.wishId));
-        return (
-          '<tr class="wish-row' +
-          (stocked ? " is-stocked" : "") +
-          '" data-wish-id="' +
-          row.wishId +
-          '" onclick="openWishlistDetail(' +
-          row.wishId +
-          ')">' +
-          '<td class="wish-table-check-cell"><input type="checkbox" class="wish-select-item" value="' +
-          row.wishId +
-          '" aria-label="Select ' +
-          escapeHtml(itemName) +
-          '"' +
-          (isSelected ? " checked" : "") +
-          ' onchange="event.stopPropagation();updateWishlistSelection()"></td>' +
-          '<td class="wish-table-name"><div class="wish-table-name-main">' +
-          escapeHtml(itemName) +
-          "</div>" +
-          statusMarkup +
-          "</td>" +
-          "<td>" +
-          escapeHtml(supply) +
-          "</td>" +
-          "<td>" +
-          (qty > 0 ? qty + (unit ? " " + escapeHtml(unit) : "") : "") +
-          "</td>" +
-          '<td class="wish-table-amount">' +
-          escapeHtml(amount) +
-          "</td>" +
-          "</tr>"
-        );
-      })
-      .join("") +
-    '</tbody><tfoot><tr><th colspan="3">Visible totals</th><th>' +
-    fmtN(totalQty) +
-    "</th><th>" +
-    escapeHtml(fmt(totalAmount)) +
-    "</th></tr></tfoot></table></div>"
-  );
-}
 
-function clearWishDetailVendorForm() {
-  ["wd-vendor-name", "wd-vendor-price"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.value = "";
-  });
-}
 
-function renderWishVendorSection(wish) {
-  const quotes = normalizeWishVendorQuotes(wish);
-  const listEl = document.getElementById("wd-vendor-list");
-  if (listEl) listEl.innerHTML = buildWishVendorDetailHtml(quotes);
-}
 
-async function openWishlistDetail(wishId) {
-  const wish = await dbGet("wishlist", wishId);
-  if (!wish) {
-    toast("Wishlist item not found", "err");
-    return;
-  }
-  if (!Array.isArray(wish.vendorQuotes)) wish.vendorQuotes = [];
-  _currentWishDetailId = wishId;
-  const sheet = document.getElementById("wishlist-detail-sheet");
-  const photo = getWishPhoto(wishId);
-  const photoImg = document.getElementById("wd-photo-img");
-  const photoEmpty = document.getElementById("wd-photo-empty");
-  if (photo && photoImg) {
-    photoImg.src = photo;
-    photoImg.style.display = "block";
-    if (photoEmpty) photoEmpty.style.display = "none";
-    const pv = _photoViewerRegistry.get("wishDetail");
-    if (pv) requestAnimationFrame(() => pv.reset());
-  } else {
-    if (photoImg) {
-      photoImg.src = "";
-      photoImg.style.display = "none";
-    }
-    if (photoEmpty) photoEmpty.style.display = "flex";
-  }
-  const nameEl = document.getElementById("wd-name");
-  const noteInput = document.getElementById("wd-note-input");
-  if (nameEl) nameEl.textContent = wish.name || wish.code || "Item";
-  const revertBtn = document.getElementById("wd-revert-btn");
-  if (revertBtn) revertBtn.disabled = wishStatus(wish) !== "stocked";
-  renderWishDetailItemInfo(wish);
-  renderWishShoeOverlay(wish);
-  if (noteInput) noteInput.value = wish.note || "";
-  await renderPurchaseListOptions(
-    "wd-purchase-list",
-    wish.purchaseBudgetId || "",
-  );
-  [
-    ["wd-category", wish.category || ""],
-    ["wd-supplier", wish.supplierId || wish.supplier || ""],
-  ].forEach(([fieldId, value]) => {
-    const field = document.getElementById(fieldId);
-    if (field) field.value = value;
-  });
-  clearWishDetailVendorForm();
-  renderWishVendorSection(wish);
-  if (sheet) sheet.classList.add("open");
-}
-window.openWishlistDetail = openWishlistDetail;
 
-async function saveWishlistDetail() {
-  const id = _currentWishDetailId;
-  if (!id) return;
-  const wish = await dbGet("wishlist", id);
-  if (!wish) {
-    toast("Wishlist item not found", "err");
-    return;
-  }
-  if (!Array.isArray(wish.vendorQuotes)) wish.vendorQuotes = [];
 
-  const noteInput = document.getElementById("wd-note-input");
-  wish.note = noteInput ? String(noteInput.value || "").trim() : "";
-  wish.category = Input.text("wd-category");
-  wish.supplierId = Input.text("wd-supplier");
-  wish.purchaseBudgetId =
-    document.getElementById("wd-purchase-list")?.value || "";
 
-  const vendorName = Input.text("wd-vendor-name").trim();
-  const vendorPriceRaw = Input.money("wd-vendor-price");
-  if (vendorName || vendorPriceRaw > 0) {
-    if (!vendorName)
-      return Validate.fail("Enter vendor name", "wd-vendor-name");
-    if (!Validate.moneyRequired(vendorPriceRaw, "wd-vendor-price", "Amount"))
-      return;
-    const key = vendorName.toLowerCase();
-    const existing = wish.vendorQuotes.find(
-      (q) =>
-        String(q.vendor || "")
-          .trim()
-          .toLowerCase() === key,
-    );
-    const now = new Date().toISOString();
-    if (existing) {
-      existing.vendor = vendorName;
-      existing.price = vendorPriceRaw;
-      existing.updatedAt = now;
-    } else {
-      wish.vendorQuotes.push({
-        id: "vq_" + Date.now(),
-        vendor: vendorName,
-        price: vendorPriceRaw,
-        updatedAt: now,
-      });
-    }
-    clearWishDetailVendorForm();
-  }
 
-  await dbPut("wishlist", wish);
-  scheduleSync();
-  renderWishDetailItemInfo(wish);
-  renderWishVendorSection(wish);
-  closeWishlistDetail();
-  await renderWishlistPage();
-  await renderStockMonitorSummary();
-  toast("Saved", "ok");
-}
-window.saveWishlistDetail = saveWishlistDetail;
 
-function closeWishlistDetail() {
-  const sheet = document.getElementById("wishlist-detail-sheet");
-  if (sheet) sheet.classList.remove("open");
-  _currentWishDetailId = null;
-}
-window.closeWishlistDetail = closeWishlistDetail;
 
-function wishlistDetailStock() {
-  const id = _currentWishDetailId;
-  closeWishlistDetail();
-  if (id) startWishlistRestock(id);
-}
-window.wishlistDetailStock = wishlistDetailStock;
 
-async function wishlistDetailRevert() {
-  const id = _currentWishDetailId;
-  if (!id) return;
-  const wish = await dbGet("wishlist", id);
-  if (!wish || wishStatus(wish) !== "stocked") return;
-  wish.status = "planned";
-  wish.stockedAt = null;
-  wish.stockedItemId = null;
-  wish.dayPurchaseDate = null;
-  await dbPut("wishlist", wish);
-  scheduleSync();
-  closeWishlistDetail();
-  await renderWishlistPage();
-  await renderStockMonitorSummary();
-  toast("Moved back to wishlist", "ok");
-}
-window.wishlistDetailRevert = wishlistDetailRevert;
 
-async function wishlistDetailEdit() {
-  const id = _currentWishDetailId;
-  if (!id) return;
-  closeWishlistDetail();
-  await openEditWishlistItem(id);
-}
-window.wishlistDetailEdit = wishlistDetailEdit;
 
-async function wishlistDetailDelete() {
-  const id = _currentWishDetailId;
-  if (!id) return;
-  const wish = await dbGet("wishlist", id);
-  const label = wish ? wish.name || wish.code || "this item" : "this item";
-  if (wish && wishStatus(wish) === "stocked") {
-    if (!confirm('Discard "' + label + '"?')) return;
-    const now = new Date().toISOString();
-    try {
-      await runAtomicWishlistOperation(
-        [id],
-        (record) => {
-          record.status = "discarded";
-          record.discardedAt = now;
-          record.updatedAt = now;
-        },
-        () => moveWishlistItemsToGeneralList([id]),
-      );
-    } catch (_) {
-      return toast("Could not discard the item", "err");
-    }
-    scheduleSync();
-    closeWishlistDetail();
-    await renderWishlistPage();
-    toast("Item discarded", "ok");
-    return;
-  }
-  if (!confirm('Remove "' + label + '" from wishlist?')) return;
-  closeWishlistDetail();
-  await deleteWishlistItem(id);
-}
-window.wishlistDetailDelete = wishlistDetailDelete;
 
-function parsePriceInput(value) {
-  const raw = String(value ?? "").trim();
-  if (!raw) return NaN;
-  const parsed = Number(raw.replace(/,/g, ""));
-  return Number.isFinite(parsed) ? parsed : NaN;
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 // ===== SAVE ITEM =====
-function resetInventoryListForNewItem() {
-  activeTypeFilter = "all";
-  activeTrackingFilter = "all";
-  document.querySelectorAll("[data-stocklist-search]").forEach((search) => {
-    search.value = "";
-  });
-  document
-    .querySelectorAll("[data-stocklist-search-clear]")
-    .forEach((clearSearch) => {
-      clearSearch.style.display = "none";
-    });
-}
 
-function readProductNotes() {
-  const notes = String(UI.el("f-notes")?.value || "").trim();
-  if (notes.length > 150) {
-    Validate.fail("Product notes must be 150 characters or fewer", "f-notes");
-    return null;
-  }
-  const wordCount = notes ? notes.split(/\s+/).length : 0;
-  if (wordCount > 20) {
-    Validate.fail("Product notes must be 20 words or fewer", "f-notes");
-    return null;
-  }
-  return notes;
-}
 
-async function _validateItemCodeOwnership(item, previous = null) {
-  const duplicateCore =
-    typeof window !== "undefined" ? window.DuplicateManagerCore : null;
-  const normalizeCode =
-    duplicateCore?.normalizer?.normalizeCode ||
-    ((value) => String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, ""));
-  const aliases = Array.isArray(item.aliases) ? [...item.aliases] : [];
-  if (
-    previous &&
-    (String(previous.name || "") !== String(item.name || "") ||
-      String(previous.code || "") !== String(item.code || ""))
-  ) {
-    const oldAlias = {
-      name: String(previous.name || ""),
-      code: String(previous.code || ""),
-      itemId: item.id,
-      addedAt: new Date().toISOString(),
-    };
-    const signature =
-      normalizeCode(oldAlias.code) + "|" + String(oldAlias.name).trim().toLowerCase();
-    const alreadyPresent = aliases.some((alias) => {
-      const value = typeof alias === "string" ? { name: alias, code: "" } : alias;
-      return (
-        normalizeCode(value.code) +
-          "|" +
-          String(value.name || "").trim().toLowerCase() ===
-        signature
-      );
-    });
-    if (!alreadyPresent && (oldAlias.name || oldAlias.code)) aliases.push(oldAlias);
-  }
-  const ownedCodes = new Set(
-    [item.code, ...aliases.map((alias) =>
-      typeof alias === "string" ? "" : alias.code,
-    )]
-      .map(normalizeCode)
-      .filter(Boolean),
-  );
-  const activeItems = (await dbAll("items")).filter(
-    (existing) =>
-      String(existing.id) !== String(item.id ?? "") &&
-      !existing.archived &&
-      !["merged", "deleted"].includes(existing.status),
-  );
-  for (const existing of activeItems) {
-    const existingCodes = [
-      existing.code,
-      ...(Array.isArray(existing.aliases)
-        ? existing.aliases.map((alias) =>
-            typeof alias === "string" ? "" : alias.code,
-          )
-        : []),
-    ]
-      .map(normalizeCode)
-      .filter(Boolean);
-    if (existingCodes.some((code) => ownedCodes.has(code)))
-      throw new Error(
-        "That code or alias already belongs to another active product.",
-      );
-  }
-  item.aliases = aliases;
-  return item;
-}
 
-async function saveItem(addNew = false) {
-  if (_inventorySaveInFlight) {
-    toast("An inventory save is already in progress", "info");
-    return;
-  }
-  _inventorySaveInFlight = true;
-  _inventorySaveOperationId =
-    typeof _syncUuid === "function"
-      ? _syncUuid()
-      : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-  _overlay.show("Saving...");
-  try {
-    const keepAdding = addNew && !_wishStockingFromId;
-    for (const field of document.querySelectorAll(
-      '#page-add input[type="number"]',
-    )) {
-      if (field.validity.badInput)
-        return Validate.fail("Enter numbers only", field.id);
-    }
-    // Use hidden input; fall back to JS variable if input got cleared unexpectedly
-    const editIdRaw =
-      UI.el("edit-id")?.value || (_editingItemId ? String(_editingItemId) : "");
 
-    // SHOE SIZE EDIT
-    // SHOE SIZE RESTOCK - adds qty to existing, never replaces
-    if (editIdRaw && editIdRaw.startsWith("shoe_restock_")) {
-      const parsedEditId = parseFootwearMutationId(editIdRaw, "shoe_restock");
-      const itemId = parsedEditId ? parsedEditId.itemId : NaN;
-      const size = parsedEditId ? parsedEditId.size : "";
-      const item = await dbGet("items", itemId);
-      const allSz = await getShoeSizes(item ? item.code : "");
-      const sizeRec =
-        findShoeSizeRecord(allSz, size) ||
-        (item ? await ensureShoeSizeRecord(item, size) : null);
-      if (!sizeRec) {
-        toast("Size record not found", "err");
-        return;
-      }
-      if (item && isStockRecordOnly(item, sizeRec)) {
-        toast(
-          "Record Only sizes cannot be restocked. Turn on stock tracking first.",
-          "err",
-        );
-        return;
-      }
-      const addQty = parseInt(UI.el("f-qty")?.value);
-      if (isNaN(addQty) || addQty <= 0) {
-        toast("Warning: Enter quantity to add", "err");
-        return;
-      }
-      const buy = parsePriceInput(UI.el("f-buy")?.value);
-      const sell = parsePriceInput(UI.el("f-sell")?.value);
-      const nextBuy = !isNaN(buy)
-        ? buy
-        : sizeRec.buyPrice || item?.buyPrice || item?.buy || 0;
-      const nextSell = !isNaN(sell)
-        ? sell
-        : sizeRec.sellPrice || item?.sellPrice || item?.sell || 0;
-      if (!Validate.price(nextBuy, nextSell, "f-buy", "f-sell")) return;
-      const currentQty = await getAvailableStock(sizeRec, sizeRec.id);
-      const newQty = currentQty + addQty;
-      if (newQty > 999999) {
-        toast("Warning: Exceeds max 999,999", "err");
-        return;
-      }
-      sizeRec.qty = newQty;
-      sizeRec.buyPrice = nextBuy;
-      sizeRec.sellPrice = nextSell;
-      sizeRec.profit = nextSell - nextBuy;
-      sizeRec.updatedAt = new Date().toISOString();
-      sizeRec.qtyCache = Number(newQty);
-      if (item) {
-        const updSz = (await getShoeSizes(item.code)).map((record) =>
-          String(record.id) === String(sizeRec.id) ? sizeRec : record,
-        );
-        item.qty = updSz.reduce(
-          (total, size) =>
-            total +
-            (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
-          0,
-        );
-        item.buyPrice = nextBuy;
-        item.sellPrice = nextSell;
-        item.profit = nextSell - nextBuy;
-        item.updatedAt = new Date().toISOString();
-        item.updatedBy = currentUser ? currentUser.username : "system";
-        item.qtyCache = Number(item.qty || 0);
-      }
-      await persistFootwearSingleSizeRestock({
-        item,
-        size: sizeRec,
-        delta: addQty,
-        refId: `restock:${item.id}:${sizeRec.id}:${_inventorySaveOperationId}`,
-        actor: currentUser ? currentUser.username : "system",
-        investmentAmount: addQty * nextBuy,
-      });
-      clearForm();
-      allItems = await dbAll("items");
-      await enrichShoeItems(allItems);
-      renderList();
-      renderDashboard();
-      updateHeader();
-      await renderStockMonitorSummary();
-      scheduleSync();
-      toast("\U0001f4e6 Size " + size + ": +" + addQty + " to " + newQty, "ok");
-      showPage("list");
-      return;
-    }
 
-    if (editIdRaw && editIdRaw.startsWith("shoe_edit_")) {
-      const notes = readProductNotes();
-      if (notes === null) return;
-      const parsedEditId = parseFootwearMutationId(editIdRaw, "shoe_edit");
-      const itemId = parsedEditId ? parsedEditId.itemId : NaN;
-      const size = parsedEditId ? parsedEditId.size : "";
-      const item = await dbGet("items", itemId);
-      const allSz = await getShoeSizes(item ? item.code : "");
-      const sizeRec =
-        findShoeSizeRecord(allSz, size) ||
-        (item ? await ensureShoeSizeRecord(item, size) : null);
-      if (!sizeRec) {
-        toast("Size record not found", "err");
-        return;
-      }
-      const qty = parseInt(UI.el("f-qty")?.value);
-      const previousQty = Number(sizeRec.qty || 0);
-      const buy =
-        parsePriceInput(UI.el("f-buy")?.value) || sizeRec.buyPrice || 0;
-      const sell =
-        parsePriceInput(UI.el("f-sell")?.value) || sizeRec.sellPrice || 0;
-      if (isNaN(qty) || qty < 0)
-        return Validate.fail("Enter a valid quantity (0 or more)", "f-qty");
-      if (!Validate.price(buy, sell, "f-buy", "f-sell")) return;
-      sizeRec.qty = qty;
-      sizeRec.isRecord = !!_addFormIsRecord;
-      sizeRec.buyPrice = buy;
-      sizeRec.sellPrice = sell;
-      sizeRec.profit = sell - buy;
-      sizeRec.updatedAt = new Date().toISOString();
-      sizeRec.qtyCache = Number(qty);
-      if (item) {
-        const updSz = (await getShoeSizes(item.code)).map((record) =>
-          String(record.id) === String(sizeRec.id) ? sizeRec : record,
-        );
-        item.qty = updSz.reduce(
-          (total, size) =>
-            total +
-            (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
-          0,
-        );
-        item.buyPrice = buy;
-        item.sellPrice = sell;
-        item.notes = notes;
-        item.updatedAt = new Date().toISOString();
-        item.updatedBy = currentUser ? currentUser.username : "system";
-        item.qtyCache = Number(item.qty || 0);
-      }
-      await persistShoeMutationAtomically({
-        item,
-        size: sizeRec,
-        delta: qty !== previousQty ? qty - previousQty : 0,
-        reason: "adjust",
-        refId: `edit:${item?.id || sizeRec.itemId}:${sizeRec.id}:${_inventorySaveOperationId}`,
-        actor: currentUser ? currentUser.username : "system",
-      });
-      fbSyncShoeSize(sizeRec);
-      if (item) fbSyncItem(item);
-      await _completeActiveDuplicateEditTask(item?.id || itemId);
-      ["f-code", "f-name", "f-size"].forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) {
-          el.disabled = false;
-          el.style.opacity = "";
-          el.style.cursor = "";
-        }
-      });
-      setAddTypeLocked(false);
-      setRestockBanner(false);
-      clearForm();
-      allItems = await dbAll("items");
-      await enrichShoeItems(allItems);
-      renderList();
-      renderDashboard();
-      updateHeader();
-      await renderStockMonitorSummary();
-      scheduleSync();
-      toast("Size " + size + " updated - " + qty + " pcs - " + fmt(sell), "ok");
-      showPage("list");
-      return;
-    }
 
-    // RESTOCK MODE
-    if (editIdRaw && editIdRaw.startsWith("restock_")) {
-      const existing = await dbGet(
-        "items",
-        parseInt(editIdRaw.replace("restock_", "")),
-      );
-      if (!existing) {
-        toast("Warning: Item not found", "err");
-        exitRestockMode();
-        return;
-      }
-      const qtyEl = UI.el("f-qty");
-      const addQty = parseInt(qtyEl ? qtyEl.value.trim() : "0");
-      if (!addQty || addQty <= 0) {
-        toast("Warning: Enter quantity to add", "err");
-        if (qtyEl) qtyEl.focus();
-        return;
-      }
-      if (
-        addQty > CODE_MAX_QTY &&
-        !confirm("Adding " + addQty + " units - confirm?")
-      )
-        return;
-      const currentQty = await getAvailableStock(existing);
-      const newQty = currentQty + addQty;
-      if (newQty > 999999) {
-        toast("Warning: Exceeds max 999,999", "err");
-        return;
-      }
-      existing.qty = newQty;
-      existing.qtyCache = newQty;
-      existing.updatedAt = new Date().toISOString();
-      await dbPut("items", existing);
-      await appendStockMove({
-        itemId: existing.id,
-        delta: addQty,
-        reason: "receive",
-        refId: `restock:${existing.id}:${existing.updatedAt}`,
-        actor: currentUser ? currentUser.username : "system",
-      });
-      fbSyncItem(existing);
-      const actualBuy =
-        _purchaseProcessing?.wishId === _wishStockingFromId
-          ? _purchaseProcessing.unitBuy
-          : existing.buyPrice || existing.buy || 0;
-      await recordStockInvestment(
-        existing,
-        addQty * actualBuy,
-        addQty,
-        "Restock",
-      );
-      if (_wishStockingFromId) {
-        await markWishlistStockedById(
-          _wishStockingFromId,
-          existing.id,
-          addQty,
-          actualBuy,
-        );
-        _wishStockingFromId = null;
-        _purchaseProcessing = null;
-      }
-      allItems = await dbAll("items");
-      await enrichShoeItems(allItems);
-      renderList();
-      renderDashboard();
-      updateHeader();
-      scheduleSync();
-      exitRestockMode();
-      toast(
-        "\U0001f4e6 " + existing.code + ": +" + addQty + " to " + newQty,
-        "ok",
-      );
-      return;
-    }
 
-    // COMMON FIELDS
-    const type = UI.el("f-type")?.value || "";
-    const code = sanitiseCode(UI.el("f-code")?.value || "");
-    const name = (UI.el("f-name")?.value || "").trim().replace(/[ \t]+/g, " ");
-    const editIdNumber = /^\d+$/.test(editIdRaw) ? Number(editIdRaw) : null;
-    const originalForEdit = editIdNumber
-      ? await dbGet("items", editIdNumber)
-      : null;
-    if (editIdNumber && !originalForEdit) {
-      toast("Warning: Item not found", "err");
-      return;
-    }
-    const isIncompleteEdit = !!originalForEdit?.incomplete;
-    if (!name) {
-      return Validate.fail("Enter item name", "f-name");
-    }
-    if (!isIncompleteEdit && !type.trim()) {
-      return Validate.fail("Select a category", "f-type");
-    }
-    if (
-      !isIncompleteEdit &&
-      !editIdNumber &&
-      !types.some(
-        (category) => category.name === type && isCategoryActive(category),
-      )
-    ) {
-      return Validate.fail("Select an active category", "f-type");
-    }
-    if (!code && !isIncompleteEdit) {
-      toast("Warning: Enter item code", "err");
-      return;
-    }
-    if (code && (!editIdRaw || isIncompleteEdit)) {
-      const codeMatches = await findCodeMatchesForSave(code);
-      const existingCode = codeMatches.find(
-        (i) => i.code === code && Number(i.id) !== editIdNumber,
-      );
-      // Footwear: same code is OK when adding/updating sizes on an existing shoe SKU
-      const addingShoeSizes =
-        existingCode && isFootwearType(type) && existingCode.isShoe;
-      if (existingCode && !addingShoeSizes) {
-        showCodeDropdown(codeMatches, code);
-        toast(
-          "Warning: Item code already exists - select it from the dropdown",
-          "err",
-        );
-        UI.el("f-code")?.focus();
-        return;
-      }
-    }
-
-    // Determine Record Only mode early ” affects both shoe and standard paths
-    const isRecord = !!_addFormIsRecord;
-    const notes = readProductNotes();
-    if (notes === null) return;
-
-    // Footwear stock is stored on the selected shoe sizes.
-    if (isFootwearType(type) && !editIdRaw) {
-      const savedCount = await saveShoeItems(code, name, type);
-      if (!savedCount) return;
-      if (_wishStockingFromId) {
-        const stocked = (await dbAll("items")).find((i) => i.code === code);
-        if (stocked)
-          await markWishlistStockedById(_wishStockingFromId, stocked.id);
-        _wishStockingFromId = null;
-      }
-      clearForm();
-      clearAddFormPhoto();
-      resetInventoryListForNewItem();
-      allItems = await dbAll("items");
-      await enrichShoeItems(allItems);
-      renderList();
-      renderDashboard();
-      updateHeader();
-      scheduleSync();
-      await renderWishlistPage();
-      await renderStockMonitorSummary();
-      if (keepAdding) {
-        toast("" + savedCount + " shoe size(s) saved. Add another item.", "ok");
-      } else {
-        showPage("list");
-        toast("" + savedCount + " shoe size(s) saved!", "ok");
-      }
-      return;
-    }
-
-    // STANDARD ADD / EDIT
-    const size = UI.el("f-size")?.value.trim() || "";
-    const qtyRaw = isRecord ? "0" : UI.el("f-qty")?.value || "";
-    const qty = qtyRaw === "" ? 0 : Number(qtyRaw);
-    const unit = isRecord ? "" : UI.el("f-unit")?.value || "";
-    const buyRaw = UI.el("f-buy")?.value || "";
-    const sellRaw = UI.el("f-sell")?.value || "";
-    const sellMinRaw = UI.el("f-sell-min")?.value || "";
-    const buy = buyRaw === "" ? 0 : parsePriceInput(buyRaw);
-    const sell = sellRaw === "" ? 0 : parsePriceInput(sellRaw);
-    const sellPriceMin = sellMinRaw === "" ? 0 : parsePriceInput(sellMinRaw);
-    if (!isRecord && qtyRaw === "")
-      return Validate.fail("Enter quantity", "f-qty");
-    if (
-      !isRecord &&
-      !getActiveUnits().some((activeUnit) => activeUnit.abbr === unit)
-    )
-      return Validate.fail("Activate a unit in Settings", "f-unit");
-    if (
-      !isRecord &&
-      qtyRaw !== "" &&
-      (!Number.isFinite(qty) || !Number.isInteger(qty))
-    )
-      return Validate.fail("Enter a whole-number quantity", "f-qty");
-    if (!isRecord && qty < 0)
-      return Validate.fail("Quantity cannot be negative", "f-qty");
-    if (!isRecord && qty > 999999)
-      return Validate.fail("Quantity exceeds maximum (999,999)", "f-qty");
-    if (
-      !isRecord &&
-      qty > CODE_MAX_QTY &&
-      !confirm("Adding " + qty + " units - confirm?")
-    )
-      return;
-    if (isIncompleteEdit) {
-      if (
-        !Validate.moneyOptional(
-          buyRaw === "" ? null : buy,
-          "f-buy",
-          "Buy price",
-        )
-      )
-        return;
-    } else if (
-      !Validate.moneyRequired(
-        buyRaw === "" ? null : buy,
-        "f-buy",
-        "Buy price",
-      )
-    )
-      return;
-    if (
-      !Validate.moneyOptional(
-        sellRaw === "" ? null : sell,
-        "f-sell",
-        "Sell price",
-      )
-    )
-      return;
-    if (
-      !Validate.moneyOptional(
-        sellMinRaw === "" ? null : sellPriceMin,
-        "f-sell-min",
-        "Minimum sell price",
-      )
-    )
-      return;
-    if (sellMinRaw !== "" && sellRaw === "") {
-      return Validate.fail(
-        "Enter a sell price before setting a minimum sell price",
-        "f-sell",
-      );
-    }
-    if (sellRaw !== "" && sell <= buy) {
-      return Validate.fail(
-        "Sell price must be greater than buy price (" + fmt(buy) + ")",
-        "f-sell",
-      );
-    }
-    if (sellPriceMin > 0 && sell > 0 && sellPriceMin >= sell) {
-      return Validate.fail(
-        "Min sell price must be lower than sell price (" + fmt(sell) + ")",
-        "f-sell-min",
-      );
-    }
-    if (sellPriceMin > 0 && buy > 0 && sellPriceMin < buy) {
-      if (
-        !confirm(
-          "Min sell price (" +
-            fmt(sellPriceMin) +
-            ") is below buy price (" +
-            fmt(buy) +
-            "). Confirm?",
-        )
-      )
-        return;
-    }
-    const profit = sell - buy;
-    const item = {
-      type,
-      code,
-      name,
-      notes,
-      variant: size,
-      buyPrice: buy,
-      sellPrice: sell,
-      sellPriceMin: sellPriceMin || undefined,
-      profit,
-      qty,
-      unit: unit || undefined,
-      isRecord,
-      createdAt: new Date().toISOString(),
-    };
-    if (editIdRaw) {
-      const resolvedId = parseInt(editIdRaw);
-      if (!resolvedId || isNaN(resolvedId)) {
-        toast("Warning: Cannot save: item ID missing", "err");
-        return;
-      }
-      const original = await dbGet("items", resolvedId);
-      const previousQty = Number(original?.qty || 0);
-      // Merge: start from original to preserve all fields (isShoe, photo refs, etc)
-      // then overwrite only what the form controls
-      const saved = Object.assign({}, original || {}, {
-        id: resolvedId,
-        type,
-        code,
-        name,
-        notes,
-        variant: size,
-        buyPrice: buy,
-        sellPrice: sell,
-        sellPriceMin: sellPriceMin || undefined,
-        profit,
-        qty,
-        unit: unit || undefined,
-        isRecord,
-        createdAt: original
-          ? original.createdAt || item.createdAt
-          : item.createdAt,
-        updatedAt: new Date().toISOString(),
-        updatedBy: currentUser ? currentUser.username : "system",
-        fbId: original ? original.fbId : undefined,
-      });
-      await _validateItemCodeOwnership(saved, original);
-      saved.dedupKey = _itemNaturalKey(saved);
-      if (isIncompleteEdit) {
-        const missingFields = [];
-        if (!name) missingFields.push("name");
-        if (!type.trim()) missingFields.push("category");
-        if (!code) {
-          missingFields.push("code");
-          delete saved.code;
-        }
-        if (buyRaw.trim() === "" || !Number.isFinite(buy))
-          missingFields.push("buyPrice");
-        if (sellRaw.trim() === "" || !Number.isFinite(sell))
-          missingFields.push("sellPrice");
-        if (buyRaw.trim() === "") {
-          delete saved.buyPrice;
-          delete saved.buy;
-        }
-        if (sellRaw.trim() === "") {
-          delete saved.sellPrice;
-          delete saved.sell;
-        }
-        saved.incomplete = missingFields.length > 0;
-        saved.missingFields = missingFields;
-        saved.profit =
-          missingFields.includes("buyPrice") ||
-          missingFields.includes("sellPrice")
-            ? null
-            : sell - buy;
-        if (!saved.fbId) {
-          saved.fbId = saved.code
-            ? stableItemFbId(saved)
-            : "itm_offstock_" + String(saved.id);
-        }
-      }
-      saved.qtyCache = Number(qty || 0);
-      if (!isRecord && qty !== previousQty) {
-        await persistStandardItemSaveAtomically({
-          item: saved,
-          previous: original,
-          delta: qty - previousQty,
-          reason: "adjust",
-          refId: `edit:${saved.id}:${_inventorySaveOperationId}`,
-          actor: currentUser ? currentUser.username : "system",
-        });
-      } else {
-        await persistStandardItemSaveAtomically({
-          item: saved,
-          previous: original,
-          delta: 0,
-          reason: "adjust",
-          refId: `edit:${saved.id}:${_inventorySaveOperationId}`,
-          actor: currentUser ? currentUser.username : "system",
-        });
-      }
-      if (_addFormPhotoData) await setItemPhoto(saved.id, _addFormPhotoData);
-      fbSyncItem(saved);
-      await _backfillSalesForItem(saved); // keep itemId in sync with any code changes
-      await _completeActiveDuplicateEditTask(saved.id);
-      clearForm();
-      allItems = await dbAll("items");
-      await enrichShoeItems(allItems);
-      renderList();
-      renderDashboard();
-      updateHeader();
-      scheduleSync();
-      try {
-        await renderHistoryPage();
-      } catch (_) {}
-      toast("Item updated!", "ok");
-      showPage("list");
-    } else {
-      // Pre-assign fbId so it's stored in IndexedDB immediately ” prevents stale allItems
-      const existingItems = await dbAll("items");
-      const existingMatch = existingItems.find(
-        (existing) => _itemNaturalKey(existing) === _itemNaturalKey(item),
-      );
-      if (existingMatch) {
-        toast(
-          "Item already exists with this code" +
-            (item.variant ? " and variant" : ""),
-          "info",
-        );
-        clearForm();
-        allItems = await dbAll("items");
-        await enrichShoeItems(allItems);
-        renderList();
-        showPage("list");
-        return;
-      }
-      item.dedupKey = _itemNaturalKey(item);
-      await _validateItemCodeOwnership(item);
-      item.fbId = stableItemFbId(item);
-      item.qtyCache = Number(qty || 0);
-      const created = await _withSyncLock(async () => {
-        const concurrentItems = await dbAll("items");
-        const concurrentMatch = concurrentItems.find(
-          (existing) => _itemNaturalKey(existing) === _itemNaturalKey(item),
-        );
-        if (concurrentMatch)
-          throw new Error(
-            "Item already exists with this code" +
-              (item.variant ? " and variant" : ""),
-          );
-        await _validateItemCodeOwnership(item);
-        return persistStandardItemSaveAtomically({
-          item,
-          previous: null,
-          delta: isRecord ? 0 : qty,
-          reason: "receive",
-          refId: `initial:${item.dedupKey || item.code}:${_inventorySaveOperationId}`,
-          actor: currentUser ? currentUser.username : "system",
-        });
-      });
-      const newId = created.item.id;
-      item.id = newId;
-      await _queueSync("items", item);
-      if (created.move) await _queueSync("stock_moves", created.move);
-      if (_addFormPhotoData) await setItemPhoto(newId, _addFormPhotoData);
-      const actualBuy =
-        _purchaseProcessing?.wishId === _wishStockingFromId
-          ? _purchaseProcessing.unitBuy
-          : buy;
-      if (_wishStockingFromId) {
-        await markWishlistStockedById(
-          _wishStockingFromId,
-          newId,
-          qty,
-          actualBuy,
-        );
-        _wishStockingFromId = null;
-        _purchaseProcessing = null;
-      } else {
-        await markWishlistStockedForItem(item);
-      }
-      await recordStockInvestment(item, qty * actualBuy, qty, "New stock");
-      fbSyncItem(item);
-      // Link any existing sales with this code to the new item ID
-      const _backfilled = await _backfillSalesForItem(item);
-      clearForm();
-      clearAddFormPhoto();
-      resetInventoryListForNewItem();
-      allItems = await dbAll("items");
-      await enrichShoeItems(allItems);
-      renderList();
-      renderDashboard();
-      updateHeader();
-      scheduleSync();
-      if (_backfilled > 0) {
-        try {
-          await renderHistoryPage();
-        } catch (_) {}
-      }
-      if (keepAdding) {
-        toast("Item saved. Add another item.", "ok");
-      } else {
-        showPage("list");
-        showSplash(name, sell, profit);
-      }
-    }
-  } catch (err) {
-    if (err.name === "ConstraintError") {
-      toast(
-        "Warning: Code already exists - select from dropdown to restock",
-        "err",
-      );
-    } else {
-      toast("Warning: Save failed: " + (err.message || "Unknown error"), "err");
-      console.error("[SAVE]", err);
-    }
-  } finally {
-    _overlay.hide();
-    _inventorySaveInFlight = false;
-    _inventorySaveOperationId = null;
-  }
-}
-
-function clearForm() {
-  const pageAdd = document.getElementById("page-add");
-  UI.el("edit-id").value = "";
-  _editingItemId = null; // clear JS-side edit tracker
-  _lastAddFormType = "";
-  // Default to General category; fall back to empty if it doesn't exist
-  const _defaultType = types.find(
-    (t) => t.name === "General" && isCategoryActive(t),
-  )
-    ? "General"
-    : "";
-  setAddFormType(_defaultType, { skipTypeChange: true });
-  UI.el("f-code").value = "";
-  UI.el("f-name").value = "";
-  UI.el("f-notes").value = "";
-  UI.el("f-size").value = "";
-  UI.el("f-qty").value = "";
-  UI.el("f-buy").value = "";
-  UI.el("f-sell").value = "";
-  const _fSellMin = UI.el("f-sell-min");
-  if (_fSellMin) _fSellMin.value = "";
-  const pp = UI.el("profit-preview");
-  if (pp) pp.style.display = "none";
-  setSaveBtnLabel("Save & Add New");
-  const ml = UI.el("form-mode-label");
-  if (ml) {
-    ml.textContent = "";
-    ml.hidden = true;
-  }
-  setAddFormSubtitle();
-  // Re-enable any locked fields
-  ["f-code", "f-name", "f-size", "f-qty", "f-buy", "f-sell"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.disabled = false;
-      el.style.opacity = "";
-      el.style.cursor = "";
-    }
-  });
-  setAddTypeLocked(false);
-
-  _shoeState.reset();
-  resetShoeUiPanels();
-  _addFormWasFootwear = false;
-  _addFormIsRecord = true;
-  _preloadShoeCode = "";
-  if (pageAdd) pageAdd.classList.remove("footwear-add-mode");
-  const cascadeWrap = document.getElementById("f-type-cascade");
-  if (cascadeWrap) delete cascadeWrap.dataset.footwearMode;
-  ["shoe-shared-qty", "shoe-shared-buy", "shoe-shared-sell"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.value = "";
-  });
-
-  setRestockBanner(false);
-  hideRestockView();
-  _wishStockingFromId = null;
-  onTypeChange();
-
-  // Apply Record Only after onTypeChange so the default stays in sync.
-  setItemMode(true);
-
-  clearCodeMatchSelect();
-  hideCodeDropdown();
-  const saveOnlyBtn = UI.el("save-only-btn");
-  if (saveOnlyBtn) saveOnlyBtn.hidden = false;
-}
 
 // Code autocomplete helpers
 let _codeDropdownActive = false;
 let _editOriginItemId = null;
 let _editingItemId = null; // tracks current edit ID reliably (backup to hidden input)
-let _inventorySaveInFlight = false;
-let _inventorySaveOperationId = null;
 let _lastAddFormType = ""; // last f-type value - avoid wiping shoe sizes on tab switch
 let _addFormWasFootwear = false;
-let _addFormIsRecord = true; // Record Only is the default mode
 let _preloadShoeCode = "";
 let _selectedShoeSize = null;
 let _selectedShoeSizes = new Set();
+let _bulkShoeRestock = null;
 
-async function findCodeMatchesForSave(code) {
-  const clean = sanitiseCode(code);
-  if (!clean) return [];
-  const source = allItems && allItems.length ? allItems : await dbAll("items");
-  const seen = new Set();
-  const unique = [];
-  for (const item of source) {
-    if (!item.code || seen.has(item.code)) continue;
-    seen.add(item.code);
-    unique.push(item);
-  }
-  const exact = unique.filter((i) => i.code === clean);
-  const startsWith = unique.filter(
-    (i) => i.code !== clean && i.code.startsWith(clean),
-  );
-  const contains = unique.filter(
-    (i) =>
-      i.code !== clean && !i.code.startsWith(clean) && i.code.includes(clean),
-  );
-  const nameMatch = unique.filter(
-    (i) =>
-      i.name &&
-      i.name.toUpperCase().includes(clean) &&
-      !exact.includes(i) &&
-      !startsWith.includes(i) &&
-      !contains.includes(i),
-  );
-  return [...exact, ...startsWith, ...contains, ...nameMatch].slice(0, 10);
-}
 
-async function onCodeInput() {
-  const raw = UI.el("f-code").value;
-  const clean = sanitiseCode(raw);
-  UI.el("f-code").value = clean;
-  if (!clean) {
-    clearCodeMatchSelect();
-    hideCodeDropdown();
-    return;
-  }
-  const source = allItems && allItems.length ? allItems : await dbAll("items");
 
-  // De-duplicate by code then search: exact to startsWith to contains
-  const seen = new Set();
-  const unique = [];
-  for (const item of source) {
-    if (!item.code || seen.has(item.code)) continue;
-    seen.add(item.code);
-    unique.push(item);
-  }
-  const exact = unique.filter((i) => i.code === clean);
-  const startsWith = unique.filter(
-    (i) => i.code !== clean && i.code.startsWith(clean),
-  );
-  const contains = unique.filter(
-    (i) =>
-      i.code !== clean && !i.code.startsWith(clean) && i.code.includes(clean),
-  );
-  const nameMatch = unique.filter(
-    (i) =>
-      !seen.has("NAME_" + i.code) &&
-      i.name &&
-      i.name.toUpperCase().includes(clean) &&
-      !exact.includes(i) &&
-      !startsWith.includes(i) &&
-      !contains.includes(i),
-  );
-  const matches = [...exact, ...startsWith, ...contains, ...nameMatch].slice(
-    0,
-    10,
-  );
 
-  if (!matches.length) {
-    clearCodeMatchSelect("No match");
-    hideCodeDropdown();
-    return;
-  }
-  showCodeDropdown(matches, clean);
 
-  const exactMatches = matches.filter((i) => i.code === clean);
-  if (
-    exactMatches.length === 1 &&
-    exactMatches[0].isShoe &&
-    isAddFormFootwearContext() &&
-    !UI.el("edit-id")?.value
-  ) {
-    await preloadShoeSizesForAdd(exactMatches[0].code);
-  }
-}
 
-async function preloadShoeSizesForAdd(code) {
-  if (!code || !isAddFormFootwearContext()) return;
-  const items = allItems && allItems.length ? allItems : await dbAll("items");
-  const product = items.find((i) => i.code === code && i.isShoe);
-  if (!product) return;
-  if (_preloadShoeCode === code) return;
-  _preloadShoeCode = code;
-  _shoeState.sizes.clear();
-  const records = await getShoeSizes(code);
-  if (!records.length) return;
 
-  const { min, max } = getShoeSizeRange();
-  records.forEach((sz) => {
-    if (sz.size >= min && sz.size <= max) _shoeState.sizes.add(sz.size);
-  });
-  renderShoeSizeButtons();
-
-  renderShoeSizeButtons();
-  showShoePricingPanel();
-  renderShoeSummary();
-  if (_shoeState.perSizeMode) renderShoeRows();
-  updateShoeCollectiveSummary();
-}
-
-// â”€â”€ Restock an existing footwear collection - only missing/out-of-stock
+// ── Restock an existing footwear collection - only missing/out-of-stock
 // sizes are selectable. Sizes already carrying stock (qty > 0) are locked.
-async function preloadShoeSizesForRestock(code) {
-  _shoeState.reset();
-  const items = allItems && allItems.length ? allItems : await dbAll("items");
-  const item = items.find((record) => record.isShoe && record.code === code);
-  if (!item) throw new Error("Footwear item not found.");
-  const records = await getShoeSizes(code);
-  records
-    .filter((r) => isStockRecordOnly(item, r) || (r.qty || 0) > 0)
-    .forEach((r) => _shoeState.lockedSizes.add(Number(r.size)));
-  renderShoeSizeButtons();
-  showShoePricingPanel();
-  renderShoeSummary();
-  updateShoeCollectiveSummary();
-}
-window.preloadShoeSizesForRestock = preloadShoeSizesForRestock;
+
 
 // Entry point: "Restock" button on a footwear collection's stock-list header.
-async function openShoeCollectionRestock(code) {
-  const items = allItems && allItems.length ? allItems : await dbAll("items");
-  const item = items.find((i) => i.code === code && i.isShoe);
-  if (!item) {
-    toast("Item not found", "err");
-    return;
-  }
 
-  showPage("add");
-  setTimeout(async () => {
-    setAddFormType(item.type || "", { skipTypeChange: true });
-    UI.el("f-code").value = item.code || "";
-    UI.el("f-name").value = item.name || "";
-    UI.el("f-notes").value = item.notes || "";
-    UI.el("edit-id").value = "";
-    onTypeChange();
 
-    ["f-code", "f-name"].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.disabled = true;
-        el.style.opacity = "0.45";
-        el.style.cursor = "not-allowed";
-      }
-    });
-    setAddTypeLocked(true);
-    setSaveBtnLabel("Save new sizes");
-    const ml = UI.el("form-mode-label");
-    if (ml) {
-      ml.hidden = false;
-      ml.textContent =
-        "Restock " + item.code + " - missing & out-of-stock sizes only";
-    }
-    await preloadShoeSizesForRestock(item.code);
-  }, 100);
-}
-window.openShoeCollectionRestock = openShoeCollectionRestock;
 
-function showCodeDropdown(items, typedCode) {
-  const select = document.getElementById("code-match-select");
-  if (select) {
-    select.onchange = () => selectExistingItemFromDropdown(select.value);
-    select.disabled = !items.length;
-    select.style.opacity = items.length ? "1" : "0.55";
-    select.style.cursor = items.length ? "pointer" : "not-allowed";
-    select.innerHTML =
-      '<option value="">Match existing code...</option>' +
-      items
-        .map(
-          (item) =>
-            '<option value="' +
-            item.id +
-            '">' +
-            escapeHtml(item.code) +
-            "</option>",
-        )
-        .join("");
-    hideCodeDropdown();
-    return;
-  }
 
-  let dd = document.getElementById("code-dropdown");
-  if (!dd) {
-    dd = document.createElement("div");
-    dd.id = "code-dropdown";
-    dd.className = "code-dd";
-    const cf = UI.el("f-code");
-    if (cf) cf.parentNode.appendChild(dd);
-  }
-  dd.innerHTML = items
-    .map((item) => {
-      const isExact = item.code === typedCode;
-      return `<div class="code-dd-item${isExact ? " code-dd-exact" : ""}" onclick="selectExistingItem(${item.id})">
-      <div class="code-dd-code">${escapeHtml(item.code)}</div>
-    </div>`;
-    })
-    .join("");
-  dd.style.display = "block";
-}
 
-function hideCodeDropdown() {
-  const dd = document.getElementById("code-dropdown");
-  if (dd) dd.style.display = "none";
-}
 
-function clearCodeMatchSelect(label = "Match existing code...") {
-  const select = document.getElementById("code-match-select");
-  if (!select) return;
-  select.innerHTML = '<option value="">' + escapeHtml(label) + "</option>";
-  select.value = "";
-  select.disabled = true;
-  select.style.opacity = "0.55";
-  select.style.cursor = "not-allowed";
-}
 
-function selectExistingItemFromDropdown(value) {
-  const id = parseInt(value);
-  if (!id) return;
-  selectExistingItem(id);
-}
 
-async function selectExistingItem(itemId) {
-  try {
-    const item = await dbGet("items", itemId);
-    if (!item) {
-      toast("Warning: Item not found", "err");
-      hideCodeDropdown();
-      return;
-    }
-    hideCodeDropdown();
 
-    // If on the Add page: open the item's detail sheet directly
-    // This lets the user see, restock, edit or sell without creating a duplicate
-    showPage("list");
-    setTimeout(async () => {
-      await openSheet(itemId);
-    }, 80);
-  } catch (e) {
-    console.error("[selectExistingItem]", e);
-    toast("Error: " + e.message, "err");
-  }
-}
 
-function exitRestockMode() {
-  _codeDropdownActive = false;
-  clearForm();
-}
 
-async function recordStockInvestment(item, amount, qty, sourceLabel) {
-  const value = parseFloat(amount) || 0;
-  if (value <= 0) return null;
-  const entry = {
-    type: "stock_purchase",
-    amount: value,
-    description:
-      (sourceLabel || "Stock added") +
-      ": " +
-      (item.name || item.code || "Item") +
-      (qty ? " x " + qty : ""),
-    category: "stock",
-    itemCode: item.code || "",
-    qty: qty || 0,
-    date: todayDateStr(),
-    createdAt: new Date().toISOString(),
-    createdBy: currentUser ? currentUser.username : "system",
-    auto: true,
-  };
-  entry.id = await dbAdd("finances", entry);
-  return entry;
-}
 
-function cancelEdit() {
-  clearForm();
-  clearAddFormPhoto();
-  showInventoryTab("stock");
-}
 
-function findInventoryDuplicateGroups(items, shoeSizes, sales) {
-  let managerGroups = [];
-  if (
-    typeof window !== "undefined" &&
-    window.DuplicateManager?.active
-  ) {
-    const enrichedItems = items.map((item) => {
-      if (!item.isShoe) return item;
-      const sizes = shoeSizes
-        .filter((size) => String(size.itemId) === String(item.id))
-        .map((size) => size.codeSize || size.size)
-        .filter((size) => size != null);
-      return { ...item, sizeSet: item.sizeSet || sizes.join(",") };
-    });
-    managerGroups = window.DuplicateManager.detectProducts(enrichedItems, {
-      sales,
-    }).map((group) => {
-      if (!group.exact) return group;
-      const item = group.items[0];
-      const code = String(item.code || "").trim().toLowerCase();
-      const variant = item.isShoe
-        ? "shoe:" +
-          String(item.sizeSet || "")
-            .split(/[,;]/)
-            .map((size) => size.trim().toLowerCase())
-            .filter(Boolean)
-            .sort()
-            .join(",")
-        : "std:" +
-          (String(item.variant || item.size || "").trim().toLowerCase() ||
-            "no-variant");
-      return { ...group, key: code + "|" + variant };
-    });
-  }
-  const shoeCountByCode = new Map();
-  for (const item of items) {
-    if (!item.isShoe || ["merged", "deleted"].includes(item.status)) continue;
-    const code = String(item.code || "").trim().toLowerCase();
-    if (code) shoeCountByCode.set(code, (shoeCountByCode.get(code) || 0) + 1);
-  }
 
-  const groups = new Map();
-  for (const item of items) {
-    if (item.archived || ["merged", "deleted"].includes(item.status)) continue;
-    const code = String(item.code || "").trim().toLowerCase();
-    if (!code) continue;
-    let variant;
-    if (item.isShoe) {
-      const dedupKey = String(item.dedupKey || "").trim().toLowerCase();
-      const prefix = "shoe:" + code + ":";
-      let sizes = String(item.sizeSet || "")
-        .split(/[,;]/)
-        .map((size) => size.trim().toLowerCase())
-        .filter(Boolean);
-      if (!sizes.length && dedupKey.startsWith(prefix)) {
-        sizes = dedupKey
-          .slice(prefix.length)
-          .split(/[,;]/)
-          .map((size) => size.trim().toLowerCase())
-          .filter(Boolean);
-      }
-      if (!sizes.length) {
-        let matches = shoeSizes.filter(
-          (size) => String(size.itemId) === String(item.id),
-        );
-        if (!matches.length && shoeCountByCode.get(code) === 1) {
-          matches = shoeSizes.filter(
-            (size) => String(size.itemCode || "").trim().toLowerCase() === code,
-          );
-        }
-        sizes = matches
-          .map((size) => String(size.codeSize || size.size || "").toLowerCase())
-          .filter(Boolean);
-      }
-      sizes = [...new Set(sizes)].sort();
-      if (!sizes.length || sizes.includes("no-size")) continue;
-      variant = "shoe:" + sizes.join(",");
-    } else {
-      variant =
-        "std:" +
-        (String(item.variant || item.size || "").trim().toLowerCase() ||
-          "no-variant");
-    }
-    const key = code + "|" + variant;
-    if (!groups.has(key)) {
-      groups.set(key, {
-        key,
-        code: item.code,
-        variant,
-        items: [],
-      });
-    }
-    groups.get(key).items.push(item);
-  }
-  const exactGroups = [...groups.values()]
-    .filter((group) => group.items.length > 1)
-    .sort((left, right) =>
-      String(left.code || "").localeCompare(String(right.code || "")),
-    );
-  const completeGroups = [...managerGroups];
-  for (const exactGroup of exactGroups) {
-    const exactIds = new Set(exactGroup.items.map((item) => String(item.id)));
-    const covered = managerGroups.some((group) =>
-      [...exactIds].every((id) =>
-        group.items.some((item) => String(item.id) === id),
-      ),
-    );
-    if (!covered) completeGroups.push(exactGroup);
-  }
-  return completeGroups;
-}
 
-function updateInventoryDuplicateIndicators(
-  groups,
-  archivedCount,
-  pendingOperationCount = 0,
-) {
-  const duplicateCount = groups.reduce(
-    (total, group) => total + group.items.length - 1,
-    0,
-  );
-  const attentionCount = duplicateCount + pendingOperationCount;
-  const tab = document.getElementById("inventory-tab-duplicates");
-  const tabCount = document.getElementById("inventory-duplicates-tab-count");
-  if (tab)
-    tab.hidden = attentionCount === 0 && archivedCount === 0;
-  if (tabCount)
-    tabCount.textContent = attentionCount ? String(attentionCount) : "";
-}
 
-function _duplicateReviewId(groupKey) {
-  return "duplicate-review:" + encodeURIComponent(String(groupKey || ""));
-}
 
-function _duplicateGroupFingerprint(group) {
-  return JSON.stringify(
-    group.items
-      .map((item) => [
-        String(item.code || "").trim().toLowerCase(),
-        String(item.name || "").trim().toLowerCase(),
-        String(item.type || "").trim().toLowerCase(),
-        String(item.variant || item.size || "").trim().toLowerCase(),
-        Number(item.buyPrice ?? item.buy ?? 0),
-        Number(item.sellPrice ?? item.sell ?? 0),
-        !!item.isShoe,
-        !!item.isRecord,
-      ])
-      .map((fields) => JSON.stringify(fields))
-      .sort(),
-  );
-}
-
-function _duplicateItemFingerprint(item) {
-  return JSON.stringify([
-    String(item.code || "").trim().toLowerCase(),
-    String(item.name || "").trim().toLowerCase(),
-    String(item.type || "").trim().toLowerCase(),
-    String(item.variant || item.size || "").trim().toLowerCase(),
-    Number(item.buyPrice ?? item.buy ?? 0),
-    Number(item.sellPrice ?? item.sell ?? 0),
-    !!item.isShoe,
-    !!item.isRecord,
-  ]);
-}
-
-function _duplicatePairReviewKey(left, right) {
-  const identity = (item) =>
-    String(item.fbId || (item.id != null ? "local:" + item.id : ""));
-  return [identity(left), identity(right)].sort().join("|");
-}
-
-function _duplicatePairsFromItems(items) {
-  const pairs = [];
-  for (let left = 0; left < items.length; left += 1) {
-    for (let right = left + 1; right < items.length; right += 1) {
-      const first = items[left];
-      const second = items[right];
-      pairs.push({
-        key: _duplicatePairReviewKey(first, second),
-        fingerprint: [first, second]
-          .map(_duplicateItemFingerprint)
-          .sort()
-          .join("|"),
-      });
-    }
-  }
-  return pairs;
-}
-
-function _duplicateGroupHasPendingPairs(group, review) {
-  const dismissed = new Set(
-    (review?.rejectedPairs || []).map(
-      (pair) => pair.key + "|" + pair.fingerprint,
-    ),
-  );
-  for (let left = 0; left < group.items.length; left += 1) {
-    for (let right = left + 1; right < group.items.length; right += 1) {
-      const first = group.items[left];
-      const second = group.items[right];
-      const key = _duplicatePairReviewKey(first, second);
-      const fingerprint = [first, second].map(_duplicateItemFingerprint).sort().join("|");
-      if (!dismissed.has(key + "|" + fingerprint)) return true;
-    }
-  }
-  return false;
-}
-
-async function _saveDuplicateReview(
-  group,
-  status,
-  action,
-  details,
-  taskUpdates,
-  reviewUpdates,
-) {
-  if (!db.objectStoreNames.contains("duplicate_reviews")) {
-    throw new Error("Duplicate review storage is unavailable. Refresh the app.");
-  }
-  const id = _duplicateReviewId(group.key);
-  const previous = (await dbGet("duplicate_reviews", id)) || {
-    id,
-    groupKey: group.key,
-    history: [],
-    tasks: [],
-  };
-  const now = new Date().toISOString();
-  const extraUpdates =
-    typeof reviewUpdates === "function" ? reviewUpdates(previous) : reviewUpdates || {};
-  const addedRejectedPairs = (extraUpdates.rejectedPairs || []).filter(
-    (pair) =>
-      !(previous.rejectedPairs || []).some(
-        (existing) =>
-          existing.key === pair.key && existing.fingerprint === pair.fingerprint,
-      ),
-  );
-  const eventId = _syncUuid();
-  const historyEntry = {
-    id: eventId,
-    operationId: eventId,
-    reviewId: id,
-    groupKey: group.key,
-    code: String(group.code || ""),
-    variant: String(group.variant || ""),
-    action,
-    status,
-    details: String(details || ""),
-    actor: currentUser ? currentUser.username : "system",
-    user: currentUser ? currentUser.username : "system",
-    deviceId: _syncClient(),
-    reason: String(details || ""),
-    createdAt: now,
-    reversible: [
-      "remain_separate",
-      "ignore",
-      "review_later",
-      "review_before_merge",
-    ].includes(action),
-    addedRejectedPairs,
-    items: group.items.map((item) => ({
-      fbId: String(item.fbId || ""),
-      code: String(item.code || ""),
-      name: String(item.name || ""),
-      variant: String(item.variant || item.size || ""),
-    })),
-    before: { status: previous.status || "pending_review" },
-    after: { status, action },
-  };
-  if (!db.objectStoreNames.contains("duplicate_review_events")) {
-    throw new Error("Duplicate review history storage is unavailable. Refresh the app.");
-  }
-  await dbPut("duplicate_review_events", historyEntry);
-  const record = {
-    ...previous,
-    ...extraUpdates,
-    id,
-    groupKey: group.key,
-    code: String(group.code || ""),
-    variant: String(group.variant || ""),
-    fingerprint: _duplicateGroupFingerprint(group),
-    status,
-    lastAction: action,
-    updatedAt: now,
-    updatedBy: historyEntry.actor,
-    history: [
-      ...(Array.isArray(previous.history) ? previous.history : []),
-      historyEntry,
-    ].slice(-20),
-    tasks: taskUpdates
-      ? taskUpdates(previous.tasks || [], now)
-      : Array.isArray(previous.tasks)
-        ? previous.tasks
-        : [],
-  };
-  await dbPut("duplicate_reviews", record);
-  if (typeof window !== "undefined" && window.DuplicateManager?.active) {
-    await window.DuplicateManager.recordDecision(
-      { ...record, previousRejectedPairs: previous.rejectedPairs || [] },
-      historyEntry,
-    );
-  }
-  return record;
-}
-
-function _duplicateRejectedPairsAfterUndo(review, event) {
-  if (!Array.isArray(event.addedRejectedPairs)) return null;
-  const removed = new Set(
-    event.addedRejectedPairs.map((pair) => pair.key + "|" + pair.fingerprint),
-  );
-  return (review.rejectedPairs || []).filter(
-    (pair) => !removed.has(pair.key + "|" + pair.fingerprint),
-  );
-}
-
-function filterDuplicateReviewGroups() {
-  const value = (id) =>
-    String(document.getElementById(id)?.value || "")
-      .trim()
-      .toLowerCase();
-  const name = value("duplicate-filter-name");
-  const code = value("duplicate-filter-code");
-  const status = value("duplicate-filter-status");
-  const category = value("duplicate-filter-category");
-  const minRaw = document.getElementById("duplicate-filter-buy-min")?.value;
-  const maxRaw = document.getElementById("duplicate-filter-buy-max")?.value;
-  const min = minRaw ? Number(minRaw) : NaN;
-  const max = maxRaw ? Number(maxRaw) : NaN;
-  for (const group of document.querySelectorAll(
-    "#inventory-duplicates-list .inventory-duplicate-group",
-  )) {
-    const groupMin = Number(group.dataset.dupBuyMin);
-    const groupMax = Number(group.dataset.dupBuyMax);
-    const overlapsMin = !Number.isFinite(min) || groupMax >= min;
-    const overlapsMax = !Number.isFinite(max) || groupMin <= max;
-    group.hidden = !(
-      (!name || group.dataset.dupSearch.includes(name)) &&
-      (!code || group.dataset.dupCode.includes(code)) &&
-      (!status || group.dataset.dupStatus === status) &&
-      (!category || group.dataset.dupCategory.includes(category)) &&
-      overlapsMin &&
-      overlapsMax
-    );
-  }
-}
-
-async function _loadDuplicateGroup(groupKey) {
-  const [items, shoeSizes] = await Promise.all([
-    dbAll("items"),
-    db.objectStoreNames.contains("shoe_sizes") ? dbAll("shoe_sizes") : [],
-  ]);
-  if (db.objectStoreNames.contains("dup_groups")) {
-    const stored = await dbGet("dup_groups", groupKey);
-    if (stored?.items?.length) return stored;
-  }
-  return findInventoryDuplicateGroups(items, shoeSizes).find(
-    (group) => group.key === groupKey,
-  );
-}
-
-async function renderInventoryOperationRecovery() {
-  const panel = document.getElementById("inventory-operation-recovery");
-  if (!panel) return;
-  if (!db.objectStoreNames.contains("dup_journal")) {
-    _pendingInventoryOperationCount = 0;
-    panel.hidden = true;
-    panel.innerHTML = "";
-    return;
-  }
-  const journals = (await dbAll("dup_journal")).filter((journal) =>
-    ["local_applied", "sync_pending", "recovery_required"].includes(
-      journal.status,
-    ),
-  );
-  _pendingInventoryOperationCount = journals.length;
-  if (!journals.length) {
-    panel.hidden = true;
-    panel.innerHTML = "";
-    return;
-  }
-  panel.hidden = false;
-  const retryable =
-    Boolean(window.DuplicateManager?.active) &&
-    journals.some((journal) =>
-      ["local_applied", "sync_pending"].includes(journal.status),
-    );
-  panel.innerHTML =
-    "<h3>Inventory operations needing attention</h3>" +
-    "<p>These changes were saved locally but may need sync or manual recovery.</p>" +
-    journals
-      .map((journal) => {
-        const status =
-          journal.status === "recovery_required"
-            ? "Manual recovery required"
-            : "Cloud sync pending";
-        const details = [
-          journal.action || "Inventory operation",
-          "Journal " + journal.id,
-          status,
-          journal.error || "",
-        ]
-          .filter(Boolean)
-          .map(escapeHtml)
-          .join(" · ");
-        return (
-          '<article class="inventory-operation-recovery-row">' +
-          "<div><strong>" +
-          details +
-          "</strong><small>" +
-          escapeHtml(journal.createdAt || journal.startedAt || "") +
-          "</small></div>" +
-          (journal.status === "recovery_required"
-            ? '<span class="tag tag-red">Do not repeat this operation</span>'
-            : "") +
-          "</article>"
-        );
-      })
-      .join("") +
-    (retryable
-      ? '<button type="button" class="inventory-duplicate-action" onclick="retryPendingInventoryJournals()">Retry pending sync</button>'
-      : "");
-}
-
-async function retryPendingInventoryJournals() {
-  const manager = window.DuplicateManager;
-  if (
-    !manager?.active ||
-    typeof manager.retryPendingJournals !== "function"
-  ) {
-    toast("Inventory recovery service is unavailable", "err");
-    return;
-  }
-  try {
-    const pending = await manager.retryPendingJournals();
-    await renderInventoryOperationRecovery();
-    await renderList();
-    if (pending.length) {
-      toast(
-        "Some inventory operations still need attention. Review the recovery panel.",
-        "err",
-      );
-    } else {
-      toast("Pending inventory sync operations were queued", "ok");
-    }
-  } catch (error) {
-    console.error("[retryPendingInventoryJournals]", error);
-    await renderInventoryOperationRecovery();
-    toast("Could not retry inventory sync: " + error.message, "err");
-  }
-}
-
-async function renderDuplicateReviewPage() {
-  await renderInventoryOperationRecovery();
-  const items = await dbAll("items");
-  const shoeSizes = db.objectStoreNames.contains("shoe_sizes")
-    ? await dbAll("shoe_sizes")
-    : [];
-  const sales = db.objectStoreNames.contains("sales")
-    ? await dbAll("sales")
-    : [];
-  const salesCountByItemId = new Map();
-  const unitsSoldByItemId = new Map();
-  const lastSaleByItemId = new Map();
-  for (const sale of sales) {
-    if (
-      sale.itemId == null ||
-      sale.cancelled ||
-      sale.status === "cancelled"
-    )
-      continue;
-    const itemId = String(sale.itemId);
-    salesCountByItemId.set(
-      itemId,
-      (salesCountByItemId.get(itemId) || 0) + 1,
-    );
-    unitsSoldByItemId.set(
-      itemId,
-      (unitsSoldByItemId.get(itemId) || 0) + Number(sale.qty ?? 1),
-    );
-    const saleDate = sale.date || sale.createdAt || "";
-    const previousDate = lastSaleByItemId.get(itemId) || "";
-    if (
-      saleDate &&
-      (!previousDate ||
-        (Date.parse(saleDate) || 0) > (Date.parse(previousDate) || 0))
-    )
-      lastSaleByItemId.set(itemId, saleDate);
-  }
-  const allGroups = findInventoryDuplicateGroups(items, shoeSizes, sales);
-  if (db.objectStoreNames.contains("dup_groups")) {
-    const pluginGroups = (await dbAll("dup_groups")).filter(
-      (group) =>
-        group.entity === "items" &&
-        group.status === "pending" &&
-        Array.isArray(group.items) &&
-        group.items.length > 1,
-    );
-    const legacyKeys = new Set(
-      allGroups.map((group) =>
-        group.items.map((item) => String(item.id)).sort().join("|"),
-      ),
-    );
-    for (const group of pluginGroups) {
-      const signature = group.items
-        .map((item) => String(item.id))
-        .sort()
-        .join("|");
-      if (legacyKeys.has(signature)) continue;
-      allGroups.push({
-        ...group,
-        key: group.key || group.id,
-        code: group.code || group.items.map((item) => item.code).find(Boolean) || "",
-        variant:
-          group.variant ||
-          group.items
-            .map((item) => item.variant || item.size || "")
-            .find(Boolean) ||
-          "std:",
-      });
-      legacyKeys.add(signature);
-    }
-  }
-  const reviews = db.objectStoreNames.contains("duplicate_reviews")
-    ? await dbAll("duplicate_reviews")
-    : [];
-  const reviewEvents = db.objectStoreNames.contains("duplicate_review_events")
-    ? await dbAll("duplicate_review_events")
-    : [];
-  const reviewsByKey = new Map(reviews.map((review) => [review.groupKey, review]));
-  const hiddenStatuses = new Set([
-    "merged",
-    "archived",
-    "resolved",
-    "rejected_not_duplicates",
-    "ignored",
-  ]);
-  const groups = allGroups.filter((group) => {
-    const review = reviewsByKey.get(group.key);
-    if (
-      review &&
-      review.fingerprint === _duplicateGroupFingerprint(group) &&
-      hiddenStatuses.has(review.status)
-    )
-      return false;
-    return _duplicateGroupHasPendingPairs(group, review);
-  });
-  const duplicateItemIds = new Set(
-    groups.flatMap((group) => group.items.map((item) => String(item.id))),
-  );
-  const duplicateItems = items.filter((item) =>
-    duplicateItemIds.has(String(item.id)),
-  );
-  const duplicateSizes = shoeSizes.filter((size) =>
-    duplicateItemIds.has(String(size.itemId)),
-  );
-  const duplicateMoves = await Promise.all(
-    duplicateItems.map((item) => _stockMovesForItem(item.id)),
-  );
-  const duplicateStockQuantities = buildStockQuantitySnapshot(
-    duplicateItems,
-    duplicateSizes,
-    duplicateMoves.flat(),
-  );
-  const archived = items.filter((item) => item.archived);
-  updateInventoryDuplicateIndicators(
-    groups,
-    archived.length,
-    _pendingInventoryOperationCount,
-  );
-
-  const list = document.getElementById("inventory-duplicates-list");
-  if (list) {
-    if (!groups.length) {
-      list.innerHTML =
-        '<div class="inventory-duplicate-empty">No active duplicate groups found.</div>';
-    } else {
-      list.innerHTML = groups
-        .map((group, groupIndex) => {
-          const review = reviewsByKey.get(group.key);
-          const reviewStatus =
-            review && review.fingerprint === _duplicateGroupFingerprint(group)
-              ? review.status
-              : "pending_review";
-          const confidenceLabel = group.exact !== false
-            ? "Very high · exact code and compatible variant"
-            : String(group.confidence || "possible")
-                .replace(/_/g, " ") +
-              " · " +
-              Number(group.score || 0) +
-              "% match";
-          const groupItems = [...group.items].sort((left, right) => {
-            if (String(left.id) === String(group.motherId || "")) return -1;
-            if (String(right.id) === String(group.motherId || "")) return 1;
-            return String(left.id).localeCompare(String(right.id));
-          });
-          const firstItem = groupItems[0];
-          const duplicateCore =
-            typeof window !== "undefined" ? window.DuplicateManagerCore : null;
-          const compareVariants =
-            duplicateCore?.variants?.compareVariantAttributes;
-          const extractVariant =
-            duplicateCore?.variants?.extractVariantAttributes;
-          const canMerge = groupItems.every(
-            (item) =>
-              !!item.isShoe === !!firstItem.isShoe &&
-              item.type === firstItem.type &&
-              !!item.isRecord === !!firstItem.isRecord &&
-              (!compareVariants ||
-                !extractVariant ||
-                !compareVariants(
-                  extractVariant(firstItem),
-                  extractVariant(item),
-                ).different),
-          );
-          const motherSelectionStatus =
-            group.motherSelectionStatus ||
-            (group.exact ? "auto_selected" : "check_mother");
-          const categoryNames = [
-            ...new Set(groupItems.map((item) => String(item.type || ""))),
-          ];
-          const searchText = groupItems
-            .flatMap((item) => [item.name || "", item.code || ""])
-            .join(" ")
-            .toLowerCase();
-          const groupCodes = groupItems
-            .map((item) => item.code || "")
-            .join(" ")
-            .toLowerCase();
-          const groupQuantities = groupItems.map((item) =>
-            item.isShoe
-              ? shoeSizes
-                  .filter((size) => String(size.itemId) === String(item.id))
-                  .reduce(
-                    (sum, size) =>
-                      sum +
-                      Number(
-                        duplicateStockQuantities.get(
-                          stockQtyKey(item.id, size.id),
-                        ) || 0,
-                      ),
-                    0,
-                  )
-              : Number(
-                  duplicateStockQuantities.get(stockQtyKey(item.id)) || 0,
-                ),
-          );
-          const stockBefore = groupQuantities.reduce(
-            (sum, quantity) => sum + quantity,
-            0,
-          );
-          const stockValueBefore = groupItems.reduce(
-            (sum, item, index) =>
-              sum +
-              groupQuantities[index] *
-                Number(item.buyPrice ?? item.buy ?? 0),
-            0,
-          );
-          const stockValueAfter =
-            stockBefore *
-            Number(firstItem.buyPrice ?? firstItem.buy ?? 0);
-          const buyPrices = groupItems
-            .map((item) => Number(item.buyPrice ?? item.buy))
-            .filter(Number.isFinite);
-          const minBuyPrice = buyPrices.length
-            ? Math.min(...buyPrices)
-            : "";
-          const maxBuyPrice = buyPrices.length
-            ? Math.max(...buyPrices)
-            : "";
-          const mergeBlockedMessage =
-            "Merge is disabled because categories, tracking modes, or product variants differ. Edit the records first, then review again.";
-          const itemRows = groupItems
-            .map((item) => {
-              const itemName = item.name || "Unnamed item";
-              const isMother =
-                String(item.id) === String(group.motherId || firstItem.id);
-              const qty = item.isRecord
-                ? "Record Only"
-                : fmtN(
-                    Number(
-                      duplicateStockQuantities.get(stockQtyKey(item.id)) || 0,
-                    ),
-                  );
-              const itemVariant = item.isShoe
-                ? group.variant.replace(/^shoe:/, "Sizes ")
-                : item.variant || item.size || "Standard";
-              const itemMeta =
-                "Code " +
-                (item.code || "") +
-                " · " +
-                (item.type || "No category") +
-                " · Variant " +
-                itemVariant +
-                " · " +
-                (item.isRecord ? "Record Only" : qty + " in stock");
-              const aliases = Array.isArray(item.aliases) ? item.aliases : [];
-              const aliasMarkup =
-                isMother && aliases.length
-                  ? `<div class="inventory-duplicate-item-meta">Aliases: ${aliases
-                      .map((alias, aliasIndex) => {
-                        const value =
-                          typeof alias === "string" ? { name: alias } : alias;
-                        return `<span>${escapeHtml(value.name || value.code || "Alias")}
-                          <button type="button" class="inventory-duplicate-action" data-remove-duplicate-alias="${aliasIndex}" data-alias-item-id="${Number(item.id)}" title="Remove alias; historical sales may no longer appear under this mother">Remove alias</button></span>`;
-                      })
-                      .join(" · ")}</div>`
-                  : "";
-              return `
-                <article class="inventory-duplicate-item">
-                  <div class="inventory-duplicate-item-main">
-                    <label class="inventory-duplicate-select" title="Select this record for group review">
-                      <input
-                        type="checkbox"
-                        data-duplicate-item-checkbox
-                        value="${Number(item.id)}"
-                        aria-label="Select ${escapeHtml(itemName)} for duplicate review"
-                        onchange="updateDuplicateGroupDecisionButtons(${groupIndex})"
-                      >
-                    </label>
-                    <div
-                      class="inventory-duplicate-item-details"
-                      title="${escapeHtml(itemName + " · " + itemMeta)}"
-                    >
-                      <div class="inventory-duplicate-item-title"${isMother ? ' style="font-weight:800;"' : ""}>${isMother ? "Mother · " : ""}${escapeHtml(itemName)}</div>
-                      <div class="inventory-duplicate-item-meta">${escapeHtml(itemMeta)}</div>
-                      ${aliasMarkup}
-                    </div>
-                  </div>
-                  ${
-                    isMother
-                      ? ""
-                      : `<button type="button" class="inventory-duplicate-action" data-set-duplicate-mother="${escapeHtml(group.key)}" data-mother-item-id="${Number(item.id)}">Set as mother</button>`
-                  }
-                </article>`;
-            })
-            .join("");
-          const comparisonItems = groupItems.map((item) => {
-              const saleCount =
-                salesCountByItemId.get(String(item.id)) || 0;
-              const unitsSold =
-                unitsSoldByItemId.get(String(item.id)) || 0;
-              const lastSaleValue =
-                lastSaleByItemId.get(String(item.id)) || "";
-              const lastSaleTime = Date.parse(lastSaleValue);
-              const lastSaleLabel = Number.isFinite(lastSaleTime)
-                ? new Date(lastSaleTime).toLocaleDateString()
-                : "”";
-              const stockLabel = item.isRecord
-                ? "Record Only"
-                : item.isShoe
-                  ? shoeSizes
-                      .filter(
-                        (size) => String(size.itemId) === String(item.id),
-                      )
-                      .map(
-                        (size) =>
-                          String(size.size) +
-                          ": " +
-                          fmtN(
-                            Number(
-                              duplicateStockQuantities.get(
-                                stockQtyKey(item.id, size.id),
-                              ) || 0,
-                            ),
-                          ),
-                      )
-                      .join(", ") || "No sizes"
-                  : fmtN(
-                      Number(
-                        duplicateStockQuantities.get(stockQtyKey(item.id)) || 0,
-                      ),
-                    );
-              const itemVariant = item.isShoe
-                ? group.variant.replace(/^shoe:/, "Sizes ")
-                : item.variant || item.size || "Standard";
-              const isMother =
-                String(item.id) === String(group.motherId || firstItem.id);
-              return {
-                item,
-                isMother,
-                stockLabel,
-                itemVariant,
-                saleCount,
-                unitsSold,
-                lastSaleLabel,
-              };
-            });
-          const comparisonFeatures = [
-            { label: "Item", value: (entry) => (entry.isMother ? "Mother · " : "") + (entry.item.name || "Unnamed item") },
-            { label: "ID", value: (entry) => String(entry.item.id) },
-            { label: "Code", value: (entry) => entry.item.code || "" },
-            { label: "Category", value: (entry) => entry.item.type || "No category" },
-            { label: "Variant / sizes", value: (entry) => entry.itemVariant },
-            { label: "Stock", value: (entry) => entry.stockLabel },
-            { label: "Buy price", value: (entry) => fmt(Number(entry.item.buyPrice ?? entry.item.buy ?? 0)) },
-            { label: "Sell price", value: (entry) => fmt(Number(entry.item.sellPrice ?? entry.item.sell ?? 0)) },
-            {
-              label: "Used in sales",
-              html: true,
-              value: (entry) =>
-                `<span class="inventory-duplicate-sales-indicator${entry.saleCount ? " is-used" : ""}" role="img" aria-label="${entry.saleCount ? "Used in sales: " + entry.saleCount + " records" : "No sales found"}" title="${entry.saleCount ? "Used in sales: " + entry.saleCount + " records" : "No sales found"}"><i class="fa-solid ${entry.saleCount ? "fa-circle-check" : "fa-circle-xmark"}" aria-hidden="true"></i></span>`,
-            },
-            { label: "Units sold", value: (entry) => fmtN(entry.unitsSold) },
-            { label: "Last sale", value: (entry) => entry.lastSaleLabel },
-            { label: "Added by", value: (entry) => entry.item.createdBy || entry.item.addedBy || "”" },
-            { label: "Score", value: (entry) => String(entry.item.motherScore ?? "”") },
-            { label: "Decision", value: (entry) => (entry.isMother ? "Mother" : "Merge") },
-          ];
-          const comparisonHeader = comparisonItems
-            .map((entry, index) => `<th scope="col">Item ${index + 1}</th>`)
-            .join("");
-          const comparisonRows = comparisonFeatures
-            .map(
-              (feature) =>
-                `<tr><th scope="row">${escapeHtml(feature.label)}</th>${comparisonItems
-                  .map((entry) => {
-                    const value = feature.value(entry);
-                    return `<td>${feature.html ? value : escapeHtml(String(value))}</td>`;
-                  })
-                  .join("")}</tr>`,
-            )
-            .join("");
-          const mergeBlockedNotice = canMerge
-            ? ""
-            : `<div class="inventory-duplicate-merge-blocked">${escapeHtml(mergeBlockedMessage)}</div>`;
-          const comparisonId = "duplicate-comparison-" + groupIndex;
-          return `
-            <section class="inventory-duplicate-group${groupIndex % 2 ? " inventory-duplicate-group-alt" : ""}" data-duplicate-group-key="${escapeHtml(group.key)}" data-dup-search="${escapeHtml(searchText)}" data-dup-code="${escapeHtml(groupCodes)}" data-dup-status="${escapeHtml(motherSelectionStatus)}" data-dup-category="${escapeHtml(categoryNames.join(" ").toLowerCase())}" data-dup-buy-min="${minBuyPrice}" data-dup-buy-max="${maxBuyPrice}">
-              <div class="inventory-duplicate-group-heading">
-                <span>${escapeHtml(group.code)} · ${escapeHtml(group.variant.replace(/^std:/, "").replace(/^shoe:/, "Sizes "))}<span class="inventory-duplicate-status">${escapeHtml(confidenceLabel)}</span><span class="inventory-duplicate-status">${escapeHtml(motherSelectionStatus.replace(/_/g, " "))}</span><span class="inventory-duplicate-status">${escapeHtml((reviewStatus || "pending_review").replace(/_/g, " "))}</span></span>
-                <label class="inventory-duplicate-select-all">
-                  <input type="checkbox" aria-label="Select all records in ${escapeHtml(group.code)}" onchange="toggleDuplicateGroupSelection(${groupIndex},this.checked)">
-                  Select all
-                </label>
-                <span>${group.items.length} records</span>
-              </div>
-              <div class="inventory-duplicate-summary">Before: ${group.items.length} items · ${fmtN(stockBefore)} stock · ${fmt(stockValueBefore)} stock value &nbsp;|&nbsp; After merge: 1 mother · ${fmtN(stockBefore)} stock · ${fmt(stockValueAfter)} stock value</div>
-              ${
-                Array.isArray(group.notes) && group.notes.length
-                  ? `<div class="inventory-duplicate-notes">${group.notes
-                      .map(
-                        (note) =>
-                          `<div><strong>${escapeHtml(note.user || "Unknown")}:</strong> ${escapeHtml(note.text || "")}</div>`,
-                      )
-                      .join("")}</div>`
-                  : ""
-              }
-              ${itemRows}
-              <div class="inventory-duplicate-group-actions">
-                <button
-                  type="button"
-                  class="inventory-duplicate-action inventory-duplicate-compare-button"
-                  aria-controls="${comparisonId}"
-                  aria-expanded="false"
-                  onclick="toggleDuplicateComparison(${groupIndex})"
-                >
-                  <i class="fa-solid fa-table-list" aria-hidden="true"></i>
-                  <span data-duplicate-comparison-label>Compare details</span>
-                </button>
-                <button type="button" class="inventory-duplicate-action" data-add-duplicate-note="${escapeHtml(group.key)}">Add note</button>
-                <button type="button" class="inventory-duplicate-action duplicate-decision-button" data-duplicate-decision="accept" disabled onclick="openDuplicateDecision(${groupIndex}, 'accept')">Accept duplicates</button>
-                <button type="button" class="inventory-duplicate-action duplicate-reject-button" data-duplicate-decision="reject" disabled onclick="openDuplicateDecision(${groupIndex}, 'reject')">Reject duplicates</button>
-              </div>
-              <div class="inventory-duplicate-selection-hint" data-duplicate-selection-hint>Select at least two records to Accept, or one to create an edit task.</div>
-              ${mergeBlockedNotice}
-              <div id="${comparisonId}" class="inventory-duplicate-comparison" hidden>
-                <table>
-                  <caption>Item comparison</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Feature</th>
-                      ${comparisonHeader}
-                    </tr>
-                  </thead>
-                  <tbody>${comparisonRows}</tbody>
-                </table>
-              </div>
-            </section>`;
-        })
-        .join("");
-      (list.querySelectorAll
-        ? list.querySelectorAll("[data-set-duplicate-mother]")
-        : []
-      ).forEach((button) => {
-        button.addEventListener("click", async () => {
-          try {
-            await setDuplicateReviewMother(
-              button.getAttribute("data-set-duplicate-mother"),
-              button.getAttribute("data-mother-item-id"),
-            );
-          } catch (error) {
-            toast("Could not change the selected mother: " + error.message, "err");
-          }
-        });
-      });
-      (list.querySelectorAll
-        ? list.querySelectorAll("[data-add-duplicate-note]")
-        : []
-      ).forEach((button) => {
-        button.addEventListener("click", async () => {
-          const note = prompt("Add a note to this duplicate group:");
-          if (note == null || !note.trim()) return;
-          try {
-            await ensureDuplicateReviewGroup(button.dataset.addDuplicateNote);
-            await window.DuplicateManager.addGroupNote({
-              groupKey: button.dataset.addDuplicateNote,
-              note,
-            });
-            toast("Duplicate group note saved.", "ok");
-            await renderDuplicateReviewPage();
-          } catch (error) {
-            toast("Could not save duplicate group note: " + error.message, "err");
-          }
-        });
-      });
-      (list.querySelectorAll
-        ? list.querySelectorAll("[data-remove-duplicate-alias]")
-        : []
-      ).forEach((button) => {
-        button.addEventListener("click", async () => {
-          try {
-            await removeDuplicateAlias(
-              button.getAttribute("data-alias-item-id"),
-              button.getAttribute("data-remove-duplicate-alias"),
-            );
-          } catch (error) {
-            toast("Could not remove alias: " + error.message, "err");
-          }
-        });
-      });
-    }
-  }
-
-  const unlinkedList = document.getElementById("inventory-unlinked-list");
-  if (unlinkedList) {
-    const unlinkedGroups =
-      typeof window !== "undefined" &&
-      window.DuplicateManager?.active &&
-      db.objectStoreNames.contains("dup_groups")
-        ? (await dbAll("dup_groups")).filter(
-            (group) => group.source === "unlinked" && group.status === "pending",
-          )
-        : [];
-    unlinkedList.innerHTML = unlinkedGroups.length
-      ? unlinkedGroups
-          .map((group) => {
-            const suggestions = (group.suggestions || []).filter(
-              (suggestion) =>
-                suggestion.item && !suggestion.item.archived,
-            );
-            const options = suggestions
-              .map(
-                (suggestion) =>
-                  `<option value="${Number(suggestion.item.id)}">${escapeHtml(suggestion.item.name || suggestion.item.code || "Unnamed item")} · ${Number(suggestion.score)}%</option>`,
-              )
-              .join("");
-            const recordName =
-              group.itemName || group.name || group.itemCode || group.fbId || group.id;
-            return `
-              <article class="inventory-unlinked-card">
-                <div class="inventory-duplicate-item-title">${escapeHtml(recordName)}</div>
-                <div class="inventory-duplicate-item-meta">${escapeHtml(group.store || "record")} · ${suggestions.length} product suggestion${suggestions.length === 1 ? "" : "s"}</div>
-                ${
-                  suggestions.length
-                    ? `<label class="duplicate-decision-option"><span>Link to product
-                        <select data-unlinked-target="${escapeHtml(group.id)}">${options}</select>
-                      </span></label>
-                      <button type="button" class="inventory-duplicate-action" data-link-unresolved="${escapeHtml(group.id)}">Link record</button>`
-                    : '<div class="inventory-duplicate-empty">No active product suggestions.</div>'
-                }
-              </article>`;
-          })
-          .join("")
-      : '<div class="inventory-duplicate-empty">No unresolved product references found.</div>';
-    unlinkedList.querySelectorAll("[data-link-unresolved]").forEach((button) => {
-      button.addEventListener("click", async () => {
-        const groupKey = button.getAttribute("data-link-unresolved");
-        const select = [...unlinkedList.querySelectorAll("[data-unlinked-target]")].find(
-          (element) => element.getAttribute("data-unlinked-target") === groupKey,
-        );
-        try {
-          await window.DuplicateManager.linkReferences({
-            groupKey,
-            itemId: Number(select?.value),
-          });
-          toast("Record linked to the selected product.", "ok");
-          await renderDuplicateReviewPage();
-        } catch (error) {
-          console.error("[Duplicate Manager] could not link record:", error);
-          toast("Could not link record: " + error.message, "err");
-        }
-      });
-    });
-  }
-
-  const archivedList = document.getElementById("inventory-archived-list");
-  if (archivedList) {
-    archivedList.innerHTML = archived.length
-      ? archived
-          .map(
-            (item) => `
-              <article class="inventory-archived-card">
-                <div class="inventory-duplicate-item">
-                  <div class="inventory-duplicate-item-main">
-                    <div class="inventory-duplicate-item-details">
-                      <div class="inventory-duplicate-item-title">${escapeHtml(item.name || item.code || "Unnamed item")}</div>
-                      <div class="inventory-duplicate-item-meta">${escapeHtml(item.code || "")} · ${escapeHtml(item.type || "No category")}</div>
-                    </div>
-                  </div>
-                  <div class="inventory-duplicate-item-actions">
-                    <button
-                      type="button"
-                      class="inventory-duplicate-action inventory-duplicate-action-icon"
-                      title="Restore ${escapeHtml(item.name || item.code || "item")}"
-                      aria-label="Restore ${escapeHtml(item.name || item.code || "item")}"
-                      onclick="restoreArchivedInventoryItem(${Number(item.id)})"
-                    ><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
-                    <button
-                      type="button"
-                      class="inventory-duplicate-action inventory-duplicate-action-icon inventory-duplicate-action-danger"
-                      title="Delete ${escapeHtml(item.name || item.code || "item")}"
-                      aria-label="Delete ${escapeHtml(item.name || item.code || "item")}"
-                      onclick="deleteDuplicateInventoryItem(${Number(item.id)})"
-                    ><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
-                  </div>
-                </div>
-              </article>`,
-          )
-          .join("")
-      : '<div class="inventory-duplicate-empty">No archived items.</div>';
-  }
-
-  const historyList = document.getElementById("inventory-duplicate-history-list");
-  if (historyList) {
-    const history = (reviewEvents.length
-      ? reviewEvents
-      : reviews.flatMap((review) =>
-          (Array.isArray(review.history) ? review.history : []).map((entry) => ({
-            ...entry,
-            reviewId: review.id,
-            groupKey: review.groupKey,
-            code: review.code || "",
-          })),
-        ))
-      .sort((left, right) =>
-        String(right.createdAt || "").localeCompare(String(left.createdAt || "")),
-      )
-      .slice(0, 30);
-    historyList.innerHTML = history.length
-      ? history
-          .map((entry) => {
-            const names = (entry.items || [])
-              .map((item) => item.name || item.code)
-              .filter(Boolean)
-              .join(", ");
-            return `
-              <article class="inventory-duplicate-history-entry">
-                <strong>${escapeHtml(entry.action || "Review updated")}</strong>
-                <span class="inventory-duplicate-status">${escapeHtml(String(entry.status || "").replace(/_/g, " "))}</span>
-                <div>${escapeHtml(entry.code)}${names ? " · " + escapeHtml(names) : ""}</div>
-                ${entry.details ? `<div>${escapeHtml(entry.details)}</div>` : ""}
-                <div class="inventory-duplicate-history-meta">${escapeHtml(entry.actor || "Unknown")} · ${escapeHtml(entry.createdAt || "")}</div>
-                ${entry.reversible ? `<button type="button" class="inventory-duplicate-action" onclick="undoDuplicateReviewDecision('${escapeHtml(entry.reviewId || "")}','${escapeHtml(entry.id || "")}')">Undo</button>` : ""}
-              </article>`;
-          })
-          .join("")
-      : '<div class="inventory-duplicate-empty">No duplicate decisions recorded yet.</div>';
-  }
-  await refreshDuplicateTaskNotifications();
-}
-
-let _pendingDuplicateDecision = null;
-let _activeDuplicateEditTask = null;
-
-function _selectedDuplicatePrimary(group) {
-  const selectedId = document.getElementById("duplicate-primary-item")?.value;
-  return group.items.find((item) => String(item.id) === String(selectedId)) ||
-    group.items[0];
-}
-
-async function ensureDuplicateReviewGroup(groupKey) {
-  const groups = db.objectStoreNames.contains("dup_groups")
-    ? await dbAll("dup_groups")
-    : [];
-  if (groups.some((group) => String(group.key || group.id) === String(groupKey)))
-    return;
-  const group = await _loadDuplicateGroup(groupKey);
-  if (!group)
-    throw new Error("The duplicate group is no longer available.");
-  await window.DuplicateManager.markAsDuplicate({
-    groupKey,
-    itemIds: group.items.map((item) => item.id),
-  });
-}
-
-async function setDuplicateReviewMother(groupKey, itemId) {
-  await ensureDuplicateReviewGroup(groupKey);
-  await window.DuplicateManager.setDuplicateMother({ groupKey, itemId });
-  toast("Mother item updated.", "ok");
-  await renderDuplicateReviewPage();
-}
-
-async function removeDuplicateAlias(itemId, aliasIndex) {
-  const item = await dbGet("items", Number(itemId));
-  const aliases = Array.isArray(item?.aliases) ? item.aliases : [];
-  const alias = aliases[Number(aliasIndex)];
-  if (!item || !alias)
-    throw new Error("The selected alias is no longer available.");
-  const value = typeof alias === "string" ? { name: alias } : alias;
-  if (
-    !confirm(
-      "Remove this alias from the mother? " +
-        "Sales using it may no longer appear in the mother's report.",
-    )
-  )
-    return;
-  const result = await window.DuplicateManager.removeAlias({
-    itemId: item.id,
-    name: value.name || "",
-    code: value.code || "",
-  });
-  const salesWarning = result.affectedSales
-    ? " " + fmtN(result.affectedSales) + " historical sales may be excluded from this mother's report."
-    : "";
-  toast("Alias removed." + salesWarning, "ok");
-  await renderDuplicateReviewPage();
-  await renderList();
-}
-
-function updateDuplicateGroupDecisionButtons(groupIndex) {
-  const card = document.querySelectorAll(".inventory-duplicate-group")[
-    Number(groupIndex)
-  ];
-  if (!card) return;
-  const checkboxes = [...card.querySelectorAll("[data-duplicate-item-checkbox]")];
-  const selectedCount = checkboxes.filter((input) => input.checked).length;
-  card.querySelectorAll("[data-duplicate-decision]").forEach((button) => {
-    button.disabled =
-      button.dataset.duplicateDecision === "accept"
-        ? selectedCount < 2
-        : selectedCount < 1;
-  });
-  const selectAll = card.querySelector(".inventory-duplicate-select-all input");
-  if (selectAll) {
-    selectAll.checked = selectedCount === checkboxes.length;
-    selectAll.indeterminate = selectedCount > 0 && selectedCount < checkboxes.length;
-  }
-  const hint = card.querySelector("[data-duplicate-selection-hint]");
-  if (hint) {
-    hint.textContent =
-      selectedCount +
-      " selected · Accept requires 2; Reject requires 2 (or 1 for an edit task).";
-  }
-}
-
-function toggleDuplicateGroupSelection(groupIndex, checked) {
-  const card = document.querySelectorAll(".inventory-duplicate-group")[
-    Number(groupIndex)
-  ];
-  if (!card) {
-    toast("Duplicate group is unavailable. Refresh and try again.", "err");
-    return;
-  }
-  card.querySelectorAll("[data-duplicate-item-checkbox]").forEach((input) => {
-    input.checked = !!checked;
-  });
-  updateDuplicateGroupDecisionButtons(groupIndex);
-}
-
-function _duplicateEditFieldsMarkup() {
-  return [
-    ["name", "Name"],
-    ["code", "Code"],
-    ["category", "Category"],
-    ["buyPrice", "Buy price"],
-    ["sellPrice", "Sell price"],
-    ["variant", "Variant"],
-  ]
-    .map(
-      ([value, label]) =>
-        `<label><input type="checkbox" name="duplicate-edit-field" value="${value}" checked> ${label}</label>`,
-    )
-    .join("");
-}
-
-async function _openDuplicateDecision(groupIndex, decision) {
-  const card = document.querySelectorAll(".inventory-duplicate-group")[
-    Number(groupIndex)
-  ];
-  const groupKey = card?.dataset.duplicateGroupKey;
-  const group = groupKey ? await _loadDuplicateGroup(groupKey) : null;
-  const dialog = document.getElementById("duplicate-decision-dialog");
-  const options = document.getElementById("duplicate-decision-options");
-  const title = document.getElementById("duplicate-decision-title");
-  const description = document.getElementById("duplicate-decision-description");
-  if (!group || !dialog || !options || !title || !description) {
-    toast("This duplicate group is no longer available. Refresh and try again.", "err");
-    return;
-  }
-  const itemCheckboxes = [...card.querySelectorAll("[data-duplicate-item-checkbox]")];
-  const selectedIds = itemCheckboxes
-    .filter((checkbox) => checkbox.checked)
-    .map((checkbox) => String(checkbox.value));
-  const isAccept = decision === "accept";
-  if (selectedIds.length < (isAccept ? 2 : 1)) {
-    toast(
-      isAccept
-        ? "Select at least two records to accept them as duplicates."
-        : "Select a record to reject the match or create an edit task.",
-      "info",
-    );
-    return;
-  }
-  const selectedItems = group.items.filter((item) =>
-    selectedIds.includes(String(item.id)),
-  );
-  const primary = selectedItems[0];
-  const firstItem = selectedItems[0];
-  const duplicateCore =
-    typeof window !== "undefined" ? window.DuplicateManagerCore : null;
-  const compareVariants =
-    duplicateCore?.variants?.compareVariantAttributes;
-  const extractVariant =
-    duplicateCore?.variants?.extractVariantAttributes;
-  const variantsCompatible =
-    !compareVariants ||
-    !extractVariant ||
-    selectedItems.every(
-      (item) =>
-        !compareVariants(
-          extractVariant(firstItem),
-          extractVariant(item),
-        ).different,
-    );
-  const canMerge =
-    variantsCompatible &&
-    selectedItems.every(
-      (item) =>
-        !!item.isShoe === !!firstItem.isShoe &&
-        item.type === firstItem.type &&
-        !!item.isRecord === !!firstItem.isRecord,
-    );
-  const isSuper = currentUser?.role === "super";
-  const itemOptions = selectedItems
-    .map(
-      (item) =>
-        `<option value="${Number(item.id)}"${String(item.id) === String(primary.id) ? " selected" : ""}>${escapeHtml(item.name || item.code || "Unnamed item")} · ${escapeHtml(item.code || "")}</option>`,
-    )
-    .join("");
-  const defaultStockSourceId =
-    selectedItems.find((item) => String(item.id) !== String(primary.id))?.id;
-  const stockSourceOptions = selectedItems
-    .map(
-      (item) =>
-        `<option value="${Number(item.id)}"${String(item.id) === String(defaultStockSourceId) ? " selected" : ""}>${escapeHtml(item.name || item.code || "Unnamed item")} · ${escapeHtml(item.code || "")}</option>`,
-    )
-    .join("");
-  const defaultAcceptAction = canMerge && isSuper ? "merge" : "retain_primary";
-
-  _pendingDuplicateDecision = {
-    groupKey,
-    decision: isAccept ? "accept" : "reject",
-    selectedItemIds: selectedIds,
-  };
-  if (_pendingDuplicateDecision.decision === "accept") {
-    title.textContent = "Accept duplicates";
-    description.textContent =
-      "Choose how to resolve the " + selectedItems.length +
-      " selected records. Unchecked records remain unchanged.";
-    options.innerHTML = `
-      <label class="duplicate-decision-option"><span>Primary item
-        <select id="duplicate-primary-item">${itemOptions}</select>
-      </span></label>
-      <label class="duplicate-decision-option"><span>Resolution
-        <select id="duplicate-resolution-select" onchange="toggleDuplicateEditTaskOptions()">
-          <option value="merge"${canMerge && isSuper ? "" : " disabled"}${defaultAcceptAction === "merge" ? " selected" : ""}>Merge into primary${!isSuper ? " (super user only)" : ""}</option>
-          <option value="archive_all">Archive selected records</option>
-          <option value="retain_primary"${defaultAcceptAction === "retain_primary" ? " selected" : ""}>Retain primary; archive the others</option>
-          <option value="delete_redundant"${!isSuper ? " disabled" : ""}>Delete redundant records${!isSuper ? " (super user only)" : ""}</option>
-          <option value="move_stock"${!isSuper ? " disabled" : ""}>Move stock to primary${!isSuper ? " (super user only)" : ""}</option>
-          <option value="write_off"${!isSuper ? " disabled" : ""}>Write off stock${!isSuper ? " (super user only)" : ""}</option>
-          <option value="fix_stock"${!isSuper ? " disabled" : ""}>Fix counted stock${!isSuper ? " (super user only)" : ""}</option>
-          <option value="review">Review before merging</option>
-        </select>
-      </span></label>
-      <div id="duplicate-stock-action-options" hidden>
-        <label class="duplicate-decision-option"><span>Stock item
-          <select id="duplicate-stock-source-item">${stockSourceOptions}</select>
-        </span></label>
-        <label class="duplicate-decision-option"><span id="duplicate-stock-quantity-label">Quantity
-          <input id="duplicate-stock-action-quantity" type="number" min="0" step="1" inputmode="numeric">
-        </span></label>
-        <label class="duplicate-decision-option"><span>Size (required for footwear)
-          <input id="duplicate-stock-action-size" type="text" inputmode="decimal">
-        </span></label>
-        <label class="duplicate-decision-option"><span>Reason
-          <input id="duplicate-stock-action-reason" type="text" maxlength="240" required>
-        </span></label>
-      </div>
-      <p id="duplicate-resolution-description" class="duplicate-decision-note"></p>
-      <p class="duplicate-decision-note">No records are merged automatically. Stock is added to the primary, sale records remain unchanged, and the other items are retained as merged records.</p>`;
-  } else {
-    title.textContent = "Reject duplicates";
-    description.textContent =
-      selectedItems.length < 2
-        ? "Create an editing task for the selected record."
-        : "Record a decision for the selected records, or create an edit task.";
-    const rejectHasPair = selectedItems.length > 1;
-    options.innerHTML = `
-      <label class="duplicate-decision-option"><span>Decision
-        <select id="duplicate-resolution-select" onchange="toggleDuplicateEditTaskOptions()">
-          <option value="remain_separate"${rejectHasPair ? " selected" : " disabled"}>Remain separate</option>
-          <option value="ignore"${rejectHasPair ? "" : " disabled"}>Ignore this match</option>
-          <option value="review_later"${rejectHasPair ? "" : " disabled"}>Review later</option>
-          <option value="edit"${rejectHasPair ? "" : " selected"}>Create an editing task</option>
-        </select>
-      </span></label>
-      <p id="duplicate-resolution-description" class="duplicate-decision-note"></p>
-      <div id="duplicate-edit-task-options" hidden>
-        <label class="duplicate-decision-option">
-          <span>Product to edit
-            <select id="duplicate-edit-task-item">${itemOptions}</select>
-          </span>
-        </label>
-        <div class="duplicate-decision-field-list">${_duplicateEditFieldsMarkup()}</div>
-      </div>
-      <p class="duplicate-decision-note">Rejected matches are remembered across devices and will be suggested again if the compared product details change.</p>`;
-  }
-  toggleDuplicateEditTaskOptions();
-  if (typeof dialog.showModal === "function") dialog.showModal();
-  else dialog.setAttribute("open", "");
-}
-
-function openDuplicateDecision(groupIndex, decision) {
-  _openDuplicateDecision(groupIndex, decision).catch((error) => {
-    console.error("[inventory] could not open duplicate decision:", error);
-    toast("Could not open duplicate decision: " + (error.message || String(error)), "err");
-  });
-}
-
-function toggleDuplicateEditTaskOptions() {
-  const selected = document.getElementById("duplicate-resolution-select")?.value;
-  const options = document.getElementById("duplicate-edit-task-options");
-  if (options) options.hidden = selected !== "edit";
-  const stockOptions = document.getElementById("duplicate-stock-action-options");
-  if (stockOptions)
-    stockOptions.hidden = !["move_stock", "write_off", "fix_stock"].includes(
-      selected,
-    );
-  const quantityLabel = document.getElementById(
-    "duplicate-stock-quantity-label",
-  );
-  if (quantityLabel)
-    quantityLabel.firstChild.textContent =
-      selected === "fix_stock" ? "Counted quantity" : "Quantity";
-  const description = document.getElementById("duplicate-resolution-description");
-  if (description) {
-    const descriptions = {
-      merge: "Merge compatible standard items into the primary. Stock is summed and sale history remains unchanged.",
-      archive_all: "Archive all selected duplicate records. They remain recoverable from the archived-items list.",
-      retain_primary: "Keep the selected primary active and archive the other selected records.",
-      delete_redundant: "Mark redundant items as deleted. Stock must be moved or written off first; sales remain unchanged.",
-      move_stock: "Transfer the entered quantity from the selected item to the primary. Footwear transfers require the same size on both items.",
-      write_off: "Remove the entered quantity from the selected item and record the reason.",
-      fix_stock: "Set the selected item's stock to the counted quantity; the difference is recorded as a stock movement.",
-      review: "Leave the group pending and inspect the comparison table before making another decision.",
-      remain_separate: "Confirm these are different products and suppress this match until product details change.",
-      ignore: "Dismiss this suggestion without changing either product.",
-      review_later: "Leave the group pending for a later review.",
-      edit: "Create a task for the selected product and chosen fields.",
-    };
-    description.textContent = descriptions[selected] || "";
-  }
-}
-
-function closeDuplicateDecisionDialog() {
-  const dialog = document.getElementById("duplicate-decision-dialog");
-  if (dialog?.open && typeof dialog.close === "function") dialog.close();
-  else dialog?.removeAttribute("open");
-  _pendingDuplicateDecision = null;
-}
-
-async function _archiveDuplicateItems(items) {
-  const stockItems = [];
-  for (const item of items) {
-    if (!item.isRecord && (await getAvailableStock(item)) > 0) stockItems.push(item);
-  }
-  if (
-    stockItems.length &&
-    !confirm(
-      "Some records still have stock. Archive them anyway? Stock will remain recorded, but the items will be hidden from active stock and sales.",
-    )
-  )
-    return false;
-  const now = new Date().toISOString();
-  for (const item of items) {
-    item.archived = true;
-    item.archivedAt = now;
-    item.updatedAt = now;
-    item.updatedBy = currentUser ? currentUser.username : "system";
-    await dbPut("items", item);
-    await fbSyncItem(item);
-  }
-  return true;
-}
-
-async function _createDuplicateEditTask(group) {
-  const itemId = Number(document.getElementById("duplicate-edit-task-item")?.value);
-  const item = group.items.find((entry) => Number(entry.id) === itemId);
-  const fields = [...document.querySelectorAll('input[name="duplicate-edit-field"]:checked')]
-    .map((input) => input.value);
-  if (!item || !fields.length) {
-    toast("Select a product and at least one field to edit.", "err");
-    return false;
-  }
-  if (!item.fbId && typeof window.ensureItemFbId === "function")
-    item.fbId = await window.ensureItemFbId(item);
-  const task = {
-    id: _syncUuid(),
-    groupKey: group.key,
-    itemId: item.id,
-    itemFbId: String(item.fbId || ""),
-    itemCode: String(item.code || ""),
-    itemName: String(item.name || ""),
-    variant: String(item.variant || item.size || ""),
-    clientId: _syncClient(),
-    fields,
-    status: "pending",
-    assignedTo: "",
-    createdAt: new Date().toISOString(),
-    createdBy: currentUser ? currentUser.username : "system",
-  };
-  await _saveDuplicateReview(
-    group,
-    "editing_required",
-    "edit_task_created",
-    "Editing task created for " + fields.join(", "),
-    (tasks) => [...tasks, task],
-  );
-  return true;
-}
-
-async function _confirmDuplicateDecision() {
-  if (!_pendingDuplicateDecision) {
-    toast("No duplicate decision is open.", "err");
-    return;
-  }
-  const pending = _pendingDuplicateDecision;
-  const selected = document.getElementById("duplicate-resolution-select");
-  const selectedOption = selected?.selectedOptions?.[0];
-  if (!selected || !selected.value || selectedOption?.disabled) {
-    toast("Choose an available resolution option.", "err");
-    return;
-  }
-  const group = await _loadDuplicateGroup(pending.groupKey);
-  if (!group) {
-    closeDuplicateDecisionDialog();
-    toast("This group changed. Refresh and review it again.", "err");
-    return;
-  }
-  const action = selected.value;
-  try {
-    const selectedIds = new Set(pending.selectedItemIds || []);
-    const selectedItems = group.items.filter((item) =>
-      selectedIds.has(String(item.id)),
-    );
-    const requiredCount =
-      pending.decision === "accept" || action !== "edit" ? 2 : 1;
-    if (selectedItems.length < requiredCount) {
-      toast(
-        requiredCount === 2
-          ? "Select at least two records for this decision."
-          : "Select a product for the editing task.",
-        "info",
-      );
-      return;
-    }
-    const decisionGroup = { ...group, items: selectedItems };
-    const allGroupItemsSelected = selectedItems.length === group.items.length;
-    if (pending.decision === "reject") {
-      if (action === "edit") {
-        if (!(await _createDuplicateEditTask(decisionGroup))) return;
-      } else {
-        const statusByAction = {
-          remain_separate: "rejected_not_duplicates",
-          ignore: "ignored",
-          review_later: "review_later",
-        };
-        const finalStatus = statusByAction[action];
-        if (!finalStatus) throw new Error("Unsupported rejection decision.");
-        const status = allGroupItemsSelected ? finalStatus : "pending_review";
-        const details =
-          action === "remain_separate"
-            ? "Confirmed selected products as separate."
-            : action === "ignore"
-              ? "Dismissed the selected match without changing product records."
-              : "Deferred review of the selected records.";
-        let reviewUpdates;
-        if (action === "remain_separate" || action === "ignore") {
-          for (const item of selectedItems) {
-            if (!item.fbId && typeof window.ensureItemFbId === "function")
-              item.fbId = await window.ensureItemFbId(item);
-          }
-          const rejectedPairs = _duplicatePairsFromItems(selectedItems);
-          reviewUpdates = (previous) => ({
-            rejectedPairs: [
-              ...(previous.rejectedPairs || []),
-              ...rejectedPairs.filter(
-                (pair) =>
-                  !(previous.rejectedPairs || []).some(
-                    (existing) =>
-                      existing.key === pair.key &&
-                      existing.fingerprint === pair.fingerprint,
-                  ),
-              ),
-            ],
-          });
-        }
-        await _saveDuplicateReview(
-          decisionGroup,
-          status,
-          action,
-          details,
-          null,
-          reviewUpdates,
-        );
-      }
-    } else {
-      const primary = _selectedDuplicatePrimary(decisionGroup);
-      const selectedItemIds = selectedItems.map((item) => item.id);
-      if (action === "merge") {
-        const merged = await window.DuplicateManager.mergeItems({
-          groupKey: group.key,
-          preferredItemId: primary.id,
-          itemIds: selectedItemIds,
-        });
-        if (!merged) throw new Error("The group changed or could not be merged safely.");
-        const remainingGroup = await _loadDuplicateGroup(group.key);
-        await _saveDuplicateReview(
-          decisionGroup,
-          remainingGroup ? "pending_review" : "merged",
-          "merge",
-          "Merged selected records into " +
-            (primary.name || primary.code || "the selected primary") +
-            (remainingGroup ? "; remaining matches are still pending." : "."),
-        );
-      } else if (action === "archive_all") {
-        if (!(await _archiveDuplicateItems(selectedItems))) return;
-        const remainingGroup = await _loadDuplicateGroup(group.key);
-        await _saveDuplicateReview(
-          decisionGroup,
-          remainingGroup ? "pending_review" : "archived",
-          "archive_all",
-          "Archived " + selectedItems.length + " selected record(s).",
-        );
-      } else if (action === "retain_primary") {
-        const redundant = selectedItems.filter(
-          (item) => String(item.id) !== String(primary.id),
-        );
-        if (!(await _archiveDuplicateItems(redundant))) return;
-        const remainingGroup = await _loadDuplicateGroup(group.key);
-        await _saveDuplicateReview(
-          decisionGroup,
-          remainingGroup ? "pending_review" : "resolved",
-          "retain_primary",
-          "Kept " +
-            (primary.name || primary.code || "the selected primary") +
-            " active; archived " +
-            redundant.length +
-            " selected record(s)." +
-            (remainingGroup ? " Other matches remain pending." : ""),
-        );
-      } else if (action === "delete_redundant") {
-        if (currentUser?.role !== "super")
-          throw new Error("Only a super user can delete duplicate products.");
-        const redundant = selectedItems.filter(
-          (item) => String(item.id) !== String(primary.id),
-        );
-        const allSales = db.objectStoreNames.contains("sales")
-          ? await dbAll("sales")
-          : [];
-        const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-        const hasRecentSales = redundant.some((item) =>
-          allSales.some((sale) => {
-            const date = Date.parse(sale.date || sale.createdAt || "");
-            const matches =
-              String(sale.itemId || "") === String(item.id) ||
-              (!!item.fbId && String(sale.itemFbId || "") === String(item.fbId));
-            return (
-              matches &&
-              Number.isFinite(date) &&
-              date >= cutoff &&
-              !sale.cancelled &&
-              sale.status !== "cancelled"
-            );
-          }),
-        );
-        const warning = hasRecentSales
-          ? "\n\nOne or more items were sold in the last 30 days. Their sales will be kept unchanged."
-          : "\n\nSales history will be kept unchanged.";
-        if (!confirm("Mark the redundant items as deleted?" + warning))
-          return;
-        const deleteResult = await window.DuplicateManager.deleteItems({
-          itemIds: redundant.map((item) => item.id),
-          confirmRecentSales: hasRecentSales,
-        });
-        if (deleteResult?.syncPending)
-          toast("Items deleted locally; cloud sync is pending.", "");
-        const remainingGroup = await _loadDuplicateGroup(group.key);
-        await _saveDuplicateReview(
-          decisionGroup,
-          remainingGroup ? "pending_review" : "resolved",
-          "delete_redundant",
-          "Marked as deleted " +
-            redundant.length +
-            " selected redundant record(s)." +
-            (remainingGroup ? " Other matches remain pending." : ""),
-        );
-      } else if (
-        action === "move_stock" ||
-        action === "write_off" ||
-        action === "fix_stock"
-      ) {
-        const quantityInput = document.getElementById(
-          "duplicate-stock-action-quantity",
-        );
-        const stockResult = await window.DuplicateManager.stockAction({
-          action,
-          sourceItemId: document.getElementById(
-            "duplicate-stock-source-item",
-          )?.value,
-          targetItemId: primary.id,
-          qty: quantityInput?.value,
-          quantity: quantityInput?.value,
-          size: document.getElementById("duplicate-stock-action-size")?.value,
-          reason: document.getElementById("duplicate-stock-action-reason")?.value,
-        });
-        await _saveDuplicateReview(
-          decisionGroup,
-          "pending_review",
-          action,
-          action.replace(/_/g, " ") +
-            " completed (" +
-            fmtN(Math.abs(stockResult.stockAfter - stockResult.stockBefore)) +
-            " units changed).",
-        );
-      } else if (action === "review") {
-        await _saveDuplicateReview(
-          decisionGroup,
-          allGroupItemsSelected ? "confirmed_duplicate" : "pending_review",
-          "review_before_merge",
-          "Confirmed selected records for manual comparison; no records changed.",
-        );
-      } else {
-        throw new Error("Unsupported duplicate resolution.");
-      }
-    }
-    closeDuplicateDecisionDialog();
-    await renderDuplicateReviewPage();
-    await renderList();
-    toast("Duplicate review decision saved.", "ok");
-  } catch (error) {
-    console.error("[inventory] duplicate resolution failed:", error);
-    toast("Could not resolve duplicates: " + (error.message || String(error)), "err");
-  }
-}
-
-function confirmDuplicateDecision() {
-  _confirmDuplicateDecision().catch((error) => {
-    console.error("[inventory] duplicate decision failed:", error);
-    toast("Could not resolve duplicates: " + (error.message || String(error)), "err");
-  });
-}
-
-function _duplicateTaskIsOpen(task) {
-  return task.status === "pending" || task.status === "in_progress";
-}
-
-async function refreshDuplicateTaskNotifications() {
-  const wrap = document.getElementById("duplicate-task-notification-wrap");
-  const count = document.getElementById("duplicate-task-notification-count");
-  const list = document.getElementById("duplicate-task-notification-list");
-  if (!wrap || !count || !list || !db.objectStoreNames.contains("duplicate_reviews"))
-    return;
-  const reviews = await dbAll("duplicate_reviews");
-  const tasks = reviews.flatMap((review) =>
-    (review.tasks || [])
-      .filter(_duplicateTaskIsOpen)
-      .map((task) => ({ review, task })),
-  );
-  wrap.hidden = tasks.length === 0;
-  count.textContent = tasks.length > 99 ? "99+" : String(tasks.length);
-  list.innerHTML = tasks.length
-    ? tasks
-        .map(({ review, task }) => {
-          const fieldNames = (task.fields || []).join(", ");
-          const reviewers = ["onchari", "vanice", "trevor"];
-          return `
-            <article class="duplicate-task-card">
-              <h3>Product details require editing</h3>
-              <p>${escapeHtml(task.itemName || task.itemCode || "Product")} · ${escapeHtml(fieldNames || "Review product details")}</p>
-              <div class="duplicate-task-meta">${escapeHtml(task.status.replace(/_/g, " "))} · Duplicate review</div>
-              <div class="duplicate-task-meta">Assigned to:
-                <select aria-label="Assign reviewer" onchange="assignDuplicateReviewTask('${escapeHtml(review.id)}','${escapeHtml(task.id)}',this.value)">
-                  <option value="">Unassigned</option>
-                  ${reviewers.map((name) => `<option value="${name}"${task.assignedTo === name ? " selected" : ""}>${name}</option>`).join("")}
-                </select>
-              </div>
-              <div class="duplicate-task-actions">
-                <button type="button" onclick="openDuplicateReviewTask('${escapeHtml(review.id)}','${escapeHtml(task.id)}')">Open product</button>
-                <button type="button" onclick="completeDuplicateReviewTask('${escapeHtml(review.id)}','${escapeHtml(task.id)}','cancelled')">Cancel task</button>
-              </div>
-            </article>`;
-        })
-        .join("")
-    : '<div class="inventory-duplicate-empty">No pending duplicate review tasks.</div>';
-}
-
-function openDuplicateTaskCenter() {
-  const panel = document.getElementById("duplicate-task-panel");
-  if (!panel) {
-    toast("Notification centre is unavailable.", "err");
-    return;
-  }
-  panel.hidden = false;
-  refreshDuplicateTaskNotifications().catch((error) => {
-    console.error("[inventory] could not refresh duplicate notifications:", error);
-    toast("Could not load notifications: " + (error.message || String(error)), "err");
-  });
-}
-
-function closeDuplicateTaskCenter() {
-  const panel = document.getElementById("duplicate-task-panel");
-  if (panel) panel.hidden = true;
-}
-
-async function _updateDuplicateReviewTask(reviewId, taskId, taskStatus) {
-  const review = await dbGet("duplicate_reviews", reviewId);
-  if (!review) throw new Error("Review record not found.");
-  const group = await _loadDuplicateGroup(review.groupKey);
-  const task = (review.tasks || []).find((entry) => entry.id === taskId);
-  if (!task) throw new Error("Editing task not found.");
-  const now = new Date().toISOString();
-  const tasks = review.tasks.map((entry) =>
-    entry.id === taskId
-      ? {
-          ...entry,
-          status: taskStatus,
-          updatedAt: now,
-          ...(taskStatus === "completed" ? { completedAt: now } : {}),
-          ...(taskStatus === "cancelled" ? { cancelledAt: now } : {}),
-        }
-      : entry,
-  );
-  const status =
-    taskStatus === "in_progress"
-      ? "editing_in_progress"
-      : group
-        ? "pending_review"
-        : "resolved";
-  const reviewGroup = group || {
-    key: review.groupKey,
-    code: review.code,
-    variant: review.variant,
-    items:
-      (review.history || []).length
-        ? review.history[review.history.length - 1].items || []
-        : [],
-  };
-  const updated = await _saveDuplicateReview(
-    reviewGroup,
-    status,
-    taskStatus === "in_progress" ? "edit_task_started" : "edit_task_" + taskStatus,
-    taskStatus === "in_progress"
-      ? "Editing started for " + task.itemName + "."
-      : "Editing task " + taskStatus + " for " + task.itemName + ".",
-    () => tasks,
-  );
-  return { review: updated, task };
-}
-
-async function openDuplicateReviewTask(reviewId, taskId) {
-  try {
-    const { task } = await _updateDuplicateReviewTask(reviewId, taskId, "in_progress");
-    const items = await dbAll("items");
-    let item = task.itemFbId
-      ? items.find((entry) => String(entry.fbId || "") === String(task.itemFbId))
-      : null;
-    if (!item && task.clientId === _syncClient())
-      item = items.find((entry) => String(entry.id) === String(task.itemId));
-    if (!item && task.itemCode) {
-      const matches = items.filter(
-        (entry) =>
-          String(entry.code || "").trim().toLowerCase() ===
-            String(task.itemCode).trim().toLowerCase() &&
-          String(entry.name || "") === String(task.itemName || ""),
-      );
-      if (matches.length === 1) item = matches[0];
-    }
-    if (!item) {
-      toast("This product is not available on this device yet.", "err");
-      await refreshDuplicateTaskNotifications();
-      return;
-    }
-    _activeDuplicateEditTask = { reviewId, taskId, itemId: item.id };
-    closeDuplicateTaskCenter();
-    await openSheet(Number(item.id));
-    window.setTimeout(() => {
-      const fieldIds = {
-        name: "f-name",
-        code: "f-code",
-        category: "f-type",
-        buyPrice: "f-buy",
-        sellPrice: "f-sell",
-        variant: "f-size",
-      };
-      (task.fields || []).forEach((field) => {
-        const input = document.getElementById(fieldIds[field]);
-        if (input) input.classList.add("duplicate-task-field-highlight");
-      });
-    }, 100);
-    await refreshDuplicateTaskNotifications();
-  } catch (error) {
-    console.error("[inventory] could not open duplicate editing task:", error);
-    toast("Could not open editing task: " + (error.message || String(error)), "err");
-  }
-}
-
-async function completeDuplicateReviewTask(reviewId, taskId, status) {
-  try {
-    await _updateDuplicateReviewTask(
-      reviewId,
-      taskId,
-      status === "cancelled" ? "cancelled" : "completed",
-    );
-    if (
-      _activeDuplicateEditTask?.reviewId === reviewId &&
-      _activeDuplicateEditTask?.taskId === taskId
-    )
-      _activeDuplicateEditTask = null;
-    await refreshDuplicateTaskNotifications();
-    await renderDuplicateReviewPage();
-  } catch (error) {
-    console.error("[inventory] could not update duplicate editing task:", error);
-    toast("Could not update editing task: " + (error.message || String(error)), "err");
-  }
-}
-
-async function _completeActiveDuplicateEditTask(itemId) {
-  if (
-    !_activeDuplicateEditTask ||
-    String(_activeDuplicateEditTask.itemId) !== String(itemId)
-  )
-    return;
-  const active = _activeDuplicateEditTask;
-  _activeDuplicateEditTask = null;
-  document
-    .querySelectorAll(".duplicate-task-field-highlight")
-    .forEach((field) => field.classList.remove("duplicate-task-field-highlight"));
-  await completeDuplicateReviewTask(active.reviewId, active.taskId, "completed");
-}
-
-async function assignDuplicateReviewTask(reviewId, taskId, assignedTo) {
-  try {
-    const review = await dbGet("duplicate_reviews", reviewId);
-    if (!review) throw new Error("Review record not found.");
-    const group = await _loadDuplicateGroup(review.groupKey) || {
-      key: review.groupKey,
-      code: review.code,
-      variant: review.variant,
-      items:
-        (review.history || []).length
-          ? review.history[review.history.length - 1].items || []
-          : [],
-    };
-    const tasks = (review.tasks || []).map((task) =>
-      task.id === taskId ? { ...task, assignedTo: String(assignedTo || "") } : task,
-    );
-    await _saveDuplicateReview(
-      group,
-      review.status,
-      "edit_task_assigned",
-      assignedTo ? "Task assigned to " + assignedTo + "." : "Task unassigned.",
-      () => tasks,
-    );
-    await refreshDuplicateTaskNotifications();
-  } catch (error) {
-    console.error("[inventory] could not assign duplicate review task:", error);
-    toast("Could not assign task: " + (error.message || String(error)), "err");
-  }
-}
-
-async function undoDuplicateReviewDecision(reviewId, eventId) {
-  try {
-    const [review, event] = await Promise.all([
-      dbGet("duplicate_reviews", reviewId),
-      dbGet("duplicate_review_events", eventId),
-    ]);
-    if (!review || !event || !event.reversible) {
-      toast("This decision cannot be undone.", "err");
-      return;
-    }
-    if (event.reviewId !== review.id) {
-      toast("This decision does not belong to the selected review.", "err");
-      return;
-    }
-    const undoRejectedPairs = ["remain_separate", "ignore"].includes(event.action)
-      ? _duplicateRejectedPairsAfterUndo(review, event)
-      : undefined;
-    if (undoRejectedPairs === null) {
-      toast("This older decision cannot be fully undone. Review it manually.", "err");
-      return;
-    }
-    const group = await _loadDuplicateGroup(review.groupKey);
-    if (!group) {
-      toast("The original duplicate group no longer exists.", "err");
-      return;
-    }
-    await _saveDuplicateReview(
-      group,
-      "pending_review",
-      "undo_" + event.action,
-      "Reopened after undoing the " + event.action + " decision.",
-      null,
-      undoRejectedPairs === undefined
-        ? null
-        : () => ({ rejectedPairs: undoRejectedPairs }),
-    );
-    await renderDuplicateReviewPage();
-    toast("Duplicate review reopened.", "ok");
-  } catch (error) {
-    console.error("[inventory] could not undo duplicate decision:", error);
-    toast("Could not undo decision: " + (error.message || String(error)), "err");
-  }
-}
-
-async function exportDuplicateReviewReport() {
-  try {
-    const events = db.objectStoreNames.contains("duplicate_review_events")
-      ? await dbAll("duplicate_review_events")
-      : [];
-    const reviews = events.length
-      ? events
-      : (await dbAll("duplicate_reviews")).flatMap((review) =>
-          (review.history || []).map((entry) => ({
-            ...entry,
-            code: review.code || "",
-          })),
-        );
-    const rows = [["Code", "Action", "Status", "Details", "Reviewer", "Date", "Products"]];
-    for (const entry of reviews) {
-      rows.push([
-        entry.code || "",
-        entry.action || "",
-        entry.status || "",
-        entry.details || "",
-        entry.actor || "",
-        entry.createdAt || "",
-        (entry.items || []).map((item) => item.name || item.code).join("; "),
-      ]);
-    }
-    const csv = rows
-      .map((row) =>
-        row.map((value) => '"' + String(value).replace(/"/g, '""') + '"').join(","),
-      )
-      .join("\r\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "duplicate-review-history.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-  } catch (error) {
-    console.error("[inventory] could not export duplicate review history:", error);
-    toast("Could not export review history: " + (error.message || String(error)), "err");
-  }
-}
-
-function toggleDuplicateComparison(groupIndex) {
-  const index = Number(groupIndex);
-  const panel = document.getElementById("duplicate-comparison-" + index);
-  const button = document.querySelector(
-    `[aria-controls="duplicate-comparison-${index}"]`,
-  );
-  if (!panel || !button) {
-    toast("Comparison details are unavailable. Refresh the review page.", "err");
-    return;
-  }
-  panel.hidden = !panel.hidden;
-  button.setAttribute("aria-expanded", String(!panel.hidden));
-  const label = button.querySelector("[data-duplicate-comparison-label]");
-  if (label) label.textContent = panel.hidden ? "Compare details" : "Hide details";
-}
-
-async function editDuplicateInventoryItem(itemId) {
-  try {
-    await openSheet(Number(itemId));
-  } catch (error) {
-    console.error("[inventory] could not open duplicate item:", error);
-    toast("Could not open item: " + (error.message || String(error)), "err");
-  }
-}
-
-async function archiveDuplicateInventoryItem(itemId) {
-  try {
-    const item = await dbGet("items", Number(itemId));
-    if (!item) {
-      toast("Item not found", "err");
-      return;
-    }
-    if (
-      !item.isRecord &&
-      (await getAvailableStock(item)) > 0 &&
-      !confirm(
-        "This item still has stock. Archive it anyway? It will be hidden from the stock list and sales search, but its records will be kept.",
-      )
-    )
-      return;
-    if (typeof window.DuplicateManager?.archiveItems === "function") {
-      await window.DuplicateManager.archiveItems({
-        itemIds: [Number(itemId)],
-        reason: "Archived from inventory item menu",
-      });
-    } else {
-      item.archived = true;
-      item.archivedAt = new Date().toISOString();
-      item.updatedAt = item.archivedAt;
-      item.updatedBy = currentUser ? currentUser.username : "system";
-      await dbPut("items", item);
-      await fbSyncItem(item);
-    }
-    await renderDuplicateReviewPage();
-    await renderList();
-    toast("Item archived. You can restore it from Duplicate review.", "ok");
-  } catch (error) {
-    console.error("[inventory] could not archive item:", error);
-    toast("Could not archive item: " + (error.message || String(error)), "err");
-  }
-}
-
-async function restoreArchivedInventoryItem(itemId) {
-  try {
-    const item = await dbGet("items", Number(itemId));
-    if (!item) {
-      toast("Item not found", "err");
-      return;
-    }
-    delete item.archived;
-    delete item.archivedAt;
-    item.updatedAt = new Date().toISOString();
-    item.updatedBy = currentUser ? currentUser.username : "system";
-    await dbPut("items", item);
-    await fbSyncItem(item);
-    await renderDuplicateReviewPage();
-    await renderList();
-    toast("Item restored to active inventory", "ok");
-  } catch (error) {
-    console.error("[inventory] could not restore item:", error);
-    toast("Could not restore item: " + (error.message || String(error)), "err");
-  }
-}
-
-async function deleteDuplicateInventoryItem(itemId) {
-  try {
-    const item = await dbGet("items", Number(itemId));
-    if (!item) {
-      toast("Item not found", "err");
-      return;
-    }
-    const allSales = db.objectStoreNames.contains("sales")
-      ? await dbAll("sales")
-      : [];
-    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-    const hasRecentSales = allSales.some((sale) => {
-      const date = Date.parse(sale.date || sale.createdAt || "");
-      const matches =
-        String(sale.itemId || "") === String(item.id) ||
-        (!!item.fbId && String(sale.itemFbId || "") === String(item.fbId));
-      return (
-        matches &&
-        Number.isFinite(date) &&
-        date >= cutoff &&
-        !sale.cancelled &&
-        sale.status !== "cancelled"
-      );
-    });
-    const warning = hasRecentSales
-      ? " This item was sold in the last 30 days; sales history will remain unchanged."
-      : " Sales history will remain unchanged.";
-    if (!confirm('Mark "' + (item.name || item.code) + '" as deleted?' + warning))
-      return;
-    const deleteResult = await window.DuplicateManager.deleteItems({
-      itemIds: [item.id],
-      confirmRecentSales: hasRecentSales,
-    });
-    if (deleteResult?.syncPending)
-      toast("Item deleted locally; cloud sync is pending.", "");
-    await renderDuplicateReviewPage();
-    await renderList();
-    toast("Item deleted from inventory", "ok");
-  } catch (error) {
-    toast(error.message || "Could not delete item", "err");
-  }
-}
-
-async function _duplicateDeleteBlockers(item) {
-  const itemId = String(item.id);
-  const itemFbId = String(item.fbId || "");
-  const itemCode = String(item.code || "").trim().toLowerCase();
-  const stores = [
-    "sales",
-    "stock_moves",
-    "shoe_sizes",
-    "wishlist",
-    "purchase_budgets",
-    "finances",
-    "customer_txns",
-  ];
-  const blockers = [];
-  for (const store of stores) {
-    if (!db.objectStoreNames.contains(store)) continue;
-    const records = await dbAll(store);
-    if (
-      records.some((record) => {
-        if (store === "sales" && itemCode)
-          return (
-            String(record.itemId ?? "") === itemId ||
-            (!!itemFbId && String(record.itemFbId || "") === itemFbId) ||
-            (!record.itemId &&
-              String(record.itemCode || "").trim().toLowerCase() === itemCode)
-          );
-        if (store === "stock_moves" || store === "shoe_sizes")
-          return String(record.itemId ?? "") === itemId;
-        if (store === "wishlist")
-          return (
-            String(record.stockedItemId ?? "") === itemId ||
-            (!!itemFbId && String(record.stockedItemFbId || "") === itemFbId)
-          );
-        if (store === "purchase_budgets")
-          return (Array.isArray(record.purchaseHistory) ? record.purchaseHistory : []).some(
-            (entry) =>
-              String(entry.itemId ?? "") === itemId ||
-              (!!itemFbId && String(entry.itemFbId || "") === itemFbId) ||
-              (!!itemCode &&
-                String(entry.itemCode || "").trim().toLowerCase() === itemCode),
-          );
-        if (store === "finances")
-          return (
-            record.type === "stock_purchase" &&
-            !!itemCode &&
-            String(record.itemCode || "").trim().toLowerCase() === itemCode
-          );
-        return (
-          String(record.itemId ?? "") === itemId ||
-          (!!itemFbId && String(record.itemFbId || "") === itemFbId) ||
-          (Array.isArray(record.items) &&
-            record.items.some(
-              (entry) =>
-                String(entry.itemId ?? "") === itemId ||
-                (!!itemFbId && String(entry.itemFbId || "") === itemFbId),
-            ))
-        );
-      })
-    )
-      blockers.push(store);
-  }
-  return blockers;
-}
-
-async function mergeDuplicateInventoryGroup(groupIndex) {
-  await openDuplicateDecision(groupIndex, "accept");
-}
 
 // ===== RENDER LIST =====
-const _inventoryItemLongPressLists = new WeakSet();
-
-function closeInventoryItemMenu() {
-  const menu = document.getElementById("inventory-item-menu");
-  if (menu) menu.remove();
-}
-
-async function setInventoryItemTracking(itemId, trackStock, sizeId = null) {
-  const item = await dbGet("items", itemId);
-  if (!item) throw new Error("Inventory item not found.");
-
-  if (item.isShoe) {
-    await setFootwearTracking(item, trackStock, sizeId);
-  } else {
-    if (sizeId != null) throw new Error("Invalid stock tracking entry.");
-    item.isRecord = !trackStock;
-    item.updatedBy = currentUser ? currentUser.username : "system";
-  }
-
-  item.updatedAt = new Date().toISOString();
-  await dbPut("items", item);
-  scheduleSync(50);
-  await renderList();
-  await renderDashboard();
-  await renderSummary();
-  updateHeader();
-  toast(
-    trackStock ? "Stock tracking enabled" : "Item set to Record Only",
-    "ok",
-  );
-}
-
-async function openInventoryItemMenu(itemId, sizeId = null) {
-  const item = await dbGet("items", itemId);
-  if (!item) {
-    toast("Item not found", "err");
-    return;
-  }
-
-  let sizes = [];
-  let targetSize = null;
-  if (item.isShoe) {
-    sizes = await getShoeSizes(item.code);
-    if (sizeId != null) {
-      targetSize = sizes.find(
-        (size) => String(size.id) === String(sizeId),
-      );
-      if (!targetSize) {
-        toast("Footwear size not found", "err");
-        return;
-      }
-    }
-  }
-
-  const isTracked = item.isShoe
-    ? targetSize
-      ? !isStockRecordOnly(item, targetSize)
-      : sizes.length
-        ? sizes.some((size) => !isStockRecordOnly(item, size))
-        : !Boolean(item.isRecord)
-    : !Boolean(item.isRecord);
-  closeInventoryItemMenu();
-
-  const menu = document.createElement("div");
-  menu.id = "inventory-item-menu";
-  menu.className = "inventory-item-menu-overlay";
-  menu.setAttribute("role", "dialog");
-  menu.setAttribute("aria-modal", "true");
-  menu.setAttribute("aria-label", "Item actions");
-  menu.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeInventoryItemMenu();
-  });
-  menu.innerHTML =
-    '<div class="inventory-item-menu-panel">' +
-    '<div class="inventory-item-menu-handle" aria-hidden="true"></div>' +
-    '<div class="inventory-item-menu-heading">' +
-    '<strong>' +
-    escapeHtml(item.name || item.code || "Inventory item") +
-    "</strong>" +
-    '<span>' +
-    escapeHtml(
-      item.code +
-        (targetSize ? " · Size " + targetSize.size : ""),
-    ) +
-    "</span>" +
-    "</div>" +
-    '<button type="button" class="inventory-item-menu-action" data-menu-action="tracking">' +
-    '<i class="fa-solid fa-' +
-    (isTracked ? "eye-slash" : "eye") +
-    '" aria-hidden="true"></i><span>' +
-    (isTracked ? "Untrack" : "Track") +
-    "</span></button>" +
-    '<button type="button" class="inventory-item-menu-action" data-menu-action="archive">' +
-    '<i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>Archive</span></button>' +
-    '<button type="button" class="inventory-item-menu-action is-danger" data-menu-action="delete">' +
-    '<i class="fa-solid fa-trash" aria-hidden="true"></i><span>Delete</span></button>' +
-    '<button type="button" class="inventory-item-menu-cancel">Cancel</button>' +
-    "</div>";
-
-  menu.addEventListener("click", (event) => {
-    if (event.target === menu) closeInventoryItemMenu();
-  });
-  menu
-    .querySelector(".inventory-item-menu-panel")
-    .addEventListener("click", (event) => {
-      event.stopPropagation();
-    });
-  menu.querySelector(".inventory-item-menu-cancel").addEventListener(
-    "click",
-    closeInventoryItemMenu,
-  );
-  menu.querySelector('[data-menu-action="tracking"]').addEventListener(
-    "click",
-    async () => {
-      closeInventoryItemMenu();
-      try {
-        await setInventoryItemTracking(item.id, !isTracked, targetSize?.id);
-      } catch (error) {
-        console.error("[setInventoryItemTracking]", error);
-        toast("Could not update stock tracking: " + error.message, "err");
-      }
-    },
-  );
-  menu.querySelector('[data-menu-action="archive"]').addEventListener(
-    "click",
-    async () => {
-      closeInventoryItemMenu();
-      await archiveDuplicateInventoryItem(item.id);
-    },
-  );
-  menu.querySelector('[data-menu-action="delete"]').addEventListener(
-    "click",
-    () => {
-      closeInventoryItemMenu();
-      currentDetailId = item.id;
-      _selectedShoeSize = targetSize ? Number(targetSize.size) : null;
-      deleteItem();
-    },
-  );
-  document.body.appendChild(menu);
-  menu.querySelector(".inventory-item-menu-cancel").focus();
-}
-
-function bindInventoryItemLongPress(list) {
-  if (_inventoryItemLongPressLists.has(list)) return;
-  _inventoryItemLongPressLists.add(list);
-
-  let pressTimer = null;
-  let pressData = null;
-  let pressStartedAt = 0;
-  let suppressClick = false;
-  const clearPress = () => {
-    if (pressTimer) clearTimeout(pressTimer);
-    pressTimer = null;
-    pressData = null;
-  };
-
-  list.addEventListener("pointerdown", (event) => {
-    suppressClick = false;
-    if (event.button !== 0 || event.target.closest("button, a, input")) return;
-    const row = event.target.closest("[data-inventory-item-id]");
-    if (!row || !list.contains(row)) return;
-    clearPress();
-    pressStartedAt = Date.now();
-    pressData = {
-      itemId: row.dataset.inventoryItemId,
-      sizeId: row.dataset.inventorySizeId || null,
-      x: event.clientX,
-      y: event.clientY,
-    };
-    pressTimer = setTimeout(() => {
-      if (!pressData) return;
-      suppressClick = true;
-      openInventoryItemMenu(
-        Number(pressData.itemId),
-        pressData.sizeId == null ? null : Number(pressData.sizeId),
-      ).catch((error) => {
-        console.error("[openInventoryItemMenu]", error);
-        toast("Could not open item actions: " + error.message, "err");
-      });
-      clearPress();
-    }, 550);
-  });
-
-  list.addEventListener("pointermove", (event) => {
-    if (
-      pressData &&
-      (Math.abs(event.clientX - pressData.x) > 10 ||
-        Math.abs(event.clientY - pressData.y) > 10)
-    )
-      clearPress();
-  });
-  ["pointerup", "pointercancel", "pointerleave"].forEach((eventName) =>
-    list.addEventListener(eventName, clearPress),
-  );
-  list.addEventListener(
-    "click",
-    (event) => {
-      if (!suppressClick) return;
-      suppressClick = false;
-      if (Date.now() - pressStartedAt < 2000) {
-        event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation();
-      }
-    },
-    true,
-  );
-  list.addEventListener("contextmenu", (event) => {
-    const row = event.target.closest("[data-inventory-item-id]");
-    if (!row || !list.contains(row)) return;
-    event.preventDefault();
-    openInventoryItemMenu(
-      Number(row.dataset.inventoryItemId),
-      row.dataset.inventorySizeId
-        ? Number(row.dataset.inventorySizeId)
-        : null,
-    ).catch((error) => {
-      console.error("[openInventoryItemMenu]", error);
-      toast("Could not open item actions: " + error.message, "err");
-    });
-  });
-}
-
-function getVisibleInventoryItems(filtered, limit) {
-  const visible = [];
-  const includedTypeGroups = new Set();
-  for (const item of filtered) {
-    if (item.isShoe) {
-      visible.push(item);
-    } else {
-      const type = getTypeObj(item.type);
-      if (type?.parentId) {
-        const groupId = String(type.parentId);
-        if (includedTypeGroups.has(groupId)) continue;
-        includedTypeGroups.add(groupId);
-        visible.push(
-          ...filtered.filter((candidate) => {
-            if (candidate.isShoe) return false;
-            const candidateType = getTypeObj(candidate.type);
-            return String(candidateType?.parentId || "") === groupId;
-          }),
-        );
-      } else {
-        visible.push(item);
-      }
-    }
-    if (visible.length >= limit) break;
-  }
-  return visible;
-}
-
-async function renderList() {
-  const renderGeneration = ++_stockListRenderGeneration;
-  const allItemRecords = await dbAll("items");
-  if (renderGeneration !== _stockListRenderGeneration) return;
-  const shoeSizesForDuplicates = db.objectStoreNames.contains("shoe_sizes")
-    ? await dbAll("shoe_sizes")
-    : [];
-  if (renderGeneration !== _stockListRenderGeneration) return;
-  const pendingJournals = db.objectStoreNames.contains("dup_journal")
-    ? await dbAll("dup_journal")
-    : [];
-  if (renderGeneration !== _stockListRenderGeneration) return;
-  _pendingInventoryOperationCount = pendingJournals.filter((journal) =>
-    ["local_applied", "sync_pending", "recovery_required"].includes(
-      journal.status,
-    ),
-  ).length;
-  const duplicateGroups = findInventoryDuplicateGroups(
-    allItemRecords,
-    shoeSizesForDuplicates,
-  );
-  updateInventoryDuplicateIndicators(
-    duplicateGroups,
-    allItemRecords.filter((item) => item.archived).length,
-    _pendingInventoryOperationCount,
-  );
-  allItems = allItemRecords.filter(
-    (item) => !item.archived && !["merged", "deleted"].includes(item.status),
-  );
-  const search = (
-    document.querySelector("[data-stocklist-search]")?.value || ""
-  ).toLowerCase();
-  renderTypeChips();
-
-  // Filter ” if there's a query, rank by match score; otherwise sort by recency
-  const filtered = allItems
-    .filter((item) => {
-      const matchSearch = !search || _gscScore(item, search) > 0;
-      const matchType = itemMatchesTypeFilter(item, activeTypeFilter);
-      const matchTracking = itemMatchesTrackingFilter(
-        item,
-        activeTrackingFilter,
-        shoeSizesForDuplicates,
-      );
-      return matchSearch && matchType && matchTracking;
-    })
-    .sort((a, b) => {
-      const isTracked = (item) => {
-        if (!item.isShoe) return !Boolean(item.isRecord);
-        const sizes = shoeSizesForDuplicates.filter(
-          (size) => String(size.itemCode || "") === String(item.code || ""),
-        );
-        return sizes.length
-          ? sizes.some((size) => !isStockRecordOnly(item, size))
-          : !Boolean(item.isRecord);
-      };
-      const trackingDifference =
-        Number(isTracked(b)) - Number(isTracked(a));
-      if (trackingDifference !== 0) return trackingDifference;
-      if (search) return _gscScore(b, search) - _gscScore(a, search);
-      return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-    });
-
-  const filterKey = [search, activeTypeFilter, activeTrackingFilter].join("|");
-  if (_inventoryListFilterKey !== filterKey) {
-    _inventoryListFilterKey = filterKey;
-    _inventoryVisibleItemCount = INVENTORY_LIST_PAGE_SIZE;
-  }
-  const visibleFiltered = getVisibleInventoryItems(
-    filtered,
-    _inventoryVisibleItemCount,
-  );
-
-  updateHeader();
-  const stockListCount = UI.el("stock-list-count");
-  if (stockListCount)
-    stockListCount.textContent = `Showing ${visibleFiltered.length} of ${filtered.length} matching items`;
-
-  const lists = document.querySelectorAll("[data-stocklist-items]");
-  if (!lists.length) return;
-  lists.forEach(bindInventoryItemLongPress);
-
-  if (!filtered.length) {
-    const hasNoItems =
-      allItems.length === 0 &&
-      !search &&
-      activeTypeFilter === "all" &&
-      activeTrackingFilter === "all";
-    const emptyMarkup = hasNoItems
-      ? `<div class="inventory-empty-state inventory-empty-first">
-          <div class="inventory-empty-art" aria-hidden="true">
-            <i class="fa-solid fa-box-open"></i>
-            <span><i class="fa-solid fa-plus"></i></span>
-          </div>
-          <h2>Your stock list is ready!</h2>
-          <p>Search for a product or choose a category,<br class="desktop-break"> or add a new item to get started.</p>
-          <div class="inventory-empty-actions">
-            <button type="button" class="import-photo-btn inventory-photo-import-btn" onclick="openPhotoImport()">
-              <i class="fa-solid fa-camera"></i> Scan to Add
-            </button>
-            <button type="button" class="inventory-add-item-btn" onclick="showInventoryTab('add')">
-              <i class="fa-solid fa-plus"></i> Add Item
-            </button>
-          </div>
-        </div>`
-      : `<div class="inventory-empty-state inventory-empty-no-match">
-          <div class="inventory-empty-art" aria-hidden="true"><i class="fa-solid fa-magnifying-glass"></i></div>
-          <h2>No matching products</h2>
-          <p>Try another search or choose a different category.</p>
-        </div>`;
-    lists.forEach((list) => {
-      list.style.border = "none";
-      list.innerHTML = emptyMarkup;
-    });
-    renderStockMonitorSummary();
-    return;
-  }
-
-  // Sales index for profit display
-  const allSales = await dbAll("sales");
-  if (renderGeneration !== _stockListRenderGeneration) return;
-  const salesByItem = {};
-  const salesBySize = {}; // for shoe sizes: key = "CODE_size"
-  allSales.forEach((s) => {
-    if (s.cancelled || s.status === "cancelled") return;
-    if (!salesByItem[s.itemId]) salesByItem[s.itemId] = { qty: 0 };
-    salesByItem[s.itemId].qty += s.qty || 1;
-    if (s.itemCode && (s.itemSize || s.size)) {
-      const k = s.itemCode + "_" + (s.itemSize || s.size);
-      if (!salesBySize[k]) salesBySize[k] = 0;
-      salesBySize[k] += s.qty || 1;
-    }
-  });
-
-  // Load all shoe sizes once
-  const allSizes = await dbAll("shoe_sizes");
-  if (renderGeneration !== _stockListRenderGeneration) return;
-  const visibleItemIds = new Set(visibleFiltered.map((item) => String(item.id)));
-  const visibleItemCodes = new Set(
-    visibleFiltered.map((item) => String(item.code || "")),
-  );
-  const visibleSizes = allSizes.filter(
-    (size) =>
-      visibleItemIds.has(String(size.itemId)) ||
-      (size.itemId == null && visibleItemCodes.has(String(size.itemCode || ""))),
-  );
-  const visibleStockItemIds = [
-    ...new Set(visibleFiltered.map((item) => item.id)),
-  ];
-  const stockMoveGroups = db.objectStoreNames.contains("stock_moves")
-    ? await Promise.all(visibleStockItemIds.map(_stockMovesForItem))
-    : [];
-  if (renderGeneration !== _stockListRenderGeneration) return;
-  const stockQuantities = buildStockQuantitySnapshot(
-    visibleFiltered,
-    visibleSizes,
-    stockMoveGroups.flat(),
-  );
-  const ledgerSizeQty = new Map(
-    visibleSizes.map((size) => [
-      size.id,
-      stockQuantities.get(stockSizeQtyKey(size.id)) || 0,
-    ]),
-  );
-  const ledgerItemQty = new Map(
-    visibleFiltered.map((item) => [
-      item.id,
-      stockQuantities.get(stockQtyKey(item.id)) || 0,
-    ]),
-  );
-  if (renderGeneration !== _stockListRenderGeneration) return;
-
-  const cards = [];
-
-  // Pre-build sub-category type groups (non-shoe items whose type has a parentId)
-  const _typeGroupMap = {};
-  const _seenTypeGroups = new Set();
-  const _groupedItemIds = new Set();
-  for (const _gi of visibleFiltered) {
-    if (_gi.isShoe) continue;
-    const _gtObj = getTypeObj(_gi.type);
-    if (_gtObj && _gtObj.parentId) {
-      const _gpt = types.find((t) => t.id === _gtObj.parentId);
-      if (_gpt) {
-        if (!_typeGroupMap[_gpt.id])
-          _typeGroupMap[_gpt.id] = { parentType: _gpt, items: [] };
-        _typeGroupMap[_gpt.id].items.push(_gi);
-        _groupedItemIds.add(_gi.id);
-      }
-    }
-  }
-
-  for (const item of visibleFiltered) {
-    const t = getTypeObj(item.type);
-
-    if (item.isShoe) {
-      // â”€â”€ SHOE ITEM - one card per SIZE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-      const sizes = allSizes
-        .filter((s) => s.itemCode === item.code)
-        .sort((a, b) => a.size - b.size);
-
-      if (!sizes.length) {
-        // Shoe parent with no sizes yet - show placeholder
-        cards.push(`
-          <div class="item-card item-card-shoe-header" data-inventory-item-id="${Number(item.id)}" onclick="openSheet(${item.id})">
-            <div class="item-top">
-              <div class="item-icon" style="background:${t.color || "var(--surface2)"};">${t.emoji}</div>
-              <div class="item-body">
-                <div class="item-code">${escapeHtml(item.code)}</div>
-                <div class="item-name">${escapeHtml(item.name || "")}</div>
-                <div class="item-tags">
-                  <span class="tag tag-cyan">${escapeHtml(item.type)}</span>
-                  <span class="tag tag-gray">No sizes added</span>
-                </div>
-              </div>
-            </div>
-          </div>`);
-        continue;
-      }
-
-      // â”€â”€ Aggregates for the group header â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-      const groupTotalPcs = sizes.reduce(
-        (s, sz) => s + (ledgerSizeQty.get(sz.id) || 0),
-        0,
-      );
-      const groupSoldPcs = sizes.reduce(
-        (s, sz) => s + (salesBySize[item.code + "_" + sz.size] || 0),
-        0,
-      );
-      const groupBuyCost = sizes.reduce(
-        (s, sz) =>
-          s +
-          (isStockRecordOnly(item, sz)
-            ? 0
-            : (sz.buyPrice || item.buyPrice || item.buy || 0) *
-              (ledgerSizeQty.get(sz.id) || 0)),
-        0,
-      );
-      let _grpRevenue = 0;
-      allSales
-        .filter((s) => s.itemCode === item.code)
-        .forEach((s) => {
-          _grpRevenue += s.revenue || 0;
-        });
-      const trackedSizes = sizes.filter(
-        (sz) => !isStockRecordOnly(item, sz),
-      );
-      const allRecordOnly = trackedSizes.length === 0;
-      const allOut =
-        !allRecordOnly &&
-        trackedSizes.every((sz) => (ledgerSizeQty.get(sz.id) || 0) <= 0);
-      const hasOut = trackedSizes.some(
-        (sz) => (ledgerSizeQty.get(sz.id) || 0) <= 0,
-      );
-      const isExpanded =
-        search.length > 0 ||
-        (_expandedShoeGroups && _expandedShoeGroups.has(item.code));
-
-      cards.push(`
-        <div class="shoe-group-header" data-inventory-item-id="${Number(item.id)}" onclick="toggleShoeGroup('${escapeHtml(item.code)}')" style="cursor:pointer;">
-          <div class="shoe-group-icon" style="background:${t.color || "#1e3a5f"};">${t.emoji}</div>
-          <div class="shoe-group-info" style="flex:1;min-width:0;">
-            <div style="display:flex;align-items:center;gap:6px;">
-              <span class="shoe-group-code">${escapeHtml(item.code)}</span>
-              ${allRecordOnly ? '<span style="font-size:9px;background:var(--surface2);color:var(--muted);padding:1px 6px;border-radius:10px;font-weight:700;">UNTRACKED</span>' : allOut ? '<span style="font-size:9px;background:var(--red);color:white;padding:1px 6px;border-radius:10px;font-weight:700;">OUT</span>' : hasOut ? '<span style="font-size:9px;background:#d97706;color:white;padding:1px 6px;border-radius:10px;font-weight:700;">PARTIAL</span>' : ""}
-            </div>
-            <span class="shoe-group-name">${escapeHtml(item.name || "")}</span>
-            <div style="font-size:10px;color:var(--muted);font-family:var(--mono);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;">
-              <span>${groupTotalPcs} pcs</span><span>Sold ${groupSoldPcs}</span>
-              <span>${fmt(groupBuyCost)}</span><span style="color:var(--accent2);">${fmt(_grpRevenue)}</span>
-            </div>
-          </div>
-          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0;">
-            ${trackedSizes.length ? `<button type="button" class="shoe-group-restock-btn" title="Restock - add missing or out-of-stock sizes"
-                    onclick="event.stopPropagation();openShoeCollectionRestock('${escapeHtml(item.code)}')">
-              <i class="fa-solid fa-plus"></i>
-            </button>` : ""}
-            <span class="tag tag-cyan" style="font-size:10px;">${escapeHtml(item.type)}</span>
-            <span style="font-size:16px;color:var(--muted);transition:transform .2s;display:inline-block;transform:rotate(${isExpanded ? 180 : 0}deg);">â–¼</span>
-          </div>
-        </div>`);
-
-      if (!isExpanded) {
-        cards.push('<div style="height:4px;"></div>');
-      } else {
-        sizes.forEach((sz) => {
-          const price = sz.sellPrice || item.sellPrice || 0;
-          const buy = sz.buyPrice || item.buyPrice || 0;
-          const availableQty = ledgerSizeQty.get(sz.id) || 0;
-          const recordOnly = isStockRecordOnly(item, sz);
-          const isOut = !recordOnly && availableQty <= 0;
-          const isLow =
-            !recordOnly && !isOut && availableQty <= LOW_STOCK_LEVEL;
-          const stockColor = recordOnly
-            ? "tag-gray"
-            : isOut
-            ? "tag-red"
-            : isLow
-              ? "tag-amber"
-              : "tag-green";
-          const stockLabel = recordOnly
-            ? "Untracked"
-            : isOut
-              ? "Out"
-              : availableQty + " pcs";
-          const soldQty = salesBySize[item.code + "_" + sz.size] || 0;
-          cards.push(`
-            <div class="item-card shoe-size-row${isOut ? " shoe-out-card" : ""}" data-inventory-item-id="${Number(item.id)}" data-inventory-size-id="${Number(sz.id)}" onclick="openShoeSizeCard('${escapeHtml(item.code)}',${sz.size})">
-              ${isOut ? '<div class="out-of-stock-overlay"><span>OUT OF STOCK - RESTOCK</span></div>' : ""}
-              <div class="item-top">
-                <div class="shoe-size-badge ${isOut ? "out" : isLow ? "low" : ""}">${sz.size}</div>
-                <div class="item-body">
-                  <div class="item-code">${escapeHtml(item.name || item.code)}</div>
-                  <div class="item-tags">
-                    <span class="tag ${stockColor}">${stockLabel}</span>
-                    <span class="tag tag-gray">${soldQty} sold</span>
-                  </div>
-                </div>
-                <div class="item-right">
-                  <div style="font-size:14px;font-weight:900;font-family:var(--mono);color:var(--accent2);">${fmt(price)}</div>
-                  <div style="font-size:10px;color:var(--muted);font-family:var(--mono);margin-top:2px;">Buy: ${fmt(buy)}</div>
-                </div>
-              </div>
-            </div>`);
-        });
-        cards.push('<div style="height:6px;"></div>');
-      }
-    } else if (item.hasVariants) {
-      // â”€â”€ GENERAL VARIANT ITEM - expandable like footwear â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-      const variants = allSizes
-        .filter((s) => s.itemCode === item.code)
-        .sort((a, b) =>
-          String(a.sizeGroup || "").localeCompare(String(b.sizeGroup || "")),
-        );
-
-      if (!variants.length) {
-        cards.push(`
-          <div class="item-card" data-inventory-item-id="${Number(item.id)}" onclick="openSheet(${item.id})">
-            <div class="item-top">
-              <div class="item-icon" style="background:${t.color || "var(--surface2)"};">${t.emoji}</div>
-              <div class="item-body">
-                <div class="item-code">${escapeHtml(item.code)}</div>
-                <div class="item-name">${escapeHtml(item.name || "")}</div>
-                <div class="item-tags">
-                  <span class="tag tag-cyan">${escapeHtml(item.type)}</span>
-                  <span class="tag tag-gray">No variants</span>
-                </div>
-              </div>
-            </div>
-          </div>`);
-        continue;
-      }
-
-      const groupTotalPcs = variants.reduce(
-        (s, v) => s + (ledgerSizeQty.get(v.id) || 0),
-        0,
-      );
-      const groupSoldPcs = variants.reduce(
-        (s, v) => s + (salesBySize[item.code + "_" + v.sizeGroup] || 0),
-        0,
-      );
-      const groupRevenue = allSales
-        .filter((s) => s.itemCode === item.code)
-        .reduce((s, x) => s + (x.revenue || 0), 0);
-      const allOut = variants.every((v) => (ledgerSizeQty.get(v.id) || 0) <= 0);
-      const hasOut = variants.some((v) => (ledgerSizeQty.get(v.id) || 0) <= 0);
-      const isExpanded =
-        search.length > 0 ||
-        (_expandedShoeGroups && _expandedShoeGroups.has(item.code));
-
-      cards.push(`
-        <div class="shoe-group-header" data-inventory-item-id="${Number(item.id)}" onclick="toggleShoeGroup('${escapeHtml(item.code)}')" style="cursor:pointer;">
-          <div class="shoe-group-icon" style="background:${t.color || "#334155"};">${t.emoji}</div>
-          <div class="shoe-group-info" style="flex:1;min-width:0;">
-            <div style="display:flex;align-items:center;gap:6px;">
-              <span class="shoe-group-code">${escapeHtml(item.code)}</span>
-              ${allOut ? '<span style="font-size:9px;background:var(--red);color:white;padding:1px 6px;border-radius:10px;font-weight:700;">OUT</span>' : hasOut ? '<span style="font-size:9px;background:#d97706;color:white;padding:1px 6px;border-radius:10px;font-weight:700;">PARTIAL</span>' : ""}
-            </div>
-            <span class="shoe-group-name">${escapeHtml(item.name || "")}</span>
-            <div style="font-size:10px;color:var(--muted);font-family:var(--mono);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;">
-              <span>${variants.length} ${escapeHtml(item.variantType || "variant")}${variants.length !== 1 ? "s" : ""}</span>
-              <span>${groupTotalPcs} pcs</span>
-              <span>Sold ${groupSoldPcs}</span>
-              <span style="color:var(--accent2);">${fmt(groupRevenue)}</span>
-            </div>
-          </div>
-          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0;">
-            <span class="tag tag-cyan" style="font-size:10px;">${escapeHtml(item.variantType || "Variants")}</span>
-            <span style="font-size:16px;color:var(--muted);transition:transform .2s;display:inline-block;transform:rotate(${isExpanded ? 180 : 0}deg);">â–¼</span>
-          </div>
-        </div>`);
-
-      if (!isExpanded) {
-        cards.push('<div style="height:4px;"></div>');
-      } else {
-        variants.forEach((v) => {
-          const availableQty = ledgerSizeQty.get(v.id) || 0;
-          const isOut = availableQty <= 0;
-          const isLow = !isOut && availableQty <= LOW_STOCK_LEVEL;
-          const sc = isOut ? "tag-red" : isLow ? "tag-amber" : "tag-green";
-          const sl = isOut ? "Out" : availableQty + " pcs";
-          const sq = salesBySize[item.code + "_" + v.sizeGroup] || 0;
-          const sp = v.sellPrice || item.sellPrice || 0;
-          const bp = v.buyPrice || item.buyPrice || 0;
-          cards.push(`
-            <div class="item-card shoe-size-row${isOut ? " shoe-out-card" : ""}" data-inventory-item-id="${Number(item.id)}" onclick="openSheet(${item.id})">
-              ${isOut ? '<div class="out-of-stock-overlay"><span>OUT OF STOCK - RESTOCK</span></div>' : ""}
-              <div class="item-top">
-                <div class="variant-badge ${isOut ? "out" : isLow ? "low" : ""}">${escapeHtml(v.sizeGroup || "?")}</div>
-                <div class="item-body">
-                  <div class="item-code">${escapeHtml(item.name || item.code)}</div>
-                  <div class="item-tags">
-                    <span class="tag tag-gray">${sq} sold</span>
-                    <span class="tag ${sc}">${sl}</span>
-                  </div>
-                </div>
-                <div class="item-right">
-                  <div style="font-size:14px;font-weight:900;font-family:var(--mono);color:var(--accent2);">${fmt(sp)}</div>
-                  <div style="font-size:10px;color:var(--muted);font-family:var(--mono);margin-top:2px;">Buy: ${fmt(bp)}</div>
-                </div>
-              </div>
-            </div>`);
-        });
-        cards.push('<div style="height:6px;"></div>');
-      }
-    } else if (_groupedItemIds.has(item.id)) {
-      // â”€â”€ SUB-CATEGORY GROUP - expandable like footwear â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-      const ptId = getTypeObj(item.type).parentId;
-      if (_seenTypeGroups.has(ptId)) continue;
-      _seenTypeGroups.add(ptId);
-
-      const { parentType, items: groupItems } = _typeGroupMap[ptId];
-      const isExpanded = search.length > 0 || _expandedTypeGroups.has(ptId);
-      const groupTotalQty = groupItems.reduce(
-        (s, i) => s + (ledgerItemQty.get(i.id) || 0),
-        0,
-      );
-      const groupRevenue = allSales
-        .filter((s) => groupItems.some((i) => i.id === s.itemId))
-        .reduce((s, x) => s + (x.revenue || 0), 0);
-      const allOut = groupItems.every(
-        (i) => (ledgerItemQty.get(i.id) || 0) <= 0,
-      );
-      const hasOut = groupItems.some(
-        (i) => (ledgerItemQty.get(i.id) || 0) <= 0,
-      );
-
-      cards.push(`
-        <div class="type-group-header" onclick="toggleTypeGroup(${ptId})" style="cursor:pointer;">
-          <div class="shoe-group-icon" style="background:${parentType.color || "#334155"};">${parentType.emoji || "ðŸ“¦"}</div>
-          <div class="shoe-group-info" style="flex:1;min-width:0;">
-            <div style="display:flex;align-items:center;gap:6px;">
-              <span class="shoe-group-code">${escapeHtml(parentType.name)}</span>
-              ${allOut ? '<span style="font-size:9px;background:var(--red);color:white;padding:1px 6px;border-radius:10px;font-weight:700;">OUT</span>' : hasOut ? '<span style="font-size:9px;background:#d97706;color:white;padding:1px 6px;border-radius:10px;font-weight:700;">PARTIAL</span>' : ""}
-            </div>
-            <div style="font-size:10px;color:rgba(255,255,255,.6);font-family:var(--mono);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;">
-              <span>${groupItems.length} item${groupItems.length !== 1 ? "s" : ""}</span>
-              <span>${groupTotalQty} pcs</span>
-              <span style="color:var(--accent2);">${fmt(groupRevenue)}</span>
-            </div>
-          </div>
-          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0;">
-            <span style="font-size:16px;color:rgba(255,255,255,.6);transition:transform .2s;display:inline-block;transform:rotate(${isExpanded ? 180 : 0}deg);">â–¼</span>
-          </div>
-        </div>`);
-
-      if (!isExpanded) {
-        cards.push('<div style="height:4px;"></div>');
-      } else {
-        for (const ci of groupItems) {
-          const ct = getTypeObj(ci.type);
-          const ciQty = ledgerItemQty.get(ci.id) || 0;
-          const sc =
-            ciQty === 0
-              ? "tag-red"
-              : ciQty <= LOW_STOCK_LEVEL
-                ? "tag-amber"
-                : "tag-green";
-          const sl = ciQty === 0 ? "Out" : ciQty + " pcs";
-          const sq = (salesByItem[ci.id] || {}).qty || 0;
-          const sp = ci.sellPrice || ci.sell || 0;
-          const bp = ci.buyPrice || ci.buy || 0;
-          cards.push(`
-            <div class="item-card type-group-child-row${ciQty <= 0 ? " shoe-out-card" : ""}" data-inventory-item-id="${Number(ci.id)}" onclick="openSheet(${ci.id})">
-              ${ciQty <= 0 ? '<div class="out-of-stock-overlay"><span>OUT OF STOCK - RESTOCK</span></div>' : ""}
-              <div class="item-top">
-                <div class="item-icon" style="background:${ct.color || "var(--surface2)"};">${ct.emoji || "ðŸ“¦"}</div>
-                <div class="item-body">
-                  <div class="item-code">${escapeHtml(ci.code)}${ci.variant || ci.size ? " - " + escapeHtml(ci.variant || ci.size) : ""}</div>
-                  <div class="item-name">${escapeHtml(ci.name || "")}</div>
-                  <div class="item-tags">
-                    <span class="tag tag-cyan">${escapeHtml(ci.type)}</span>
-                    <span class="tag tag-gray">${sq} sold</span>
-                    <span class="tag ${sc}">${sl}</span>
-                  </div>
-                </div>
-                <div class="item-right">
-                  <div style="font-size:13px;font-weight:800;font-family:var(--mono);color:var(--accent2);">${fmt(sp)}</div>
-                  <div style="font-size:11px;color:var(--muted);font-family:var(--mono);margin-top:2px;">Buy: ${fmt(bp)}</div>
-                </div>
-              </div>
-            </div>`);
-        }
-        cards.push('<div style="height:6px;"></div>');
-      }
-    } else {
-      // â”€â”€ STANDARD ITEM - single card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-      const isRec = !!item.isRecord;
-      const availableQty = ledgerItemQty.get(item.id) || 0;
-      const stockColor = isRec
-        ? "tag-amber"
-        : availableQty === 0
-          ? "tag-red"
-          : availableQty <= LOW_STOCK_LEVEL
-            ? "tag-amber"
-            : "tag-green";
-      const stockLabel = isRec
-        ? "Record"
-        : availableQty === 0
-          ? "Out"
-          : availableQty + " pcs";
-      const soldQty = (salesByItem[item.id] || {}).qty || 0;
-      const sellPrice = item.sellPrice || item.sell || 0;
-      const buyPrice = item.buyPrice || item.buy || 0;
-
-      const stockDot = isRec
-        ? "#f59e0b"
-        : availableQty === 0
-          ? "var(--red)"
-          : availableQty <= LOW_STOCK_LEVEL
-            ? "#f59e0b"
-            : "var(--green)";
-      cards.push(`
-        <div class="item-card item-card-compact${isRec ? " item-card-record" : availableQty <= 0 ? " shoe-out-card" : ""}" data-inventory-item-id="${Number(item.id)}" onclick="openSheet(${item.id})">
-          <div class="item-top">
-            <div class="item-icon" style="background:${t.color || "var(--surface2)"};">${t.emoji}</div>
-            <div class="item-body">
-              <div class="ic-row1">
-                <span class="ic-code">${escapeHtml(item.code)}${item.variant || item.size ? " · " + escapeHtml(item.variant || item.size) : ""}</span>
-                <span class="ic-name">${escapeHtml(item.name || "")}</span>
-              </div>
-              <div class="ic-row2">
-                <span class="ic-type">${escapeHtml(item.type)}</span>
-                ${isRec ? '<span class="ic-badge ic-badge-rec">UNTRACKED</span>' : ""}
-                ${item.incomplete ? '<span class="ic-badge ic-badge-incomplete">INCOMPLETE</span>' : ""}
-                <span class="ic-dot" style="background:${stockDot};"></span>
-                <span class="ic-stock">${stockLabel}</span>
-                ${soldQty > 0 ? '<span class="ic-sold">· ' + soldQty + " sold</span>" : ""}
-              </div>
-            </div>
-            <div class="item-right">
-              <div class="ic-price">${fmt(sellPrice)}</div>
-              ${buyPrice > 0 ? '<div class="ic-buy">Buy ' + fmt(buyPrice) + "</div>" : ""}
-            </div>
-          </div>
-        </div>`);
-    }
-  }
-
-  if (renderGeneration !== _stockListRenderGeneration) return;
-  const remainingCount = Math.max(
-    0,
-    filtered.length - visibleFiltered.length,
-  );
-  const moreMarkup = remainingCount
-    ? `<div class="inventory-load-more"><button type="button" onclick="showMoreInventoryItems()">Load ${Math.min(INVENTORY_LIST_PAGE_SIZE, remainingCount)} more</button><span>Showing ${visibleFiltered.length} of ${filtered.length}</span></div>`
-    : "";
-  lists.forEach((list) => {
-    list.style.border = "";
-    list.innerHTML = cards.join("") + moreMarkup;
-  });
-  renderStockMonitorSummary();
-}
-
-function showMoreInventoryItems() {
-  _inventoryVisibleItemCount += INVENTORY_LIST_PAGE_SIZE;
-  renderList();
-}
-
-async function getStockMonitorRows() {
-  const items = (await dbAll("items")).filter(
-    (item) => !item.archived && !["merged", "deleted"].includes(item.status),
-  );
-  await enrichShoeItems(items);
-  const sizes = await dbAll("shoe_sizes");
-  const wishlist = db.objectStoreNames.contains("wishlist")
-    ? await dbAll("wishlist")
-    : [];
-  const rows = [];
-
-  for (const item of items) {
-    if (item.isShoe) {
-      for (const sz of sizes.filter(
-        (record) => record.itemCode === item.code,
-      )) {
-        if (isStockRecordOnly(item, sz)) continue;
-        const availableQty = await getAvailableStock(sz, sz.id);
-        if (availableQty > 0) continue;
-        rows.push({
-          kind: "out",
-          itemId: item.id,
-          size: sz.size,
-          name: item.name || item.code,
-          code: item.code,
-          type: item.type || "",
-          qty: 0,
-          buyPrice: sz.buyPrice || item.buyPrice || item.buy || 0,
-          label: "Out of stock - size " + sz.size,
-        });
-      }
-    } else if (!item.isRecord && (await getAvailableStock(item)) <= 0) {
-      rows.push({
-        kind: "out",
-        itemId: item.id,
-        name: item.name || item.code,
-        code: item.code,
-        type: item.type || "",
-        qty: 0,
-        buyPrice: item.buyPrice || item.buy || 0,
-        label: "Out of stock",
-      });
-    }
-  }
-
-  wishlist
-    .filter((w) => (w.status || "prospective") !== "stocked")
-    .forEach((w) =>
-      rows.push({
-        kind: ["unaccounted", "needs-restock"].includes(w.status || "")
-          ? "unaccounted"
-          : "prospective",
-        wishId: w.id,
-        name: w.name || w.code || "Prospective item",
-        code: w.code || "",
-        type: w.type || "",
-        qty: w.qty || 0,
-        buyPrice: w.estimatedCost || 0,
-        note: w.note || "",
-        label:
-          (w.status || "") === "needs-restock"
-            ? "Needs restock"
-            : (w.status || "") === "unaccounted"
-              ? "Not accounted"
-              : "Prospective",
-      }),
-    );
-
-  return rows.sort((a, b) => {
-    const order = { out: 0, unaccounted: 1, prospective: 2 };
-    if (a.kind !== b.kind) return (order[a.kind] ?? 9) - (order[b.kind] ?? 9);
-    return (a.name || "").localeCompare(b.name || "");
-  });
-}
-
-function filterStockRows(rows, kind) {
-  return kind ? rows.filter((r) => r.kind === kind) : rows;
-}
-
-async function renderStockMonitorSummary() {
-  const rows = await getStockMonitorRows();
-  const wishCount = rows.filter((r) => r.kind === "prospective").length;
-  const wishSub = document.getElementById("wishlist-sub");
-  if (wishSub) wishSub.textContent = wishCount + " prospective items";
-}
-
-function renderOffstockTypeOptions() {
-  mountOffTypeCascade();
-}
-
-async function openStockMonitor() {
-  await renderStockMonitor();
-  const sheet = document.getElementById("stock-monitor-sheet");
-  if (sheet) sheet.classList.add("open");
-}
-
-function closeStockMonitor() {
-  const sheet = document.getElementById("stock-monitor-sheet");
-  if (sheet) sheet.classList.remove("open");
-}
-
-async function renderStockMonitor() {
-  const renderGeneration = ++_stockMonitorRenderGeneration;
-  const targets = [
-    {
-      list: document.getElementById("stock-monitor-list"),
-      counts: document.getElementById("stock-monitor-counts"),
-      sheetOnly: true,
-    },
-    {
-      list: document.getElementById("inventory-monitor-list"),
-      counts: document.getElementById("inventory-monitor-counts"),
-      sheetOnly: false,
-    },
-  ].filter((t) => t.list);
-  if (!targets.length) return;
-  const allRows = await getStockMonitorRows();
-  if (renderGeneration !== _stockMonitorRenderGeneration) return;
-  const rows = allRows.filter(
-    (row) => row.kind === "out" || row.kind === "unaccounted",
-  );
-  const outCount = rows.filter((row) => row.kind === "out").length;
-  const unaccountedCount = rows.filter(
-    (row) => row.kind === "unaccounted",
-  ).length;
-  const html = rows.length
-    ? rows
-        .map((row) => {
-          const cls = row.kind === "out" ? "out" : "unaccounted";
-          const status =
-            row.kind === "out"
-              ? '<span class="tag tag-red">Out of stock</span>'
-              : '<span class="tag tag-blue">Not accounted</span>';
-          const restockAction =
-            row.kind === "out"
-              ? "restockFromMonitor(" +
-                row.itemId +
-                (row.size ? "," + row.size : "") +
-                ")"
-              : "openWishlistDetail(" + row.wishId + ")";
-          const deleteBtn =
-            row.kind !== "out"
-              ? '<button class="stock-monitor-action delete" onclick="event.stopPropagation();deleteWishlistItem(' +
-                row.wishId +
-                ')" title="Remove"><i class="fa-solid fa-trash"></i></button>'
-              : "";
-          return (
-            '<div class="stock-monitor-row ' +
-            cls +
-            '" onclick="' +
-            restockAction +
-            '" role="button" tabindex="0">' +
-            '<div class="stock-monitor-body">' +
-            '<div class="stock-monitor-name">' +
-            escapeHtml(row.name) +
-            "</div>" +
-            '<div class="stock-monitor-meta">' +
-            escapeHtml(row.code || "No code") +
-            (row.type ? " - " + escapeHtml(row.type) : "") +
-            (row.qty ? " - target " + row.qty : "") +
-            (row.buyPrice ? " - " + fmt(row.buyPrice) : "") +
-            "</div>" +
-            '<div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap;">' +
-            status +
-            (row.size
-              ? '<span class="tag tag-gray">Size ' +
-                escapeHtml(row.size) +
-                "</span>"
-              : "") +
-            (row.note
-              ? '<span class="tag tag-gray">' + escapeHtml(row.note) + "</span>"
-              : "") +
-            "</div>" +
-            "</div>" +
-            '<div class="stock-monitor-actions">' +
-            '<button class="stock-monitor-action restock" onclick="event.stopPropagation();' +
-            restockAction +
-            '" title="Restock"><i class="fa-solid fa-boxes-stacked"></i></button>' +
-            deleteBtn +
-            "</div>" +
-            "</div>"
-          );
-        })
-        .join("")
-    : '<div class="empty" style="padding:28px 12px;"><div class="e-icon">OK</div><p>No monitored items.</p></div>';
-
-  targets.forEach((target) => {
-    if (target.counts) {
-      target.counts.innerHTML =
-        '<div class="stock-monitor-pill red">' +
-        outCount +
-        " Out of stock</div>" +
-        '<div class="stock-monitor-pill blue">' +
-        unaccountedCount +
-        " Not accounted</div>";
-    }
-    target.list.innerHTML = html;
-  });
-}
-
-function showWishlistSection(section) {
-  const listPanel = document.getElementById("wishlist-list");
-  const addPanel = document.getElementById("wishlist-add-panel");
-  const controls = document.getElementById("wishlist-controls");
-  const normalizedSection =
-    section === "day" || section === "stocked"
-      ? "list"
-      : section === "add"
-        ? "add"
-        : "list";
-  const isAdd = normalizedSection === "add";
-  if (isAdd) {
-    const currentList = getSavedWishlistListForAdd();
-    _wishlistAddToSavedListId = currentList ? currentList.id : "";
-    const context = document.getElementById("wish-add-context");
-    if (context) {
-      context.hidden = !currentList;
-      context.innerHTML = currentList
-        ? '<i class="fa-solid fa-list-check"></i> Choose the destination list below. Main list is always the master list.'
-        : "";
-    }
-  }
-  _activeWishlistSection = normalizedSection;
-  saveLastView();
-  if (listPanel) listPanel.style.display = isAdd ? "none" : "block";
-  if (addPanel) addPanel.style.display = isAdd ? "block" : "none";
-  if (controls) controls.style.display = isAdd ? "none" : "block";
-  if (isAdd) {
-    renderWishlistSupplierOptions();
-    renderWishlistUnitOptions();
-    const typeInput = document.getElementById("wish-type");
-    if (typeInput) typeInput.value = typeInput.value || "";
-    mountWishTypeCascade();
-    toggleWishAddMore(false);
-    setTimeout(() => document.getElementById("wish-name")?.focus(), 80);
-  } else if (listPanel) {
-    listPanel.scrollTop = 0;
-    renderWishlistPage();
-  }
-}
-
-function setWishCurrentStep(stepName, shouldFocus) {
-  document.querySelectorAll(".wish-question-step").forEach((step) => {
-    const active = step.dataset.wishStep === stepName;
-    step.classList.toggle("is-current", active);
-    step.setAttribute("aria-hidden", active ? "false" : "true");
-  });
-  document.querySelectorAll(".wish-question-step-tab").forEach((tab) => {
-    tab.classList.toggle("is-current", tab.dataset.stepTarget === stepName);
-    tab.setAttribute(
-      "aria-selected",
-      tab.dataset.stepTarget === stepName ? "true" : "false",
-    );
-  });
-  if (shouldFocus) {
-    const current = document.querySelector(
-      '.wish-question-step[data-wish-step="' + stepName + '"]',
-    );
-    current
-      ?.querySelector("input, select, button")
-      ?.focus({ preventScroll: true });
-  }
-}
-
-function updateWishFormProgress() {
-  const steps = [
-    Boolean(Input.text("wish-name")),
-    Boolean(
-      Input.text("wish-type") ||
-      Input.text("wish-category") ||
-      Input.raw("wish-cost"),
-    ),
-    Boolean(Input.text("wish-supplier")),
-    Boolean(Input.text("wish-note") || _wishFormPhotoData),
-  ];
-  const answered = steps.filter(Boolean).length;
-  const label = document.getElementById("wish-form-progress-label");
-  if (label) label.textContent = answered + " of 4 answered";
-  const stepEls = Array.from(document.querySelectorAll(".wish-question-step"));
-  document.querySelectorAll(".wish-question-step-tab").forEach((tab) => {
-    const index = ["item", "target", "plan", "context"].indexOf(
-      tab.dataset.stepTarget,
-    );
-    tab.classList.toggle("is-answered", !!steps[index]);
-  });
-  stepEls.forEach((step, index) => {
-    step.classList.toggle("is-answered", !!steps[index]);
-  });
-}
-window.updateWishFormProgress = updateWishFormProgress;
-
-function focusWishStep(stepName) {
-  const step = document.querySelector(
-    '.wish-question-step[data-wish-step="' + stepName + '"]',
-  );
-  if (!step) return;
-  setWishCurrentStep(stepName, false);
-  step.scrollIntoView({ behavior: "smooth", block: "start" });
-  step.querySelector("input, select, button")?.focus({ preventScroll: true });
-}
-window.focusWishStep = focusWishStep;
-function toggleWishAddMore(forceOpen) {
-  const panel = document.getElementById("wish-add-more");
-  const btn = document.getElementById("wish-add-more-toggle");
-  if (!panel || !btn) return;
-  const open = typeof forceOpen === "boolean" ? forceOpen : panel.hidden;
-  panel.hidden = !open;
-  btn.setAttribute("aria-expanded", open ? "true" : "false");
-  btn.classList.toggle("is-open", open);
-  const label = btn.querySelector(".wish-add-more-toggle-text");
-  if (label)
-    label.textContent = open ? "Hide other fields" : "Show other fields";
-}
-window.toggleWishAddMore = toggleWishAddMore;
-
-window.showWishlistSection = showWishlistSection;
-
-async function renderWishlistPage() {
-  const list = document.getElementById("wishlist-list");
-  if (!list) return;
-  list.style.display = _activeWishlistView === "saved" ? "none" : "";
-  const allWishes = db.objectStoreNames.contains("wishlist")
-    ? await dbAll("wishlist")
-    : [];
-  const showList = _activeWishlistSection === "list";
-  const showAdd = _activeWishlistSection === "add";
-  const controls = document.getElementById("wishlist-controls");
-  const savedLists = getSavedWishlistLists();
-  if (controls) {
-    if (showList) {
-      controls.innerHTML =
-        '<div class="wish-view-tabs" role="tablist" aria-label="Wishlist views">' +
-        '<button type="button" class="wish-view-tab' +
-        (_activeWishlistView === "saved" ? " active" : "") +
-        '" role="tab" aria-selected="' +
-        (_activeWishlistView === "saved") +
-        '" onclick="chooseWishlistSavedList()"><i class="fa-solid fa-list-ul"></i> Wish lists</button>' +
-        '<button type="button" class="wish-view-tab' +
-        (_activeWishlistView === "main" ? " active" : "") +
-        '" role="tab" aria-selected="' +
-        (_activeWishlistView === "main") +
-        '" onclick="setWishlistView(\'main\')"><i class="fa-solid fa-layer-group"></i> Main list</button>' +
-        '<button type="button" class="wish-view-tab' +
-        (_activeWishlistView === "stocked" ? " active" : "") +
-        '" role="tab" aria-selected="' +
-        (_activeWishlistView === "stocked") +
-        '" onclick="setWishlistView(\'stocked\')">Stocked</button>' +
-        "</div>" +
-        (_activeWishlistView === "saved"
-          ? renderSavedWishlistListsPanel(savedLists, allWishes)
-          : "") +
-        '<div id="wish-list-summary" class="wish-list-summary" aria-live="polite"></div>';
-    } else {
-      controls.innerHTML = "";
-    }
-  }
-  let filteredWishes = allWishes
-    .filter((wish) => !isWishlistSaleMonitorEntry(wish))
-    .filter((wish) => {
-      if (_activeWishlistView === "stocked")
-        return wishStatus(wish) === "stocked";
-      if (_activeWishlistView === "saved") {
-        const savedList = savedLists.find(
-          (list) => list.name === _activeWishlistSavedList,
-        );
-        return Boolean(
-          savedList &&
-          savedList.itemIds.includes(wish.id) &&
-          wishStatus(wish) !== "stocked" &&
-          wishStatus(wish) !== "discarded",
-        );
-      }
-      return (
-        wishStatus(wish) !== "stocked" &&
-        wishStatus(wish) !== "discarded" &&
-        !getWishlistListMembership(wish.id, savedLists)
-      );
-    })
-    .sort((a, b) => {
-      const aStocked = wishStatus(a) === "stocked" ? 1 : 0;
-      const bStocked = wishStatus(b) === "stocked" ? 1 : 0;
-      if (aStocked !== bStocked) return aStocked - bStocked;
-      return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-    });
-  const wishlistRecords = allWishes.filter(
-    (wish) =>
-      !isWishlistSaleMonitorEntry(wish) && wishStatus(wish) !== "discarded",
-  );
-  const activeCount = wishlistRecords.filter(
-    (wish) => wishStatus(wish) !== "stocked",
-  ).length;
-  const stockedCount = wishlistRecords.filter(
-    (wish) => wishStatus(wish) === "stocked",
-  ).length;
-  const visibleActiveWishes = filteredWishes.filter(
-    (wish) => wishStatus(wish) !== "stocked",
-  );
-  const visibleQty = visibleActiveWishes.reduce(
-    (sum, wish) => sum + Number(wish.qty || 0),
-    0,
-  );
-  const visibleValue = visibleActiveWishes.reduce(
-    (sum, wish) =>
-      sum + Number(wish.qty || 0) * Number(wish.estimatedCost || 0),
-    0,
-  );
-  const summary = document.getElementById("wish-list-summary");
-  if (summary) {
-    summary.style.display = _activeWishlistView === "saved" ? "none" : "";
-    if (_activeWishlistView !== "saved") {
-      summary.innerHTML =
-        "<span><strong>" +
-        filteredWishes.length +
-        "</strong> shown</span>" +
-        "<span><strong>" +
-        activeCount +
-        "</strong> to buy</span>" +
-        "<span><strong>" +
-        stockedCount +
-        "</strong> stocked</span>" +
-        "<span><strong>" +
-        fmtN(visibleQty) +
-        "</strong> units</span>" +
-        "<span><strong>" +
-        fmt(visibleValue) +
-        "</strong> estimated</span>";
-    }
-  }
-  const rows = filteredWishes.map((wish) => ({
-    kind: "prospective",
-    wishId: wish.id,
-    name: wish.name || "Prospective item",
-    type: wish.type || "",
-    qty: wish.qty || 0,
-  }));
-  const wishSub = document.getElementById("wishlist-sub");
-  if (wishSub)
-    wishSub.textContent = rows.length
-      ? rows.length + " item" + (rows.length === 1 ? "" : "s")
-      : "Nothing yet";
-
-  if (!rows.length) {
-    list.innerHTML =
-      '<div class="wish-empty"><div class="wish-empty-icon">+</div><p class="wish-empty-title">No item to display.</p>' +
-      (!showAdd
-        ? '<button type="button" class="wish-empty-btn" onclick="window.showWishlistSection(\'add\')">Add item</button>'
-        : "") +
-      "</div>";
-    return;
-  }
-
-  const wishById = new Map();
-  if (db.objectStoreNames.contains("wishlist")) {
-    (await dbAll("wishlist")).forEach((w) => wishById.set(w.id, w));
-  }
-  list.innerHTML = buildWishTableHtml(rows, wishById);
-  updateWishlistSelection();
-}
-
-async function toggleWishlistStockedState(wishId) {
-  const wish = await dbGet("wishlist", wishId);
-  if (!wish) return;
-  const isStocked = wishStatus(wish) === "stocked";
-  if (isStocked) {
-    const label = wish.name || "this wishlist item";
-    if (confirm('Revert "' + label + '" to the wishlist?')) {
-      wish.status = "planned";
-      wish.stockedAt = null;
-      wish.stockedItemId = null;
-      wish.dayPurchaseDate = null;
-      await dbPut("wishlist", wish);
-      scheduleSync();
-      await renderWishlistPage();
-      await renderStockMonitorSummary();
-      toast("Moved back to wishlist", "ok");
-      return;
-    }
-    if (
-      confirm(
-        'Delete "' + label + '" from the wishlist? This cannot be undone.',
-      )
-    ) {
-      await deleteWishlistItem(wishId);
-      toast("Wishlist item deleted", "ok");
-      return;
-    }
-    await renderWishlistPage();
-    return;
-  }
-  wish.status = "stocked";
-  wish.stockedAt = new Date().toISOString();
-  wish.stockedItemId = null;
-  wish.dayPurchaseDate = null;
-  try {
-    await runAtomicWishlistOperation(
-      [wishId],
-      (record) => {
-        record.status = wish.status;
-        record.stockedAt = wish.stockedAt;
-        record.stockedItemId = null;
-        record.dayPurchaseDate = null;
-      },
-      () => {},
-    );
-  } catch (_) {
-    return toast("Could not mark the item stocked", "err");
-  }
-  scheduleSync();
-  await renderWishlistPage();
-  await renderStockMonitorSummary();
-  toast("Marked as stocked", "ok");
-}
-window.toggleWishlistStockedState = toggleWishlistStockedState;
-
-async function saveWishlistItem() {
-  const isEditing = !!_editingWishlistId;
-  const name = Input.text("wish-name");
-  const unitField = document.getElementById("wish-unit");
-  const typeField = document.getElementById("wish-type");
-  const noteField = document.getElementById("wish-note");
-  const statusField = document.getElementById("wish-status");
-  const unit = unitField ? Input.text("wish-unit") || "Pcs" : "Pcs";
-  const type = typeField ? Input.text("wish-type") : "";
-  const note = noteField ? Input.text("wish-note") : "";
-  const status = statusField
-    ? normalizeWishlistStatus(Input.text("wish-status"))
-    : "planned";
-  const qtyRaw = Input.int("wish-qty");
-  const estimatedCost = Input.money("wish-cost");
-  const supplierId = Input.text("wish-supplier");
-  if (!name) return Validate.fail("Enter item name", "wish-name");
-  if (!Validate.intOptional(qtyRaw, "wish-qty", "Quantity")) return;
-  const qty = qtyRaw === null || qtyRaw <= 0 ? 0 : qtyRaw;
-
-  if (isEditing) {
-    const existing = await dbGet("wishlist", _editingWishlistId);
-    if (!existing) {
-      _editingWishlistId = null;
-      toast("Wishlist item not found", "err");
-      return;
-    }
-    Object.assign(existing, {
-      name,
-      unit,
-      type: typeField ? type : existing.type || existing.category || "",
-      category: typeField ? type : existing.category || existing.type || "",
-      qty,
-      estimatedCost: estimatedCost > 0 ? estimatedCost : 0,
-      supplierId,
-      note: noteField ? note : existing.note || "",
-      status: statusField ? status : existing.status || "planned",
-      updatedAt: new Date().toISOString(),
-      updatedBy: currentUser ? currentUser.username : "system",
-    });
-    delete existing.code;
-    delete existing.priority;
-    delete existing.plannedPurchaseDate;
-    await dbPut("wishlist", existing);
-    if (
-      wishStatus(existing) === "stocked" ||
-      wishStatus(existing) === "discarded"
-    ) {
-      moveWishlistItemsToGeneralList([existing.id]);
-    }
-    _editingWishlistId = null;
-    clearWishPhotoForm();
-    ["wish-name", "wish-qty", "wish-cost", "wish-supplier"].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) el.value = "";
-    });
-    scheduleSync();
-    showWishlistSection("list");
-    await renderWishlistPage();
-    await renderStockMonitorSummary();
-    toast("Wishlist item updated", "ok");
-    return;
-  }
-
-  const entry = {
-    name,
-    unit,
-    qty,
-    type,
-    category: type,
-    status,
-    estimatedCost: estimatedCost > 0 ? estimatedCost : 0,
-    note,
-    supplierId,
-    createdAt: new Date().toISOString(),
-    createdBy: currentUser ? currentUser.username : "system",
-  };
-  entry.id = await dbAdd("wishlist", entry);
-  const addList = _wishlistAddToSavedListId;
-  _wishlistAddToSavedListId = "";
-  if (addList) assignWishlistItemToSavedList(entry.id, addList);
-  ["wish-name", "wish-qty", "wish-cost", "wish-supplier"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.value = "";
-  });
-  clearWishPhotoForm();
-  scheduleSync();
-  if (addList) _activeWishlistView = "saved";
-  showWishlistSection("list");
-  await renderWishlistPage();
-  await renderStockMonitorSummary();
-  const budgetSummary = await computePurchaseBudget();
-  toast(
-    budgetSummary.unfunded > 0
-      ? "Added to wishlist - budget warning"
-      : "Added to wishlist",
-    budgetSummary.unfunded > 0 ? "info" : "ok",
-  );
-}
-
-async function openEditWishlistItem(wishId) {
-  const wish = await dbGet("wishlist", wishId);
-  if (!wish) {
-    toast("Wishlist item not found", "err");
-    return;
-  }
-  _editingWishlistId = Number(wishId);
-  showWishlistSection("add");
-  renderWishlistSupplierOptions();
-  renderWishlistUnitOptions();
-  const typeInput = document.getElementById("wish-type");
-  if (typeInput) typeInput.value = wish.type || wish.category || "";
-  mountWishTypeCascade();
-  [
-    ["wish-name", wish.name || ""],
-    ["wish-unit", wish.unit || "Pcs"],
-    ["wish-qty", Number(wish.qty || 0)],
-    ["wish-cost", Number(wish.estimatedCost || 0)],
-    ["wish-note", wish.note || ""],
-    ["wish-status", normalizeWishlistStatus(wish.status)],
-  ].forEach(([id, value]) => {
-    const el = document.getElementById(id);
-    if (el) el.value = value;
-  });
-  renderWishlistUnitOptions();
-  const supplierEl = document.getElementById("wish-supplier");
-  if (supplierEl) supplierEl.value = wish.supplierId || wish.supplier || "";
-  const saveBtn = document.querySelector(".wish-save-btn");
-  if (saveBtn)
-    saveBtn.innerHTML =
-      '<i class="fa-solid fa-floppy-disk"></i> Update wishlist item';
-  const addTitle = document.querySelector(
-    "#wishlist-add-panel .wish-section-title",
-  );
-  if (addTitle)
-    addTitle.innerHTML =
-      '<span class="wish-section-icon"><i class="fa-solid fa-pen"></i></span>Edit wishlist item';
-  setTimeout(() => document.getElementById("wish-name")?.focus(), 100);
-}
-window.openEditWishlistItem = openEditWishlistItem;
-
-function cancelWishlistEdit() {
-  _editingWishlistId = null;
-  const saveBtn = document.querySelector(".wish-save-btn");
-  if (saveBtn)
-    saveBtn.innerHTML =
-      '<i class="fa-solid fa-floppy-disk"></i> Save to wishlist';
-  const addTitle = document.querySelector(
-    "#wishlist-add-panel .wish-section-title",
-  );
-  if (addTitle)
-    addTitle.innerHTML =
-      '<span class="wish-section-icon"><i class="fa-solid fa-cube"></i></span>What do you want to stock? <span class="add-required">*</span>';
-  [
-    "wish-name",
-    "wish-unit",
-    "wish-qty",
-    "wish-cost",
-    "wish-supplier",
-    "wish-note",
-    "wish-status",
-  ].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.value = "";
-  });
-  const statusEl = document.getElementById("wish-status");
-  if (statusEl) statusEl.value = "planned";
-  const typeInput = document.getElementById("wish-type");
-  if (typeInput) typeInput.value = "";
-  mountWishTypeCascade();
-  toggleWishAddMore(false);
-  showWishlistSection("list");
-}
-window.cancelWishlistEdit = cancelWishlistEdit;
-
-async function deleteWishlistItem(id, skipRender) {
-  const wishId = Number(id);
-  if (!Number.isInteger(wishId) || wishId < 1) return;
-  const wish = await dbGet("wishlist", wishId);
-  if (!wish) {
-    toast("Wishlist item not found", "err");
-    return;
-  }
-  moveWishlistItemsToGeneralList([wishId]);
-  await removeWishPhoto(wishId);
-  await cascadeDeleteRecord("wishlist", wishId, wish);
-  if (!skipRender) {
-    await renderWishlistPage();
-    await renderStockMonitor();
-    await renderStockMonitorSummary();
-  }
-}
-
-async function markWishlistStockedForItem(item) {
-  if (!item || !db.objectStoreNames.contains("wishlist")) return;
-  const wishlist = await dbAll("wishlist");
-  const itemCode = (item.code || "").trim().toLowerCase();
-  const itemName = (item.name || "").trim().toLowerCase();
-  const codeMatches = wishlist.filter((wish) => {
-    if (wishStatus(wish) === "stocked") return false;
-    const wishCode = (wish.code || "").trim().toLowerCase();
-    return itemCode && wishCode && itemCode === wishCode;
-  });
-  const nameMatches = wishlist.filter((wish) => {
-    if (wishStatus(wish) === "stocked") return false;
-    const wishName = (wish.name || "").trim().toLowerCase();
-    return itemName && wishName && itemName === wishName;
-  });
-  const match = (codeMatches.length ? codeMatches : nameMatches).sort(
-    (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0),
-  )[0];
-  if (!match) return;
-  match.status = "stocked";
-  match.stockedAt = new Date().toISOString();
-  match.stockedItemId = item.id || null;
-  await dbPut("wishlist", match);
-  moveWishlistItemsToGeneralList([match.id]);
-}
-
-async function restockFromMonitor(itemId, size) {
-  closeStockMonitor();
-  if (size != null) {
-    await openShoeSizeRestock(itemId, size);
-    return;
-  }
-  await openSheet(itemId);
-  setTimeout(() => {
-    const panel = document.getElementById("restock-panel");
-    if (panel && panel.style.display === "none") toggleRestock();
-    const qty = document.getElementById("restock-qty");
-    if (qty) qty.focus();
-  }, 120);
-}
-
-async function startWishlistRestock(wishId) {
-  const wish = await dbGet("wishlist", wishId);
-  if (!wish) return;
-  const existingItems = await dbAll("items");
-  const existing = existingItems.find(
-    (item) =>
-      (wish.code &&
-        item.code &&
-        item.code.toLowerCase() === wish.code.toLowerCase()) ||
-      (!wish.code &&
-        wish.name &&
-        item.name &&
-        item.name.toLowerCase() === wish.name.toLowerCase()),
-  );
-  _wishStockingFromId = wishId;
-  closeWishlistDetail();
-  closeStockMonitor();
-  clearForm();
-  _wishStockingFromId = wishId;
-  showPage("add");
-  const photo = getWishPhoto(wishId);
-  setTimeout(async () => {
-    setItemMode(false);
-    if (existing && _purchaseProcessing?.wishId === wishId) {
-      UI.el("edit-id").value = "restock_" + existing.id;
-      UI.el("f-code").value = existing.code || wish.code || "";
-      UI.el("f-name").value = existing.name || wish.name || "";
-      UI.el("f-qty").value = _purchaseProcessing.qty;
-      UI.el("f-buy").value = _purchaseProcessing.unitBuy;
-      setRestockBanner(false);
-      showRestockView({
-        code: existing.code,
-        name: existing.name,
-        type: existing.type,
-        stock: await getAvailableStock(existing),
-        buy: existing.buyPrice || wish.estimatedCost || 0,
-        sell: existing.sellPrice || 0,
-      });
-      updateProfitPreview();
-      return;
-    }
-    if (wish.type) setAddFormType(wish.type);
-    if (UI.el("f-code")) UI.el("f-code").value = wish.code || "";
-    if (UI.el("f-name")) UI.el("f-name").value = wish.name || "";
-    if (UI.el("f-qty"))
-      UI.el("f-qty").value =
-        _purchaseProcessing?.wishId === wishId
-          ? _purchaseProcessing.qty
-          : wish.qty || 1;
-    if (UI.el("f-buy"))
-      UI.el("f-buy").value =
-        _purchaseProcessing?.wishId === wishId
-          ? _purchaseProcessing.unitBuy
-          : wish.estimatedCost || "";
-    if (photo) applyAddFormPhotoPreview(photo);
-    else clearAddFormPhoto();
-    setItemMode(false);
-    setAddFormSubtitle("");
-    setSaveBtnLabel("Save");
-    updateProfitPreview();
-  }, 80);
-}
-
-// Open a footwear size in the shared item detail sheet.
-async function openShoeSizeCard(itemCode, size) {
-  const items = await dbAll("items");
-  const item = items.find((i) => i.code === itemCode);
-  if (!item) {
-    toast("Item not found", "err");
-    return;
-  }
-  if (document.getElementById("page-sell")?.classList.contains("active")) {
-    await openSellShoeModal(item.id, size);
-    return;
-  }
-
-  const sizeRec = findShoeSizeRecord(await getShoeSizes(itemCode), size);
-  if (!sizeRec) {
-    toast("Size record not found", "err");
-    return;
-  }
-  await openSheet(item.id, Number(sizeRec.size));
-}
-window.openShoeSizeCard = openShoeSizeCard;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// Open a dedicated size detail sheet from the stock list
+
 
 // ===== DETAIL SHEET =====
 
-async function renderShoeDetailGrid(item) {
-  const wrap = document.getElementById("sh-shoe-sizes");
-  if (!wrap || !item) return;
 
-  const sizes = (await getShoeSizes(item.code))
-    .filter((s) => Number.isFinite(Number(s.size)))
-    .sort((a, b) => Number(a.size) - Number(b.size));
 
-  const addSizeButton =
-    '<button type="button" class="sh-detail-size-add" onclick="openShoeCollectionRestock(' +
-    escapeHtml(JSON.stringify(item.code || "")) +
-    ')"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add size</button>';
-  const sizeHeader =
-    '<div class="sh-detail-size-heading"><strong>Sizes</strong>' +
-    addSizeButton +
-    "</div>";
-  wrap.style.display = "block";
-  if (!sizes.length) {
-    wrap.innerHTML =
-      sizeHeader +
-      '<div class="sh-detail-size-empty">No sizes added yet.</div>';
-    _updateDetailShoeSelectionBar(item.id);
-    return;
-  }
 
-  const quantities = await Promise.all(
-    sizes.map((size) => getAvailableStock(size, size.id)),
-  );
-  wrap.innerHTML =
-    sizeHeader +
-    '<div class="sh-detail-size-grid">' +
-    sizes
-      .map((s, index) => {
-        const n = Number(s.size);
-        const selected =
-          _selectedShoeSizes.has(n) ||
-          (!_selectedShoeSizes.size && Number(_selectedShoeSize) === n);
-        const quantity = quantities[index];
-        const recordOnly = isStockRecordOnly(item, s);
-        const state = recordOnly
-          ? " record"
-          : quantity <= 0
-            ? " out"
-            : quantity <= LOW_STOCK_LEVEL
-              ? " low"
-              : "";
-        return (
-          '<button type="button" class="sh-detail-size-btn' +
-          state +
-          (selected ? " selected" : "") +
-          '"' +
-          (recordOnly ? " disabled" : "") +
-          ' data-sh-size="' +
-          n +
-          '" onclick="toggleDetailShoeSize(' +
-          item.id +
-          "," +
-          n +
-          ')">' +
-          n +
-          "</button>"
-        );
-      })
-      .join("") +
-    "</div>";
 
-  _updateDetailShoeSelectionBar(item.id);
-}
 
-function toggleDetailShoeSize(itemId, size) {
-  size = Number(size);
-  if (_selectedShoeSizes.has(size)) _selectedShoeSizes.delete(size);
-  else _selectedShoeSizes.add(size);
 
-  const selected = [..._selectedShoeSizes].sort((a, b) => a - b);
-  _selectedShoeSize = selected.length ? selected[selected.length - 1] : null;
 
-  document.querySelectorAll("#sh-shoe-sizes [data-sh-size]").forEach((btn) => {
-    btn.classList.toggle(
-      "selected",
-      _selectedShoeSizes.has(Number(btn.dataset.shSize)),
-    );
-  });
-  _updateDetailShoeSelectionBar(itemId);
-}
-window.toggleDetailShoeSize = toggleDetailShoeSize;
 
-function _updateDetailShoeSelectionBar(itemId) {
-  const bar = document.getElementById("sh-selected-size-bar");
-  if (!bar) return;
-  const selected = [..._selectedShoeSizes].sort((a, b) => a - b);
-  if (!selected.length) {
-    bar.style.display = "none";
-    bar.innerHTML = "";
-    return;
-  }
-  bar.style.display = "block";
-  bar.innerHTML =
-    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
-    '<span style="font-family:var(--mono);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' +
-    selected.join(", ") +
-    "</span>" +
-    '<button onclick="restockSelectedShoeSizes(' +
-    itemId +
-    ')" style="padding:7px 12px;background:var(--green);color:white;border:none;border-radius:var(--r);font-size:12px;font-weight:800;cursor:pointer;font-family:var(--sans);flex-shrink:0;">Restock</button>' +
-    "</div>";
-}
 
-function openSellFromSheet() {
-  const id = currentDetailId;
-  closeSheet();
-  setTimeout(async () => {
-    const item = await dbGet("items", id);
-    if (!item) {
-      toast("Item not found", "err");
-      return;
-    }
-    if (item.isShoe) {
-      if (!_selectedShoeSize) {
-        toast("Warning: Select a size first from the detail sheet", "err");
-        setTimeout(() => openSheet(id), 150);
-        return;
-      }
-      openSellShoeModal(id, _selectedShoeSize);
-    } else {
-      if (item.qty <= 0 && !item.isRecord) {
-        toast("Warning: Out of stock", "err");
-        return;
-      }
-      openSellModal(id);
-    }
-  }, 120);
-}
 
-function triggerSheetPhotoUpload(event) {
-  event.stopPropagation();
-  const itemId = currentDetailId;
-  showImagePickerSheet({
-    title: "Item photo",
-    photoPreset: "item",
-    onPick: async (dataUrl) => {
-      await setItemPhoto(itemId, dataUrl);
-      const photoImg = document.getElementById("sh-photo-img");
-      const fallback = document.getElementById("sh-photo-fallback");
-      const panWrap = document.getElementById("sh-photo-pan");
-      const saved = getItemPhoto(itemId);
-      if (photoImg && saved) {
-        photoImg.src = saved;
-      }
-      if (panWrap) panWrap.style.display = "block";
-      if (fallback) fallback.style.display = "none";
-      if (typeof window._resetPhotoPan === "function") {
-        requestAnimationFrame(() => window._resetPhotoPan());
-      }
-      const btn = document.getElementById("sh-photo-btn");
-      if (btn) btn.textContent = "Photo";
-      renderList();
-      toast("Photo saved", "ok");
-    },
-  });
-}
 
-async function openSheet(id, shoeSize = null) {
-  if (document.getElementById("page-sell")?.classList.contains("active")) {
-    const sellItem = await dbGet("items", id);
-    if (!sellItem) {
-      toast("Item not found", "err");
-      return;
-    }
-    if (sellItem.incomplete) openQuickSell(sellItem);
-    else await openSellModal(id);
-    return;
-  }
 
-  const openGeneration = ++_detailOpenGeneration;
-  const detailPage = document.getElementById("detail-sheet");
-  if (!detailPage?.classList.contains("active")) {
-    const activePage = document.querySelector(".page.active");
-    const pageId = activePage?.id.replace(/^page-/, "") || "inventory";
-    window._detailReturnPage =
-      pageId === "detail-sheet"
-        ? "inventory"
-        : pageId === "sell-modal"
-          ? "sell"
-          : pageId;
-  }
-  currentDetailId = id;
-  const item = await dbGet("items", id);
-  if (openGeneration !== _detailOpenGeneration) return;
-  if (!item) return;
-  const t = getTypeObj(item.type);
-  const sales = await dbAll("sales");
-  if (openGeneration !== _detailOpenGeneration) return;
-  let itemSales = sales.filter(
-    (sale) =>
-      String(sale.itemId) === String(id) &&
-      !sale.cancelled &&
-      sale.status !== "cancelled",
-  );
-  let soldQty = itemSales.reduce((a, s) => a + s.qty, 0);
-  let revenue = itemSales.reduce((a, s) => a + s.revenue, 0);
-  let profitMade = itemSales.reduce((a, s) => a + s.profit, 0);
 
-  // Photo or emoji fallback
-  const photo = getItemPhoto(id);
-  const photoImg = document.getElementById("sh-photo-img");
-  const photoFallback = document.getElementById("sh-photo-fallback");
-  const photoPan =
-    document.getElementById("sh-photo-pan") ||
-    document.getElementById("sh-photo-area-inner");
-  const panHint = document.getElementById("sh-photo-pan-hint");
-  if (photo) {
-    photoImg.src = photo;
-    if (photoPan) {
-      const panEl = document.getElementById("sh-photo-pan");
-      if (panEl) panEl.style.display = "block";
-    }
-    if (panHint) panHint.style.display = "block";
-    photoFallback.style.display = "none";
-  } else {
-    if (photoPan) photoPan.style.display = "none";
-    if (panHint) panHint.style.display = "none";
-    photoFallback.style.display = "flex";
-    photoFallback.style.background = t.color || "var(--surface2)";
-  }
-  if (typeof window._resetPhotoPan === "function") {
-    requestAnimationFrame(() => window._resetPhotoPan());
-  }
 
-  const set = (id, val) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = val;
-  };
-  set("sh-photo-btn", photo ? "Change photo" : "Add photo");
-  set("sh-icon", t.emoji);
-  set("sh-name", item.name);
-  set("sh-code", item.code);
-  set("sh-type", item.type);
-  const incompleteBadge = document.getElementById("sh-incomplete-badge");
-  if (incompleteBadge)
-    incompleteBadge.style.display = item.incomplete ? "inline-block" : "none";
-  const tbadge = document.getElementById("sh-type-badge");
-  if (tbadge) tbadge.textContent = t.emoji + " " + item.type;
-  set("sh-size", item.size || "");
-  set("sh-buy", fmt(item.buyPrice || item.buy || 0));
-  set("sh-sell", fmt(item.sellPrice || item.sell || 0));
-  set("sh-profit", fmt(item.profit));
-  set("sh-qty", item.qty + " pcs");
-  set("sh-code-large", item.code);
 
-  // â”€â”€ SHOE ITEMS - load fresh sizes, show size grid â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  const priceCols = document.getElementById("sh-price-cols");
-  if (priceCols) priceCols.style.display = "grid";
-  const sizeSec = document.getElementById("sh-shoe-sizes");
-  const sizebar = document.getElementById("sh-selected-size-bar");
-  _selectedShoeSize =
-    item.isShoe && shoeSize != null ? Number(shoeSize) : null;
-  _selectedShoeSizes = new Set();
-  let focusedShoeSize = null;
-  let focusedShoeQty = 0;
-  let focusedShoeRecordOnly = false;
 
-  if (item.isShoe) {
-    const freshSizes = await getShoeSizes(item.code);
-    if (openGeneration !== _detailOpenGeneration) return;
-    const sizeQtys = await Promise.all(
-      freshSizes.map((size) => getAvailableStock(size, size.id)),
-    );
-    const totalQty = sizeQtys.reduce((total, qty) => total + qty, 0);
-    item.qty = totalQty;
-    const focusedIndex =
-      shoeSize == null
-        ? -1
-        : freshSizes.findIndex(
-            (size) => String(size.size) === String(shoeSize),
-          );
-    if (shoeSize != null && focusedIndex < 0) {
-      _selectedShoeSize = null;
-      toast("Footwear size not found", "err");
-      return;
-    }
-    if (focusedIndex >= 0) {
-      focusedShoeSize = freshSizes[focusedIndex];
-      focusedShoeQty = sizeQtys[focusedIndex];
-      focusedShoeRecordOnly = isStockRecordOnly(item, focusedShoeSize);
-      itemSales = itemSales.filter(
-        (sale) =>
-          String(sale.itemSize || sale.size || "") ===
-          String(focusedShoeSize.size),
-      );
-      soldQty = itemSales.reduce((total, sale) => total + Number(sale.qty || 0), 0);
-      revenue = itemSales.reduce(
-        (total, sale) => total + Number(sale.revenue || 0),
-        0,
-      );
-      profitMade = itemSales.reduce(
-        (total, sale) => total + Number(sale.profit || 0),
-        0,
-      );
-      set("sh-code", item.code);
-      set("sh-size", "Size " + focusedShoeSize.size);
-      set(
-        "sh-buy",
-        fmt(focusedShoeSize.buyPrice || item.defaultBuy || 0),
-      );
-      set(
-        "sh-sell",
-        fmt(focusedShoeSize.sellPrice || item.defaultSell || 0),
-      );
-      set(
-        "sh-profit",
-        fmt(
-          (focusedShoeSize.sellPrice || item.defaultSell || 0) -
-            (focusedShoeSize.buyPrice || item.defaultBuy || 0),
-        ),
-      );
-      set(
-        "sh-qty",
-        focusedShoeRecordOnly
-          ? "Record Only"
-          : focusedShoeQty + " pcs",
-      );
-      set("sh-code-large", item.code);
-    } else {
-      set("sh-buy", fmt(item.buyPrice || item.defaultBuy || 0));
-      set("sh-sell", fmt(item.sellPrice || item.defaultSell || 0));
-      set("sh-qty", totalQty + " pcs");
-      set("sh-size", item.size || "");
-      set("sh-code", item.code);
-      set("sh-code-large", item.code);
-    }
-    if (sizeSec) sizeSec.style.display = "block";
-    if (sizebar) {
-      sizebar.style.display = "none";
-      sizebar.textContent = "";
-    }
-    await renderShoeDetailGrid(item);
-  } else {
-    item.qty = await getAvailableStock(item);
-    set("sh-buy", fmt(item.buyPrice || item.buy || 0));
-    set("sh-sell", fmt(item.sellPrice || item.sell || 0));
-    set("sh-qty", item.qty + " pcs");
-    if (sizeSec) sizeSec.style.display = "none";
-    if (sizebar) sizebar.style.display = "none";
-  }
 
-  // Out of stock
-  const outBadge = document.getElementById("sh-out-badge");
-  const sellBtn = document.getElementById("sh-sell-btn");
-  const selectedSizeOut =
-    !!focusedShoeSize &&
-    !focusedShoeRecordOnly &&
-    focusedShoeQty <= 0;
-  const recordOnlyStock = focusedShoeSize
-    ? focusedShoeRecordOnly
-    : !!item.isRecord;
-  set(
-    "sh-qty",
-    recordOnlyStock
-      ? "Record Only"
-      : (focusedShoeSize ? focusedShoeQty : item.qty) + " pcs in stock",
-  );
-  if (detailPage) {
-    detailPage.classList.toggle("shoe-size-detail", !!focusedShoeSize);
-    detailPage.classList.toggle(
-      "shoe-product-detail",
-      !!item.isShoe && !focusedShoeSize,
-    );
-  }
-  const stockBadge = document.getElementById("sh-stock-badge");
-  if (stockBadge) {
-    stockBadge.classList.toggle("record-only", recordOnlyStock);
-    stockBadge.classList.toggle(
-      "out",
-      selectedSizeOut || (item.qty <= 0 && !item.isShoe && !item.isRecord),
-    );
-  }
-  if (
-    selectedSizeOut ||
-    (item.qty <= 0 && !item.isShoe && !item.isRecord)
-  ) {
-    if (outBadge) outBadge.style.display = "block";
-    if (sellBtn) {
-      sellBtn.disabled = true;
-      sellBtn.style.opacity = "0.4";
-      sellBtn.style.cursor = "not-allowed";
-      const sellLabel = selectedSizeOut
-        ? "SIZE OUT OF STOCK"
-        : "OUT OF STOCK";
-      const sellLabelEl = document.getElementById("sh-sell-label");
-      if (sellLabelEl) sellLabelEl.textContent = sellLabel;
-      else sellBtn.textContent = sellLabel;
-    }
-  } else {
-    if (outBadge) outBadge.style.display = "none";
-    if (sellBtn) {
-      sellBtn.disabled = false;
-      sellBtn.style.opacity = "1";
-      sellBtn.style.cursor = "pointer";
-      const sellLabel = focusedShoeSize
-        ? "SELL - SIZE " + focusedShoeSize.size
-        : item.isShoe
-          ? "SELECT SIZE & SELL"
-          : "SELL";
-      const sellLabelEl = document.getElementById("sh-sell-label");
-      if (sellLabelEl) sellLabelEl.textContent = sellLabel;
-      else sellBtn.textContent = sellLabel;
-    }
-  }
-  set(
-    "sh-total",
-    fmt(
-      focusedShoeSize
-        ? (focusedShoeSize.buyPrice || item.defaultBuy || 0) *
-            (focusedShoeRecordOnly ? 0 : focusedShoeQty)
-        : (item.buyPrice || item.buy || 0) * (item.qty || 0),
-    ),
-  );
-  set("sh-sold", soldQty);
-  set("sh-revenue", fmt(revenue));
-  set("sh-profit-made", fmt(profitMade));
 
-  if (openGeneration !== _detailOpenGeneration) return;
-  showPage("item-detail");
 
-  const restockPanel = document.getElementById("restock-panel");
-  if (restockPanel) restockPanel.style.display = "none";
-  updateDetailRestockBtnLabel();
 
-  const shSellBtn = document.getElementById("sh-sell-btn");
-  const delBtn = document.querySelector("#detail-sheet .btn-del");
-  const editBtn = document.querySelector("#detail-sheet .btn-edit");
-  const focusedSizeLabel = focusedShoeSize
-    ? " size " + focusedShoeSize.size
-    : "";
-  if (editBtn) {
-    const editLabel = focusedShoeSize
-      ? "Edit size " + focusedShoeSize.size
-      : item.incomplete
-        ? "Complete item details"
-        : "Edit item details";
-    editBtn.setAttribute("aria-label", editLabel);
-    editBtn.title = editLabel;
-  }
-  if (delBtn) {
-    delBtn.innerHTML = focusedShoeSize
-      ? '<i class="fa-solid fa-trash"></i> Delete' + focusedSizeLabel
-      : '<i class="fa-solid fa-trash"></i> Delete';
-  }
-  const restockBtn = document.querySelector(
-    "#detail-sheet .detail-action-restock",
-  );
-  const actionRow = document.getElementById("sh-action-row");
-  [shSellBtn, delBtn, editBtn].forEach((b) => {
-    if (b) {
-      b.style.display = "";
-      b.style.opacity = "1";
-      b.style.pointerEvents = "auto";
-    }
-  });
-  if (restockBtn) {
-    const showRestock =
-      !item.isShoe ||
-      (!!focusedShoeSize && !focusedShoeRecordOnly);
-    restockBtn.style.display = showRestock ? "" : "none";
-    restockBtn.style.opacity = showRestock ? "1" : "0";
-    restockBtn.style.pointerEvents = showRestock ? "auto" : "none";
-    if (focusedShoeSize) {
-      restockBtn.innerHTML =
-        '<i class="fa-solid fa-boxes-stacked"></i> Restock' +
-        focusedSizeLabel;
-      restockBtn.onclick = () => {
-        const selectedSize = focusedShoeSize.size;
-        closeSheet();
-        openShoeSizeRestock(item.id, selectedSize);
-      };
-    } else {
-      restockBtn.innerHTML =
-        '<i class="fa-solid fa-boxes-stacked"></i> Restock';
-      restockBtn.onclick = () => toggleRestock();
-    }
-  }
-  if (actionRow) actionRow.style.display = "";
-  if (item.isShoe && restockPanel) restockPanel.style.display = "none";
-  const notice = document.getElementById("sh-day-notice");
-  if (notice) notice.style.display = "none";
-}
 
-function closeSheet() {
-  const sheet = document.getElementById("detail-sheet");
-  if (sheet?.classList.contains("active")) {
-    sheet.classList.remove("active");
-    sheet.classList.remove("open");
-    showPage(window._detailReturnPage || "inventory");
-  } else if (sheet) {
-    sheet.classList.remove("open");
-  }
-  const ov = document.getElementById("saving-overlay");
-  if (ov) ov.style.display = "none";
-}
 
-async function deleteShoeSizeDetail(item, size) {
-  let sizeRecord;
-  try {
-    const sizes = await getShoeSizes(item.code);
-    sizeRecord = findShoeSizeRecord(sizes, size);
-  } catch (_) {}
-  if (!sizeRecord) sizeRecord = { size };
-  if (
-    !confirm(
-      'Delete size "' +
-        sizeRecord.size +
-        '" from ' +
-        (item.name || item.code) +
-        "?",
-    )
-  )
-    return;
-  try {
-    await deleteFootwearSize(item, size);
-  } catch (error) {
-    toast(error.message || "Unable to delete footwear size", "err");
-    return;
-  }
 
-  currentDetailId = null;
-  _selectedShoeSize = null;
-  _selectedShoeSizes.clear();
-  closeSheet();
-  allItems = await dbAll("items");
-  await enrichShoeItems(allItems);
-  await renderList();
-  await renderDashboard();
-  await renderSummary();
-  updateHeader();
-  toast("Size " + sizeRecord.size + " deleted", "ok");
-}
 
-async function deleteItem() {
-  try {
-    const toDelete = await dbGet("items", currentDetailId);
-    if (!toDelete) {
-      toast("Item not found", "err");
-      return;
-    }
-    if (toDelete.isShoe && _selectedShoeSize != null) {
-      await deleteShoeSizeDetail(toDelete, _selectedShoeSize);
-      return;
-    }
-    const availableQty = await getAvailableStock(toDelete);
-    if (availableQty > 0) {
-      toast(
-        "Move or write off this item's stock before delete, or archive it instead.",
-        "err",
-      );
-      return;
-    }
-    const allSales = await dbAll("sales");
-    const recentCutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-    const hasRecentSales = allSales.some((sale) => {
-      const date = Date.parse(sale.date || sale.createdAt || "");
-      return (
-        !sale.cancelled &&
-        sale.status !== "cancelled" &&
-        (String(sale.itemId || "") === String(toDelete.id) ||
-          (!!toDelete.fbId &&
-            String(sale.itemFbId || "") === String(toDelete.fbId))) &&
-        Number.isFinite(date) &&
-        date >= recentCutoff
-      );
-    });
-    const warning = hasRecentSales
-      ? " It was sold in the last 30 days; its sales will remain unchanged."
-      : " Its sales history will remain unchanged.";
-    if (!confirm('Mark "' + (toDelete.name || toDelete.code) + '" as deleted?' + warning))
-      return;
-    const deleteResult = await window.DuplicateManager.deleteItems({
-      itemIds: [toDelete.id],
-      confirmRecentSales: hasRecentSales,
-    });
-    currentDetailId = null;
-    _selectedShoeSize = null;
-    closeSheet();
-    allItems = await dbAll("items");
-    await renderList();
-    await renderDashboard();
-    await renderSummary();
-    updateHeader();
-    toast(
-      deleteResult?.syncPending
-        ? "Item deleted locally; cloud sync is pending."
-        : "Item deleted successfully",
-      deleteResult?.syncPending ? "" : "ok",
-    );
-  } catch (e) {
-    console.error("[deleteItem]", e);
-    toast("Error: " + e.message, "err");
-  }
-}
 
-async function editItem() {
-  try {
-    const item = await dbGet("items", currentDetailId);
-    if (!item) {
-      toast("Item not found.", "err");
-      return;
-    }
-    closeSheet();
-
-    if (item.isShoe) {
-      const editSize = await resolveFootwearSizeForEdit(
-        item,
-        _selectedShoeSize,
-      );
-      const size = editSize.requestedSize;
-      _selectedShoeSize = Number(size);
-      const sizeRec = editSize.size;
-      _editingItemId = null; // shoe edits use shoe_edit_ prefix, not _editingItemId
-      UI.el("edit-id").value = "shoe_edit_" + item.id + "_" + size;
-      setAddFormType(item.type || "", { skipTypeChange: true });
-      renderItemUnitOptions(item.unit || "");
-      setItemMode(isStockRecordOnly(item, sizeRec));
-      UI.el("f-code").value = item.code || "";
-      UI.el("f-name").value = item.name || "";
-      UI.el("f-notes").value = item.notes || "";
-      UI.el("f-size").value = size;
-      UI.el("f-qty").value = sizeRec.qty ?? "";
-      UI.el("f-buy").value =
-        sizeRec.buyPrice ?? item.defaultBuy ?? "";
-      UI.el("f-sell").value =
-        sizeRec.sellPrice ?? item.defaultSell ?? "";
-      showPage("add");
-      ["f-code", "f-name", "f-size"].forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) {
-          el.disabled = true;
-          el.style.opacity = "0.45";
-          el.style.cursor = "not-allowed";
-        }
-      });
-      setAddTypeLocked(true);
-      const shoePanel = UI.el("shoe-size-panel");
-      const stdPricing = UI.el("std-pricing-section");
-      const sizeField = document.getElementById("f-size-field");
-      if (shoePanel) shoePanel.style.display = "none";
-      if (stdPricing) stdPricing.style.display = "block";
-      if (sizeField) sizeField.style.display = "block";
-      setSaveBtnLabel("Save size " + size);
-      const _ml1 = UI.el("form-mode-label");
-      if (_ml1) {
-        _ml1.hidden = false;
-        _ml1.textContent = "Edit - " + item.code + " Size " + size;
-      }
-      _editOriginItemId = item.id;
-      updateProfitPreview();
-      return;
-    }
-
-    // â”€â”€ STANDARD ITEM EDIT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    _editingItemId = item.id; // store reliably in JS variable
-    showPage("add");
-    UI.el("edit-id").value = item.id;
-    setAddFormType(item.type || "", { skipTypeChange: true });
-    renderItemUnitOptions(item.unit || "");
-    setItemMode(!!item.isRecord);
-    UI.el("f-code").value = item.code || "";
-    UI.el("f-name").value = item.name || "";
-    UI.el("f-notes").value = item.notes || "";
-    UI.el("f-size").value = item.variant || item.size || ""; // normalized field name
-    UI.el("f-qty").value = item.qty ?? "";
-    UI.el("f-buy").value = item.buyPrice ?? item.buy ?? "";
-    UI.el("f-sell").value = item.sellPrice ?? item.sell ?? "";
-    const _editSellMin = UI.el("f-sell-min");
-    if (_editSellMin) _editSellMin.value = item.sellPriceMin || "";
-    // Lock code and type - identifying fields
-    const codeInput = UI.el("f-code");
-    if (codeInput) {
-      codeInput.disabled = !item.incomplete;
-      codeInput.style.opacity = item.incomplete ? "" : "0.45";
-      codeInput.style.cursor = item.incomplete ? "" : "not-allowed";
-    }
-    setAddTypeLocked(!item.incomplete && !!(item.type || item.category));
-    setSaveBtnLabel("Save changes");
-    const _ml2 = UI.el("form-mode-label");
-    if (_ml2) {
-      _ml2.hidden = false;
-      _ml2.textContent = "Edit - " + (item.name || item.code);
-    }
-    _editOriginItemId = item.id;
-    onTypeChange();
-    updateProfitPreview();
-    const existingPhoto = getItemPhoto(item.id);
-    if (existingPhoto) applyAddFormPhotoPreview(existingPhoto);
-  } catch (e) {
-    console.error("[editItem]", e);
-    toast("Error: " + e.message, "err");
-  }
-}
 
 // ===== DASHBOARD =====
-// â”€â”€ Dashboard period state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Dashboard period state ──────────────────────────────────
 let _dashPeriod = "today";
 
 function dashSetPeriod(p) {
@@ -11787,8 +3588,8 @@ async function _renderDashSummary(ctx) {
     const chg = ((totalRevenue - prevRev) / prevRev) * 100;
     trendNote =
       chg >= 0
-        ? "â†‘ " + chg.toFixed(0) + "% vs prior period"
-        : "â†“ " + Math.abs(chg).toFixed(0) + "% vs prior period";
+        ? "↑ " + chg.toFixed(0) + "% vs prior period"
+        : "↓ " + Math.abs(chg).toFixed(0) + "% vs prior period";
   } else if (
     _dashPeriod !== "all" &&
     !prevTotals.unknownRevenue &&
@@ -11940,8 +3741,8 @@ async function _renderDashSummary(ctx) {
       _dashSumCard(
         '<i class="fa-solid fa-wallet" aria-hidden="true"></i>',
         fmt(money.businessPool),
-        "TOTAL AVAILABLE FUNDS",
-        "Cash + Till + Pochi + M-Pesa + Bank · not profit",
+        "Available funds",
+        "Cash + Till + M-Pesa · not profit",
         money.businessPool >= 0 ? "var(--accent2)" : "var(--red)",
       ),
     );
@@ -11958,7 +3759,6 @@ async function renderDashboard() {
     if (el) el.textContent = v;
   };
   const allItems = await dbAll("items");
-  const allShoeSizes = await dbAll("shoe_sizes");
   const allSales = await dbAll("sales");
   const range = _dashDateRange();
   const today = todayDateStr();
@@ -11984,13 +3784,11 @@ async function renderDashboard() {
     allItems.map((item) => displayStockQty(item)),
   );
   const outStk = allItems.filter(
-    (item, index) =>
-      !itemMatchesTrackingFilter(item, "record", allShoeSizes) &&
-      itemQuantities[index] <= 0,
+    (item, index) => !item.isRecord && itemQuantities[index] <= 0,
   );
   const lowStk = allItems.filter(
     (item, index) =>
-      !itemMatchesTrackingFilter(item, "record", allShoeSizes) &&
+      !item.isRecord &&
       itemQuantities[index] > 0 &&
       itemQuantities[index] <= LOW_STOCK_LEVEL,
   );
@@ -12017,7 +3815,7 @@ async function renderDashboard() {
     todayDashTotals,
   });
 
-  // â”€â”€ 7-day sparkline â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── 7-day sparkline ───────────────────────────────────────
   const sparkWrap = document.getElementById("d-sparkline-wrap");
   const sparkEl = document.getElementById("d-sparkline");
   const sparkLbls = document.getElementById("d-sparkline-labels");
@@ -12344,18 +4142,8 @@ const BUNDLED_PLUGIN_CATALOG = Object.freeze([
     description:
       "Connection health, synchronization progress, queue counts, and event history.",
   }),
-  Object.freeze({
-    id: "duplicate-management",
-    name: "Duplicate Manager",
-    version: "1.2",
-    description:
-      "Find, explain, review, and safely resolve duplicate records and unlinked references.",
-  }),
 ]);
-const DEFAULT_INSTALLED_PLUGIN_IDS = Object.freeze([
-  "sync-ui",
-  "duplicate-management",
-]);
+const DEFAULT_INSTALLED_PLUGIN_IDS = Object.freeze(["sync-ui"]);
 let _pluginSettingsError = null;
 let _syncPluginLoadError = null;
 let _lastPluginFirebaseStatus = null;
@@ -12402,412 +4190,6 @@ function _readInstalledPluginIds() {
   }
 }
 
-let _duplicateManagerInitialized = false;
-let _duplicateScanController = null;
-async function _migrateLegacyDuplicateRecords() {
-  const marker = "duplicate-manager:legacy-migration:v1";
-  if ((await dbGet("sync_meta", marker))?.done) return;
-  const reviews = db.objectStoreNames.contains("duplicate_reviews")
-    ? await dbAll("duplicate_reviews")
-    : [];
-  const events = db.objectStoreNames.contains("duplicate_review_events")
-    ? await dbAll("duplicate_review_events")
-    : [];
-  for (const review of reviews) {
-    const group = {
-      ...review,
-      id: review.groupKey,
-      key: review.groupKey,
-      entity: "items",
-      source: "legacy",
-    };
-    await dbPut("dup_groups", group);
-    for (const task of review.tasks || []) {
-      const migratedTask = { ...task, groupKey: review.groupKey };
-      await dbPut("dup_tasks", migratedTask);
-      await _queueSync("dup_tasks", migratedTask);
-    }
-    await _queueSync("dup_groups", group);
-  }
-  for (const event of events) {
-    const decision = {
-      ...event,
-      operationId: event.id,
-      deviceId: _syncClient(),
-      user: event.actor || "system",
-      reason: event.details || "",
-      records: event.items || [],
-    };
-    await dbPut("dup_decisions", decision);
-    await dbPut("dup_audit", decision);
-    await _queueSync("dup_decisions", decision);
-    await _queueSync("dup_audit", decision);
-  }
-  await dbPut("sync_meta", { key: marker, done: true, at: new Date().toISOString() });
-}
-
-async function openDuplicateManagerFromChip() {
-  try {
-    await window.DuplicateManager.open({ entity: "items" });
-  } catch (error) {
-    console.error("[Duplicate Manager] could not open review:", error);
-    toast("Could not open duplicate review: " + error.message, "err");
-  }
-}
-
-function _duplicateManagerDefaultSettings() {
-  return {
-    batchSize: 500,
-    incrementalMinutes: 30,
-    thresholds: { veryHigh: 95, high: 85, medium: 70, low: 50 },
-    weights: { code: 35, name: 30, price: 15, variant: 10, type: 5, notes: 5 },
-    genericNames: ["shoes", "the", "new", "product"],
-    abbreviations: { watts: "watt", tiers: "tier" },
-    synonyms: [],
-    colours: [
-      "black", "white", "red", "brown", "blue", "green",
-      "yellow", "pink", "grey", "gray", "purple", "orange",
-    ],
-    showLowConfidence: false,
-  };
-}
-
-async function loadDuplicateManagerSettings(isOpen) {
-  if (!isOpen) return;
-  const manager = window.DuplicateManager;
-  if (currentUser?.role !== "super") {
-    toast("Only an administrator can change duplicate settings.", "err");
-    const panel = document.getElementById("duplicate-manager-settings-panel");
-    if (panel) panel.open = false;
-    return;
-  }
-  if (!manager?.active) {
-    toast("Enable Duplicate Manager to change scan settings.", "err");
-    const panel = document.getElementById("duplicate-manager-settings-panel");
-    if (panel) panel.open = false;
-    return;
-  }
-  try {
-    const settings = await manager.getSettings("products");
-    const values = {
-      "duplicate-setting-batch-size": settings.batchSize,
-      "duplicate-setting-interval": settings.incrementalMinutes,
-      "duplicate-setting-low": settings.thresholds.low,
-      "duplicate-setting-medium": settings.thresholds.medium,
-      "duplicate-setting-high": settings.thresholds.high,
-      "duplicate-setting-very-high": settings.thresholds.veryHigh,
-      "duplicate-setting-weight-code": settings.weights.code,
-      "duplicate-setting-weight-name": settings.weights.name,
-      "duplicate-setting-weight-price": settings.weights.price,
-      "duplicate-setting-weight-variant": settings.weights.variant,
-      "duplicate-setting-weight-type": settings.weights.type,
-      "duplicate-setting-weight-notes": settings.weights.notes,
-      "duplicate-setting-generic-names": settings.genericNames.join(", "),
-      "duplicate-setting-abbreviations": Object.entries(settings.abbreviations)
-        .map(([word, canonical]) => word + "=" + canonical)
-        .join(", "),
-      "duplicate-setting-synonyms": (settings.synonyms || [])
-        .map((pair) => pair[0] + "=" + pair[1])
-        .join(", "),
-      "duplicate-setting-colours": settings.colours.join(", "),
-    };
-    for (const [id, value] of Object.entries(values)) {
-      const input = document.getElementById(id);
-      if (input) input.value = value;
-    }
-    const showLow = document.getElementById("duplicate-setting-show-low");
-    if (showLow) showLow.checked = !!settings.showLowConfidence;
-  } catch (error) {
-    console.error("[Duplicate Manager] could not load settings:", error);
-    toast("Could not load duplicate settings: " + error.message, "err");
-  }
-}
-
-function _duplicateManagerParseAbbreviations(value) {
-  const abbreviations = {};
-  for (const entry of String(value || "").split(",")) {
-    if (!entry.trim()) continue;
-    const parts = entry.split("=").map((part) => part.trim().toLowerCase());
-    if (parts.length !== 2 || !parts[0] || !parts[1])
-      throw new Error("Enter abbreviations as word=canonical.");
-    abbreviations[parts[0]] = parts[1];
-  }
-  return abbreviations;
-}
-
-function _duplicateManagerParseSynonyms(value) {
-  const synonyms = [];
-  for (const entry of String(value || "").split(",")) {
-    if (!entry.trim()) continue;
-    const parts = entry.split("=").map((part) => part.trim().toLowerCase());
-    if (
-      parts.length !== 2 ||
-      !parts[0] ||
-      !parts[1] ||
-      parts[0] === parts[1]
-    )
-      throw new Error("Enter synonyms as word=word.");
-    synonyms.push(parts);
-  }
-  return synonyms;
-}
-
-async function _saveDuplicateManagerSettings(settings) {
-  const manager = window.DuplicateManager;
-  if (!manager?.active) throw new Error("Duplicate Manager is disabled.");
-  if (_duplicateScanController)
-    throw new Error("Wait for the current duplicate scan to finish.");
-  await manager.saveSettings("products", settings);
-  await renderDuplicateReviewPage();
-}
-
-async function saveDuplicateManagerSettings(event) {
-  event.preventDefault();
-  const number = (id) => Number(document.getElementById(id)?.value);
-  try {
-    await _saveDuplicateManagerSettings({
-      batchSize: number("duplicate-setting-batch-size"),
-      incrementalMinutes: number("duplicate-setting-interval"),
-      thresholds: {
-        low: number("duplicate-setting-low"),
-        medium: number("duplicate-setting-medium"),
-        high: number("duplicate-setting-high"),
-        veryHigh: number("duplicate-setting-very-high"),
-      },
-      weights: {
-        code: number("duplicate-setting-weight-code"),
-        name: number("duplicate-setting-weight-name"),
-        price: number("duplicate-setting-weight-price"),
-        variant: number("duplicate-setting-weight-variant"),
-        type: number("duplicate-setting-weight-type"),
-        notes: number("duplicate-setting-weight-notes"),
-      },
-      genericNames: document
-        .getElementById("duplicate-setting-generic-names")
-        .value.split(",")
-        .map((word) => word.trim())
-        .filter(Boolean),
-      abbreviations: _duplicateManagerParseAbbreviations(
-        document.getElementById("duplicate-setting-abbreviations").value,
-      ),
-      synonyms: _duplicateManagerParseSynonyms(
-        document.getElementById("duplicate-setting-synonyms").value,
-      ),
-      colours: document
-        .getElementById("duplicate-setting-colours")
-        .value.split(",")
-        .map((colour) => colour.trim().toLowerCase())
-        .filter(Boolean),
-      showLowConfidence: document.getElementById("duplicate-setting-show-low").checked,
-    });
-    toast("Duplicate settings saved and scan completed.", "ok");
-  } catch (error) {
-    console.error("[Duplicate Manager] could not save settings:", error);
-    toast("Could not save duplicate settings: " + error.message, "err");
-  }
-}
-
-async function restoreDuplicateManagerDefaults() {
-  const defaults = _duplicateManagerDefaultSettings();
-  try {
-    await _saveDuplicateManagerSettings(defaults);
-    await loadDuplicateManagerSettings(true);
-    toast("Default duplicate settings restored.", "ok");
-  } catch (error) {
-    console.error("[Duplicate Manager] could not restore settings:", error);
-    toast("Could not restore duplicate settings: " + error.message, "err");
-  }
-}
-
-async function runDuplicateManagerScan() {
-  const manager = window.DuplicateManager;
-  const button = document.getElementById("duplicate-manager-scan-button");
-  const progress = document.getElementById("duplicate-manager-progress");
-  if (_duplicateScanController) {
-    _duplicateScanController.abort();
-    return;
-  }
-  if (!manager?.active) {
-    toast("Duplicate Manager is disabled. Enable it in Settings â†’ Sync & Plugins.", "err");
-    return;
-  }
-  if (typeof window.getSyncReport !== "function") {
-    toast("Sync status is unavailable. Try again after the app finishes loading.", "err");
-    return;
-  }
-  const syncReport = await window.getSyncReport();
-  if (syncReport.busy) {
-    if (progress) progress.textContent = "Wait for synchronization to finish before scanning.";
-    toast("Duplicate scan is unavailable while synchronization is running.", "err");
-    return;
-  }
-  const controller = new AbortController();
-  _duplicateScanController = controller;
-  if (button) {
-    button.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i> Cancel scan';
-    button.setAttribute("aria-label", "Cancel duplicate scan");
-  }
-  if (progress) progress.textContent = "Preparing duplicate scan…";
-  try {
-    const result = await manager.fullScan({
-      source: "manual",
-      signal: controller.signal,
-      onProgress: (done, total) => {
-        if (progress)
-          progress.textContent =
-            total > 0
-              ? "Scanning " + fmtN(done) + " of " + fmtN(total) + " products…"
-              : "Preparing duplicate scan…";
-      },
-    });
-    await renderDuplicateReviewPage();
-    if (progress)
-      progress.textContent =
-        "Scanned " + fmtN(result.scanned) + " records. " +
-        result.products.length + " product matches and " +
-        result.unlinked.length + " unlinked suggestions found.";
-  } catch (error) {
-    if (error.name === "AbortError") {
-      if (progress) progress.textContent = "Duplicate scan cancelled.";
-      return;
-    }
-    console.error("[Duplicate Manager] manual scan failed:", error);
-    if (progress) progress.textContent = "Scan failed: " + error.message;
-    toast("Duplicate scan failed: " + error.message, "err");
-  } finally {
-    _duplicateScanController = null;
-    if (button) {
-      button.innerHTML = '<i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Scan now';
-      button.setAttribute("aria-label", "Scan for duplicate records");
-    }
-  }
-}
-
-async function initializeDuplicateManager() {
-  const manager = window.DuplicateManager;
-  if (!manager) throw new Error("Duplicate Manager scripts are unavailable.");
-  await manager.init({
-    dbAll,
-    dbGet,
-    dbPut,
-    dbDelete,
-    hasStore: (store) => db.objectStoreNames.contains(store),
-    queueSync: (store, record, operation) => _queueSync(store, record, operation),
-    queueSyncUnlocked: (store, record, operation) =>
-      _queueSyncUnlocked(store, record, operation),
-    withSyncLock: (operation) => _withSyncLock(operation),
-    withSyncWritesSuppressed: async (operation) => {
-      _syncWriteContext++;
-      try {
-        return await operation();
-      } finally {
-        _syncWriteContext--;
-      }
-    },
-    createId: () => _syncUuid(),
-    currentUser: () => currentUser?.username || "system",
-    deviceId: () => _syncClient(),
-    ensureItemFbId: (item) => window.ensureItemFbId(item),
-    readableStockQty: (item, sizeId = null) =>
-      getAvailableStock(item, sizeId),
-    createMergeStockMove: ({
-      itemId,
-      sizeId = null,
-      delta,
-      refId,
-      actor,
-    }) => {
-      const id = _stockMoveId({ reason: "merge", refId, itemId, sizeId });
-      return {
-        id,
-        itemId: String(itemId),
-        sizeId: sizeId == null ? null : String(sizeId),
-        delta: Number(delta),
-        reason: "merge",
-        refId: String(refId),
-        actor: String(actor || _syncClient()),
-        source: "duplicate-manager",
-        createdAt: new Date().toISOString(),
-        _hlc: _nextHlc(),
-        _serverUpdatedAt: new Date().toISOString(),
-        fbId: id,
-      };
-    },
-    createStockMoveRecord: ({
-      itemId,
-      sizeId = null,
-      delta,
-      reason,
-      refId,
-      actor,
-    }) => {
-      const id = _stockMoveId({ reason, refId, itemId, sizeId });
-      return {
-        id,
-        itemId: String(itemId),
-        sizeId: sizeId == null ? null : String(sizeId),
-        delta: Number(delta),
-        reason: String(reason),
-        refId: String(refId),
-        actor: String(actor || _syncClient()),
-        source: "duplicate-manager",
-        createdAt: new Date().toISOString(),
-        _hlc: _nextHlc(),
-        _serverUpdatedAt: new Date().toISOString(),
-        fbId: id,
-      };
-    },
-    claimResolution: (groupKey, resolution) =>
-      window.claimDuplicateResolution(groupKey, resolution),
-    scheduleSync: (delay) => scheduleSync(delay),
-    requestBackgroundSync: () => requestFirebaseBackgroundSync(),
-    readUnresolvedReferences: () =>
-      typeof window._readUnresolvedReferences === "function"
-        ? window._readUnresolvedReferences()
-        : Promise.resolve([]),
-    isSyncBusy: async () => {
-      const report = await window.getSyncReport();
-      return !!report.busy;
-    },
-    getSettings: (entity) => manager.getSettings(entity),
-    can: (permission) => {
-      if (permission === "view" || permission === "review")
-        return !!currentUser;
-      if (
-        permission === "edit" ||
-        permission === "merge" ||
-        permission === "link" ||
-        permission === "archive"
-      )
-        return currentUser?.role === "super";
-      return currentUser?.role === "super";
-    },
-    openRecord: async (entity, id, fields) => {
-      if (entity !== "items") throw new Error("This record type cannot be opened here.");
-      await openSheet(Number(id));
-      (fields || []).forEach((field) => {
-        const element = document.getElementById(
-          { name: "f-name", code: "f-code", category: "f-type", buyPrice: "f-buy", sellPrice: "f-sell", variant: "f-size" }[field],
-        );
-        if (element) element.classList.add("duplicate-task-field-highlight");
-      });
-    },
-    notify: () => refreshDuplicateTaskNotifications(),
-    openManager: () => {
-      showPage("list");
-      showInventoryTab("duplicates");
-    },
-  });
-  if (!_duplicateManagerInitialized) {
-    await _migrateLegacyDuplicateRecords();
-    _duplicateManagerInitialized = true;
-  }
-  if (_readInstalledPluginIds().includes("duplicate-management"))
-    manager.activate();
-  else manager.deactivate();
-  return true;
-}
-
 function _relativeSyncTime(timestamp) {
   const elapsedMinutes = Math.floor((Date.now() - timestamp) / 60000);
   if (elapsedMinutes < 1) return "just now";
@@ -12831,8 +4213,8 @@ function _renderGlobalSyncStatus() {
   const hasProgress = total > 0;
   const operation = state.operation;
   const operationTitles = {
-    downloading: "Downloading data â†“",
-    uploading: "Uploading changes â†‘",
+    downloading: "Downloading data ↓",
+    uploading: "Uploading changes ↑",
     processing: "Synchronizing",
     preparing: "Synchronizing",
     completed: "Complete",
@@ -13083,21 +4465,6 @@ function _publishSyncPluginState(detail = {}) {
   }
 }
 
-document.addEventListener("malimali:sync-remote-change", (event) => {
-  const store = event.detail?.store;
-  if (
-    !store ||
-    store === "remote" ||
-    store === "pull" ||
-    store === "duplicate_reviews" ||
-    store === "duplicate_review_events"
-  ) {
-    refreshDuplicateTaskNotifications().catch((error) => {
-      console.warn("[duplicate-review] remote notification refresh failed:", error);
-    });
-  }
-});
-
 setInterval(_renderGlobalSyncStatus, 60_000);
 
 function renderBundledPluginManager() {
@@ -13177,14 +4544,6 @@ function renderBundledPluginManager() {
 
 async function initializeBundledPlugins() {
   renderBundledPluginManager();
-  if (_appDbReady && window.DuplicateManager) {
-    try {
-      await initializeDuplicateManager();
-    } catch (error) {
-      console.error("[PLUGINS] Unable to apply Duplicate Manager state:", error);
-      toast("Duplicate Manager could not be initialized: " + error.message, "err");
-    }
-  }
   const root = document.getElementById("sync-plugin-root");
   const fallback = document.getElementById("sync-plugin-disabled");
   const message = document.getElementById("sync-plugin-disabled-message");
@@ -13219,7 +4578,7 @@ async function initializeBundledPlugins() {
   try {
     if (!window.maliMaliSyncUI || !window.maliMaliSyncPageUI) {
       const moduleUrl = new URL(
-        "plugins/sync-ui/src/sync-plugin.js",
+        "Sync_UI_plugin/src/sync-plugin.js",
         location.href,
       );
       const { MaliMaliSyncPlugin } = await import(moduleUrl.href);
@@ -13227,7 +4586,7 @@ async function initializeBundledPlugins() {
         title: "Sync & Connection",
         deviceName: navigator.userAgentData?.platform || navigator.platform,
         iconPath: new URL(
-          "plugins/sync-ui/assets/icons/",
+          "Sync_UI_plugin/assets/icons/",
           location.href,
         ).href,
         onSyncNow: () => window.runForceSync(),
@@ -13336,17 +4695,46 @@ function openPluginManager() {
 
 function _formatSyncHistoryTime(value) {
   const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : "”";
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : "—";
 }
 
 function _formatSyncHistoryDuration(log) {
   const started = Date.parse(log.startedAt);
   const ended = log.finishedAt ? Date.parse(log.finishedAt) : Date.now();
-  if (!Number.isFinite(started) || !Number.isFinite(ended)) return "”";
+  if (!Number.isFinite(started) || !Number.isFinite(ended)) return "—";
   const seconds = Math.max(0, Math.floor((ended - started) / 1000));
   return seconds < 60
     ? `${seconds}s`
     : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+function _formatSyncHistoryAge(value) {
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return "—";
+  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (seconds < 60) return "Just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+function _formatSyncHistoryType(log) {
+  const labels = {
+    incremental_pull: "Incremental download",
+    full_pull: "Full download",
+    realtime: "Realtime update",
+    upload: "Queued upload",
+    background_upload: "Background upload",
+  };
+  if (labels[log.syncType]) return labels[log.syncType];
+  return log.direction === "pull"
+    ? "Incremental download"
+    : log.direction === "push"
+      ? "Queued upload"
+      : "Unknown";
 }
 
 async function renderSyncHistory() {
@@ -13365,18 +4753,43 @@ async function renderSyncHistory() {
       counts[status] = (counts[status] || 0) + 1;
       return counts;
     }, {});
-    summary.textContent = logs.length
-      ? `Showing ${logs.length} recent attempts on this device` +
-        Object.entries(statusCounts)
-          .map(([status, count]) => ` · ${status.replace("_", " ")}: ${count}`)
-          .join("")
-      : "No sync attempts have been logged on this device yet.";
+    const needsAttention = ["partial", "blocked", "failed", "interrupted"]
+      .reduce((count, status) => count + (statusCounts[status] || 0), 0);
+    const recordsProcessed = logs.reduce(
+      (count, log) => count + (Number(log.recordsProcessed) || 0),
+      0,
+    );
+    const metrics = [
+      ["Attempts", logs.length, "recent on this device"],
+      ["Successful", statusCounts.passed || 0, "completed syncs"],
+      ["Needs attention", needsAttention, "issues to review"],
+      ["Records processed", recordsProcessed, "across these attempts"],
+    ];
+    summary.replaceChildren();
+    for (const [label, value, note] of metrics) {
+      const card = document.createElement("div");
+      card.className = "sync-history-stat";
+      if (label === "Needs attention") card.dataset.tone = "attention";
+
+      const title = document.createElement("span");
+      title.className = "sync-history-stat-label";
+      title.textContent = label;
+      const count = document.createElement("strong");
+      count.className = "sync-history-stat-value";
+      count.textContent = fmtN(value);
+      const detail = document.createElement("small");
+      detail.className = "sync-history-stat-note";
+      detail.textContent = note;
+      card.append(title, count, detail);
+      summary.appendChild(card);
+    }
 
     if (!logs.length) {
       const row = document.createElement("tr");
       const cell = document.createElement("td");
-      cell.colSpan = 9;
-      cell.textContent = "Sync attempts will appear here.";
+      cell.colSpan = 7;
+      cell.className = "sync-history-empty";
+      cell.textContent = "Sync attempts will appear here after your first sync.";
       row.appendChild(cell);
       body.appendChild(row);
       return;
@@ -13384,31 +4797,82 @@ async function renderSyncHistory() {
 
     for (const log of logs) {
       const row = document.createElement("tr");
-      const addCell = (value, className = "") => {
+      const addCell = (value, className = "", label = "") => {
         const cell = document.createElement("td");
         if (className) cell.className = className;
+        if (label) cell.dataset.label = label;
         cell.textContent = value;
         row.appendChild(cell);
         return cell;
       };
-      addCell(_formatSyncHistoryTime(log.startedAt));
-      addCell(_formatSyncHistoryTime(log.finishedAt));
 
-      const deviceCell = addCell("");
-      deviceCell.className = "sync-history-device";
+      const timeCell = addCell("", "sync-history-time", "Time");
+      for (const entryData of [
+        {
+          label: "Started",
+          value: log.startedAt
+            ? _formatSyncHistoryTime(log.startedAt)
+            : "Not recorded",
+          dateTime: log.startedAt,
+        },
+        {
+          label: "Finished",
+          value: log.finishedAt
+            ? _formatSyncHistoryTime(log.finishedAt)
+            : log.status === "in_progress"
+              ? "In progress"
+              : "Not recorded",
+          dateTime: log.finishedAt,
+        },
+        {
+          label: "Duration",
+          value: _formatSyncHistoryDuration(log),
+        },
+        {
+          label: "How long ago",
+          value: _formatSyncHistoryAge(log.finishedAt || log.startedAt),
+        },
+      ]) {
+        const entry = document.createElement("div");
+        entry.className = "sync-history-time-entry";
+        const caption = document.createElement("span");
+        caption.className = "sync-history-time-label";
+        caption.textContent = entryData.label;
+        const value = document.createElement(
+          entryData.dateTime ? "time" : "span",
+        );
+        value.className = "sync-history-time-value";
+        value.textContent = entryData.value;
+        if (entryData.dateTime) {
+          const parsed = new Date(entryData.dateTime);
+          if (Number.isFinite(parsed.getTime()))
+            value.dateTime = parsed.toISOString();
+        }
+        entry.append(caption, value);
+        timeCell.appendChild(entry);
+      }
+
+      const deviceCell = addCell("", "sync-history-device", "Device");
       const deviceName = document.createElement("strong");
       deviceName.textContent = log.deviceName || "This device";
       const deviceId = document.createElement("small");
       deviceId.textContent = log.deviceId || "Device ID unavailable";
       deviceCell.append(deviceName, deviceId);
 
-      addCell(
+      const activityCell = addCell("", "sync-history-activity", "Activity");
+      const direction = document.createElement("span");
+      direction.className = "sync-history-direction";
+      direction.dataset.direction = log.direction || "unknown";
+      direction.textContent =
         log.direction === "pull"
           ? "Download"
           : log.direction === "push"
             ? "Upload"
-            : log.direction || "Unknown",
-      );
+            : log.direction || "Unknown";
+      const syncType = document.createElement("small");
+      syncType.textContent = _formatSyncHistoryType(log);
+      activityCell.append(direction, syncType);
+
       const synced = Object.entries(log.collectionCounts || {})
         .filter(([, count]) => Number(count) > 0)
         .map(([collection, count]) => `${collection} (${count})`)
@@ -13418,15 +4882,27 @@ async function renderSyncHistory() {
           (log.collections && log.collections.length
             ? log.collections.join(", ")
             : "No records changed"),
+        "sync-history-changed",
+        "Data changed",
       );
-      const recordSummary =
+      const recordCell = addCell("", "sync-history-records", "Records");
+      const recordCount = document.createElement("strong");
+      recordCount.textContent =
         log.direction === "pull"
-          ? `${Number(log.recordsProcessed) || 0} applied / ${Number(log.recordsTotal) || 0} read`
-          : `${Number(log.recordsProcessed) || 0} uploaded / ${Number(log.recordsTotal) || 0} queued`;
-      addCell(
-        recordSummary +
-          (log.recordsFailed ? ` · ${log.recordsFailed} failed` : ""),
-      );
+          ? `${Number(log.recordsProcessed) || 0} applied`
+          : `${Number(log.recordsProcessed) || 0} uploaded`;
+      const recordDetail = document.createElement("small");
+      recordDetail.textContent =
+        log.direction === "pull"
+          ? `${Number(log.recordsTotal) || 0} read`
+          : `${Number(log.recordsTotal) || 0} queued`;
+      recordCell.append(recordCount, recordDetail);
+      if (log.recordsFailed) {
+        const failed = document.createElement("small");
+        failed.className = "sync-history-records-failed";
+        failed.textContent = `${log.recordsFailed} failed`;
+        recordCell.appendChild(failed);
+      }
 
       let status = log.status || "unknown";
       const age = Date.now() - Date.parse(log.startedAt);
@@ -13436,16 +4912,91 @@ async function renderSyncHistory() {
         age > 15 * 60 * 1000
       )
         status = "interrupted";
-      const statusCell = addCell("");
+      const statusCell = addCell("", "sync-history-result", "Result");
       const badge = document.createElement("span");
       badge.className = "sync-history-status";
       badge.dataset.status = status;
-      badge.textContent = status.replace("_", " ");
-      statusCell.appendChild(badge);
+      badge.textContent = status.replace(/[_-]+/g, " ");
+      const expandable =
+        ["partial", "failed", "blocked", "interrupted"].includes(status) ||
+        Boolean(log.error) ||
+        Number(log.recordsFailed) > 0;
+      if (expandable) {
+        const details = document.createElement("details");
+        details.className = "sync-history-failure";
+        const toggle = document.createElement("summary");
+        toggle.append(badge);
+        const action = document.createElement("span");
+        action.className = "sync-history-failure-action";
+        action.textContent = "Details";
+        toggle.appendChild(action);
+        details.appendChild(toggle);
 
-      addCell(_formatSyncHistoryDuration(log));
-      const errorCell = addCell(log.error || "", "sync-history-error");
-      if (log.error) errorCell.title = log.error;
+        const content = document.createElement("div");
+        content.className = "sync-history-failure-content";
+        if (log.error) {
+          const error = document.createElement("p");
+          error.className = "sync-history-failure-message";
+          error.textContent = log.error;
+          content.appendChild(error);
+        }
+        if (Number(log.recordsFailed) > 0) {
+          const count = document.createElement("p");
+          count.className = "sync-history-failure-count";
+          count.textContent = `${Number(log.recordsFailed)} record(s) failed`;
+          content.appendChild(count);
+        }
+
+        const failures = Array.isArray(log.failureDetails)
+          ? log.failureDetails.filter(
+              (detail) => detail && typeof detail === "object",
+            )
+          : [];
+        if (failures.length) {
+          const list = document.createElement("ul");
+          list.className = "sync-history-failure-list";
+          for (const failure of failures) {
+            const item = document.createElement("li");
+            const descriptor = [
+              failure.collection,
+              failure.operation,
+              failure.recordKey,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            if (descriptor) {
+              const label = document.createElement("strong");
+              label.textContent = descriptor;
+              item.appendChild(label);
+            }
+            if (failure.error) {
+              const message = document.createElement("p");
+              message.textContent = failure.error;
+              item.appendChild(message);
+            }
+            list.appendChild(item);
+          }
+          content.appendChild(list);
+        }
+        if (Number(log.failureDetailsOmitted) > 0) {
+          const omitted = document.createElement("p");
+          omitted.className = "sync-history-failure-count";
+          omitted.textContent = `${Number(log.failureDetailsOmitted)} additional failure(s) not shown`;
+          content.appendChild(omitted);
+        }
+        if (!content.childElementCount) {
+          const unavailable = document.createElement("p");
+          unavailable.className = "sync-history-failure-message";
+          unavailable.textContent =
+            "No detailed failure information was recorded for this attempt.";
+          content.appendChild(unavailable);
+        }
+        details.appendChild(content);
+        statusCell.appendChild(details);
+      } else {
+        statusCell.appendChild(badge);
+      }
+
       body.appendChild(row);
     }
   } catch (error) {
@@ -13533,12 +5084,12 @@ function closePastSessionSheet() {
   if (s) s.classList.remove("open");
 }
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════════
 // FULL SCHEMA REBUILD - clears the LOCAL database only and recreates
 // it clean. Cloud data (Firebase) is left untouched on purpose, so a
 // corrupted local database can always be recovered afterward with
 // "Pull cloud to local" in Settings. Only accessible to Super User.
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════════
 async function resetAndRebuildDB() {
   if (getFirebaseEnv() === "development") {
     toast(
@@ -13578,8 +5129,6 @@ async function resetAndRebuildDB() {
       STORES.BDAYS,
       STORES.TYPES,
       STORES.WISHLIST,
-      STORES.DUPLICATE_REVIEWS,
-      STORES.DUPLICATE_REVIEW_EVENTS,
     ]);
     console.log("[DB] All local stores cleared");
 
@@ -13618,12 +5167,11 @@ async function resetAndRebuildDB() {
 }
 window.resetAndRebuildDB = resetAndRebuildDB;
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════════════
 // DEVELOPMENT SEED DATA
-// Realistic dummy items/sales/wishlist/finance records used ONLY to
-// populate the Development environment's own database. Never runs
-// against production - see the guards in rebuildDevDatabaseWithSeed().
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// Realistic dummy items/sales/wishlist/finance records used only by the
+// isolated Development database or an explicit Staging seed reset.
+// ═══════════════════════════════════════════════════════════════════
 const DEV_SEED_STANDARD_ITEMS = [
   // Clothes
   {
@@ -13634,15 +5182,6 @@ const DEV_SEED_STANDARD_ITEMS = [
     buy: 450,
     sell: 800,
     qty: 22,
-  },
-  {
-    type: "Clothes",
-    code: "CL-001",
-    name: "Men's Polo Shirt - Blue (duplicate fixture)",
-    notes: "Duplicate seed record for testing the Inventory review workflow",
-    buy: 450,
-    sell: 800,
-    qty: 4,
   },
   {
     type: "Clothes",
@@ -14049,7 +5588,7 @@ async function seedDevDatabase(options = {}) {
   }
   _selectedPurchaseBudgetId = purchaseBudgets.active.id;
 
-  // â”€â”€ Standard items â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Standard items ──────────────────────────────────────────────
   for (const s of DEV_SEED_STANDARD_ITEMS) {
     const profit = s.sell - s.buy;
     const id = await dbAdd("items", {
@@ -14077,7 +5616,7 @@ async function seedDevDatabase(options = {}) {
     });
   }
 
-  // â”€â”€ Performance and boundary fixtures â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Performance and boundary fixtures ─────────────────────
   for (let index = 1; index <= 300; index += 1) {
     const quantity =
       index % 20 === 0 ? 999999 : index % 11 === 0 ? 0 : (index * 7) % 120;
@@ -14102,129 +5641,7 @@ async function seedDevDatabase(options = {}) {
     });
   }
 
-  // â”€â”€ Duplicate Manager fixtures (120 products + 30 unlinked sales) â”€â”€
-  // Development-only families cover exact codes, code formatting, typos,
-  // variant differences, and off-stock items for duplicate-review testing.
-  for (let pair = 1; pair <= 60; pair += 1) {
-    const padded = String(pair).padStart(3, "0");
-    const buy = 500 + pair * 7;
-    const sell = buy + 180 + (pair % 5) * 20;
-    let codeA;
-    let codeB;
-    let nameA;
-    let nameB;
-    let variantA = "";
-    let variantB = "";
-    let isDifferentVariant = false;
-
-    if (pair <= 20) {
-      codeA = "DUP-E-" + padded;
-      codeB = codeA;
-      nameA = "Exact Match Product " + padded;
-      nameB = "Exact Match " + padded + " (alternate entry)";
-      variantA = pair % 3 === 0 ? "750ml" : "Standard";
-      variantB = variantA;
-    } else if (pair <= 40) {
-      codeA = "DUP-F-" + padded;
-      codeB = "DUPF" + padded;
-      nameA = "Code Format Product " + padded;
-      nameB = "Code Format " + padded;
-      variantA = pair % 2 === 0 ? "1l" : "Standard";
-      variantB = variantA;
-    } else if (pair <= 50) {
-      codeA = "DUP-N-" + padded;
-      codeB = "DUP-N-" + (pair === 50 ? "051" : String(pair + 1).padStart(3, "0"));
-      nameA = "Near Code Product " + padded;
-      nameB = "Near Code Product " + padded;
-      variantA = "Standard";
-      variantB = "Standard";
-    } else {
-      codeA = "DUP-V-" + padded;
-      codeB = codeA;
-      nameA = "Variant Jug " + (pair % 2 === 0 ? "750ml" : "3 tier");
-      nameB = "Variant Jug " + (pair % 2 === 0 ? "1.5l" : "4 tier");
-      variantA = pair % 2 === 0 ? "750ml" : "3 tier";
-      variantB = pair % 2 === 0 ? "1.5l" : "4 tier";
-      isDifferentVariant = true;
-    }
-
-    const common = {
-      type: pair <= 20 ? "General" : pair <= 40 ? "Household" : pair <= 50 ? "Plastics" : "Cosmetics",
-      notes: "Development duplicate fixture " + padded + " for Duplicate Manager review",
-      buyPrice: buy,
-      sellPrice: sell,
-      profit: sell - buy,
-      isRecord: false,
-      createdAt: new Date(now.getTime() - pair * 30000).toISOString(),
-    };
-    const idA = await dbAdd("items", {
-      ...common,
-      code: codeA,
-      name: nameA,
-      variant: variantA,
-      hasVariants: !!variantA && variantA !== "Standard",
-      qty: 4 + (pair % 8),
-      source: pair % 6 === 0 ? "off-stock-sale" : "",
-    });
-    const idB = await dbAdd("items", {
-      ...common,
-      code: codeB,
-      name: nameB,
-      variant: variantB,
-      hasVariants: !!variantB && variantB !== "Standard",
-      qty: pair % 4 === 0 ? 4 + (pair % 8) : 1 + (pair % 6),
-      source: "",
-      incomplete: isDifferentVariant,
-    });
-
-    if (pair <= 30) {
-      soldItems.push({
-        id: idA,
-        code: codeA,
-        name: nameA,
-        type: common.type,
-        buyPrice: buy,
-        sellPrice: sell,
-        size: variantA,
-      });
-    }
-  }
-
-  for (let index = 1; index <= 30; index += 1) {
-    const itemCode = "DUP-E-" + String(((index - 1) % 20) + 1).padStart(3, "0");
-    const saleDate = seedDate(index % 12);
-    saleDate.setHours(8 + (index % 9), (index * 7) % 60, 0, 0);
-    await dbAdd("sales", {
-      itemId: null,
-      itemFbId: null,
-      itemCode,
-      itemName: "Unlinked duplicate fixture " + String(index).padStart(3, "0"),
-      qty: 1 + (index % 4),
-      buyPrice: 500,
-      sellPrice: 680,
-      priceUsed: 680,
-      actualPrice: 680,
-      revenue: (1 + (index % 4)) * 680,
-      profit: (1 + (index % 4)) * 180,
-      overridden: false,
-      paymentMethod: index % 2 ? "cash" : "mpesa",
-      soldBy: ["onchari", "vanice", "trevor"][index % 3],
-      businessDate: _seedLocalDateStr(saleDate),
-      date: saleDate.toISOString(),
-      _unresolvedRefs: [
-        {
-          field: "itemId",
-          fbField: "itemFbId",
-          value: null,
-          fbValue: null,
-          kind: "item",
-          label: "item",
-        },
-      ],
-    });
-  }
-
-  // â”€â”€ Footwear items + per-size stock â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Footwear items + per-size stock ─────────────────────────────
   for (const s of DEV_SEED_SHOE_ITEMS) {
     const totalQty = s.sizes.reduce((t, sz) => t + sz.qty, 0);
     const pid = await dbAdd("items", {
@@ -14265,7 +5682,7 @@ async function seedDevDatabase(options = {}) {
     }
   }
 
-  // â”€â”€ Sales history - last 21 days, varied volume, occasional price overrides â”€â”€
+  // ── Sales history - last 21 days, varied volume, occasional price overrides ──
   const paymentCycle = ["cash", "cash", "cash", "mpesa"];
   let saleSeq = 0;
   const salesByBusinessDate = new Map();
@@ -14327,7 +5744,7 @@ async function seedDevDatabase(options = {}) {
     }
   }
 
-  // â”€â”€ Business day history with one currently open development day â”€â”€
+  // ── Business day history with one currently open development day ──
   if (!preserveSales) for (let dayOffset = 20; dayOffset >= 0; dayOffset--) {
     const date = seedDate(dayOffset);
     const businessDate = _seedLocalDateStr(date);
@@ -14371,7 +5788,7 @@ async function seedDevDatabase(options = {}) {
     });
   }
 
-  // â”€â”€ Wishlist entries â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Wishlist entries ─────────────────────────────────────────────
   const wishNames = [
     "Solar Lamp - Rechargeable",
     "School Bag - Junior",
@@ -14713,7 +6130,7 @@ async function seedDevDatabase(options = {}) {
   localStorage.setItem(KEY_WISHLIST_SAVED_LISTS, JSON.stringify(savedLists));
   localStorage.setItem(KEY_WISHLIST_SUPPLIERS, JSON.stringify(wishSuppliers));
 
-  // â”€â”€ Finance entries â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Finance entries ──────────────────────────────────────────────
   const financeSeed = [
     {
       type: "injection",
@@ -14751,14 +6168,6 @@ async function seedDevDatabase(options = {}) {
       description: "Restock working capital",
       daysAgo: 1,
     },
-    {
-      ledgerType: "customer_deposit",
-      amount: 3000,
-      description: "Seed customer deposit",
-      party: "Amina Wanjiku",
-      reference: "DEP-AMINA-001",
-      daysAgo: 7,
-    },
   ];
   for (const f of financeSeed) {
     const d = new Date(now);
@@ -14769,27 +6178,18 @@ async function seedDevDatabase(options = {}) {
         : f.type === "withdrawal"
           ? "cash_drawer"
           : "general";
-    const ledgerType = f.ledgerType || null;
     await dbAdd("finances", {
-      type: ledgerType ? "ledger_entry" : f.type,
-      ...(ledgerType ? { ledgerType } : {}),
-      ...(ledgerType
-        ? { accountingEffects: businessLedgerEffects(ledgerType, f.amount) }
-        : {}),
+      type: f.type,
       amount: f.amount,
       description: f.description,
-      category: ledgerType ? ledgerType : cat,
+      category: cat,
       date: _seedLocalDateStr(d),
       createdAt: d.toISOString(),
       createdBy: "system",
-      account: "cash",
-      paymentMethod: "cash",
-      ...(f.party ? { party: f.party } : {}),
-      ...(f.reference ? { reference: f.reference } : {}),
     });
   }
 
-  // â”€â”€ Customer credit ledger â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Customer credit ledger ───────────────────────────────────────
   const customerSeeds = [
     {
       customerId: "C-0001",
@@ -14963,8 +6363,6 @@ async function _ensureDevSeedDataCurrent() {
     STORES.FINANCES,
     STORES.TYPES,
     STORES.WISHLIST,
-    STORES.DUPLICATE_REVIEWS,
-    STORES.DUPLICATE_REVIEW_EVENTS,
     STORES.PURCHASE_BUDGETS,
     "customers",
     "customer_txns",
@@ -14973,13 +6371,6 @@ async function _ensureDevSeedDataCurrent() {
     "sync_queue",
     "sync_dead_letters",
     "sync_audit",
-    "dup_settings",
-    "dup_exceptions",
-    "dup_groups",
-    "dup_decisions",
-    "dup_tasks",
-    "dup_audit",
-    "dup_journal",
   ]);
 
   await loadTypes();
@@ -15016,7 +6407,7 @@ async function _ensureDevSeedDataCurrent() {
 }
 window.ensureDevSeedDataCurrent = _ensureDevSeedDataCurrent;
 
-// â”€â”€ Rebuild the Development database with fresh sample data â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Rebuild the Development database with fresh sample data ─────────
 // Hard-guarded: refuses to run unless the app is actually in the
 // Development environment AND the currently-open database is the
 // dev-suffixed one - a rebuild here can never reach production data.
@@ -15055,8 +6446,6 @@ async function rebuildDevDatabaseWithSeed() {
       STORES.FINANCES,
       STORES.TYPES,
       STORES.WISHLIST,
-      STORES.DUPLICATE_REVIEWS,
-      STORES.DUPLICATE_REVIEW_EVENTS,
       STORES.PURCHASE_BUDGETS,
       "customers",
       "customer_txns",
@@ -15065,13 +6454,6 @@ async function rebuildDevDatabaseWithSeed() {
       "sync_queue",
       "sync_dead_letters",
       "sync_audit",
-      "dup_settings",
-      "dup_exceptions",
-      "dup_groups",
-      "dup_decisions",
-      "dup_tasks",
-      "dup_audit",
-      "dup_journal",
     ]);
     if (db.objectStoreNames.contains("sync_meta")) {
       await dbDelete("sync_meta", "stock_ledger_migration");
@@ -15136,6 +6518,96 @@ async function rebuildDevDatabaseWithSeed() {
 }
 window.rebuildDevDatabaseWithSeed = rebuildDevDatabaseWithSeed;
 
+async function rebuildStagingDatabaseWithSeed() {
+  if (
+    getFirebaseEnv() !== "staging" ||
+    DB_NAME !== "InventoryApp_staging" ||
+    currentUser?.role !== "super"
+  ) {
+    toast(
+      "Error: Sample data can only be loaded into this device's Staging database by a super user",
+      "err",
+    );
+    return;
+  }
+
+  const input = prompt(
+    "RESET LOCAL STAGING DATABASE\n\n" +
+      "This permanently replaces the local Staging database on this device " +
+      "with the Development sample dataset. Unsent local Staging changes " +
+      "will be removed.\n\n" +
+      "Staging cloud data is not deleted. The sample changes may sync to " +
+      "Staging only; Production is blocked.\n\n" +
+      "Type SEED to confirm:",
+  );
+  if (input !== "SEED") {
+    toast("Staging seed reset cancelled", "");
+    return;
+  }
+
+  try {
+    toast("Rebuilding local Staging data...", "");
+    await _withSyncLock(() =>
+      _withSyncLease(async () => {
+        await DB.clearAll([
+          STORES.ITEMS,
+          STORES.SALES,
+          STORES.SIZES,
+          STORES.FINANCES,
+          STORES.BDAYS,
+          STORES.TYPES,
+          STORES.WISHLIST,
+          STORES.PURCHASE_BUDGETS,
+          "customers",
+          "customer_txns",
+          "stock_moves",
+          "photos",
+          "sync_queue",
+          "sync_dead_letters",
+          "sync_audit",
+          "deleted_sales",
+          "deleted_finances",
+        ]);
+        for (const entry of await dbAll("sync_meta")) {
+          if (String(entry.key || "").startsWith("sync-log:"))
+            await dbDelete("sync_meta", entry.key);
+        }
+
+        allItems = [];
+        activeDay = null;
+        types = [];
+        _selectedWishlistIds.clear();
+        _activeWishlistView = "main";
+        clearAllPhotoCache();
+        _clearAllDayReconKeys();
+
+        await loadTypes();
+        await seedDevDatabase();
+        await runStockLedgerMigrationCutover();
+        await loadActiveDay();
+      }),
+    );
+
+    allItems = await dbAll("items");
+    await enrichShoeItems(allItems);
+    await renderList();
+    await renderDashboard();
+    updateHeader();
+    await updateLowStockBadge();
+    await renderWishlistPage();
+    await renderPurchaseBudget();
+    await renderDaySessionsList();
+    renderDayState();
+    await renderSyncHistory();
+    updateSyncDot();
+    toast("Local Staging database rebuilt with sample data.", "ok");
+  } catch (error) {
+    toast("Error: Staging seed reset failed: " + error.message, "err");
+    console.error("[STAGING SEED]", error);
+  }
+}
+window.rebuildStagingDatabaseWithSeed = rebuildStagingDatabaseWithSeed;
+
 async function resetAllData() {
   if (getFirebaseEnv() === "development") {
     toast(
@@ -15160,7 +6632,7 @@ async function resetAllData() {
     await _clearIndexedDbStores();
     console.log("[RESET] IndexedDB cleared");
 
-    // â”€â”€ 2. Clear Firebase if connected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── 2. Clear Firebase if connected ────────────────────────────
     if (fbReady && fbDb) {
       try {
         await _deleteFirebaseCollections(_FB_COLLECTIONS);
@@ -15174,12 +6646,12 @@ async function resetAllData() {
       }
     }
 
-    // â”€â”€ 3. Reset in-memory state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── 3. Reset in-memory state ──────────────────────────────────
     allItems = [];
     activeDay = null;
     clearAllPhotoCache();
 
-    // â”€â”€ 4. Reset localStorage (keep session + preferences) â”€â”€â”€â”€â”€â”€â”€
+    // ── 4. Reset localStorage (keep session + preferences) ───────
     const keep = {
       [KEY_SESSION]: localStorage.getItem(KEY_SESSION),
       [KEY_FIREBASE_ENV]: localStorage.getItem(KEY_FIREBASE_ENV),
@@ -15191,7 +6663,7 @@ async function resetAllData() {
     });
     _clearAllDayReconKeys();
 
-    // â”€â”€ 5. Reload default types + refresh UI â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── 5. Reload default types + refresh UI ─────────────────────
     await loadTypes();
     renderList();
     renderDashboard();
@@ -15225,8 +6697,6 @@ const _DATA_STORES = [
   "photos",
   "customers",
   "customer_txns",
-  "duplicate_reviews",
-  "duplicate_review_events",
   "sales_cart_drafts",
   "sync_queue",
   "sync_meta",
@@ -15430,7 +6900,7 @@ window.clearCloudData = clearCloudData;
 window.clearBothLocalAndCloud = clearBothLocalAndCloud;
 window.clearAppCacheAndReload = clearAppCacheAndReload;
 
-// Firebase sync engine is provided by plugins/sync-core/src/sync-engine.js.
+// Firebase sync engine is provided by Sync_Core_plugin/src/sync-engine.js.
 
 function clearDayTabLocks() {
   document
@@ -15448,7 +6918,7 @@ let activeDay = null;
 let dayCheckTimer = null;
 let _warned1145 = null; // date string of the last 11:45 PM warning shown
 
-// â”€â”€ DATE / TIME HELPERS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── DATE / TIME HELPERS ──────────────────────────────────────────────
 function todayDateStr() {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Africa/Nairobi",
@@ -15505,7 +6975,6 @@ function _businessDaySalesTotals(sales) {
     unknownProfit: 0,
   };
   for (const sale of sales) {
-    if (sale.cancelled || sale.status === "cancelled") continue;
     const rawQty = sale.qty;
     const qty =
       rawQty == null || rawQty === ""
@@ -15565,7 +7034,6 @@ function _saleHasPaymentMethod(sale, method) {
 function _businessDayPaymentTotals(sales, method) {
   const totals = { revenue: 0, unknownRevenue: 0 };
   for (const sale of sales) {
-    if (sale.cancelled || sale.status === "cancelled") continue;
     if (Array.isArray(sale.paymentBreakdown)) {
       const amount = sale.paymentBreakdown
         .filter((entry) => entry && entry.method === method)
@@ -15588,7 +7056,7 @@ function _unknownSalesLabel(count) {
   return `Unavailable for ${count} sale${count === 1 ? "" : "s"}`;
 }
 
-// â”€â”€ LOAD ACTIVE DAY ON APP START â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── LOAD ACTIVE DAY ON APP START ─────────────────────────────────────
 // Called once at startup. Finds or creates today's day record.
 // Also locks any past days that were left OPEN or CLOSED overnight.
 async function loadActiveDay() {
@@ -15620,7 +7088,7 @@ async function refreshDayTab() {
   renderDaySessionsList();
 }
 
-// â”€â”€ CREATE A NEW DAY RECORD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── CREATE A NEW DAY RECORD ──────────────────────────────────────────
 async function createDayRecord(dateStr) {
   const id = await dbAdd("business_days", {
     businessDate: dateStr,
@@ -15639,7 +7107,7 @@ async function createDayRecord(dateStr) {
   return await dbGet("business_days", id);
 }
 
-// â”€â”€ GET BUSINESS DAY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── GET BUSINESS DAY ─────────────────────────────────────────────────
 async function getBusinessDay(dateStr) {
   const all = await dbAll("business_days");
   return (
@@ -15647,7 +7115,7 @@ async function getBusinessDay(dateStr) {
   );
 }
 
-// â”€â”€ OPEN DAY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── OPEN DAY ─────────────────────────────────────────────────────────
 async function openDay() {
   const today = todayDateStr();
   let bday = await getBusinessDay(today);
@@ -15666,28 +7134,14 @@ async function openDay() {
 
   if (!bday.opened_at) {
     // First open of the day - snapshot opening stock value
-    const [items, shoeSizes, stockMoves] = await Promise.all([
+    const [items, shoeSizes] = await Promise.all([
       dbAll("items"),
       dbAll("shoe_sizes"),
-      dbAll("stock_moves"),
     ]);
-    const stockQuantitySnapshot = buildStockQuantitySnapshot(
-      items,
-      shoeSizes,
-      stockMoves,
-    );
-    const openingStock = businessLedgerStockValue(
-      items,
-      shoeSizes,
-      stockQuantitySnapshot,
-    );
+    const openingStock = businessLedgerStockValue(items, shoeSizes);
     bday.openingStockCost = openingStock.value;
     bday.openingStockUnknownCostCount = openingStock.unknownCostCount;
-    bday.openingStockRetail = businessLedgerStockRetailValue(
-      items,
-      shoeSizes,
-      stockQuantitySnapshot,
-    );
+    bday.openingStockRetail = businessLedgerStockRetailValue(items, shoeSizes);
   }
 
   bday.status = "OPEN";
@@ -15707,7 +7161,7 @@ async function openDay() {
   );
 }
 
-// â”€â”€ CLOSE DAY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── CLOSE DAY ────────────────────────────────────────────────────────
 async function closeDay() {
   const today = todayDateStr();
   if ((activeDay?.businessDate || activeDay?.business_date) !== today) {
@@ -15728,23 +7182,13 @@ async function closeDay() {
   const revenue = totals.revenue;
   const profit = totals.profit;
   const itemsSold = totals.itemsSold;
-  const [items, shoeSizes, finances, stockMoves] = await Promise.all([
+  const [items, shoeSizes, finances] = await Promise.all([
     dbAll("items"),
     dbAll("shoe_sizes"),
     dbAll("finances"),
-    dbAll("stock_moves"),
   ]);
   const purchases = businessLedgerStockPurchaseSummary(finances, _dayDate);
-  const stockQuantitySnapshot = buildStockQuantitySnapshot(
-    items,
-    shoeSizes,
-    stockMoves,
-  );
-  const closingStock = businessLedgerStockValue(
-    items,
-    shoeSizes,
-    stockQuantitySnapshot,
-  );
+  const closingStock = businessLedgerStockValue(items, shoeSizes);
   const closingStockCost = closingStock.value;
   if (todayDateStr() !== _dayDate) {
     await loadActiveDay();
@@ -15876,7 +7320,7 @@ async function closeDay() {
   document.getElementById("day-summary-sheet").classList.add("open");
 }
 
-// â”€â”€ CONFIRM CLOSE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── CONFIRM CLOSE ────────────────────────────────────────────────────
 async function confirmCloseDay() {
   const today = todayDateStr();
   if ((activeDay?.businessDate || activeDay?.business_date) !== today) {
@@ -15892,23 +7336,13 @@ async function confirmCloseDay() {
   const _dayDate = activeDay.businessDate || activeDay.business_date;
   const daySales = sales.filter((s) => _historySaleDate(s) === _dayDate);
   const totals = _businessDaySalesTotals(daySales);
-  const [items, shoeSizes, finances, stockMoves] = await Promise.all([
+  const [items, shoeSizes, finances] = await Promise.all([
     dbAll("items"),
     dbAll("shoe_sizes"),
     dbAll("finances"),
-    dbAll("stock_moves"),
   ]);
   const purchases = businessLedgerStockPurchaseSummary(finances, _dayDate);
-  const stockQuantitySnapshot = buildStockQuantitySnapshot(
-    items,
-    shoeSizes,
-    stockMoves,
-  );
-  const closingStock = businessLedgerStockValue(
-    items,
-    shoeSizes,
-    stockQuantitySnapshot,
-  );
+  const closingStock = businessLedgerStockValue(items, shoeSizes);
 
   if (todayDateStr() !== _dayDate) {
     await loadActiveDay();
@@ -15943,7 +7377,7 @@ async function confirmCloseDay() {
 
 // cancelCloseDay: handled by day reconciliation flow below
 
-// â”€â”€ BANNER LIVE CLOCK - refresh duration display every minute â”€â”€â”€â”€â”€â”€â”€â”€
+// ── BANNER LIVE CLOCK - refresh duration display every minute ────────
 let _bannerClockTimer = null;
 function startBannerClock() {
   if (_bannerClockTimer) clearInterval(_bannerClockTimer);
@@ -15952,9 +7386,9 @@ function startBannerClock() {
   }, 60000);
 }
 
-// â”€â”€ AUTO SCHEDULER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── AUTO SCHEDULER ───────────────────────────────────────────────────
 // Checks every 30s for time-triggered actions
-// â”€â”€ VOID SALE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── VOID SALE ─────────────────────────────────────────────────────
 async function _deleteLocalRevenueForSale(saleId) {
   const localFin = await dbAll("finances");
   for (const f of localFin) {
@@ -16001,7 +7435,7 @@ async function voidSale(saleId) {
       (sale.itemName || sale.itemCode || "item") +
       '"' +
       (sale.itemSize ? " (Size " + sale.itemSize + ")" : "") +
-      " Ã— " +
+      " × " +
       quantity +
       " for " +
       fmt(sale.revenue || 0) +
@@ -16022,73 +7456,9 @@ async function voidSale(saleId) {
   }
 }
 
-async function buildMissingSaleItemRecovery(sale) {
-  const itemId = Number(sale.itemId);
-  if (!Number.isSafeInteger(itemId) || itemId < 1)
-    throw new Error("The sale has no valid original item ID to recover.");
-  const code = String(sale.itemCode || "").trim();
-  if (!code)
-    throw new Error(
-      "The sale has no product code, so its item cannot be recovered automatically.",
-    );
-  const items = await dbAll("items");
-  const existingIdMatch = items.find(
-    (item) => String(item.id) === String(itemId),
-  );
-  if (existingIdMatch) return { item: existingIdMatch, created: false };
-  const duplicateCore =
-    typeof window !== "undefined" ? window.DuplicateManagerCore : null;
-  const normalizeCode =
-    duplicateCore?.normalizer?.normalizeCode ||
-    ((value) => String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, ""));
-  const normalizedCode = normalizeCode(code);
-  if (
-    items.some(
-      (item) =>
-        normalizeCode(item.code) === normalizedCode,
-    )
-  )
-    throw new Error(
-      "Another item already uses this product code. Resolve the match in Duplicate Manager before voiding.",
-    );
-  const rawSize = sale.itemSize ?? sale.size;
-  const footwearSize =
-    rawSize != null &&
-    String(rawSize).trim() !== "" &&
-    Number.isInteger(Number(rawSize))
-      ? Number(rawSize)
-      : null;
-  const buyPrice = Number(sale.buyPrice);
-  const sellPrice = Number(sale.priceUsed ?? sale.sellPrice);
-  const now = new Date().toISOString();
-  return {
-    item: {
-      id: itemId,
-      code,
-      name: String(sale.itemName || code),
-      type:
-        String(sale.itemType || sale.type || "") ||
-        types[0]?.name ||
-        "Recovered",
-      buyPrice: Number.isFinite(buyPrice) ? Math.max(0, buyPrice) : 0,
-      sellPrice: Number.isFinite(sellPrice) ? Math.max(0, sellPrice) : 0,
-      qty: 0,
-      qtyCache: 0,
-      isRecord: Boolean(sale.isRecord),
-      isShoe: footwearSize != null,
-      hasVariants: false,
-      recoveredFromSaleId: sale.id,
-      createdAt: sale.date || now,
-      updatedAt: now,
-      updatedBy: currentUser ? currentUser.username : "system",
-      ...(sale.itemFbId ? { fbId: String(sale.itemFbId) } : {}),
-    },
-    created: true,
-  };
-}
-
 async function _voidSaleUnlocked(saleId, expectedRevision) {
   let voidCommitted = false;
+  let deleteMarkerFailed = false;
   try {
     const _voidSale = await dbGet("sales", saleId);
     if (!_voidSale) {
@@ -16112,118 +7482,48 @@ async function _voidSaleUnlocked(saleId, expectedRevision) {
       toast("Sale changed while confirming. Reopen it and try again.", "err");
       return;
     }
-    if (sale.cancelled || sale.status === "cancelled") {
-      toast("This sale is already cancelled.", "info");
+    const item = sale.itemId == null ? null : await dbGet("items", sale.itemId);
+    if (sale.itemId != null && !item) {
+      toast("Cannot void sale: original inventory item is missing", "err");
       return;
     }
-    let item = sale.itemId == null ? null : await dbGet("items", sale.itemId);
-    let recoveredMissingItem = false;
-    if (sale.itemId != null && !item) {
-      const restoreMessage = sale.isRecord
-        ? "The original inventory item is missing. Recreate it from this sale's saved product details and then void the sale?"
-        : "The original inventory item is missing. Recreate it from this sale's saved product details and then void the sale? Stock will be restored to the recovered item.";
-      const restoreOriginal = confirm(
-        restoreMessage,
-      );
-      if (!restoreOriginal) {
-        toast(
-          "Sale was not voided. Restore the original item and try again.",
-          "info",
-        );
-        return;
-      }
-      const recovery = await buildMissingSaleItemRecovery(sale);
-      item = recovery.item;
-      recoveredMissingItem = recovery.created;
-    }
-    if (item?.status === "merged")
-      item = await resolveMergedInventoryItem(item);
     let shoeSize = null;
     if (item?.isShoe && (sale.itemSize || sale.size)) {
       const sizes = await getShoeSizes(item.code);
       shoeSize = sizes.find(
-        (record) =>
-          Number(record.size) === Number(sale.itemSize || sale.size),
+        (record) => record.size === parseInt(sale.itemSize || sale.size, 10),
       );
       if (!shoeSize) {
-        if (!recoveredMissingItem) {
-          toast("Cannot void sale: original shoe size is missing", "err");
-          return;
-        }
-        const size = Number(sale.itemSize || sale.size);
-        if (!Number.isInteger(size)) {
-          toast("Cannot recover sale: footwear size is invalid", "err");
-          return;
-        }
-        const codeSize = item.code + "_" + size;
-        const conflictingSize = (await dbAll("shoe_sizes")).find(
-          (record) => record.codeSize === codeSize,
-        );
-        if (conflictingSize) {
-          toast(
-            "Cannot recover sale: the footwear size code is already in use.",
-            "err",
-          );
-          return;
-        }
-        shoeSize = {
-          itemId: item.id,
-          itemCode: item.code,
-          codeSize,
-          size,
-          buyPrice: item.buyPrice,
-          sellPrice: item.sellPrice,
-          qty: 0,
-          qtyCache: 0,
-          isRecord: item.isRecord,
-        };
+        toast("Cannot void sale: original shoe size is missing", "err");
+        return;
       }
     }
-    const saleRecordOnly =
-      sale.isRecord == null
-        ? isStockRecordOnly(item, shoeSize)
-        : Boolean(sale.isRecord);
-    if (sale.qty == null || sale.qty === "") {
-      toast("Cannot void sale: recorded quantity is missing", "err");
-      return;
-    }
-    const restoreQty = Number(sale.qty);
+    const restoreQty = Number(sale.qty == null ? 1 : sale.qty);
     if (!Number.isInteger(restoreQty) || restoreQty < 1) {
       toast("Cannot void sale: recorded quantity is invalid", "err");
       return;
     }
 
-    let stockItem = recoveredMissingItem ? item : null;
-    let stockSize = recoveredMissingItem ? shoeSize : null;
-    if (item && !saleRecordOnly) {
+    let stockItem = null;
+    let stockSize = null;
+    if (item && !item.isRecord) {
       if (shoeSize) {
-        const available =
-          shoeSize.id == null
-            ? 0
-            : await getAvailableStock(
-                { ...shoeSize, isRecord: false },
-                shoeSize.id,
-              );
+        const available = await readableStockQty(shoeSize, shoeSize.id);
         shoeSize.qty = available + restoreQty;
         shoeSize.qtyCache = shoeSize.qty;
         shoeSize.updatedAt = new Date().toISOString();
         const allSizes = await getShoeSizes(item.code);
-        if (!allSizes.includes(shoeSize)) allSizes.push(shoeSize);
         item.qty = allSizes.reduce(
           (total, size) =>
             total +
-            (size === shoeSize ||
-            (shoeSize.id != null &&
-              String(size.id) === String(shoeSize.id))
+            (String(size.id) === String(shoeSize.id)
               ? shoeSize.qty
-              : isStockRecordOnly(item, size)
-                ? 0
-                : Number(size.qty || 0)),
+              : Number(size.qty || 0)),
           0,
         );
         stockSize = shoeSize;
       } else {
-        item.qty = (await getAvailableStock(item)) + restoreQty;
+        item.qty = (await readableStockQty(item)) + restoreQty;
       }
       item.qtyCache = Number(item.qty || 0);
       item.updatedAt = new Date().toISOString();
@@ -16248,29 +7548,38 @@ async function _voidSaleUnlocked(saleId, expectedRevision) {
     await persistSaleVoidAtomically({
       sale,
       item: stockItem,
-      createItem: recoveredMissingItem,
       shoeSize: stockSize,
       restoreQty,
       finances,
       monitorRows,
     });
     voidCommitted = true;
+    try {
+      _rememberDeletedSale(sale);
+    } catch (error) {
+      console.error("[voidSale] delete marker could not be stored", error);
+      deleteMarkerFailed = true;
+    }
     scheduleSync();
     closeSaleDetailSheet();
-    toast("Sale cancelled - stock restored", "ok");
+    toast(
+      deleteMarkerFailed
+        ? "Sale voided and queued for sync, but its local deletion marker could not be saved"
+        : "Sale voided - stock restored",
+      deleteMarkerFailed ? "err" : "ok",
+    );
 
-    // Refresh is best-effort after the atomic sale commit.
+    // Refresh
+    allItems = await dbAll("items");
+    await enrichShoeItems(allItems);
+    renderList();
+    renderDashboard();
+    updateHeader();
+    if (activeDay) updateDayLiveStats();
     try {
-      allItems = await dbAll("items");
-      await enrichShoeItems(allItems);
-      renderList();
-      renderDashboard();
-      updateHeader();
-      if (activeDay) updateDayLiveStats();
       await renderHistoryPage();
-    } catch (refreshError) {
-      console.warn("[voidSale] committed but refresh failed:", refreshError);
-      toast("Sale cancelled - stock restored. Refresh view to sync.", "ok");
+    } catch (_) {
+      /* intentionally ignored */
     }
   } catch (e) {
     console.error("[voidSale]", e);
@@ -16292,7 +7601,7 @@ async function lockBusinessDay(bday) {
   await dbPut("business_days", bday);
 }
 
-// â”€â”€ DAY BANNER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── DAY BANNER ───────────────────────────────────────────────────────
 function updateDayBanner() {
   if (!activeDay) return;
   const {
@@ -16381,7 +7690,7 @@ function updateDayBanner() {
   }
 }
 
-// â”€â”€ LIVE STATS - full cash flow summary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── LIVE STATS - full cash flow summary ─────────────────────────────
 async function updateDayLiveStats() {
   // Always the real calendar date - same as the Dashboard's "Today" filter -
   // so these live figures never drift out of sync with it. (activeDay.businessDate
@@ -16410,7 +7719,7 @@ async function updateDayLiveStats() {
     (e) => (e.date || (e.createdAt || "").split("T")[0]).slice(0, 10) === today,
   );
 
-  // â”€â”€ Sales split by payment method â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Sales split by payment method ──────────────────────────
   const cashSales = daySales.filter((s) => _saleHasPaymentMethod(s, "cash"));
   const mpesaSales = daySales.filter((s) => _saleHasPaymentMethod(s, "mpesa"));
   const dayTotals = _businessDaySalesTotals(daySales);
@@ -16433,7 +7742,7 @@ async function updateDayLiveStats() {
         : 0;
   const salesCount = daySales.length;
 
-  // â”€â”€ Finance entries today â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Finance entries today ──────────────────────────────────
   const sumDayTypes = (types) =>
     dayLedgerEntries
       .filter((entry) => types.includes(entry.ledgerType))
@@ -16444,7 +7753,7 @@ async function updateDayLiveStats() {
   const expenses = sumDayTypes(["expense", "wages", "rent", "damages"]);
   const withdrawn = sumDayTypes(["withdrawal", "personal_usage"]);
 
-  // â”€â”€ Cash position â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Cash position ──────────────────────────────────────────
   const opening = _getDayRecon(today)?.opening;
   const cashAtHand =
     opening == null
@@ -16466,7 +7775,7 @@ async function updateDayLiveStats() {
   const totalIn = cashFlows.moneyIn;
   const totalOut = cashFlows.moneyOut;
 
-  // â”€â”€ Populate UI â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Populate UI ────────────────────────────────────────────
   const set = (id, v) => {
     const el = document.getElementById(id);
     if (el) el.textContent = v;
@@ -16615,7 +7924,7 @@ async function updateDayLiveStats() {
           : "var(--red)",
   );
 
-  // â”€â”€ Sales + Finance transactions list â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Sales + Finance transactions list ─────────────────────
   const sl = document.getElementById("day-sales-list");
   if (sl) {
     // Merge sales and finance entries into one timeline
@@ -16680,7 +7989,7 @@ async function updateDayLiveStats() {
   }
 }
 
-// â”€â”€ PAST SESSIONS LIST â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── PAST SESSIONS LIST ────────────────────────────────────────────────
 async function renderDaySessionsList() {
   const all = await dbAll("business_days");
   const today = todayDateStr();
@@ -16775,7 +8084,7 @@ async function renderDaySessionsList() {
     .join("");
 }
 
-// â”€â”€ View past session detail â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── View past session detail ──────────────────────────────────────────
 async function viewPastSession(id) {
   try {
     const bday = await dbGet("business_days", id);
@@ -16815,7 +8124,7 @@ async function viewPastSession(id) {
                 ? (BUSINESS_LEDGER_ACCOUNTS[
                     normalizeBusinessLedgerAccount(entry.fromAccount)
                   ] || "Unassigned") +
-                  " â†’ " +
+                  " → " +
                   (BUSINESS_LEDGER_ACCOUNTS[
                     normalizeBusinessLedgerAccount(entry.toAccount)
                   ] || "Unassigned")
@@ -16828,7 +8137,7 @@ async function viewPastSession(id) {
               .join(" · ");
             const sign =
               movement === 0
-                ? "â†” "
+                ? "↔ "
                 : movement > 0
                   ? "+ "
                   : "− ";
@@ -16968,138 +8277,25 @@ async function exportPastSessionTransactions(date) {
   }
 }
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 // RESTOCK
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-async function toggleRestock() {
-  const panel = document.getElementById("restock-panel");
-  if (!panel) return;
-  const detailId = currentDetailId;
-  const item = detailId ? await dbGet("items", detailId) : null;
-  if (detailId !== currentDetailId) return;
-  if (item?.isShoe) {
-    toast("Pick a size from the grid, then restock that size", "err");
-    return;
-  }
-  panel.style.display = panel.style.display === "none" ? "block" : "none";
-  if (panel.style.display !== "block") return;
-  const stock = item ? await getAvailableStock(item) : 0;
-  if (detailId !== currentDetailId) return;
-  panel.dataset.stock = String(stock);
-  panel.dataset.stockUnit = " pcs";
-  const currentStockEl = document.getElementById("restock-current-stock");
-  if (currentStockEl) currentStockEl.textContent = fmtN(stock) + " pcs";
-  const buyEl = document.getElementById("restock-buy");
-  const sellEl = document.getElementById("restock-sell");
-  const qtyEl = document.getElementById("restock-qty");
-  if (item && buyEl)
-    buyEl.value = item.buyPrice ?? item.buy ?? item.defaultBuy ?? "";
-  if (item && sellEl)
-    sellEl.value = item.sellPrice ?? item.sell ?? item.defaultSell ?? "";
-  if (qtyEl) qtyEl.value = "";
-  updateRestockPreview();
-  updateDetailRestockBtnLabel();
-  (qtyEl || buyEl)?.focus();
-}
+// ═══════════════════════════════════════════════════════════
 
-function updateDetailRestockBtnLabel() {
-  const btn = document.getElementById("detail-restock-btn");
-  if (!btn) return;
-  const sizeEl = document.getElementById("sh-size");
-  const sizeText = sizeEl ? (sizeEl.textContent || "").trim() : "";
-  const hasSize = sizeText && sizeText !== "-";
-  btn.textContent = hasSize ? "RESTOCK (" + sizeText + ")" : "RESTOCK";
-}
 
-async function confirmRestock() {
-  const restockBtn = document.getElementById("detail-restock-btn");
-  if (restockBtn) {
-    restockBtn.disabled = true;
-    restockBtn.style.opacity = "0.5";
-  }
-  try {
-    const qty = parseInt(document.getElementById("restock-qty").value);
-    if (!Validate.restockQty(qty, "restock-qty")) return;
-    const buyRaw = Input.money("restock-buy");
-    const sellRaw = Input.money("restock-sell");
-    if (buyRaw !== null && buyRaw < 0)
-      return Validate.fail("Invalid buy price", "restock-buy");
-    if (sellRaw !== null && sellRaw < 0)
-      return Validate.fail("Invalid sell price", "restock-sell");
-    const item = await dbGet("items", currentDetailId);
-    if (!item) {
-      toast("Warning: Item not found", "err");
-      return;
-    }
-    if (item.isShoe) {
-      toast("Restock a shoe size from the size list", "err");
-      return;
-    }
-    const result = await persistStandardItemRestock({
-      item,
-      quantity: qty,
-      buyPrice: buyRaw,
-      sellPrice: sellRaw,
-      refId: `restock:${item.id}:${_syncUuid()}`,
-      actor: currentUser ? currentUser.username : "system",
-    });
-    scheduleSync();
-    const set = (id, val) => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = val;
-    };
-    set("sh-buy", fmt(item.buyPrice || item.buy || 0));
-    set("sh-sell", fmt(item.sellPrice || item.sell || 0));
-    set("sh-qty", item.qty + " pcs");
-    const currentStockEl = document.getElementById("restock-current-stock");
-    if (currentStockEl)
-      currentStockEl.textContent = fmtN(item.qty) + " pcs";
-    const panelEl = document.getElementById("restock-panel");
-    if (panelEl) {
-      panelEl.dataset.stock = String(item.qty);
-      panelEl.style.display = "none";
-    }
-    updateRestockPreview();
-    allItems = await dbAll("items");
-    await enrichShoeItems(allItems);
-    renderList();
-    renderDashboard();
-    updateHeader();
-    updateLowStockBadge();
-    await renderStockMonitorSummary();
-    if (_activeInventoryTab === "stock-control")
-      await renderStockMonitor();
-    toast("Added " + qty + " pcs to " + (item.name || item.code), "ok");
-  } catch (e) {
-    console.error("[confirmRestock]", e);
-    toast("Warning: Restock failed: " + e.message, "err");
-  } finally {
-    if (restockBtn) {
-      restockBtn.disabled = false;
-      restockBtn.style.opacity = "";
-    }
-  }
-}
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+
+
+
+// ═══════════════════════════════════════════════════════════
 // LOW STOCK BADGE IN HEADER
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-async function updateLowStockBadge() {
-  try {
-    const items = await dbAll("items");
-    const badge = document.getElementById("low-stock-badge");
-    // low stock badge removed from header
-  } catch (e) {
-    console.error("[updateLowStockBadge]", e);
-    toast("Error: " + e.message, "err");
-  }
-}
+// ═══════════════════════════════════════════════════════════
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+
+// ═══════════════════════════════════════════════════════════
 // DELETE SALE
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 // DAY REPORT EXPORT
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 
 // ===== CLOSE SHEET ON BACKDROP =====
 const _wishDetailSheet = document.getElementById("wishlist-detail-sheet");
@@ -17138,34 +8334,19 @@ if (
       checkPublishedAppVersion();
       navigator.serviceWorker.addEventListener("message", (e) => {
         if (e.data && e.data.type === "BACKGROUND_SYNC") {
-          if (!fbReady || !fbDb || !navigator.onLine) return;
-          if (!_syncRealtimeLeader) {
-            _refreshAfterRemoteSync();
-            return;
-          }
-          forcePushToFirebase(true)
-            .then(() => pullFromFirebase(true))
-            .catch((error) => {
-              _lastSyncError = error.message || "Background sync failed";
-              setFbStatus("error");
-              console.error("[SYNC] background sync failed:", error);
-              updateSyncDot();
-            });
+          if (_activeSettingsTab === "sync-logs") renderSyncHistory();
+          if (fbReady && fbDb && navigator.onLine)
+            forcePushToFirebase(true)
+              .then(() => pullFromFirebase(true))
+              .catch((error) => {
+                _lastSyncError = error.message || "Background sync failed";
+                setFbStatus("error");
+                console.error("[SYNC] background sync failed:", error);
+                updateSyncDot();
+              });
         } else if (e.data && e.data.type === "BACKGROUND_SYNC_FAILED") {
-          const backgroundError = {
-            code: e.data.code || "",
-            message: e.data.error || "Background sync failed",
-          };
-          if (_isQuotaError(backgroundError)) {
-            const retryAt =
-              Number(e.data.retryAt) ||
-              Date.now() + _syncRetryDelay(backgroundError, 1);
-            _recordQuotaCooldown(retryAt, backgroundError).catch((error) => {
-              console.error("[SYNC] Could not record background quota cooldown:", error);
-            });
-          } else {
-            _lastSyncError = backgroundError.message;
-          }
+          if (_activeSettingsTab === "sync-logs") renderSyncHistory();
+          _lastSyncError = e.data.error || "Background sync failed";
           setFbStatus("error");
           console.error("[SYNC] background sync failed:", _lastSyncError);
           updateSyncDot();
@@ -17249,7 +8430,7 @@ window.addEventListener("offline", () => {
   });
 });
 
-// â”€â”€ INSTALL PROMPT (Add to Home Screen) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── INSTALL PROMPT (Add to Home Screen) ─────────────────────────────────
 
 function detectBrowser() {
   const ua = navigator.userAgent.toLowerCase();
@@ -17265,22 +8446,22 @@ function getInstallSteps() {
   const browser = detectBrowser();
   const steps = {
     samsung: [
-      "1. Tap the <strong>â‹® menu</strong> at the top right",
+      "1. Tap the <strong>⋮ menu</strong> at the top right",
       '2. Tap <strong>"Add page to"</strong> to <strong>"Home screen"</strong>',
       "3. Tap <strong>Add</strong> - done!",
     ],
     firefox: [
-      "1. Tap the <strong>â‹® menu</strong> at the top right",
+      "1. Tap the <strong>⋮ menu</strong> at the top right",
       '2. Tap <strong>"Install"</strong> or <strong>"Add to Home Screen"</strong>',
       "3. Tap <strong>Add</strong> - done!",
     ],
     safari: [
-      "1. Tap the <strong>Share button â†‘</strong> at the bottom",
+      "1. Tap the <strong>Share button ↑</strong> at the bottom",
       '2. Scroll down to tap <strong>"Add to Home Screen"</strong>',
       "3. Tap <strong>Add</strong> - done!",
     ],
     chrome: [
-      "1. Tap the <strong>â‹® menu</strong> at the top right",
+      "1. Tap the <strong>⋮ menu</strong> at the top right",
       '2. Tap <strong>"Add to Home screen"</strong> or <strong>"Install app"</strong>',
       "3. Tap <strong>Add</strong> - done!",
     ],
@@ -17412,7 +8593,7 @@ function showUserProfile() {
     wishlist: "Wishlist",
     add: "Add Item",
     sell: "Sale",
-    operations: "Finance",
+    operations: "Finances",
     settings: "Settings",
   };
   document.getElementById("profile-name").textContent = currentUser.name;
@@ -17477,6 +8658,298 @@ function initCleanNumericInputs() {
   });
 }
 
+// ===== PHOTO VIEWER - pan, pinch-zoom, double-tap fullscreen =====
+const _photoViewerRegistry = new Map();
+
+function ensurePhotoLightbox() {
+  let lb = document.getElementById("photo-lightbox");
+  if (lb) return lb;
+  lb = document.createElement("div");
+  lb.id = "photo-lightbox";
+  lb.className = "photo-lightbox";
+  lb.hidden = true;
+  lb.innerHTML =
+    '<button type="button" class="photo-lightbox-close" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>' +
+    '<div class="photo-lightbox-viewport" id="photo-lightbox-viewport">' +
+    '<img id="photo-lightbox-img" class="photo-pan-img" alt="">' +
+    "</div>";
+  lb.querySelector(".photo-lightbox-close").addEventListener(
+    "click",
+    closePhotoLightbox,
+  );
+  lb.addEventListener("click", (e) => {
+    if (e.target === lb) closePhotoLightbox();
+  });
+  document.body.appendChild(lb);
+  attachPhotoViewer(
+    document.getElementById("photo-lightbox-viewport"),
+    document.getElementById("photo-lightbox-img"),
+    { key: "lightbox", allowFullscreen: false },
+  );
+  return lb;
+}
+
+function openPhotoLightbox(src) {
+  if (!src) return;
+  const lb = ensurePhotoLightbox();
+  const img = document.getElementById("photo-lightbox-img");
+  if (!img) return;
+  img.src = src;
+  lb.hidden = false;
+  document.body.classList.add("photo-lightbox-open");
+  const viewer = _photoViewerRegistry.get("lightbox");
+  if (viewer) requestAnimationFrame(() => viewer.reset());
+}
+window.openPhotoLightbox = openPhotoLightbox;
+
+function closePhotoLightbox() {
+  const lb = document.getElementById("photo-lightbox");
+  if (!lb) return;
+  lb.hidden = true;
+  document.body.classList.remove("photo-lightbox-open");
+}
+window.closePhotoLightbox = closePhotoLightbox;
+
+function attachPhotoViewer(viewport, img, options) {
+  if (!viewport || !img) return null;
+  const key =
+    (options && options.key) || viewport.id || "pv" + _photoViewerRegistry.size;
+  if (_photoViewerRegistry.has(key)) return _photoViewerRegistry.get(key);
+
+  const allowFullscreen = !options || options.allowFullscreen !== false;
+  const isActive =
+    (options && options.isActive) ||
+    (() => !!img.src && img.style.display !== "none");
+
+  viewport.classList.add("photo-viewport");
+  img.classList.add("photo-pan-img");
+
+  const state = {
+    scale: 1,
+    tx: 0,
+    ty: 0,
+    minScale: 1,
+    maxScale: 5,
+    pointers: new Map(),
+    dragStart: null,
+    moved: false,
+    lastTap: 0,
+    lastTapX: 0,
+    lastTapY: 0,
+  };
+
+  function metrics() {
+    const r = viewport.getBoundingClientRect();
+    const iw = img.naturalWidth || 1;
+    const ih = img.naturalHeight || 1;
+    const cover = Math.max(r.width / iw, r.height / ih);
+    return { vw: r.width, vh: r.height, iw, ih, cover };
+  }
+
+  function clampPan() {
+    const { vw, vh, iw, ih } = metrics();
+    const sw = iw * state.scale;
+    const sh = ih * state.scale;
+    const maxX = Math.max(0, (sw - vw) / 2);
+    const maxY = Math.max(0, (sh - vh) / 2);
+    state.tx = Math.min(maxX, Math.max(-maxX, state.tx));
+    state.ty = Math.min(maxY, Math.max(-maxY, state.ty));
+  }
+
+  function applyTransform() {
+    const { cover } = metrics();
+    state.minScale = cover;
+    if (state.scale < state.minScale) state.scale = state.minScale;
+    if (state.scale > state.maxScale) state.scale = state.maxScale;
+    clampPan();
+    img.style.transform =
+      "translate(calc(-50% + " +
+      state.tx +
+      "px), calc(-50% + " +
+      state.ty +
+      "px)) scale(" +
+      state.scale +
+      ")";
+  }
+
+  function layoutImage() {
+    const { iw, ih } = metrics();
+    img.style.position = "absolute";
+    img.style.left = "50%";
+    img.style.top = "50%";
+    img.style.width = iw + "px";
+    img.style.height = ih + "px";
+    img.style.maxWidth = "none";
+    img.style.maxHeight = "none";
+    img.style.objectFit = "none";
+    img.style.transformOrigin = "center center";
+    img.style.userSelect = "none";
+    img.style.webkitUserDrag = "none";
+  }
+
+  function reset() {
+    if (!isActive()) return;
+    const { cover } = metrics();
+    state.scale = cover;
+    state.tx = 0;
+    state.ty = 0;
+    layoutImage();
+    applyTransform();
+  }
+
+  function pointerDist() {
+    const pts = [...state.pointers.values()];
+    if (pts.length < 2) return 0;
+    const dx = pts[0].x - pts[1].x;
+    const dy = pts[0].y - pts[1].y;
+    return Math.hypot(dx, dy);
+  }
+
+  function onPointerDown(e) {
+    if (!isActive()) return;
+    if (
+      e.target.closest(
+        ".add-photo-remove, .photo-lightbox-close, #sh-photo-btn",
+      )
+    )
+      return;
+    viewport.setPointerCapture(e.pointerId);
+    state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    state.moved = false;
+    if (state.pointers.size === 1) {
+      state.dragStart = {
+        x: e.clientX,
+        y: e.clientY,
+        tx: state.tx,
+        ty: state.ty,
+      };
+    } else if (state.pointers.size === 2) {
+      state.pinchStartDist = pointerDist();
+      state.pinchStartScale = state.scale;
+    }
+  }
+
+  function onPointerMove(e) {
+    if (!state.pointers.has(e.pointerId)) return;
+    state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (state.pointers.size >= 2 && state.pinchStartDist > 0) {
+      const dist = pointerDist();
+      if (dist > 0) {
+        state.scale = state.pinchStartScale * (dist / state.pinchStartDist);
+        applyTransform();
+        state.moved = true;
+      }
+      return;
+    }
+    if (state.pointers.size === 1 && state.dragStart) {
+      const dx = e.clientX - state.dragStart.x;
+      const dy = e.clientY - state.dragStart.y;
+      if (Math.abs(dx) + Math.abs(dy) > 4) state.moved = true;
+      state.tx = state.dragStart.tx + dx;
+      state.ty = state.dragStart.ty + dy;
+      applyTransform();
+    }
+  }
+
+  function onPointerUp(e) {
+    if (!state.pointers.has(e.pointerId)) return;
+    state.pointers.delete(e.pointerId);
+    try {
+      viewport.releasePointerCapture(e.pointerId);
+    } catch (_) {
+      /* intentionally ignored */
+    }
+
+    if (state.pointers.size === 0) {
+      if (!state.moved && allowFullscreen) {
+        const now = Date.now();
+        const dx = e.clientX - state.lastTapX;
+        const dy = e.clientY - state.lastTapY;
+        if (now - state.lastTap < 380 && dx * dx + dy * dy < 900) {
+          openPhotoLightbox(img.src);
+          state.lastTap = 0;
+        } else {
+          state.lastTap = now;
+          state.lastTapX = e.clientX;
+          state.lastTapY = e.clientY;
+        }
+      }
+      state.dragStart = null;
+      state.pinchStartDist = 0;
+    } else if (state.pointers.size === 1) {
+      state.dragStart = {
+        x: [...state.pointers.values()][0].x,
+        y: [...state.pointers.values()][0].y,
+        tx: state.tx,
+        ty: state.ty,
+      };
+    }
+  }
+
+  viewport.addEventListener("pointerdown", onPointerDown);
+  viewport.addEventListener("pointermove", onPointerMove);
+  viewport.addEventListener("pointerup", onPointerUp);
+  viewport.addEventListener("pointercancel", onPointerUp);
+  img.addEventListener("dblclick", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (allowFullscreen && isActive()) openPhotoLightbox(img.src);
+  });
+  img.addEventListener("load", () => requestAnimationFrame(reset));
+
+  const viewer = { reset, key };
+  _photoViewerRegistry.set(key, viewer);
+  if (key === "detail") window._resetPhotoPan = reset;
+  return viewer;
+}
+
+function initPhotoViewers() {
+  attachPhotoViewer(
+    document.getElementById("sh-photo-pan"),
+    document.getElementById("sh-photo-img"),
+    {
+      key: "detail",
+      isActive: () => {
+        const pan = document.getElementById("sh-photo-pan");
+        return (
+          pan &&
+          pan.style.display !== "none" &&
+          !!document.getElementById("sh-photo-img")?.src
+        );
+      },
+    },
+  );
+  attachPhotoViewer(
+    document.getElementById("add-photo-preview"),
+    document.getElementById("add-photo-img"),
+    {
+      key: "add",
+      isActive: () =>
+        !!_addFormPhotoData &&
+        document.getElementById("add-photo-img")?.style.display !== "none",
+    },
+  );
+  attachPhotoViewer(
+    document.querySelector(".wish-photo-box"),
+    document.getElementById("wish-photo-img"),
+    {
+      key: "wish",
+      isActive: () =>
+        !!_wishFormPhotoData &&
+        document.getElementById("wish-photo-img")?.style.display !== "none",
+    },
+  );
+  attachPhotoViewer(
+    document.getElementById("wd-photo-wrap"),
+    document.getElementById("wd-photo-img"),
+    {
+      key: "wishDetail",
+      isActive: () =>
+        document.getElementById("wd-photo-img")?.style.display !== "none",
+    },
+  );
+}
+
 function initializeAppDom() {
   setLoginReady(!!_appDbReady);
   initCleanNumericInputs();
@@ -17503,6 +8976,7 @@ if (document.readyState === "loading") {
 const USERS = [
   {
     username: "onchari",
+    pin: "1234",
     pinHash: "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4",
     name: "Onchari",
     role: "super",
@@ -17512,6 +8986,7 @@ const USERS = [
   },
   {
     username: "vanice",
+    pin: "2345",
     pinHash: "38083c7ee9121e17401883566a148aa5c2e2d55dc53bc4a94a026517dbff3c6b",
     name: "Vanice",
     role: "user",
@@ -17521,6 +8996,7 @@ const USERS = [
   },
   {
     username: "trevor",
+    pin: "3456",
     pinHash: "ceaa28bba4caba687dc31b1bbe79eca3c70c33f871f1ce8f528cf9ab5cfd76dd",
     name: "Trevor",
     role: "clerk",
@@ -17724,23 +9200,6 @@ function logout() {
   currentUser = null;
   localStorage.removeItem(KEY_SESSION);
   localStorage.removeItem(KEY_LAST_PAGE);
-  _inventorySaveInFlight = false;
-  _inventorySaveOperationId = null;
-  dismissTransientWindows("inventory");
-  dismissTransientWindows("sales");
-  document
-    .querySelectorAll(".page")
-    .forEach((page) => page.classList.remove("active"));
-  document
-    .querySelectorAll(".sheet, .sheet-overlay")
-    .forEach((sheet) => {
-      sheet.classList.remove("open", "active");
-    });
-  document
-    .querySelectorAll("[data-stocklist-search]")
-    .forEach((input) => {
-      input.value = "";
-    });
   // Reset nav tabs visibility
   [
     "dash",
@@ -17863,7 +9322,7 @@ window.addEventListener("unhandledrejection", (e) => {
     toast("Warning: " + e.reason.message, "err");
 });
 
-// â”€â”€ APP UPDATE SYSTEM â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── APP UPDATE SYSTEM ─────────────────────────────────────────────
 let _pendingWorker = null;
 let _updateBannerDismissed = false;
 
@@ -18066,7 +9525,7 @@ function installAppUpdate() {
   applyAppUpdate();
 }
 
-// â”€â”€ Shared business money calculations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Shared business money calculations ────────────────────────────
 async function _cleanupFinanceCoherence(force) {
   if (!force && window._financeCoherenceCleaned) return;
   window._financeCoherenceCleaned = true;
@@ -18122,718 +9581,76 @@ async function _computeFinanceMovement() {
   };
 }
 
-async function getActivePurchaseBudget() {
-  if (!db || !db.objectStoreNames.contains("purchase_budgets")) return null;
-  const budgets = await dbAll("purchase_budgets");
-  const selected =
-    typeof _selectedPurchaseBudgetId !== "undefined"
-      ? _selectedPurchaseBudgetId
-      : "";
-  return (
-    budgets
-      .filter((budget) => (budget.status || "active") === "active")
-      .filter((budget) => !selected || String(budget.id) === String(selected))
-      .sort(
-        (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0),
-      )[0] || null
-  );
-}
 
-async function renderPurchaseListOptions(selectId, selectedId) {
-  const select = document.getElementById(selectId);
-  if (!select || !db || !db.objectStoreNames.contains("purchase_budgets"))
-    return;
-  const budgets = (await dbAll("purchase_budgets"))
-    .filter((budget) => (budget.status || "active") === "active")
-    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-  select.innerHTML =
-    '<option value="">No purchase list</option>' +
-    budgets
-      .map(
-        (budget) =>
-          '<option value="' +
-          escapeHtml(String(budget.id)) +
-          '">' +
-          escapeHtml(budget.name || "Purchase list") +
-          "</option>",
-      )
-      .join("");
-  select.value = selectedId == null ? "" : String(selectedId);
-}
 
-async function selectPurchaseBudget(id) {
-  _selectedPurchaseBudgetId = id || "";
-  await renderPurchaseBudget();
-}
-window.selectPurchaseBudget = selectPurchaseBudget;
 
-async function renderPurchaseListItems(budget) {
-  const list = document.getElementById("purchase-list-items");
-  const actions = document.querySelector(".purchase-list-actions");
-  const moveTarget = document.getElementById("purchase-list-move-target");
-  if (!list) return;
-  if (!budget) {
-    if (actions) actions.style.display = "none";
-    list.innerHTML =
-      '<div class="purchase-list-empty">Create a purchase list, then add Wishlist items to it.</div>';
-    return;
-  }
-  if (actions) actions.style.display = "grid";
-  const budgets = (await dbAll("purchase_budgets")).filter(
-    (entry) =>
-      (entry.status || "active") === "active" &&
-      String(entry.id) !== String(budget.id),
-  );
-  if (moveTarget) {
-    moveTarget.innerHTML =
-      '<option value="">Move all to...</option>' +
-      budgets
-        .map(
-          (entry) =>
-            '<option value="' +
-            escapeHtml(String(entry.id)) +
-            '">' +
-            escapeHtml(entry.name || "Purchase list") +
-            "</option>",
-        )
-        .join("");
-  }
-  const wishes = (await dbAll("wishlist")).filter(
-    (wish) => String(wish.purchaseBudgetId || "") === String(budget.id),
-  );
-  if (!wishes.length) {
-    list.innerHTML =
-      '<div class="purchase-list-empty">No items in this purchase list yet. Add items from Wishlist.</div>';
-    return;
-  }
-  list.innerHTML =
-    '<div class="purchase-list-items-head">Items in this list <span>' +
-    wishes.length +
-    "</span></div>" +
-    wishes
-      .map((wish) => {
-        const stocked = wishStatus(wish) === "stocked";
-        return (
-          '<div class="purchase-list-item' +
-          (stocked ? " is-stocked" : "") +
-          '">' +
-          '<div class="purchase-list-item-main"><strong>' +
-          escapeHtml(wish.name || wish.code || "Item") +
-          "</strong><span>" +
-          (wish.qty || 1) +
-          " pcs" +
-          (wish.estimatedCost
-            ? " - " + fmt((wish.estimatedCost || 0) * (wish.qty || 1))
-            : "") +
-          (stocked ? " - Stocked" : "") +
-          "</span></div>" +
-          '<div class="purchase-list-item-actions">' +
-          (stocked
-            ? '<span class="purchase-list-stocked">Stocked</span>'
-            : '<input class="purchase-list-actual-qty" id="purchase-qty-' +
-              wish.id +
-              '" type="number" min="1" max="' +
-              (wish.qty || 1) +
-              '" placeholder="Qty" aria-label="Actual quantity for ' +
-              escapeHtml(wish.name || "item") +
-              '"><input class="purchase-list-actual-price" id="purchase-price-' +
-              wish.id +
-              '" type="number" min="0" placeholder="Actual price" aria-label="Actual buying price for ' +
-              escapeHtml(wish.name || "item") +
-              '"><button type="button" onclick="beginPurchaseListPurchase(' +
-              wish.id +
-              ')">Purchase</button><button type="button" onclick="markPurchaseListItemStocked(' +
-              wish.id +
-              ')">Close as stocked</button>') +
-          '<button type="button" onclick="returnPurchaseListItem(' +
-          wish.id +
-          ')">Return to Wishlist</button>' +
-          "</div></div>"
-        );
-      })
-      .join("");
-}
 
-async function togglePurchaseWishlistChooser() {
-  const chooser = document.getElementById("purchase-wishlist-chooser");
-  if (!chooser) return;
-  chooser.hidden = !chooser.hidden;
-  if (!chooser.hidden) await renderPurchaseWishlistChooser();
-}
-window.togglePurchaseWishlistChooser = togglePurchaseWishlistChooser;
 
-async function renderPurchaseWishlistChooser() {
-  const list = document.getElementById("purchase-wishlist-chooser-list");
-  const budget = await getActivePurchaseBudget();
-  if (!list || !budget) return;
-  const wishes = (await dbAll("wishlist")).filter(
-    (wish) =>
-      wishStatus(wish) !== "stocked" &&
-      String(wish.purchaseBudgetId || "") !== String(budget.id),
-  );
-  list.innerHTML = wishes.length
-    ? wishes
-        .map(
-          (wish) =>
-            '<label class="purchase-wishlist-option"><input type="checkbox" value="' +
-            wish.id +
-            '"><span><strong>' +
-            escapeHtml(wish.name || wish.code || "Item") +
-            "</strong><small>" +
-            (wish.qty || 1) +
-            " pcs" +
-            (wish.estimatedCost
-              ? " - " + fmt((wish.estimatedCost || 0) * (wish.qty || 1))
-              : "") +
-            "</small></span></label>",
-        )
-        .join("")
-    : '<div class="purchase-list-empty">No unassigned Wishlist items available.</div>';
-}
 
-async function assignSelectedWishlistItems() {
-  const budget = await getActivePurchaseBudget();
-  if (!budget) return toast("Select a purchase list first", "info");
-  const selected = Array.from(
-    document.querySelectorAll("#purchase-wishlist-chooser-list input:checked"),
-  );
-  if (!selected.length)
-    return toast("Select at least one Wishlist item", "info");
-  for (const checkbox of selected)
-    await updatePurchaseListItem(Number(checkbox.value), {
-      purchaseBudgetId: budget.id,
-    });
-  const chooser = document.getElementById("purchase-wishlist-chooser");
-  if (chooser) chooser.hidden = true;
-  await renderPurchaseBudget();
-  await renderWishlistPage();
-  toast(
-    selected.length +
-      " item" +
-      (selected.length === 1 ? "" : "s") +
-      " added to purchase list",
-    "ok",
-  );
-}
-window.assignSelectedWishlistItems = assignSelectedWishlistItems;
 
-async function updatePurchaseListItem(wishId, changes) {
-  const wish = await dbGet("wishlist", wishId);
-  if (!wish) return null;
-  Object.assign(wish, changes);
-  await dbPut("wishlist", wish);
-  scheduleSync();
-  return wish;
-}
 
-async function beginPurchaseListPurchase(wishId) {
-  const wish = await dbGet("wishlist", wishId);
-  if (!wish) return;
-  const qty = parseInt(
-    document.getElementById("purchase-qty-" + wishId)?.value || "0",
-    10,
-  );
-  const unitBuy = parseFloat(
-    document.getElementById("purchase-price-" + wishId)?.value ||
-      wish.estimatedCost ||
-      "0",
-  );
-  const remaining = Number(wish.qty) || 0;
-  if (!Number.isInteger(qty) || qty <= 0 || qty > remaining)
-    return toast("Enter a quantity up to the remaining amount", "err");
-  if (!Number.isFinite(unitBuy) || unitBuy < 0)
-    return toast("Enter the actual buying price", "err");
-  _purchaseProcessing = {
-    wishId,
-    qty,
-    unitBuy,
-    budgetId: wish.purchaseBudgetId || "",
-  };
-  await startWishlistRestock(wishId);
-}
-window.beginPurchaseListPurchase = beginPurchaseListPurchase;
 
-async function markPurchaseListItemStocked(wishId) {
-  const wish = await dbGet("wishlist", wishId);
-  if (!wish) return;
-  await markWishlistStockedById(
-    wishId,
-    wish.stockedItemId || null,
-    wish.qty || 0,
-    wish.estimatedCost || 0,
-  );
-  await renderPurchaseBudget();
-  await renderWishlistPage();
-  toast("Item marked stocked", "ok");
-}
-window.markPurchaseListItemStocked = markPurchaseListItemStocked;
 
-async function returnPurchaseListItem(wishId) {
-  await updatePurchaseListItem(wishId, {
-    purchaseBudgetId: "",
-    purchaseStatus: "unstocked",
-    status: "prospective",
-  });
-  await renderPurchaseBudget();
-  await renderWishlistPage();
-  toast("Item returned to Wishlist", "ok");
-}
-window.returnPurchaseListItem = returnPurchaseListItem;
 
-async function moveAllPurchaseListItems() {
-  const budget = await getActivePurchaseBudget();
-  const targetId =
-    document.getElementById("purchase-list-move-target")?.value || "";
-  if (!budget || !targetId)
-    return toast("Choose another purchase list", "info");
-  const wishes = (await dbAll("wishlist")).filter(
-    (wish) =>
-      String(wish.purchaseBudgetId || "") === String(budget.id) &&
-      wishStatus(wish) !== "stocked",
-  );
-  for (const wish of wishes)
-    await updatePurchaseListItem(wish.id, { purchaseBudgetId: targetId });
-  await renderPurchaseBudget();
-  await renderWishlistPage();
-  toast("Items moved to the other list", "ok");
-}
-window.moveAllPurchaseListItems = moveAllPurchaseListItems;
 
-async function emptyPurchaseList() {
-  const budget = await getActivePurchaseBudget();
-  if (!budget) return;
-  const wishes = (await dbAll("wishlist")).filter(
-    (wish) =>
-      String(wish.purchaseBudgetId || "") === String(budget.id) &&
-      wishStatus(wish) !== "stocked",
-  );
-  for (const wish of wishes)
-    await updatePurchaseListItem(wish.id, {
-      purchaseBudgetId: "",
-      purchaseStatus: "unstocked",
-      status: "prospective",
-    });
-  await renderPurchaseBudget();
-  await renderWishlistPage();
-  toast("Unstocked items returned to Wishlist", "ok");
-}
-window.emptyPurchaseList = emptyPurchaseList;
 
-async function recyclePurchaseList() {
-  const budget = await getActivePurchaseBudget();
-  if (!budget) return;
-  const wishes = (await dbAll("wishlist")).filter(
-    (wish) =>
-      String(wish.purchaseBudgetId || "") === String(budget.id) &&
-      wishStatus(wish) !== "stocked",
-  );
-  for (const wish of wishes)
-    await updatePurchaseListItem(wish.id, {
-      purchaseBudgetId: "",
-      purchaseStatus: "unstocked",
-      status: "prospective",
-    });
-  budget.status = "recycled";
-  budget.recycledAt = new Date().toISOString();
-  await dbPut("purchase_budgets", budget);
-  scheduleSync();
-  await renderPurchaseBudget();
-  await renderWishlistPage();
-  toast("Purchase list recycled", "ok");
-}
-window.recyclePurchaseList = recyclePurchaseList;
 
-async function completePurchaseList() {
-  const budget = await getActivePurchaseBudget();
-  if (!budget) return;
-  const outstanding = (await dbAll("wishlist")).some(
-    (wish) =>
-      String(wish.purchaseBudgetId || "") === String(budget.id) &&
-      wishStatus(wish) !== "stocked",
-  );
-  if (outstanding)
-    return toast("Process or return all unstocked items first", "info");
-  budget.status = "completed";
-  budget.completedAt = new Date().toISOString();
-  await dbPut("purchase_budgets", budget);
-  _selectedPurchaseBudgetId = "";
-  scheduleSync();
-  await renderPurchaseBudget();
-  await renderWishlistPage();
-  toast("Purchase list completed", "ok");
-}
-window.completePurchaseList = completePurchaseList;
 
-async function renderPurchaseListHistory() {
-  const el = document.getElementById("purchase-list-history");
-  if (!el || !db || !db.objectStoreNames.contains("purchase_budgets")) return;
-  const history = (await dbAll("purchase_budgets"))
-    .filter((budget) => ["completed", "recycled"].includes(budget.status))
-    .sort(
-      (a, b) =>
-        new Date(b.completedAt || b.recycledAt || b.createdAt || 0) -
-        new Date(a.completedAt || a.recycledAt || a.createdAt || 0),
-    );
-  el.innerHTML = history.length
-    ? '<div class="purchase-list-history-title">Purchase history</div>' +
-      history
-        .map((budget) => {
-          const total = (budget.purchaseHistory || []).reduce(
-            (sum, row) => sum + (Number(row.total) || 0),
-            0,
-          );
-          const items = (budget.purchaseHistory || [])
-            .map(
-              (row) =>
-                escapeHtml(row.name || "Item") +
-                " x" +
-                row.qty +
-                " @ " +
-                fmt(row.actualBuyPrice || 0),
-            )
-            .join(", ");
-          return (
-            '<div class="purchase-list-history-row"><strong>' +
-            escapeHtml(budget.name || "Purchase list") +
-            "</strong><span>" +
-            (budget.status === "completed" ? "Completed" : "Recycled") +
-            " - " +
-            escapeHtml(
-              String(
-                (
-                  budget.completedAt ||
-                  budget.recycledAt ||
-                  budget.createdAt ||
-                  ""
-                ).slice(0, 10),
-              ),
-            ) +
-            "</span><span>" +
-            (items || "No purchases recorded") +
-            "</span><b>" +
-            fmt(total) +
-            "</b></div>"
-          );
-        })
-        .join("")
-    : "";
-}
 
-function budgetDateInRange(date, budget) {
-  if (!date) return true;
-  const value = String(date).slice(0, 10);
-  if (budget.startDate && value < budget.startDate) return false;
-  if (budget.endDate && value > budget.endDate) return false;
-  return true;
-}
 
-async function computePurchaseBudget() {
-  const budget = await getActivePurchaseBudget();
-  if (!budget)
-    return {
-      budget: null,
-      planned: 0,
-      purchased: 0,
-      remaining: 0,
-      unfunded: 0,
-      plannedCount: 0,
-    };
-  const wishes = db.objectStoreNames.contains("wishlist")
-    ? await dbAll("wishlist")
-    : [];
-  const plannedWishes = wishes.filter((wish) => {
-    if ((wish.status || "prospective") === "stocked") return false;
-    if (String(wish.purchaseBudgetId || "") !== String(budget.id)) return false;
-    if (
-      wish.plannedPurchaseDate &&
-      !budgetDateInRange(wish.plannedPurchaseDate, budget)
-    )
-      return false;
-    return Number(wish.estimatedCost) > 0;
-  });
-  const planned = plannedWishes.reduce(
-    (sum, wish) =>
-      sum + (Number(wish.estimatedCost) || 0) * (Number(wish.qty) || 1),
-    0,
-  );
-  const purchased = (budget.purchaseHistory || [])
-    .filter((entry) => budgetDateInRange(entry.date || entry.createdAt, budget))
-    .reduce((sum, entry) => sum + (Number(entry.total) || 0), 0);
-  const amount = Number(budget.amount) || 0;
-  return {
-    budget,
-    planned,
-    purchased,
-    remaining: amount - purchased,
-    unfunded: Math.max(0, planned - amount),
-    plannedCount: plannedWishes.length,
-  };
-}
 
-function purchaseBudgetMetricsHtml(summary) {
-  if (!summary.budget)
-    return '<div class="purchase-budget-empty">Create a budget to track planned and actual stock spending.</div>';
-  const cells = [
-    ["Budget", summary.budget.amount],
-    ["Planned", summary.planned],
-    ["Purchased", summary.purchased],
-    ["Remaining", summary.remaining],
-    ["Unfunded", summary.unfunded],
-  ];
-  return cells
-    .map(
-      ([label, value]) =>
-        '<div class="purchase-budget-metric"><span>' +
-        label +
-        "</span><strong>" +
-        fmt(value) +
-        "</strong></div>",
-    )
-    .join("");
-}
 
-async function renderPurchaseBudget() {
-  const summary = await computePurchaseBudget();
-  await renderPurchaseListOptions(
-    "purchase-budget-select",
-    summary.budget ? summary.budget.id : "",
-  );
-  const budgetSelect = document.getElementById("purchase-budget-select");
-  if (budgetSelect?.options[0])
-    budgetSelect.options[0].textContent = "Select purchase list";
-  const status = document.getElementById("purchase-budget-status");
-  const sub = document.getElementById("purchase-budget-sub");
-  const metrics = document.getElementById("purchase-budget-metrics");
-  const warning = document.getElementById("purchase-budget-warning");
-  if (status) status.textContent = summary.budget ? "Active" : "No budget";
-  if (sub)
-    sub.textContent = summary.budget
-      ? summary.budget.name || "Current budget"
-      : "Plan stock spending before you buy.";
-  if (metrics) metrics.innerHTML = purchaseBudgetMetricsHtml(summary);
-  await renderPurchaseListItems(summary.budget);
-  await renderPurchaseListHistory();
-  if (warning) {
-    const warnings = [];
-    if (summary.unfunded > 0)
-      warnings.push(
-        "Planned purchases exceed this budget by " +
-          fmt(summary.unfunded) +
-          ".",
-      );
-    if (summary.remaining < 0)
-      warnings.push(
-        "Actual spending is over budget by " +
-          fmt(Math.abs(summary.remaining)) +
-          ".",
-      );
-    warning.hidden = !warnings.length;
-    warning.textContent = warnings.join(" ");
-  }
-  const dash = document.getElementById("dash-budget-metrics");
-  if (dash) {
-    dash.innerHTML = summary.budget
-      ? "<span>" +
-        escapeHtml(summary.budget.name || "Active budget") +
-        "</span><strong>Budget " +
-        fmt(summary.budget.amount) +
-        "</strong><strong>Planned " +
-        fmt(summary.planned) +
-        "</strong><strong>Purchased " +
-        fmt(summary.purchased) +
-        '</strong><strong class="' +
-        (summary.remaining < 0 ? "is-over" : "") +
-        '">Remaining ' +
-        fmt(summary.remaining) +
-        "</strong>"
-      : "No active purchase budget";
-  }
-  return summary;
-}
 
-async function savePurchaseBudget() {
-  const name = Input.text("budget-name");
-  const amount = Input.money("budget-amount");
-  const startDate = Input.raw("budget-start-date");
-  const endDate = Input.raw("budget-end-date");
-  if (!name) return Validate.fail("Enter a budget name", "budget-name");
-  if (!Validate.moneyRequired(amount, "budget-amount", "Budget amount")) return;
-  if (startDate && endDate && endDate < startDate)
-    return Validate.fail(
-      "End date must be after start date",
-      "budget-end-date",
-    );
-  const entry = {
-    name,
-    amount,
-    startDate,
-    endDate,
-    status: "active",
-    createdAt: new Date().toISOString(),
-    createdBy: currentUser ? currentUser.username : "system",
-  };
-  entry.id = await dbAdd("purchase_budgets", entry);
-  _selectedPurchaseBudgetId = entry.id;
-  [
-    "budget-name",
-    "budget-amount",
-    "budget-start-date",
-    "budget-end-date",
-  ].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.value = "";
-  });
-  scheduleSync();
-  await renderPurchaseListOptions("wish-purchase-list", "");
-  await renderPurchaseListOptions("wd-purchase-list", "");
-  await renderPurchaseBudget();
-  await renderWishlistPage();
-  toast("Purchase budget set", "ok");
-}
-window.savePurchaseBudget = savePurchaseBudget;
-window.renderPurchaseBudget = renderPurchaseBudget;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 let _expandedShoeGroups = new Set();
 let _expandedTypeGroups = new Set();
 
-function toggleShoeGroup(code) {
-  if (_expandedShoeGroups.has(code)) {
-    _expandedShoeGroups.delete(code);
-  } else {
-    _expandedShoeGroups.add(code);
-  }
-  renderList();
-}
-window.toggleShoeGroup = toggleShoeGroup;
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// AI ASSISTANT  ”  Google Gemini 2.5 Flash
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-const KEY_GEMINI = "mg_gemini_key";
+
+// ══════════════════════════════════════════════════════════════════
+// AI ASSISTANT  —  Google Gemini 2.5 Flash
+// ══════════════════════════════════════════════════════════════════
 const KEY_UNITS = "mg_units";
 const KEY_WISHLIST_SUPPLIERS = "mgs_wishlist_suppliers";
 
-function getWishlistSuppliers() {
-  try {
-    const saved = JSON.parse(
-      localStorage.getItem(KEY_WISHLIST_SUPPLIERS) || "[]",
-    );
-    return Array.isArray(saved)
-      ? saved.filter(Boolean).sort((a, b) => a.localeCompare(b))
-      : [];
-  } catch (_) {
-    return [];
-  }
-}
 
-function renderWishlistSupplierOptions() {
-  const select = document.getElementById("wish-supplier");
-  if (!select) return;
-  const current = select.value;
-  const suppliers = getWishlistSuppliers();
-  select.innerHTML =
-    '<option value="">From Where?</option>' +
-    suppliers
-      .map(
-        (supplier) =>
-          '<option value="' +
-          escapeHtml(supplier) +
-          '">' +
-          escapeHtml(supplier) +
-          "</option>",
-      )
-      .join("");
-  select.value = suppliers.includes(current) ? current : "";
-}
 
-function renderWishlistUnitOptions() {
-  const picker = document.getElementById("wish-unit-picker");
-  const valueInput = document.getElementById("wish-unit");
-  if (!picker || !valueInput) return;
-  const current = valueInput.value;
-  const units = getActiveUnits();
-  const selected = units.some((unit) => unit.abbr === current)
-    ? current
-    : units[0]?.abbr || "";
-  valueInput.value = selected;
-  picker.innerHTML = units.length
-    ? units
-        .map(
-          (unit) =>
-            '<button type="button" class="unit-chip wish-unit-chip' +
-            (unit.abbr === selected ? " unit-chip-on" : "") +
-            '" role="radio" aria-checked="' +
-            (unit.abbr === selected ? "true" : "false") +
-            '" onclick="selectWishlistUnit(&quot;' +
-            escapeHtml(unit.abbr) +
-            '&quot;)"><span class="unit-chip-abbr">' +
-            escapeHtml(unit.abbr) +
-            '</span><span class="unit-chip-name">' +
-            escapeHtml(unit.name) +
-            "</span></button>",
-        )
-        .join("")
-    : '<span class="wish-unit-empty">No active units</span>';
-}
 
-function selectWishlistUnit(abbr) {
-  const valueInput = document.getElementById("wish-unit");
-  if (!valueInput) return;
-  const activeUnits = getActiveUnits();
-  valueInput.value = activeUnits.some((unit) => unit.abbr === abbr)
-    ? abbr
-    : activeUnits[0]?.abbr || "";
-  renderWishlistUnitOptions();
-}
-window.selectWishlistUnit = selectWishlistUnit;
 
-function renderWishlistSuppliers() {
-  const list = document.getElementById("wishlist-suppliers-list");
-  if (!list) return;
-  const suppliers = getWishlistSuppliers();
-  list.innerHTML = suppliers.length
-    ? suppliers
-        .map(
-          (supplier) =>
-            '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);"><span>' +
-            escapeHtml(supplier) +
-            '</span><button type="button" class="settings-btn settings-btn--ghost" onclick="removeWishlistSupplier(' +
-            JSON.stringify(supplier).replace(/</g, "\\u003c") +
-            ')"><i class="fa-solid fa-trash"></i></button></div>',
-        )
-        .join("")
-    : '<div style="font-size:12px;color:var(--muted);">No suppliers added yet.</div>';
-  renderWishlistSupplierOptions();
-}
 
-function addWishlistSupplier() {
-  const input = document.getElementById("supplier-setting-input");
-  const name = String(input?.value || "").trim();
-  if (!name) return toast("Enter a supplier name", "err");
-  const suppliers = getWishlistSuppliers();
-  if (
-    !suppliers.some((supplier) => supplier.toLowerCase() === name.toLowerCase())
-  )
-    suppliers.push(name);
-  localStorage.setItem(KEY_WISHLIST_SUPPLIERS, JSON.stringify(suppliers));
-  if (input) input.value = "";
-  renderWishlistSuppliers();
-  toast("Supplier added", "ok");
-}
-window.addWishlistSupplier = addWishlistSupplier;
 
-function removeWishlistSupplier(name) {
-  const suppliers = getWishlistSuppliers().filter(
-    (supplier) => supplier !== name,
-  );
-  localStorage.setItem(KEY_WISHLIST_SUPPLIERS, JSON.stringify(suppliers));
-  renderWishlistSuppliers();
-}
-window.removeWishlistSupplier = removeWishlistSupplier;
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+
+
+
+
+
+
+
+// ══════════════════════════════════════════════════════════════════
 // UNITS OF MEASUREMENT
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ══════════════════════════════════════════════════════════════════
 
 const DEFAULT_UNITS = [
   { abbr: "Pcs", name: "Pieces", active: true },
@@ -18949,7 +9766,7 @@ function renderUnitsSettings() {
     <div class="unit-chip ${u.active ? "unit-chip-on" : ""}" onclick="toggleUnit('${escapeHtml(u.abbr)}')">
       <span class="unit-chip-abbr">${escapeHtml(u.abbr)}</span>
       <span class="unit-chip-name">${escapeHtml(u.name)}</span>
-      ${u.custom ? `<button type="button" class="unit-chip-del" onclick="event.stopPropagation();removeCustomUnit('${escapeHtml(u.abbr)}')" title="Remove">Ã—</button>` : ""}
+      ${u.custom ? `<button type="button" class="unit-chip-del" onclick="event.stopPropagation();removeCustomUnit('${escapeHtml(u.abbr)}')" title="Remove">×</button>` : ""}
     </div>`,
     )
     .join("");
@@ -18960,369 +9777,9 @@ function renderUnitsSettings() {
 }
 window.renderUnitsSettings = renderUnitsSettings;
 
-function getGeminiKey() {
-  return localStorage.getItem(KEY_GEMINI) || "";
-}
-
-function saveGeminiKey() {
-  const val = (
-    document.getElementById("gemini-api-key-input")?.value || ""
-  ).trim();
-  if (!val) {
-    toast("Paste your Gemini API key first", "err");
-    return;
-  }
-  if (!val.startsWith("AIza")) {
-    toast(
-      'Key should start with "AIza" ” check you copied the full key',
-      "err",
-    );
-    return;
-  }
-  localStorage.setItem(KEY_GEMINI, val);
-  _aiUpdateKeyUI(true);
-  _aiShowFab();
-  toast("AI key saved ” tap âœ¦ button to use AI", "ok");
-}
-window.saveGeminiKey = saveGeminiKey;
-
-function clearGeminiKey() {
-  if (!confirm("Remove the Gemini API key? AI features will be disabled."))
-    return;
-  localStorage.removeItem(KEY_GEMINI);
-  const inp = document.getElementById("gemini-api-key-input");
-  if (inp) inp.value = "";
-  _aiUpdateKeyUI(false);
-  _aiShowFab();
-  toast("API key removed", "");
-}
-window.clearGeminiKey = clearGeminiKey;
-
-function _aiUpdateKeyUI(hasKey) {
-  const st = document.getElementById("gemini-key-status");
-  const dot = document.getElementById("gemini-key-dot");
-  if (st) {
-    st.textContent = hasKey ? "âœ“ Active ” AI Assistant is ready" : "";
-    st.style.color = hasKey ? "var(--green)" : "var(--muted)";
-  }
-  if (dot) {
-    dot.className =
-      "ai-set-dot " + (hasKey ? "ai-set-dot-on" : "ai-set-dot-off");
-  }
-}
-
-function _aiShowFab() {
-  const fab = document.getElementById("ai-fab");
-  if (fab) fab.style.display = getGeminiKey() ? "flex" : "none";
-}
-
-/** Calls Gemini Flash and returns the text response */
-async function _callGemini(userPrompt, systemPrompt) {
-  const key = getGeminiKey();
-  if (!key) {
-    toast("Add Gemini API key in Settings â†’ AI", "err");
-    return null;
-  }
-  const url =
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" +
-    key;
-  const body = {
-    system_instruction: { parts: [{ text: systemPrompt }] },
-    contents: [{ parts: [{ text: userPrompt }] }],
-    generationConfig: { temperature: 0.4, maxOutputTokens: 1500 },
-  };
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json();
-  if (!res.ok || data.error)
-    throw new Error(
-      data.error?.message || "Gemini request failed (HTTP " + res.status + ")",
-    );
-  return data.candidates?.[0]?.content?.parts?.[0]?.text || "";
-}
-
-// â”€â”€ Panel open/close â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-function openAIPanel() {
-  const panel = document.getElementById("ai-panel");
-  const overlay = document.getElementById("ai-panel-overlay");
-  const noKey = document.getElementById("ai-no-key");
-  const actions = document.getElementById("ai-actions");
-  const chat = document.getElementById("ai-chat");
-  if (!panel) return;
-  panel.style.display = "flex";
-  overlay.style.display = "block";
-  chat.style.display = "none";
-  const hasKey = !!getGeminiKey();
-  if (noKey) noKey.style.display = hasKey ? "none" : "block";
-  if (actions) actions.style.display = hasKey ? "flex" : "none";
-}
-window.openAIPanel = openAIPanel;
-
-function closeAIPanel() {
-  document.getElementById("ai-panel").style.display = "none";
-  document.getElementById("ai-panel-overlay").style.display = "none";
-}
-window.closeAIPanel = closeAIPanel;
-
-function aiBack() {
-  document.getElementById("ai-chat").style.display = "none";
-  document.getElementById("ai-actions").style.display = "flex";
-}
-window.aiBack = aiBack;
-
-function aiAskMode() {
-  document.getElementById("ai-actions").style.display = "none";
-  document.getElementById("ai-chat").style.display = "flex";
-  document.getElementById("ai-chat-title").textContent = "ðŸ’¬ Ask Anything";
-  document.getElementById("ai-ask-input-row").style.display = "flex";
-  document.getElementById("ai-chat-body").innerHTML =
-    '<div class="ai-msg ai-msg-ai">Ask me anything about your inventory, sales, pricing or business performance. I have access to your data.</div>';
-}
-window.aiAskMode = aiAskMode;
-
-function _aiShowLoading(title) {
-  document.getElementById("ai-actions").style.display = "none";
-  document.getElementById("ai-chat").style.display = "flex";
-  document.getElementById("ai-chat-title").textContent = title;
-  document.getElementById("ai-ask-input-row").style.display = "none";
-  document.getElementById("ai-chat-body").innerHTML =
-    '<div class="ai-loading"><span class="ai-dot"></span><span class="ai-dot"></span><span class="ai-dot"></span> Thinking…</div>';
-}
-
-function _aiShowResult(html, showInput) {
-  document.getElementById("ai-chat-body").innerHTML = html;
-  if (showInput)
-    document.getElementById("ai-ask-input-row").style.display = "flex";
-}
-
-// â”€â”€ Build compact context string from current data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-async function _aiContext() {
-  const items = allItems.length ? allItems : await dbAll("items");
-  const sales = await dbAll("sales");
-  const today = todayDateStr();
-
-  const topItems = [...items]
-    .sort((a, b) => (b.sellPrice || 0) - (a.sellPrice || 0))
-    .slice(0, 30);
-  const last30sales = sales
-    .filter((s) => {
-      const d = s.businessDate || (s.date || "").slice(0, 10);
-      return d >= today.slice(0, 7) + "-01";
-    })
-    .slice(-200);
-
-  const itemsSummary = topItems
-    .map(
-      (i) =>
-        `${i.code}|${i.name}|${i.type}|buy:${i.buyPrice || 0}|sell:${i.sellPrice || 0}|qty:${i.qty || 0}|${i.isRecord ? "RECORD" : ""}`,
-    )
-    .join("\n");
-
-  const salesSummary = last30sales
-    .map(
-      (s) =>
-        `${s.businessDate || s.date?.slice(0, 10)}|${s.itemCode}|${s.itemName}|qty:${s.qty || 1}|rev:${s.revenue || 0}|profit:${s.profit || 0}`,
-    )
-    .join("\n");
-
-  return `SHOP: Mandela General Stores
-TODAY: ${today}
-INVENTORY (${items.length} items):\n${itemsSummary}
-RECENT SALES (last 30 days):\n${salesSummary}`;
-}
-
-// â”€â”€ Feature 1: Restock Scanner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-async function aiRestockScan() {
-  _aiShowLoading("ðŸ“¦ Restock Scanner");
-  try {
-    const items = allItems.length ? allItems : await dbAll("items");
-    const allSales = await dbAll("sales");
-    const itemCodes = new Set(items.map((i) => i.code));
-
-    // Group sales of items NOT in inventory
-    const missing = {};
-    allSales.forEach((s) => {
-      if (!s.itemCode || itemCodes.has(s.itemCode)) return;
-      if (!missing[s.itemCode])
-        missing[s.itemCode] = {
-          code: s.itemCode,
-          name: s.itemName || s.itemCode,
-          sales: 0,
-          revenue: 0,
-          lastSold: "",
-        };
-      missing[s.itemCode].sales += s.qty || 1;
-      missing[s.itemCode].revenue += s.revenue || 0;
-      if (s.businessDate > missing[s.itemCode].lastSold)
-        missing[s.itemCode].lastSold = s.businessDate || "";
-    });
-
-    const list = Object.values(missing).sort((a, b) => b.revenue - a.revenue);
-
-    if (!list.length) {
-      _aiShowResult(
-        '<div class="ai-msg ai-msg-ai">âœ… All items sold in your history are already in your inventory. Nothing missing!</div>',
-      );
-      return;
-    }
-
-    const prompt = `You are an inventory advisor for a small retail shop.
-Items sold but NOT in inventory (code | name | times sold | revenue):
-${list.map((x) => `${x.code} | ${x.name} | ${x.sales}x | KES ${x.revenue}`).join("\n")}
-
-For each item: suggest a short restocking note (1 line). Format as JSON array: [{"code":"..","name":"..","suggestion":".."}]`;
-
-    const sys =
-      "You are a concise retail inventory advisor. Respond only with valid JSON.";
-    const aiText = await _callGemini(prompt, sys);
-
-    let suggestions = [];
-    try {
-      suggestions = JSON.parse(
-        aiText
-          .replace(/```json?/g, "")
-          .replace(/```/g, "")
-          .trim(),
-      );
-    } catch (_) {
-      suggestions = [];
-    }
-
-    const cards = list
-      .map((x, i) => {
-        const sug =
-          suggestions.find((s) => s.code === x.code)?.suggestion || "";
-        return `<div class="ai-restock-card">
-        <div class="ai-restock-main">
-          <div class="ai-restock-name">${escapeHtml(x.name)}</div>
-          <div class="ai-restock-code">${escapeHtml(x.code)}</div>
-          ${sug ? '<div class="ai-restock-sug">' + escapeHtml(sug) + "</div>" : ""}
-        </div>
-        <div class="ai-restock-stats">
-          <span>${x.sales}Ã— sold</span>
-          <span>${fmt(x.revenue)}</span>
-        </div>
-        <button class="ai-restock-add" onclick="aiAddToInventory('${escapeHtml(x.code)}','${escapeHtml(x.name)}')">
-          <i class="fa-solid fa-plus"></i> Add
-        </button>
-      </div>`;
-      })
-      .join("");
-
-    _aiShowResult(
-      `<div class="ai-msg ai-msg-ai" style="margin-bottom:10px;">Found <strong>${list.length}</strong> items sold but not in inventory. Tap <strong>Add</strong> to add any to your stock.</div>${cards}`,
-    );
-  } catch (e) {
-    _aiShowResult(
-      '<div class="ai-msg ai-msg-err">Error: ' +
-        escapeHtml(e.message) +
-        "</div>",
-    );
-  }
-}
-window.aiRestockScan = aiRestockScan;
-
-function aiAddToInventory(code, name) {
-  closeAIPanel();
-  showPage("add");
-  setTimeout(async () => {
-    const _defaultType = types.find(
-      (t) => t.name === "General" && isCategoryActive(t),
-    )
-      ? "General"
-      : "";
-    setAddFormType(_defaultType, { skipTypeChange: false });
-    await new Promise((r) => setTimeout(r, 80));
-    const el = (id) => document.getElementById(id);
-    if (el("f-code")) el("f-code").value = code;
-    if (el("f-name")) el("f-name").value = name;
-    if (el("f-notes")) el("f-notes").value = "";
-    setItemMode(true);
-    toast("Pre-filled ” add buy price and save", "");
-  }, 100);
-}
-window.aiAddToInventory = aiAddToInventory;
-
-// â”€â”€ Feature 2: Insights â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-async function aiInsights() {
-  _aiShowLoading("ðŸ“Š Business Insights");
-  try {
-    const ctx = await _aiContext();
-    const prompt =
-      ctx +
-      "\n\nAnalyse this business data and give:\n1. Top 3 best-selling items\n2. Top 3 highest-profit items\n3. Items not selling (qty > 0 but 0 sales)\n4. 2-3 actionable recommendations for the shop owner\nKeep it concise and practical.";
-    const sys =
-      "You are a friendly business advisor for a small Kenyan retail shop. Be concise, use bullet points, mention specific item names and numbers. Use KES for currency.";
-    const text = await _callGemini(prompt, sys);
-    // Convert markdown-ish to HTML
-    const html = text
-      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-      .replace(/\*(.*?)\*/g, "<em>$1</em>")
-      .replace(/^#+\s(.+)/gm, '<div class="ai-section-head">$1</div>')
-      .replace(/\n/g, "<br>");
-    _aiShowResult('<div class="ai-msg ai-msg-ai">' + html + "</div>");
-  } catch (e) {
-    _aiShowResult(
-      '<div class="ai-msg ai-msg-err">Error: ' +
-        escapeHtml(e.message) +
-        "</div>",
-    );
-  }
-}
-window.aiInsights = aiInsights;
-
-// â”€â”€ Feature 3: Ask anything â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-async function aiSendQuestion() {
-  const inp = document.getElementById("ai-ask-input");
-  const q = (inp?.value || "").trim();
-  if (!q) return;
-  if (inp) inp.value = "";
-
-  const body = document.getElementById("ai-chat-body");
-  body.innerHTML +=
-    '<div class="ai-msg ai-msg-user">' + escapeHtml(q) + "</div>";
-  body.innerHTML +=
-    '<div class="ai-loading" id="ai-inline-loading"><span class="ai-dot"></span><span class="ai-dot"></span><span class="ai-dot"></span></div>';
-  body.scrollTop = body.scrollHeight;
-
-  try {
-    const ctx = await _aiContext();
-    const prompt = ctx + "\n\nUser question: " + q;
-    const sys =
-      "You are a helpful business assistant for Mandela General Stores, a small Kenyan retail shop. Use the inventory and sales data provided. Be concise and practical. Use KES for currency.";
-    const text = await _callGemini(prompt, sys);
-    const el = document.getElementById("ai-inline-loading");
-    if (el) el.remove();
-    const html = text
-      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-      .replace(/\n/g, "<br>");
-    body.innerHTML += '<div class="ai-msg ai-msg-ai">' + html + "</div>";
-    body.scrollTop = body.scrollHeight;
-  } catch (e) {
-    const el = document.getElementById("ai-inline-loading");
-    if (el) el.textContent = "Error: " + e.message;
-  }
-}
-window.aiSendQuestion = aiSendQuestion;
-
-// â”€â”€ Init: always show FAB (dims when no key, active when key set) â”€â”€
-function _aiShowFab() {
-  const fab = document.getElementById("ai-fab");
-  if (!fab) return;
-  fab.style.display = "flex";
-  fab.style.opacity = getGeminiKey() ? "1" : "0.5";
-  fab.title = getGeminiKey()
-    ? "AI Assistant"
-    : "AI Assistant ” add API key in Settings";
-}
-setTimeout(_aiShowFab, 500);
-
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ══════════════════════════════════════════════════════════════════
 // GLOBAL SEARCH  (dashboard quick-find + inventory enhancement)
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ══════════════════════════════════════════════════════════════════
 
 let _gscTimer = null;
 
@@ -19339,38 +9796,13 @@ function _gscScore(item, q) {
   const code = normalize(item.code);
   const type = normalize(item.type);
   const variant = normalize(item.variant || item.size);
-  const aliases = Array.isArray(item.aliases) ? item.aliases : [];
-  const aliasFields = aliases.flatMap((alias) =>
-    typeof alias === "string"
-      ? [normalize(alias)]
-      : [normalize(alias.name), normalize(alias.code)],
-  );
-  const fields = [
-    code,
-    name,
-    type,
-    variant,
-    normalize(item.category),
-    ...aliasFields,
-  ];
+  const fields = [code, name, type, variant, normalize(item.category)];
   let s = 0;
-  if (
-    code === normalizedQuery ||
-    aliasFields.some((field) => field && field === normalizedQuery)
-  )
-    s += 120;
+  if (code === normalizedQuery) s += 120;
   if (name === normalizedQuery) s += 100;
-  if (
-    code.startsWith(normalizedQuery) ||
-    aliasFields.some((field) => field && field.startsWith(normalizedQuery))
-  )
-    s += 70;
+  if (code.startsWith(normalizedQuery)) s += 70;
   if (name.startsWith(normalizedQuery)) s += 60;
-  if (
-    code.includes(normalizedQuery) ||
-    aliasFields.some((field) => field && field.includes(normalizedQuery))
-  )
-    s += 40;
+  if (code.includes(normalizedQuery)) s += 40;
   if (name.includes(normalizedQuery)) s += 35;
   if (variant.includes(normalizedQuery)) s += 20;
   if (type.includes(normalizedQuery)) s += 10;
@@ -19451,7 +9883,7 @@ async function _gscSearch(raw) {
     const t = getTypeObj(item.type);
     const sell = item.sellPrice || item.sell || 0;
     const sellMin = item.sellPriceMin || 0;
-    const isRec = itemMatchesTrackingFilter(item, "record", allSizes);
+    const isRec = !!item.isRecord;
     const qty = isRec ? 0 : await displayStockQty(item);
     const sold = soldMap[item.id] || 0;
 
@@ -19465,10 +9897,10 @@ async function _gscSearch(raw) {
     const stockLbl = isRec ? "Record" : qty === 0 ? "Out" : qty + " pcs";
     const priceStr =
       sellMin > 0 && sellMin < sell
-        ? fmt(sellMin) + " “ " + fmt(sell)
+        ? fmt(sellMin) + " – " + fmt(sell)
         : sell > 0
           ? fmt(sell)
-          : "”";
+          : "—";
 
     html += `<div class="gsc-item" onclick="gscOpenItem(${item.id})" role="button" tabindex="0">
       <div class="gsc-item-icon" style="background:${t.color || "var(--surface2)"};">${t.emoji}</div>
@@ -19560,155 +9992,25 @@ window.gscClear = gscClear;
 window.gscOpenItem = gscOpenItem;
 window.gscViewAll = gscViewAll;
 
-// â”€â”€ Inventory search wrapper (adds clear button, re-uses renderList) â”€
-function onInventorySearch(val, source) {
-  document.querySelectorAll("[data-stocklist]").forEach((component) => {
-    const search = component.querySelector("[data-stocklist-search]");
-    const clearButton = component.querySelector(
-      "[data-stocklist-search-clear]",
-    );
-    if (search && search !== source) search.value = val;
-    if (clearButton) clearButton.style.display = val ? "flex" : "none";
-  });
-  renderList();
-  if (source?.closest("[data-stocklist-sales]")) {
-    onSellSearch(val, source);
-  }
-}
+// ── Inventory search wrapper (adds clear button, re-uses renderList) ─
 
-function clearInventorySearch(trigger) {
-  const component = trigger?.closest("[data-stocklist]");
-  const inp =
-    component?.querySelector("[data-stocklist-search]") ||
-    document.querySelector("[data-stocklist-search]");
-  if (inp) {
-    inp.value = "";
-    onInventorySearch("", inp);
-    inp.focus();
-  } else {
-    renderList();
-  }
-}
 
-window.onInventorySearch = onInventorySearch;
-window.clearInventorySearch = clearInventorySearch;
 
-function toggleTypeGroup(parentTypeId) {
-  if (_expandedTypeGroups.has(parentTypeId)) {
-    _expandedTypeGroups.delete(parentTypeId);
-  } else {
-    _expandedTypeGroups.add(parentTypeId);
-  }
-  renderList();
-}
-window.toggleTypeGroup = toggleTypeGroup;
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+
+
+
+// ══════════════════════════════════════════════════════════════════
 // GENERAL VARIANT UI FUNCTIONS
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ══════════════════════════════════════════════════════════════════
 
-function renderItemUnitOptions(preferredUnit) {
-  const valueInput = document.getElementById("f-unit");
-  const picker = document.getElementById("f-unit-picker");
-  if (!valueInput || !picker) return;
 
-  const activeUnits = getActiveUnits();
-  const selectedUnit = preferredUnit || valueInput.value;
-  picker.replaceChildren();
-  if (!activeUnits.length) {
-    valueInput.value = "";
-    const empty = document.createElement("span");
-    empty.className = "item-unit-empty";
-    empty.textContent = "No active units";
-    picker.appendChild(empty);
-    return;
-  }
 
-  const currentUnit = activeUnits.some((unit) => unit.abbr === selectedUnit)
-    ? selectedUnit
-    : activeUnits[0].abbr;
-  valueInput.value = currentUnit;
-  activeUnits.forEach((unit) => {
-    const card = document.createElement("label");
-    const selected = unit.abbr === currentUnit;
-    card.className = "item-unit-card" + (selected ? " is-selected" : "");
-    card.title = unit.name;
 
-    const radio = document.createElement("input");
-    radio.className = "item-unit-radio";
-    radio.type = "radio";
-    radio.name = "f-unit-option";
-    radio.value = unit.abbr;
-    radio.checked = selected;
-    radio.setAttribute("aria-label", unit.name);
-    radio.addEventListener("change", () => selectItemUnit(unit.abbr));
 
-    const abbr = document.createElement("span");
-    abbr.textContent = unit.abbr;
-    card.append(radio, abbr);
-    picker.appendChild(card);
-  });
-}
 
-function selectItemUnit(abbr) {
-  const valueInput = document.getElementById("f-unit");
-  const picker = document.getElementById("f-unit-picker");
-  if (!valueInput || !picker) return;
-  if (!getActiveUnits().some((unit) => unit.abbr === abbr)) return;
 
-  valueInput.value = abbr;
-  picker.querySelectorAll(".item-unit-radio").forEach((radio) => {
-    const selected = radio.value === abbr;
-    radio.checked = selected;
-    radio.closest(".item-unit-card")?.classList.toggle("is-selected", selected);
-  });
-}
-
-function setItemMode(isRecord) {
-  _addFormIsRecord = !!isRecord;
-
-  const pageAdd = document.getElementById("page-add");
-  if (pageAdd) pageAdd.classList.toggle("record-only-mode", !!isRecord);
-
-  // Sync checkbox state (called programmatically during clearForm)
-  const toggleInput = document.getElementById("mode-toggle-input");
-  if (toggleInput) toggleInput.checked = !isRecord;
-
-  // Highlight the active label
-  const modeBar = document.getElementById("item-mode-toggle");
-  const optRecord = document.getElementById("mode-opt-record");
-  const optTrack = document.getElementById("mode-opt-track");
-  if (optRecord) optRecord.classList.toggle("mode-opt-active", !!isRecord);
-  if (optTrack) optTrack.classList.toggle("mode-opt-active", !isRecord);
-  if (modeBar) modeBar.classList.toggle("record-mode", !!isRecord);
-
-  // Show/hide qty and keep the mode guidance beside the switch.
-  const qtyField = document.getElementById("f-stock-row");
-  renderItemUnitOptions();
-  const recordNote = document.getElementById("record-mode-note");
-  const recordMessage = document.getElementById("record-mode-message");
-  if (recordMessage) {
-    recordMessage.textContent = isRecord
-      ? "Qty not tracked - item always shows as available for sale."
-      : "Qty is tracked - ALWAYS enter the correct item quantities.";
-  }
-  if (recordNote) recordNote.classList.toggle("track-mode-note", !isRecord);
-  if (isRecord) {
-    if (qtyField) qtyField.style.display = "none";
-    const qtyEl = document.getElementById("f-qty");
-    const editId = UI.el("edit-id")?.value || "";
-    if (qtyEl && !editId.startsWith("shoe_edit_")) qtyEl.value = "0";
-  } else {
-    if (qtyField) qtyField.style.removeProperty("display");
-  }
-
-  // Re-evaluate shoe panel visibility ” toggling mode on a footwear category
-  // must show/hide sizes immediately without waiting for onTypeChange
-  applyAddFormFootwearUI(isAddFormFootwearContext());
-}
-window.setItemMode = setItemMode;
-
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 // DAY RECONCILIATION - FLOW CONTROLLER
 // Steps keyed by date in localStorage:
 //   no data        to step: open  (show Open Day btn)
@@ -19716,28 +10018,17 @@ window.setItemMode = setItemMode;
 //   opening_locked to step: close_btn (show Close Day btn)
 //   closing_form   to step: closing_form (show closing form)
 //   reconciled     to step: reconciled (insights only)
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 
 const DAY_RECON_KEY = (date) => "mgs_recon_" + date;
 const _dayReconMigrationStarted = new Set();
 
 function _getDayRecon(date) {
   try {
-    const dayDate = activeDay?.businessDate || activeDay?.business_date;
-    if (dayDate === date && activeDay.reconciliation) {
-      try {
-        localStorage.setItem(
-          DAY_RECON_KEY(date),
-          JSON.stringify(activeDay.reconciliation),
-        );
-      } catch (error) {
-        console.warn("[day-reconciliation] local mirror update failed", error);
-      }
-      return activeDay.reconciliation;
-    }
     const local = JSON.parse(
       localStorage.getItem(DAY_RECON_KEY(date)) || "null",
     );
+    const dayDate = activeDay?.businessDate || activeDay?.business_date;
     if (local) {
       if (dayDate === date && !activeDay.reconciliation) {
         activeDay.reconciliation = local;
@@ -19802,7 +10093,7 @@ async function _clearDayReconciliationEntries(date) {
   }
 }
 
-// â”€â”€ openDay: existing logic + advance to opening form â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── openDay: existing logic + advance to opening form ────────────
 // Wrap the existing openDay to also advance the state
 const _origOpenDay = openDay;
 openDay = async function () {
@@ -19816,7 +10107,7 @@ openDay = async function () {
 };
 window.openDay = openDay;
 
-// â”€â”€ initCloseDay: show closing form â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── initCloseDay: show closing form ─────────────────────────────
 async function initCloseDay() {
   const today = todayDateStr();
   if ((activeDay?.businessDate || activeDay?.business_date) !== today)
@@ -19836,7 +10127,7 @@ async function initCloseDay() {
 }
 window.initCloseDay = initCloseDay;
 
-// â”€â”€ cancelCloseDay (from closing form Cancel btn) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── cancelCloseDay (from closing form Cancel btn) ────────────────
 function cancelCloseDay() {
   const today = activeDay
     ? activeDay.businessDate || activeDay.business_date
@@ -19847,7 +10138,7 @@ function cancelCloseDay() {
 }
 window.cancelCloseDay = cancelCloseDay;
 
-// â”€â”€ Internal: close the business day record â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Internal: close the business day record ──────────────────────
 async function _doCloseDay(expectedDate) {
   if (
     !activeDay ||
@@ -19864,22 +10155,12 @@ async function _doCloseDay(expectedDate) {
   if (today !== expectedDate) return false;
   const allSales = await dbAll("sales");
   const daySales = allSales.filter((s) => _historySaleDate(s) === today);
-  const [items, shoeSizes, finances, stockMoves] = await Promise.all([
+  const [items, shoeSizes, finances] = await Promise.all([
     dbAll("items"),
     dbAll("shoe_sizes"),
     dbAll("finances"),
-    dbAll("stock_moves"),
   ]);
-  const stockQuantitySnapshot = buildStockQuantitySnapshot(
-    items,
-    shoeSizes,
-    stockMoves,
-  );
-  const closingStock = businessLedgerStockValue(
-    items,
-    shoeSizes,
-    stockQuantitySnapshot,
-  );
+  const closingStock = businessLedgerStockValue(items, shoeSizes);
   const purchases = businessLedgerStockPurchaseSummary(finances, today);
   if (
     todayDateStr() !== expectedDate ||
@@ -19911,7 +10192,7 @@ async function _doCloseDay(expectedDate) {
   return true;
 }
 
-// â”€â”€ Render locked opening summary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Render locked opening summary ───────────────────────────────
 function _renderOpeningSummary(data) {
   if (!data || !data.opening) return;
   const o = data.opening;
@@ -19919,8 +10200,6 @@ function _renderOpeningSummary(data) {
     ["day-opening-cash", o.cash || 0],
     ["day-opening-till", o.till || 0],
     ["day-opening-mpesa", o.mpesa || 0],
-    ["day-opening-pochi", o.pochi || 0],
-    ["day-opening-bank", o.bank || 0],
   ];
   for (const [id, value] of values) {
     const el = document.getElementById(id);
@@ -19930,7 +10209,7 @@ function _renderOpeningSummary(data) {
   if (total) total.textContent = fmt(o.total || 0);
 }
 
-// â”€â”€ Render reconcile insights â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Render reconcile insights ────────────────────────────────────
 function _renderReconcileInsights(data, today) {
   const el = document.getElementById("day-reconcile-insights");
   if (!el || !data || !data.closing) return;
@@ -20172,9 +10451,9 @@ function _renderReconcileInsights(data, today) {
     "</div>";
 }
 
-// â”€â”€ Auto-close at 11:59 PM â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Auto-close at 11:59 PM ───────────────────────────────────────
 function _clearClosingInputsOnly() {
-  ["cl-cash", "cl-till", "cl-mpesa", "cl-pochi", "cl-bank"].forEach((id) => {
+  ["cl-cash", "cl-till", "cl-mpesa"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.value = "0";
   });
@@ -20185,13 +10464,9 @@ function _clearOpeningInputsOnly(opening) {
     "op-cash": opening?.cash ?? 0,
     "op-till": opening?.till ?? 0,
     "op-mpesa": opening?.mpesa ?? 0,
-    "op-pochi": opening?.pochi ?? 0,
-    "op-bank": opening?.bank ?? 0,
     "day-opening-cash": opening?.cash ?? 0,
     "day-opening-till": opening?.till ?? 0,
     "day-opening-mpesa": opening?.mpesa ?? 0,
-    "day-opening-pochi": opening?.pochi ?? 0,
-    "day-opening-bank": opening?.bank ?? 0,
   };
   for (const [id, value] of Object.entries(values)) {
     const el = document.getElementById(id);
@@ -20292,29 +10567,13 @@ lockOpeningBalances = async function () {
   const cashRaw = Input.money(inputPrefix + "cash");
   const tillRaw = Input.money(inputPrefix + "till");
   const mpesaRaw = Input.money(inputPrefix + "mpesa");
-  const pochiRaw = Input.money(inputPrefix + "pochi");
-  const bankRaw = Input.money(inputPrefix + "bank");
-  if (!Validate.dayOpening(cashRaw, tillRaw, mpesaRaw, pochiRaw, bankRaw))
-    return;
-  const [cash, till, mpesa, pochi, bank] = Input.moneyZero(
-    cashRaw,
-    tillRaw,
-    mpesaRaw,
-    pochiRaw,
-    bankRaw,
-  );
+  if (!Validate.dayOpening(cashRaw, tillRaw, mpesaRaw)) return;
+  const [cash, till, mpesa] = Input.moneyZero(cashRaw, tillRaw, mpesaRaw);
   _saveDayRecon(today, {
     step: "opening_locked",
     date: today,
     lockedAt: new Date().toISOString(),
-    opening: {
-      cash,
-      till,
-      mpesa,
-      pochi,
-      bank,
-      total: cash + till + mpesa + pochi + bank,
-    },
+    opening: { cash, till, mpesa, total: cash + till + mpesa },
   });
   toast("Opening balances saved", "ok");
   renderDayState();
@@ -20383,27 +10642,10 @@ reconcileDay = async function () {
   const cashRaw = Input.money("cl-cash");
   const tillRaw = Input.money("cl-till");
   const mpesaRaw = Input.money("cl-mpesa");
-  const pochiRaw = Input.money("cl-pochi");
-  const bankRaw = Input.money("cl-bank");
 
-  if (
-    !Validate.dayClosingPhysical(
-      cashRaw,
-      tillRaw,
-      mpesaRaw,
-      pochiRaw,
-      bankRaw,
-    )
-  )
-    return;
+  if (!Validate.dayClosingPhysical(cashRaw, tillRaw, mpesaRaw)) return;
 
-  const [cash, till, mpesa, pochi, bank] = Input.moneyZero(
-    cashRaw,
-    tillRaw,
-    mpesaRaw,
-    pochiRaw,
-    bankRaw,
-  );
+  const [cash, till, mpesa] = Input.moneyZero(cashRaw, tillRaw, mpesaRaw);
 
   const [ledgerTotals, cashFlows] = await Promise.all([
     _businessLedgerTotalsForDay(today),
@@ -20445,11 +10687,9 @@ reconcileDay = async function () {
   const opTotal =
     (data.opening.cash || 0) +
     (data.opening.till || 0) +
-    (data.opening.mpesa || 0) +
-    (data.opening.pochi || 0) +
-    (data.opening.bank || 0);
+    (data.opening.mpesa || 0);
   const correctDay = opTotal + ledgerNetMove;
-  const actualDay = cash + till + mpesa + pochi + bank;
+  const actualDay = cash + till + mpesa;
   const variance = actualDay - correctDay;
   const netMove = ledgerNetMove;
 
@@ -20476,8 +10716,6 @@ reconcileDay = async function () {
       cash,
       till,
       mpesa,
-      pochi,
-      bank,
       expenses,
       withdrawn,
     },
@@ -20539,24 +10777,23 @@ window.dayStartOver = dayStartOver;
 
 // Midnight auto-close removed - day status is for Finances reporting only.
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 // INITIALISATION
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 initDB();
 updateFirebaseEnvUI();
 setTimeout(initFirebase, 800);
 setTimeout(() => setItemMode(true), 0);
-// Update sync dot 3s after startup ” Firebase should be connected by then
+// Update sync dot 3s after startup — Firebase should be connected by then
 setTimeout(updateSyncDot, 3000);
 
-// â”€â”€ Lightweight sync scheduler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Lightweight sync scheduler ───────────────────────────────────
 // Local writes are queued persistently. Firebase snapshots handle remote
 // changes; this scheduler only drains pending local operations.
 let _autoSyncTimer = null;
 let _syncRunning = false;
 function scheduleSync(delay = 1200) {
   if (!navigator.onLine || !fbReady || !fbDb) return;
-  if (Number(window._syncQuotaRetryAt) > Date.now()) return;
   clearTimeout(_autoSyncTimer);
   if (_syncRetryTimer) {
     clearTimeout(_syncRetryTimer);
@@ -20577,44 +10814,36 @@ function scheduleSync(delay = 1200) {
   }, delay);
 }
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 // WINDOW EXPORTS - all onclick= handlers
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 window.applyAppUpdate = applyAppUpdate;
 window.attemptLogin = attemptLogin;
-window.cancelEdit = cancelEdit;
 window.clearNotifs = clearNotifs;
 window.closePastSessionSheet = closePastSessionSheet;
 window.closeProfileSheet = closeProfileSheet;
-window.closeSheet = closeSheet;
 window.closeUserMenu = closeUserMenu;
 window.confirmCloseDay = confirmCloseDay;
 window.confirmLogout = confirmLogout;
-window.confirmRestock = confirmRestock;
 window.dashSetPeriod = dashSetPeriod;
-window.deleteItem = deleteItem;
-window.deleteType = deleteType;
 window.disconnectFirebase = disconnectFirebase;
 window.reconnectFirebase = reconnectFirebase;
 window.setFirebaseEnvironment = setFirebaseEnvironment;
 window.dismissAppUpdate = dismissAppUpdate;
 window.dismissInstall = dismissInstall;
-window.editItem = editItem;
 
 let _businessLedgerFilter = "all";
 
 const BUSINESS_LEDGER_ACCOUNTS = {
-  cash: "Cash at hand",
-  mpesa: "MPESA",
-  till: "Till Balance",
-  pochi: "Pochi la Biashara",
-  bank: "Bank balance",
+  cash: "Cash",
+  mpesa: "M-Pesa",
+  till: "Till",
+  bank: "Bank",
   unassigned: "Unassigned",
 };
 
 const BUSINESS_LEDGER_LABELS = {
   opening_balance: "Opening cash balance",
-  account_balance_update: "Account balances updated",
   injection: "Cash Injection",
   investment: "Additional investment",
   loan_received: "Loan received",
@@ -20664,7 +10893,6 @@ const BUSINESS_LEDGER_LABELS = {
 };
 
 const BUSINESS_LEDGER_STOCK_TYPES = new Set([
-  "stock_purchase",
   "owner_stock_contribution",
   "supplier_credit_purchase",
   "supplier_advance_settled",
@@ -20716,8 +10944,6 @@ function businessLedgerEffects(type, amount, adjustmentDirection = "in") {
     case "investment":
       cashIn();
       if (type !== "opening_balance") apply("ownerEquity", 1);
-      break;
-    case "account_balance_update":
       break;
     case "loan_received":
       cashIn();
@@ -20863,34 +11089,13 @@ function normalizeBusinessLedgerAccount(account) {
   if (value === "mpesa" || value === "mobilemoney") return "mpesa";
   if (value === "bank") return "bank";
   if (value === "till" || value === "card") return "till";
-  if (value === "pochi") return "pochi";
   if (value === "cash") return "cash";
   return "unassigned";
 }
 
-function normalizeBusinessLedgerParty(party) {
-  return String(party || "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .toLowerCase();
-}
-
-const BUSINESS_MONEY_POOL_ACCOUNTS = new Set([
-  "cash",
-  "mpesa",
-  "till",
-  "pochi",
-  "bank",
-]);
+const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till"]);
 
 function businessLedgerPoolEffect(entry) {
-  if (entry.accountAdjustments) {
-    return [...BUSINESS_MONEY_POOL_ACCOUNTS].reduce(
-      (total, account) =>
-        total + Number(entry.accountAdjustments[account] || 0),
-      0,
-    );
-  }
   if (entry.ledgerType === "account_transfer") {
     const amount = Number(entry.amount);
     if (!Number.isFinite(amount) || amount < 0) return 0;
@@ -20911,8 +11116,6 @@ function businessLedgerPoolEffect(entry) {
 
 function businessLedgerAccountEffect(entry, account) {
   const targetAccount = normalizeBusinessLedgerAccount(account);
-  if (entry.accountAdjustments)
-    return Number(entry.accountAdjustments[targetAccount] || 0);
   if (entry.ledgerType === "account_transfer") {
     const amount = Number(entry.amount);
     if (!Number.isFinite(amount) || amount < 0) return 0;
@@ -20944,27 +11147,16 @@ function businessLedgerBalanceAnchors(businessDays) {
       );
       const opening = day.reconciliation?.opening;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !opening) return null;
-      const amounts = ["cash", "till", "mpesa", "pochi", "bank"].map((key) => {
-        if (key === "pochi" || key === "bank") {
-          return opening[key] == null || opening[key] === ""
-            ? 0
-            : Number(opening[key]);
-        }
-        return opening[key] == null || opening[key] === ""
+      const amounts = ["cash", "till", "mpesa"].map((key) =>
+        opening[key] == null || opening[key] === ""
           ? NaN
-          : Number(opening[key]);
-      });
+          : Number(opening[key]),
+      );
       if (amounts.some((amount) => !Number.isFinite(amount) || amount < 0))
         return null;
       return {
         date,
         total: amounts.reduce((sum, amount) => sum + amount, 0),
-        balances: Object.fromEntries(
-          ["cash", "till", "mpesa", "pochi", "bank"].map((account, index) => [
-            account,
-            amounts[index],
-          ]),
-        ),
       };
     })
     .filter(Boolean)
@@ -20980,88 +11172,27 @@ function businessLedgerLatestBalanceAnchor(anchors, asOfDate) {
 
 function businessLedgerAvailableFunds(entries, anchors, asOfDate) {
   const anchor = businessLedgerLatestBalanceAnchor(anchors, asOfDate);
-  if (anchor && !anchor.balances) {
-    return (entries || []).reduce((balance, entry) => {
-      const date = String(entry.date || "").slice(0, 10);
-      if (
-        !date ||
-        date < anchor.date ||
-        (asOfDate && date > asOfDate) ||
-        (entry.ledgerType === "opening_balance" && date === anchor.date)
-      )
-        return balance;
-      return balance + businessLedgerPoolEffect(entry);
-    }, Number(anchor.total || 0));
-  }
-  const balances = Object.fromEntries(
-    [...BUSINESS_MONEY_POOL_ACCOUNTS].map((account) => [
-      account,
-      Number(anchor?.balances?.[account] || 0),
-    ]),
-  );
-  for (const entry of entries || []) {
+  let balance = anchor
+    ? anchor.total
+    : entries.reduce((total, entry) => {
+        if (entry.ledgerType !== "opening_balance") return total;
+        const date = String(entry.date || "").slice(0, 10);
+        if (asOfDate && date && date > asOfDate) return total;
+        return total + businessLedgerPoolEffect(entry);
+      }, 0);
+  for (const entry of entries) {
     const date = String(entry.date || "").slice(0, 10);
     if (asOfDate && date && date > asOfDate) continue;
     if (anchor) {
       if (!date || date < anchor.date) continue;
       if (entry.ledgerType === "opening_balance" && date === anchor.date)
         continue;
+    } else if (entry.ledgerType === "opening_balance") {
+      continue;
     }
-    for (const account of BUSINESS_MONEY_POOL_ACCOUNTS)
-      balances[account] += businessLedgerAccountEffect(entry, account);
+    balance += businessLedgerPoolEffect(entry);
   }
-  return Object.values(balances).reduce((total, amount) => total + amount, 0);
-}
-
-function businessLedgerAccountBalances(entries, anchors, asOfDate) {
-  const anchor = businessLedgerLatestBalanceAnchor(anchors || [], asOfDate);
-  const balances = Object.fromEntries(
-    Object.keys(BUSINESS_LEDGER_ACCOUNTS).map((account) => [
-      account,
-      Number(anchor?.balances?.[account] || 0),
-    ]),
-  );
-  for (const entry of entries || []) {
-    const date = String(entry.date || "").slice(0, 10);
-    if (asOfDate && date && date > asOfDate) continue;
-    if (anchor) {
-      if (!date || date < anchor.date) continue;
-      if (entry.ledgerType === "opening_balance" && date === anchor.date)
-        continue;
-    }
-    for (const account of Object.keys(balances))
-      balances[account] += businessLedgerAccountEffect(entry, account);
-  }
-  return balances;
-}
-
-function businessLedgerNetPosition(accountBalances, totals = {}) {
-  const accountValues = [...BUSINESS_MONEY_POOL_ACCOUNTS].map(
-    (account) => Number(accountBalances?.[account] || 0),
-  );
-  const accountAssets = accountValues.reduce(
-    (total, value) => total + Math.max(0, Number(value) || 0),
-    0,
-  );
-  const accountLiabilities = accountValues.reduce(
-    (total, value) => total + Math.max(0, -Number(value) || 0),
-    0,
-  );
-  const receivables = Number(totals.customerReceivables || 0);
-  return (
-    accountAssets +
-    Number(totals.stockValue || 0) +
-    Math.max(0, receivables) +
-    Math.max(0, Number(totals.supplierAdvances || 0)) +
-    Number(totals.equipment || 0) +
-    Number(totals.stockCostAdjustments || 0) -
-    accountLiabilities -
-    Math.max(0, -receivables) -
-    Math.max(0, Number(totals.customerDeposits || 0)) -
-    Math.max(0, Number(totals.supplierPayables || 0)) -
-    Math.max(0, Number(totals.loans || 0)) -
-    Math.max(0, Number(totals.taxesPayable || 0))
-  );
+  return balance;
 }
 
 function businessLedgerRecordedValue(...values) {
@@ -21069,7 +11200,7 @@ function businessLedgerRecordedValue(...values) {
   return value === undefined ? NaN : Number(value);
 }
 
-function businessLedgerStockValue(items, shoeSizes, stockQuantitySnapshot = null) {
+function businessLedgerStockValue(items, shoeSizes) {
   const sizesByItem = new Map();
   for (const size of shoeSizes) {
     const key = String(size.itemId || "");
@@ -21079,6 +11210,7 @@ function businessLedgerStockValue(items, shoeSizes, stockQuantitySnapshot = null
   let value = 0;
   let unknownCostCount = 0;
   for (const item of items) {
+    if (item.isRecord) continue;
     const unitCost = businessLedgerRecordedValue(
       item.buyPrice,
       item.buy,
@@ -21086,13 +11218,8 @@ function businessLedgerStockValue(items, shoeSizes, stockQuantitySnapshot = null
     );
     if (item.isShoe) {
       for (const size of sizesByItem.get(String(item.id)) || []) {
-        if (isStockRecordOnly(item, size)) continue;
-        const qty = stockQuantityFromSnapshot(
-          stockQuantitySnapshot,
-          size.itemId,
-          size.id,
-          size,
-        );
+        const rawQty = size.qtyCache ?? size.qty ?? 0;
+        const qty = rawQty === "" ? NaN : Number(rawQty);
         const cost = businessLedgerRecordedValue(
           size.buyPrice,
           size.buy,
@@ -21104,13 +11231,8 @@ function businessLedgerStockValue(items, shoeSizes, stockQuantitySnapshot = null
       }
       continue;
     }
-    if (item.isRecord) continue;
-    const qty = stockQuantityFromSnapshot(
-      stockQuantitySnapshot,
-      item.id,
-      null,
-      item,
-    );
+    const rawQty = item.qtyCache ?? item.qty ?? 0;
+    const qty = rawQty === "" ? NaN : Number(rawQty);
     if (!Number.isFinite(qty) || qty <= 0) continue;
     if (Number.isFinite(unitCost) && unitCost >= 0) value += qty * unitCost;
     else unknownCostCount += 1;
@@ -21118,172 +11240,7 @@ function businessLedgerStockValue(items, shoeSizes, stockQuantitySnapshot = null
   return { value, unknownCostCount };
 }
 
-function businessLedgerStockValuationAtDate(
-  items,
-  shoeSizes,
-  stockMoves,
-  sales,
-  asOfDate,
-) {
-  const targetDate = String(asOfDate || todayDateStr()).slice(0, 10);
-  const movesByStockKey = new Map();
-  const saleById = new Map();
-  for (const sale of sales || []) {
-    for (const key of [sale.id, sale.fbId]) {
-      if (key != null) saleById.set(String(key), sale);
-    }
-  }
-  for (const move of stockMoves || []) {
-    const key = stockQtyKey(move.itemId, move.sizeId);
-    if (!movesByStockKey.has(key)) movesByStockKey.set(key, []);
-    movesByStockKey.get(key).push(move);
-  }
-  const moveDate = (move) => {
-    const sale =
-      move.saleFbId == null ? null : saleById.get(String(move.saleFbId));
-    return String(
-      move.businessDate ||
-        sale?.businessDate ||
-        sale?.date ||
-        move.createdAt ||
-        "",
-    ).slice(0, 10);
-  };
-  const stockQuantityAtDate = (item, size, storedQty) => {
-    const key = stockQtyKey(item.id, size ? size.id : null);
-    const moves = movesByStockKey.get(key) || [];
-    const createdDate = String(item.createdAt || "").slice(0, 10);
-    if (createdDate && createdDate > targetDate) return { quantity: 0 };
-
-    const baselines = moves
-      .filter(
-        (move) =>
-          move.reason === "migrate" && move.source === "backfill",
-      )
-      .sort((a, b) =>
-        String(a.createdAt || "").localeCompare(String(b.createdAt || "")),
-      );
-    const baseline = baselines
-      .filter((move) =>
-        String(move.createdAt || "").slice(0, 10) <= targetDate,
-      )
-      .slice(-1)[0];
-    if (baselines.length && !baseline) return { unavailable: true };
-
-    if (baseline) {
-      const baselineDate = String(baseline.createdAt || "").slice(0, 10);
-      const baselineCreatedAt = String(baseline.createdAt || "");
-      let quantity = Number(baseline.delta || 0);
-      for (const move of moves) {
-        if (move === baseline || move.reason === "migrate") continue;
-        const createdAt = String(move.createdAt || "");
-        if (baselineCreatedAt && createdAt && createdAt <= baselineCreatedAt)
-          continue;
-        let effectiveDate = moveDate(move);
-        if (!effectiveDate || effectiveDate < baselineDate)
-          effectiveDate = createdAt.slice(0, 10);
-        if (effectiveDate && effectiveDate <= targetDate)
-          quantity += Number(move.delta || 0);
-      }
-      return { quantity: Math.max(0, quantity) };
-    }
-
-    if (moves.length) {
-      if (moves.some((move) => !moveDate(move)))
-        return { unavailable: true };
-      const firstMoveDate = moves
-        .map(moveDate)
-        .sort((a, b) => a.localeCompare(b))[0];
-      if (firstMoveDate > targetDate) return { unavailable: true };
-      return {
-        quantity: Math.max(
-          0,
-          moves
-            .filter((move) => moveDate(move) <= targetDate)
-            .reduce((total, move) => total + Number(move.delta || 0), 0),
-        ),
-      };
-    }
-
-    if (targetDate >= todayDateStr()) {
-      const currentQty = moves.length
-        ? moves.reduce((total, move) => total + Number(move.delta || 0), 0)
-        : Number(storedQty || 0);
-      return {
-        quantity: Number.isFinite(currentQty) ? Math.max(0, currentQty) : 0,
-      };
-    }
-    return { unavailable: true };
-  };
-
-  const sizesByItem = new Map();
-  for (const size of shoeSizes || []) {
-    const key = String(size.itemId);
-    if (!sizesByItem.has(key)) sizesByItem.set(key, []);
-    sizesByItem.get(key).push(size);
-  }
-  const rows = [];
-  let value = 0;
-  let unknownHistoryCount = 0;
-  let unknownCostCount = 0;
-  const addRow = (item, size, storedQty) => {
-    const quantityResult = stockQuantityAtDate(item, size, storedQty);
-    const unitCost = businessLedgerRecordedValue(
-      size?.buyPrice,
-      size?.buy,
-      item.buyPrice,
-      item.buy,
-      item.defaultBuy,
-    );
-    if (quantityResult.unavailable) {
-      unknownHistoryCount += 1;
-      rows.push({ item, size, quantity: null, value: null, unknownHistory: true });
-      return;
-    }
-    const quantity = quantityResult.quantity;
-    if (quantity > 0 && (!Number.isFinite(unitCost) || unitCost < 0)) {
-      unknownCostCount += 1;
-      rows.push({
-        item,
-        size,
-        quantity,
-        value: null,
-        unknownHistory: false,
-        unknownCost: true,
-      });
-      return;
-    }
-    const stockValue =
-      Number.isFinite(unitCost) && unitCost >= 0 ? quantity * unitCost : 0;
-    value += stockValue;
-    rows.push({
-      item,
-      size,
-      quantity,
-      value: stockValue,
-      unknownHistory: false,
-      unknownCost: false,
-    });
-  };
-
-  for (const item of items || []) {
-    if (item.isShoe) {
-      for (const size of sizesByItem.get(String(item.id)) || []) {
-        if (!isStockRecordOnly(item, size))
-          addRow(item, size, size.qty);
-      }
-    } else if (!item.isRecord) {
-      addRow(item, null, item.qty);
-    }
-  }
-  return { value, unknownHistoryCount, unknownCostCount, rows };
-}
-
-function businessLedgerStockRetailValue(
-  items,
-  shoeSizes,
-  stockQuantitySnapshot = null,
-) {
+function businessLedgerStockRetailValue(items, shoeSizes) {
   const sizesByItem = new Map();
   for (const size of shoeSizes) {
     const key = String(size.itemId || "");
@@ -21292,38 +11249,21 @@ function businessLedgerStockRetailValue(
   }
   let value = 0;
   for (const item of items) {
+    if (item.isRecord) continue;
     const unitPrice = businessLedgerRecordedValue(
       item.sellPrice,
       item.sell,
       item.defaultSell,
     );
-    if (!item.isShoe && item.isRecord) continue;
     const quantities = item.isShoe
-      ? (sizesByItem.get(String(item.id)) || [])
-          .filter((size) => !isStockRecordOnly(item, size))
-          .map((size) => {
-            const rawPrice = size.sellPrice ?? size.sell;
-            return {
-              qty: stockQuantityFromSnapshot(
-                stockQuantitySnapshot,
-                size.itemId,
-                size.id,
-                size,
-              ),
-              price: businessLedgerRecordedValue(rawPrice, unitPrice),
-            };
-          })
-      : [
-          {
-            qty: stockQuantityFromSnapshot(
-              stockQuantitySnapshot,
-              item.id,
-              null,
-              item,
-            ),
-            price: unitPrice,
-          },
-        ];
+      ? (sizesByItem.get(String(item.id)) || []).map((size) => {
+          const rawPrice = size.sellPrice ?? size.sell;
+          return {
+            qty: size.qtyCache ?? size.qty ?? 0,
+            price: businessLedgerRecordedValue(rawPrice, unitPrice),
+          };
+        })
+      : [{ qty: item.qtyCache ?? item.qty ?? 0, price: unitPrice }];
     for (const stock of quantities) {
       const qty = stock.qty === "" ? NaN : Number(stock.qty);
       const price =
@@ -21342,7 +11282,6 @@ function buildBusinessLedgerData(
   items = [],
   shoeSizes = [],
   businessDays = [],
-  stockQuantitySnapshot = null,
 ) {
   const entries = [];
   const totals = {
@@ -21360,12 +11299,6 @@ function buildBusinessLedgerData(
     stockCostAdjustments: 0,
   };
   const itemById = new Map(items.map((item) => [String(item.id), item]));
-  const shoeSizeByKey = new Map(
-    shoeSizes.map((size) => [
-      String(size.itemId) + "::" + String(size.size),
-      size,
-    ]),
-  );
   const addEntry = (entry, effects) => {
     entry.accountingEffects = effects;
     entry.cashEffect = Number(effects.cash || 0);
@@ -21382,22 +11315,15 @@ function buildBusinessLedgerData(
   };
 
   for (const sale of sales) {
-    if (sale.cancelled || sale.status === "cancelled") continue;
     const saleTotals = _businessDaySalesTotals([sale]);
     if (saleTotals.unknownRevenue > 0) continue;
     const revenue = saleTotals.revenue;
     const rawQty = sale.qty == null || sale.qty === "" ? 1 : Number(sale.qty);
     const qty = Number.isFinite(rawQty) && rawQty >= 0 ? rawQty : 0;
     const item = itemById.get(String(sale.itemId));
-    const shoeSize =
-      item?.isShoe && (sale.itemSize || sale.size) != null
-        ? shoeSizeByKey.get(
-            String(item.id) + "::" + String(sale.itemSize || sale.size),
-          )
-        : null;
     const isRecord =
       sale.isRecord === undefined || sale.isRecord === null
-        ? isStockRecordOnly(item, shoeSize)
+        ? Boolean(item?.isRecord)
         : Boolean(sale.isRecord);
     const rawBuyPrice = sale.buyPrice ?? item?.buyPrice ?? item?.buy;
     const buyPrice =
@@ -21418,26 +11344,11 @@ function buildBusinessLedgerData(
           .map((tender) => ({
             method: String(tender.method || defaultMethod).toLowerCase(),
             amount: Number(tender.amount),
-            party: String(
-              tender.party ||
-                tender.holder ||
-                (String(tender.method || defaultMethod).toLowerCase() ===
-                "customer_deposit"
-                  ? sale.customerDepositHolder
-                  : "") ||
-                "",
-            ).trim(),
           }))
       : [];
     const tenders = savedTenders.length
       ? savedTenders
-      : [
-          {
-            method: defaultMethod,
-            amount: revenue,
-            party: String(sale.customerDepositHolder || "").trim(),
-          },
-        ];
+      : [{ method: defaultMethod, amount: revenue }];
     tenders.forEach((tender, index) => {
       const isCredit = tender.method === "credit";
       const isDeposit = tender.method === "customer_deposit";
@@ -21479,10 +11390,6 @@ function buildBusinessLedgerData(
           createdBy: sale.soldBy || "",
           account: normalizeBusinessLedgerAccount(tender.method),
           paymentMethod: tender.method,
-          party:
-            isDeposit
-              ? tender.party || String(sale.customerDepositHolder || "").trim()
-              : "",
         },
         effects,
       );
@@ -21587,7 +11494,6 @@ function buildBusinessLedgerData(
         reference: entry.reference || "",
         party: entry.party || "",
         reversalOf: entry.reversalOf || null,
-        accountAdjustments: entry.accountAdjustments || null,
         fromAccount: entry.fromAccount || "",
         toAccount: entry.toAccount || "",
         locationFrom: entry.locationFrom || "",
@@ -21606,19 +11512,18 @@ function buildBusinessLedgerData(
   const accountBalances = Object.fromEntries(
     Object.keys(BUSINESS_LEDGER_ACCOUNTS).map((account) => [account, 0]),
   );
-  const customerDepositBalancesByParty = Object.create(null);
   for (const entry of entries) {
     const effect = entry.accountingEffects;
-    for (const account of Object.keys(accountBalances))
-      accountBalances[account] += businessLedgerAccountEffect(entry, account);
+    if (entry.ledgerType === "account_transfer") {
+      const fromAccount = normalizeBusinessLedgerAccount(entry.fromAccount);
+      const toAccount = normalizeBusinessLedgerAccount(entry.toAccount);
+      accountBalances[fromAccount] -= entry.amount;
+      accountBalances[toAccount] += entry.amount;
+    } else {
+      accountBalances[entry.account] += entry.cashEffect;
+    }
     for (const key of Object.keys(totals))
       totals[key] += Number(effect[key] || 0);
-    if (Number(effect.customerDeposits || 0) !== 0) {
-      const partyKey = normalizeBusinessLedgerParty(entry.party);
-      customerDepositBalancesByParty[partyKey] =
-        Number(customerDepositBalancesByParty[partyKey] || 0) +
-        Number(effect.customerDeposits || 0);
-    }
     entry.balance = Object.values(accountBalances).reduce(
       (total, value) => total + value,
       0,
@@ -21661,25 +11566,25 @@ function buildBusinessLedgerData(
     balanceAnchors,
     currentAsOfDate,
   );
-  Object.assign(
-    accountBalances,
-    customerDepositBalancesByParty,
-    businessLedgerAccountBalances(entries, balanceAnchors, currentAsOfDate),
-  );
   entries.sort(
     (a, b) =>
       new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime() ||
       String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
   );
-  const stock = businessLedgerStockValue(
-    items,
-    shoeSizes,
-    stockQuantitySnapshot,
-  );
-  const netBusinessPosition = businessLedgerNetPosition(accountBalances, {
-    ...totals,
-    stockValue: stock.value,
-  });
+  const stock = businessLedgerStockValue(items, shoeSizes);
+  const netBusinessPosition =
+    currentBalance +
+    accountBalances.bank +
+    stock.value +
+    totals.customerReceivables +
+    totals.supplierAdvances +
+    totals.equipment +
+    totals.stockCostAdjustments -
+    totals.customerDeposits -
+    totals.vouchers -
+    totals.supplierPayables -
+    totals.loans -
+    totals.taxesPayable;
   return {
     entries,
     openingBalance,
@@ -21711,25 +11616,13 @@ function businessLedgerStockPurchaseSummary(finances, businessDate) {
   const entries = buildBusinessLedgerData(finances, [], []).entries.filter(
     (entry) => (entry.date || "").slice(0, 10) === businessDate,
   );
-  const reversedEntryIds = new Set(
-    entries
-      .filter((entry) => entry.reversalOf != null)
-      .map((entry) => String(entry.reversalOf)),
-  );
-  const purchases = entries.filter(
-    (entry) =>
-      purchaseTypes.has(entry.ledgerType) &&
-      !entry.reversalOf &&
-      !reversedEntryIds.has(String(entry.sourceId)),
+  const purchases = entries.filter((entry) =>
+    purchaseTypes.has(entry.ledgerType),
   );
   const value = entries.reduce((total, entry) => {
-    const sign = entry.reversalOf ? -1 : 1;
-    if (purchaseTypes.has(entry.ledgerType))
-      return total + sign * entry.amount;
-    if (entry.ledgerType === "supplier_freight")
-      return total + sign * entry.amount;
-    if (adjustmentTypes.has(entry.ledgerType))
-      return total - sign * entry.amount;
+    if (purchaseTypes.has(entry.ledgerType)) return total + entry.amount;
+    if (entry.ledgerType === "supplier_freight") return total + entry.amount;
+    if (adjustmentTypes.has(entry.ledgerType)) return total - entry.amount;
     return total;
   }, 0);
   return { count: purchases.length, value };
@@ -21738,52 +11631,29 @@ function businessLedgerStockPurchaseSummary(finances, businessDate) {
 const BUSINESS_LEDGER_CARD_INFO = Object.freeze({
   moneyIn: {
     title: "Money In",
-    calculation:
-      "Add positive movements across Cash at hand, Till Balance, Pochi la Biashara, MPESA, and Bank balance.",
+    calculation: "Add positive movements into Cash, Till, and M-Pesa.",
     description:
-      "Shows money received into any of the five tracked accounts. Transfers between tracked accounts do not count as new money.",
+      "Shows money received into the shop's available Cash, Till, and M-Pesa pool. Bank-only receipts are excluded.",
   },
   moneyOut: {
     title: "Money Out",
     calculation:
-      "Add the absolute value of negative movements across the five tracked accounts.",
+      "Add the absolute value of negative movements from Cash, Till, and M-Pesa.",
     description:
-      "Shows money paid from Cash at hand, Till Balance, Pochi la Biashara, MPESA, or Bank balance. Transfers between tracked accounts do not count as spending.",
+      "Shows money paid from the shop's available Cash, Till, and M-Pesa pool. Bank-only payments are excluded.",
   },
   availableFunds: {
     title: "Available Funds",
-    calculation:
-      "Each account's latest opening balance + later account movements",
+    calculation: "Opening Cash + Till + M-Pesa + pool movements since opening",
     description:
-      "Shows each tracked account separately and their net total. Transfers between accounts do not change the total. Add balances overrides the recorded balances and keeps the audit history.",
+      "Combines Cash, Till, and M-Pesa. Transfers between these three accounts do not change the total; transfers to or from Bank change it. Bank funds are excluded. This is not profit.",
   },
   trackedStock: {
     title: "Stock Cost",
     calculation:
-      "Quantity as at the selected date Ã— the latest recorded buy cost for each tracked item and footwear size.",
+      "Add (on-hand quantity × recorded buy cost) for each tracked item and footwear size.",
     description:
-      "Historical quantities are reconstructed from stock movements where history exists. Quantities before a migration baseline may be unavailable; unknown quantities and costs are excluded and flagged. Record Only items are excluded.",
-  },
-  otherAssets: {
-    title: "Other Assets",
-    calculation:
-      "Customer receivables + supplier advances + equipment + stock-cost adjustments.",
-    description:
-      "Customer credit held is shown under Liabilities, not as a receivable. Stock-cost adjustments are shown with their recorded positive or negative amount.",
-  },
-  liabilities: {
-    title: "Liabilities",
-    calculation:
-      "Supplier debts + customer deposits + customer credit held + loans + taxes payable + account overdrafts.",
-    description:
-      "Shows recorded amounts the business owes. Gift vouchers are not used; stored legacy voucher history is not included in current liabilities.",
-  },
-  periodMovements: {
-    title: "Other / Period Movements",
-    calculation:
-      "Group recorded movements in the selected period into withdrawals, stock added, assets purchased or contributed, and other movements.",
-    description:
-      "These are period totals, not current balances or profit. Sales are shown separately as Period Sales.",
+      "Estimates the cost value of current inventory. Record Only items are excluded.",
   },
   customerCredit: {
     title: "Customer Credit (Deni Letu)",
@@ -21808,7 +11678,7 @@ const BUSINESS_LEDGER_CARD_INFO = Object.freeze({
   netPosition: {
     title: "Net Business Position",
     calculation:
-      "Positive account balances + stock + receivables + supplier advances + equipment + stock-cost adjustments − overdrafts − customer deposits/credit held − supplier debts − loans − taxes",
+      "Available Funds + Bank Balance + Tracked Stock + Net Customer Credit + Supplier Advances + Equipment + Stock-Cost Adjustments − Deposits − Vouchers − Supplier Payables − Loans − Taxes",
     description:
       "Estimates recorded assets minus liabilities. It is not profit, and it depends on the accuracy of recorded stock costs and balances.",
   },
@@ -21836,18 +11706,10 @@ function showBusinessLedgerCardInfo(cardKey) {
     return;
   }
   title.textContent = info.title;
-  calculation.hidden = false;
   calculation.textContent = info.calculation;
   description.textContent = info.description;
   const entries = document.getElementById("business-ledger-info-entries");
   if (entries) entries.hidden = true;
-  const viewEntriesButton = document.getElementById(
-    "business-ledger-info-view-entries",
-  );
-  if (viewEntriesButton) {
-    viewEntriesButton.hidden = false;
-    viewEntriesButton.onclick = () => showBusinessLedgerCardEntries(cardKey);
-  }
   dialog.showModal();
 }
 
@@ -21950,15 +11812,19 @@ function businessLedgerSummaryForFilters(
     data.balanceAnchors || [],
     asOfDate,
   );
-  const accountBalances = businessLedgerAccountBalances(
-    asOfEntries,
-    data.balanceAnchors || [],
-    asOfDate,
-  );
-  const netBusinessPosition = businessLedgerNetPosition(accountBalances, {
-    ...totals,
-    stockValue: data.stockValue,
-  });
+  const netBusinessPosition =
+    currentBalance +
+    businessLedgerAccountBalance(asOfEntries, "bank") +
+    data.stockValue +
+    totals.customerReceivables +
+    totals.supplierAdvances +
+    totals.equipment +
+    totals.stockCostAdjustments -
+    totals.customerDeposits -
+    totals.vouchers -
+    totals.supplierPayables -
+    totals.loans -
+    totals.taxesPayable;
   const selectedPeriodEntries = periodEntries.filter((entry) =>
     businessLedgerEntryMatchesPoolDirection(entry, direction),
   );
@@ -21986,7 +11852,6 @@ function businessLedgerSummaryForFilters(
     moneyOut,
     netCashMovement: moneyIn - moneyOut,
     currentBalance,
-    accountBalances,
     netBusinessPosition,
   };
 }
@@ -21997,49 +11862,74 @@ function businessLedgerCardEntryRows(
   items,
   shoeSizes,
   filters = null,
-  stockMoves = [],
-  sales = [],
 ) {
   const entries = data.entries || [];
   if (cardKey === "trackedStock") {
-    const asOfDate =
-      filters?.historyRange?.to || filters?.today || todayDateStr();
-    const valuation = businessLedgerStockValuationAtDate(
-      items,
-      shoeSizes,
-      stockMoves,
-      sales,
-      asOfDate,
-    );
-    return valuation.rows.map((stock) => {
-      const item = stock.item;
-      const size = stock.size;
-      const cost = businessLedgerRecordedValue(
-        size?.buyPrice,
-        size?.buy,
+    const sizesByItem = new Map();
+    for (const size of shoeSizes) {
+      const key = String(size.itemId || "");
+      if (!sizesByItem.has(key)) sizesByItem.set(key, []);
+      sizesByItem.get(key).push(size);
+    }
+    const rows = [];
+    for (const item of items) {
+      if (item.isRecord) continue;
+      const itemName = item.name || item.code || "Unnamed item";
+      const unitCost = businessLedgerRecordedValue(
         item.buyPrice,
         item.buy,
         item.defaultBuy,
       );
-      return {
+      if (item.isShoe) {
+        for (const size of sizesByItem.get(String(item.id)) || []) {
+          const quantity = businessLedgerRecordedValue(
+            size.qtyCache,
+            size.qty,
+            0,
+          );
+          if (!Number.isFinite(quantity) || quantity <= 0) continue;
+          const cost = businessLedgerRecordedValue(
+            size.buyPrice,
+            size.buy,
+            unitCost,
+          );
+          rows.push({
+            date: "",
+            label: itemName + " · size " + (size.size || "?"),
+            description:
+              quantity +
+              " in stock × " +
+              (Number.isFinite(cost) && cost >= 0
+                ? fmtN(cost) + " unit cost"
+                : "unit cost not recorded"),
+            amount:
+              Number.isFinite(cost) && cost >= 0 ? quantity * cost : null,
+          });
+        }
+        continue;
+      }
+      const quantity = businessLedgerRecordedValue(
+        item.qtyCache,
+        item.qty,
+        0,
+      );
+      if (!Number.isFinite(quantity) || quantity <= 0) continue;
+      rows.push({
         date: "",
-        label:
-          (item.name || item.code || "Unnamed item") +
-          (size ? " · size " + (size.size || "?") : ""),
-        description: stock.unknownHistory
-          ? "Historical quantity unavailable"
-          : stock.quantity +
-            " in stock Ã— " +
-            (Number.isFinite(cost) && cost >= 0
-              ? fmtN(cost) + " unit cost"
-              : "unit cost not recorded"),
-        amount: stock.value,
-        itemId: item.id,
-        sizeId: size?.id ?? null,
-        recordOnly: false,
-        unknownHistory: stock.unknownHistory,
-      };
-    });
+        label: itemName,
+        description:
+          quantity +
+          " in stock × " +
+          (Number.isFinite(unitCost) && unitCost >= 0
+            ? fmtN(unitCost) + " unit cost"
+            : "unit cost not recorded"),
+        amount:
+          Number.isFinite(unitCost) && unitCost >= 0
+            ? quantity * unitCost
+            : null,
+      });
+    }
+    return rows;
   }
 
   const balanceAnchor =
@@ -22089,81 +11979,34 @@ function businessLedgerCardEntryRows(
         date === balanceAnchor.date
       )
         return false;
-      return movement !== 0 || entry.source === "sale";
+      return movement !== 0;
     }
     if (cardKey === "netPosition") return true;
     const effectField = effectFields[cardKey];
     if (!effectField) throw new Error("Unknown Business Ledger card entries");
     return Number(entry.accountingEffects[effectField] || 0) !== 0;
   });
-  let rows = [];
-  if (cardKey === "availableFunds") {
-    const saleRevenueByDate = new Map();
-    const saleRevenueBySource = new Map();
-    const saleFallbackBySource = new Map();
-    for (const entry of filteredEntries) {
-      if (entry.source !== "sale") continue;
-      const income = Number(entry.accountingEffects?.income || 0);
-      const date = String(entry.date || "").slice(0, 10);
-      if (!date) continue;
-      const sourceKey = String(entry.sourceId ?? entry.id);
-      const revenueKey = date + "::" + sourceKey;
-      if (income > 0) saleRevenueBySource.set(revenueKey, income);
-      if (!saleFallbackBySource.has(revenueKey))
-        saleFallbackBySource.set(revenueKey, Number(entry.amount || 0));
-    }
-    for (const [revenueKey, fallback] of saleFallbackBySource) {
-      const date = revenueKey.slice(0, 10);
-      const revenue = saleRevenueBySource.get(revenueKey) || fallback;
-      if (!revenue) continue;
-      saleRevenueByDate.set(
-        date,
-        (saleRevenueByDate.get(date) || 0) + revenue,
-      );
-    }
-    for (const [date, amount] of saleRevenueByDate) {
-      rows.push({
-        date,
-        label: "Sales",
-        description: "All sales revenue recorded for this day",
-        amount,
-      });
-    }
-    rows.push(
-      ...filteredEntries
-        .filter((entry) => entry.source !== "sale")
-        .map((entry) => ({
-          date: entry.date || "",
-          label: entry.label || "Business transaction",
-          description: [entry.cashFlowType, entry.description]
-            .filter(Boolean)
-            .join(" · "),
-          amount: businessLedgerPoolEffect(entry),
-        })),
-    );
-  } else {
-    rows = filteredEntries.map((entry) => {
-      const effectField = effectFields[cardKey];
-      let amount = Number(entry.amount || 0);
-      if (cardKey === "moneyIn") amount = businessLedgerPoolEffect(entry);
-      if (cardKey === "moneyOut")
-        amount = Math.abs(businessLedgerPoolEffect(entry));
-      if (effectField)
-        amount = Number(entry.accountingEffects[effectField] || 0);
-      return {
-        date: entry.date || "",
-        label: entry.label || "Business transaction",
-        description: [entry.cashFlowType, entry.description]
-          .filter(Boolean)
-          .join(" · "),
-        amount,
-      };
-    });
-  }
+  const rows = filteredEntries.map((entry) => {
+    const effectField = effectFields[cardKey];
+    let amount = Number(entry.amount || 0);
+    if (cardKey === "moneyIn") amount = businessLedgerPoolEffect(entry);
+    if (cardKey === "moneyOut")
+      amount = Math.abs(businessLedgerPoolEffect(entry));
+    if (cardKey === "availableFunds") amount = businessLedgerPoolEffect(entry);
+    if (effectField) amount = Number(entry.accountingEffects[effectField] || 0);
+    return {
+      date: entry.date || "",
+      label: entry.label || "Business transaction",
+      description: [entry.cashFlowType, entry.description]
+        .filter(Boolean)
+        .join(" · "),
+      amount,
+    };
+  });
   if (balanceAnchor)
     rows.unshift({
       date: balanceAnchor.date,
-      label: "Opening Cash + Till + Pochi + M-Pesa + Bank",
+      label: "Opening Cash + Till + M-Pesa",
       description: "Opening funds recorded in Day Money Check",
       amount: balanceAnchor.total,
     });
@@ -22174,15 +12017,7 @@ async function showBusinessLedgerCardEntries(cardKey) {
   const info = BUSINESS_LEDGER_CARD_INFO[cardKey];
   if (!info) throw new Error("Unknown Business Ledger card entries");
   try {
-    const [
-      finances,
-      sales,
-      customerTransactions,
-      items,
-      shoeSizes,
-      businessDays,
-      stockMoves,
-    ] =
+    const [finances, sales, customerTransactions, items, shoeSizes, businessDays] =
       await Promise.all([
         dbAll("finances"),
         dbAll("sales"),
@@ -22190,7 +12025,6 @@ async function showBusinessLedgerCardEntries(cardKey) {
         dbAll("items"),
         dbAll("shoe_sizes"),
         dbAll("business_days"),
-        dbAll("stock_moves"),
       ]);
     const data = buildBusinessLedgerData(
       finances,
@@ -22199,30 +12033,16 @@ async function showBusinessLedgerCardEntries(cardKey) {
       items,
       shoeSizes,
       businessDays,
-      buildStockQuantitySnapshot(items, shoeSizes, stockMoves),
     );
     const today = todayDateStr();
     const filters = businessLedgerFilters(today);
     filters.today = today;
-    const stockAsOfDate = filters.historyRange.to || today;
-    const stockValuation = businessLedgerStockValuationAtDate(
-      items,
-      shoeSizes,
-      stockMoves,
-      sales,
-      stockAsOfDate,
-    );
-    data.stockValue = stockValuation.value;
-    data.unknownStockHistoryCount = stockValuation.unknownHistoryCount;
-    data.unknownStockCostCount = stockValuation.unknownCostCount;
     const rows = businessLedgerCardEntryRows(
       cardKey,
       data,
       items,
       shoeSizes,
       filters,
-      stockMoves,
-      sales,
     );
     const dialog = document.getElementById("business-ledger-info-dialog");
     const title = document.getElementById("business-ledger-info-title");
@@ -22233,9 +12053,6 @@ async function showBusinessLedgerCardEntries(cardKey) {
       "business-ledger-info-description",
     );
     const details = document.getElementById("business-ledger-info-entries");
-    const viewEntriesButton = document.getElementById(
-      "business-ledger-info-view-entries",
-    );
     if (
       !dialog ||
       !title ||
@@ -22247,173 +12064,51 @@ async function showBusinessLedgerCardEntries(cardKey) {
       toast("Card details are unavailable", "err");
       return;
     }
-    if (viewEntriesButton) viewEntriesButton.hidden = true;
-    if (dialog.dataset) dialog.dataset.businessLedgerCard = cardKey;
-    if (
-      dialog.dataset &&
-      dialog.addEventListener &&
-      !dialog.dataset.businessLedgerCloseBound
-    ) {
-      dialog.dataset.businessLedgerCloseBound = "true";
-      dialog.addEventListener("close", () => {
-        if (globalThis._businessLedgerStockTogglePending) return;
-        if (dialog.dataset.businessLedgerCard === "trackedStock") {
-          renderBusinessLedger();
-        }
-      });
-    }
-    const stockDetailsHeader = document.getElementById(
-      "ledger-stock-details-header",
-    );
-    const genericHeader =
-      typeof dialog.querySelector === "function"
-        ? dialog.querySelector(".ledger-info-header")
-        : null;
-    const genericFooter =
-      typeof dialog.querySelector === "function"
-        ? dialog.querySelector(".ledger-info-footer")
-        : null;
-    const isTrackedStock = cardKey === "trackedStock";
-    if (stockDetailsHeader) stockDetailsHeader.hidden = !isTrackedStock;
-    if (genericHeader) genericHeader.hidden = isTrackedStock;
-    if (genericFooter) genericFooter.hidden = isTrackedStock;
     title.textContent = info.title + " details";
-    calculation.hidden = true;
-    const trackedRowCount = rows.filter((row) => !row.recordOnly).length;
-    const recordOnlyRowCount = rows.length - trackedRowCount;
-    const entryCount =
-      trackedRowCount +
-      " tracked entr" +
-      (trackedRowCount === 1 ? "y" : "ies") +
-      (recordOnlyRowCount
-        ? ", " + recordOnlyRowCount + " Record Only"
-        : "");
-    const entryDescription =
+    calculation.textContent =
+      rows.length + " entr" + (rows.length === 1 ? "y" : "ies");
+    description.textContent =
       cardKey === "trackedStock"
         ? "Current tracked inventory quantities and recorded buy costs."
         : cardKey === "moneyIn" || cardKey === "moneyOut"
           ? "Transactions matching the selected period and direction."
           : "All transactions through the selected period end are included; the direction filter does not change balance details.";
-    if (isTrackedStock) {
-      description.hidden = true;
-      const differentItems = new Set(
-        rows
-          .filter((row) => row.itemId != null)
-          .map((row) => String(row.itemId)),
-      ).size;
-      const unitsInStock = rows.reduce((total, row) => {
-        const match = String(row.description || "").match(/^([\d,.]+)\s+in stock/);
-        return total +
-          (match ? Number(match[1].replace(/,/g, "")) || 0 : 0);
-      }, 0);
-      const date = new Date(stockAsOfDate + "T00:00:00");
-      const dateLabel = Number.isNaN(date.getTime())
-        ? today
-        : new Intl.DateTimeFormat("en-GB", {
-            day: "numeric",
-            month: "short",
-            year: "numeric",
-          }).format(date);
-      const setStockHeaderText = (id, value) => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = value;
-      };
-      setStockHeaderText("ledger-stock-details-entry-count", entryCount);
-      setStockHeaderText("ledger-stock-details-item-count", fmtN(differentItems));
-      setStockHeaderText("ledger-stock-details-unit-count", fmtN(unitsInStock));
-      setStockHeaderText(
-        "ledger-stock-details-total-cost",
-        "KSh " + fmt(data.stockValue),
-      );
-      setStockHeaderText("ledger-stock-details-date", dateLabel);
-      const stockDescription = document.getElementById(
-        "ledger-stock-details-description",
-      );
-      if (stockDescription)
-        stockDescription.textContent =
-          "Quantities as at " +
-          dateLabel +
-          " Ã— latest recorded buy cost. " +
-          stockValuation.unknownHistoryCount +
-          " quantities unavailable; " +
-          stockValuation.unknownCostCount +
-          " costs unavailable.";
-    } else {
-      description.hidden = false;
-      description.textContent = entryCount + " — " + entryDescription;
-    }
     details.innerHTML = rows.length
-      ? '<div class="ledger-card-detail-table-wrap"><table class="ledger-card-detail-table"><thead><tr>' +
-        (cardKey === "trackedStock"
-          ? "<th>Entry</th><th class=\"ledger-detail-amount\">Cost</th><th>Track stock</th>"
-          : '<th>Date</th><th>Entry</th><th class="ledger-detail-amount">Amount</th>') +
-        "</tr></thead><tbody>" +
+      ? '<div class="ledger-card-detail-table-wrap"><table class="ledger-card-detail-table"><thead><tr><th>Date</th><th>Entry</th><th class="ledger-detail-amount">Amount</th></tr></thead><tbody>' +
         rows
           .map((row) => {
-            const dateParts = businessLedgerDateParts(row.date, "”");
-            const availableFundsDate =
-              cardKey === "availableFunds" &&
-              /^\d{4}-\d{2}-\d{2}$/.test(String(row.date || "").slice(0, 10))
-                ? String(row.date).slice(0, 10).split("-").reverse().join("/")
-                : null;
+            const dateParts = businessLedgerDateParts(row.date, "—");
             const amountLabel =
-              row.recordOnly
-                ? "Not tracked"
-                : row.amount === null || !Number.isFinite(Number(row.amount))
+              row.amount === null || !Number.isFinite(Number(row.amount))
                 ? "Not recorded"
                 : (row.amount > 0 ? "+" : row.amount < 0 ? "−" : "") +
                   fmtN(Math.abs(row.amount));
             return (
-              "<tr>" +
-              (cardKey === "trackedStock"
-                ? ""
-                : '<td class="ledger-card-detail-date">' +
-                  (availableFundsDate
-                    ? escapeHtml(availableFundsDate)
-                    : dateParts.weekday
-                    ? '<span class="ledger-card-detail-weekday">' +
-                      escapeHtml(dateParts.weekday) +
-                      "</span>"
-                    : "") +
-                  (availableFundsDate ? "" : escapeHtml(dateParts.date)) +
-                  "</td>") +
-              "<td>" +
-              (cardKey === "trackedStock" && row.itemId != null
-                ? '<button type="button" class="ledger-card-detail-entry-button" data-stock-item-id="' +
-                  escapeHtml(String(row.itemId)) +
-                  '" onclick="openBusinessLedgerStockEntry(this.dataset.stockItemId)"><strong>' +
-                  escapeHtml(row.label) +
-                  "</strong></button>"
-                : "<strong>" + escapeHtml(row.label) + "</strong>") +
+              '<tr><td class="ledger-card-detail-date">' +
+              (dateParts.weekday
+                ? '<span class="ledger-card-detail-weekday">' +
+                  escapeHtml(dateParts.weekday) +
+                  "</span>"
+                : "") +
+              escapeHtml(dateParts.date) +
+              "</td><td><strong>" +
+              escapeHtml(row.label) +
+              "</strong>" +
               (row.description
                 ? '<span class="ledger-card-detail-description">' +
                   escapeHtml(row.description) +
                   "</span>"
                 : "") +
-              "</td>" +
-              (cardKey === "trackedStock"
-                ? '<td class="ledger-detail-amount">' +
-                  escapeHtml(amountLabel) +
-                  '</td><td><label class="ledger-stock-tracking-control"><span>Tracked</span><input type="checkbox" data-stock-item-id="' +
-                  escapeHtml(String(row.itemId)) +
-                  '" data-stock-size-id="' +
-                  escapeHtml(row.sizeId == null ? "" : String(row.sizeId)) +
-                  '" aria-label="Track stock for ' +
-                  escapeHtml(row.label) +
-                  '"' +
-                  (row.recordOnly ? "" : " checked") +
-                  ' onchange="setBusinessLedgerStockTracking(this)"><span class="ledger-stock-tracking-switch" aria-hidden="true"></span></label></td>'
-                : '<td class="ledger-detail-amount">' +
-                  escapeHtml(amountLabel) +
-                  "</td>") +
-              "</tr>"
+              "</td><td class=\"ledger-detail-amount\">" +
+              escapeHtml(amountLabel) +
+              "</td></tr>"
             );
           })
           .join("") +
         "</tbody></table></div>"
       : '<div class="ledger-card-detail-empty">No entries are associated with this card yet.</div>';
     details.hidden = false;
-    if (!dialog.open) dialog.showModal();
+    dialog.showModal();
   } catch (error) {
     console.error("[showBusinessLedgerCardEntries]", error);
     toast("Could not load card details: " + error.message, "err");
@@ -22431,225 +12126,8 @@ function bindBusinessLedgerSummaryActions() {
   }
 }
 
-async function setBusinessLedgerStockTracking(toggle) {
-  if (!toggle) return;
-  const trackStock = Boolean(toggle.checked);
-  globalThis._businessLedgerStockTogglePending = true;
-  toggle.disabled = true;
-  try {
-    const itemId = Number(toggle.dataset.stockItemId);
-    const item = Number.isFinite(itemId) ? await dbGet("items", itemId) : null;
-    if (!item) throw new Error("Inventory item not found.");
-
-    if (item.isShoe) {
-      const sizeId = Number(toggle.dataset.stockSizeId);
-      const size =
-        Number.isFinite(sizeId) && sizeId > 0
-          ? await dbGet("shoe_sizes", sizeId)
-          : null;
-      if (!size || String(size.itemId) !== String(item.id))
-        throw new Error("The footwear size is no longer available.");
-      size.isRecord = !trackStock;
-      size.updatedAt = new Date().toISOString();
-      await dbPut("shoe_sizes", size);
-      const sizes = await getShoeSizes(item.code);
-      item.qty = sizes.reduce(
-        (total, record) =>
-          total +
-          (isStockRecordOnly(item, record) ? 0 : Number(record.qty || 0)),
-        0,
-      );
-      item.qtyCache = Number(item.qty || 0);
-      item.updatedAt = new Date().toISOString();
-      await dbPut("items", item);
-    } else {
-      if (toggle.dataset.stockSizeId)
-        throw new Error("Invalid stock tracking entry.");
-      item.isRecord = !trackStock;
-      item.updatedAt = new Date().toISOString();
-      item.updatedBy = currentUser ? currentUser.username : "system";
-      await dbPut("items", item);
-    }
-
-    const persistedItem = await dbGet("items", itemId);
-    if (!persistedItem) throw new Error("Inventory item update could not be read.");
-    if (item.isShoe) {
-      const sizeId = Number(toggle.dataset.stockSizeId);
-      const persistedSize =
-        Number.isFinite(sizeId) && sizeId > 0
-          ? await dbGet("shoe_sizes", sizeId)
-          : null;
-      if (
-        !persistedSize ||
-        Boolean(persistedSize.isRecord) !== !trackStock
-      )
-        throw new Error("Footwear tracking update could not be persisted.");
-    } else if (Boolean(persistedItem.isRecord) !== !trackStock) {
-      throw new Error("Inventory tracking update could not be persisted.");
-    }
-
-    scheduleSync(50);
-    toggle.disabled = false;
-    if (!trackStock) {
-      const row =
-        typeof toggle.closest === "function" ? toggle.closest("tr") : null;
-      if (row) row.remove();
-    }
-    await renderBusinessLedger();
-    await renderList();
-    toast(
-      trackStock ? "Stock tracking enabled" : "Item set to Record Only",
-      "ok",
-    );
-  } catch (error) {
-    toggle.checked = !trackStock;
-    console.error("[setBusinessLedgerStockTracking]", error);
-    toast(
-        "Could not update stock tracking: " + (error.message || "Unknown error"),
-        "err",
-    );
-  } finally {
-    toggle.disabled = false;
-    globalThis._businessLedgerStockTogglePending = false;
-  }
-}
-window.setBusinessLedgerStockTracking = setBusinessLedgerStockTracking;
-
-function openBusinessLedgerStockEntry(itemId) {
-  const dialog = document.getElementById("business-ledger-info-dialog");
-  if (dialog?.open && typeof dialog.close === "function") dialog.close();
-  const numericId = Number(itemId);
-  const targetId = Number.isFinite(numericId) ? numericId : itemId;
-  if (typeof setTimeout === "function") {
-    setTimeout(() => openSheet(targetId), 0);
-  } else {
-    openSheet(targetId);
-  }
-}
-window.openBusinessLedgerStockEntry = openBusinessLedgerStockEntry;
-
-async function renderFinanceLog() {
-  const rows = document.getElementById("finance-log-rows");
-  if (!rows) return;
-  const period = document.getElementById("finance-log-period")?.value || "all";
-  const direction = document.getElementById("finance-log-direction")?.value || "all";
-  const account = document.getElementById("finance-log-account")?.value || "all";
-  const [
-    finances,
-    sales,
-    customerTransactions,
-    items,
-    shoeSizes,
-    businessDays,
-  ] =
-    await Promise.all([
-      dbAll("finances"),
-      dbAll("sales"),
-      dbAll("customer_txns"),
-      dbAll("items"),
-      dbAll("shoe_sizes"),
-      dbAll("business_days"),
-    ]);
-  const stockQuantitySnapshot = buildStockQuantitySnapshot(
-    items,
-    shoeSizes,
-    stockMoves,
-  );
-  const data = buildBusinessLedgerData(
-    finances,
-    sales,
-    customerTransactions,
-    items,
-    shoeSizes,
-    businessDays,
-    stockQuantitySnapshot,
-  );
-  const today = todayDateStr();
-  const periodStart =
-    period === "today"
-      ? today
-      : period === "week"
-        ? (() => {
-            const [year, month, dayOfMonth] = today.split("-").map(Number);
-            const date = new Date(Date.UTC(year, month - 1, dayOfMonth));
-            const day = date.getUTCDay();
-            date.setUTCDate(date.getUTCDate() - (day === 0 ? 6 : day - 1));
-            return date.toISOString().slice(0, 10);
-          })()
-        : period === "month"
-          ? today.slice(0, 7) + "-01"
-          : null;
-  const cashRows = (data.entries || []).flatMap((entry) => {
-    if (entry.accountAdjustments)
-      return Object.entries(entry.accountAdjustments)
-        .filter(([, movement]) => Number(movement || 0) !== 0)
-        .map(([accountName, movement]) => ({
-          ...entry,
-          account: accountName,
-          cashEffect: Number(movement),
-          isAccountBalanceUpdate: true,
-        }));
-    if (entry.ledgerType === "account_transfer") return [entry];
-    return Number(entry.cashEffect || 0) !== 0 ? [entry] : [];
-  }).filter((entry) => {
-    if (!periodStart) return true;
-    const date = String(entry.date || "").slice(0, 10);
-    return date >= periodStart && (!today || date <= today);
-  }).filter((entry) => {
-    if (direction === "transfer")
-      return entry.ledgerType === "account_transfer";
-    if (direction === "all") return true;
-    const effect = Number(entry.cashEffect || 0);
-    return direction === "in" ? effect > 0 : effect < 0;
-  }).filter((entry) => {
-    if (account === "all") return true;
-    if (entry.ledgerType === "account_transfer")
-      return normalizeBusinessLedgerAccount(entry.fromAccount) === account ||
-        normalizeBusinessLedgerAccount(entry.toAccount) === account;
-    return normalizeBusinessLedgerAccount(entry.account || entry.paymentMethod) === account;
-  });
-  if (!cashRows.length) {
-    rows.innerHTML = '<tr><td colspan="4">No cash movements for this filter.</td></tr>';
-    return;
-  }
-  rows.innerHTML = cashRows.map((entry) => {
-    const transfer = entry.ledgerType === "account_transfer";
-    const accountLabel = transfer
-      ? `${BUSINESS_LEDGER_ACCOUNTS[normalizeBusinessLedgerAccount(entry.fromAccount)] || entry.fromAccount} â†’ ${BUSINESS_LEDGER_ACCOUNTS[normalizeBusinessLedgerAccount(entry.toAccount)] || entry.toAccount}`
-      : BUSINESS_LEDGER_ACCOUNTS[normalizeBusinessLedgerAccount(entry.account || entry.paymentMethod)] || "Cash";
-    const amount = transfer
-      ? Number(entry.amount || 0)
-      : Math.abs(Number(entry.cashEffect || 0));
-    const transaction =
-      entry.isAccountBalanceUpdate
-        ? "Balance update · " +
-          (BUSINESS_LEDGER_ACCOUNTS[
-            normalizeBusinessLedgerAccount(entry.account)
-          ] || entry.account)
-        : entry.source === "sale"
-        ? "Sale · " + (entry.description || "Item")
-        : entry.reversalOf
-          ? "Reversal · " + (entry.description || entry.label || "Transaction")
-          : [entry.label, entry.description]
-              .filter(Boolean)
-              .join(" · ");
-    const movementLabel = transfer
-      ? "Transfer " + fmt(amount)
-      : (Number(entry.cashEffect || 0) > 0 ? "+" : "−") + fmt(amount);
-    return `<tr><td>${escapeHtml(entry.date || "”")}</td><td>${escapeHtml(transaction || "Cash movement")}</td><td>${escapeHtml(accountLabel)}</td><td>${escapeHtml(movementLabel)}</td></tr>`;
-  }).join("");
-}
-
 async function renderBusinessLedger() {
-  const [
-    finances,
-    sales,
-    customerTransactions,
-    items,
-    shoeSizes,
-    businessDays,
-    stockMoves,
-  ] =
+  const [finances, sales, customerTransactions, items, shoeSizes, businessDays] =
     await Promise.all([
       dbAll("finances"),
       dbAll("sales"),
@@ -22657,7 +12135,6 @@ async function renderBusinessLedger() {
       dbAll("items"),
       dbAll("shoe_sizes"),
       dbAll("business_days"),
-      dbAll("stock_moves"),
     ]);
   const data = buildBusinessLedgerData(
     finances,
@@ -22670,17 +12147,6 @@ async function renderBusinessLedger() {
   const today = todayDateStr();
   const filters = businessLedgerFilters(today);
   const { period, historyRange } = filters;
-  const asOfDate = historyRange.to || today;
-  const stockValuation = businessLedgerStockValuationAtDate(
-    items,
-    shoeSizes,
-    stockMoves,
-    sales,
-    asOfDate,
-  );
-  data.stockValue = stockValuation.value;
-  data.unknownStockHistoryCount = stockValuation.unknownHistoryCount;
-  data.unknownStockCostCount = stockValuation.unknownCostCount;
   const customRange = document.getElementById("ledger-custom-range");
   if (customRange) customRange.hidden = period !== "custom";
   const periodEntries = data.entries.filter((entry) =>
@@ -22717,212 +12183,6 @@ async function renderBusinessLedger() {
   setText("ledger-supplier-payables", summary.supplierPayables);
   setText("ledger-customer-deposits", summary.customerDeposits);
   setText("ledger-net-position", summary.netBusinessPosition);
-  const periodSalesBySource = new Map();
-  for (const entry of periodEntries || []) {
-    if (entry.source !== "sale") continue;
-    const sourceKey =
-      entry.sourceId == null ? entry.id : "sale_" + String(entry.sourceId);
-    const existing = periodSalesBySource.get(sourceKey);
-    if (!existing) {
-      periodSalesBySource.set(sourceKey, {
-        amount: 0,
-        cogs: 0,
-      });
-    }
-    const saleTotal = periodSalesBySource.get(sourceKey);
-    saleTotal.amount += Math.max(
-      0,
-      Number(entry.amount || entry.revenue || 0),
-    );
-    saleTotal.cogs += Math.max(
-      0,
-      Number(entry.costOfGoodsSold || 0),
-    );
-  }
-  const periodSales = Array.from(periodSalesBySource.values()).reduce(
-    (total, sale) => total + sale.amount,
-    0,
-  );
-  const withdrawalTypes = new Set(["withdrawal", "personal_usage"]);
-  const stockMovementTypes = new Set([
-    "stock_purchase",
-    "owner_stock_contribution",
-    "supplier_credit_purchase",
-    "supplier_advance_settled",
-    "supplier_return_refund",
-    "supplier_return_credit",
-    "supplier_rebate",
-    "supplier_freight",
-    "stock_business_use",
-    "stock_donation",
-    "owner_stock_withdrawal",
-    "stock_writeoff",
-    "stock_count_adjustment",
-  ]);
-  const stockReductionTypes = new Set([
-    "supplier_return_refund",
-    "supplier_return_credit",
-    "supplier_rebate",
-    "stock_business_use",
-    "stock_donation",
-    "owner_stock_withdrawal",
-    "stock_writeoff",
-  ]);
-  const assetMovementTypes = new Set([
-    "equipment_purchase",
-    "equipment_contribution",
-    "depreciation",
-  ]);
-  let periodWithdrawals = 0;
-  let periodStockAdded = 0;
-  let periodAssetsPurchased = 0;
-  let periodOther = 0;
-  for (const entry of periodEntries || []) {
-    const amount = Math.max(
-      0,
-      Number(entry.amount || entry.revenue || 0),
-    );
-    if (withdrawalTypes.has(entry.ledgerType))
-      periodWithdrawals +=
-        Math.sign(Number(entry.cashEffect || 0)) * amount;
-    else if (stockMovementTypes.has(entry.ledgerType)) {
-      const stockSign = Number(entry.stockDelta)
-        ? Math.sign(Number(entry.stockDelta))
-        : stockReductionTypes.has(entry.ledgerType)
-          ? -1
-          : 1;
-      periodStockAdded += stockSign * amount * (entry.reversalOf ? -1 : 1);
-    }
-    else if (assetMovementTypes.has(entry.ledgerType))
-      periodAssetsPurchased +=
-        Number(entry.accountingEffects?.equipment || 0);
-    else if (
-      entry.source !== "sale" &&
-      entry.ledgerType !== "opening_balance" &&
-      entry.ledgerType !== "account_transfer"
-    ) {
-      periodOther += Number(entry.cashEffect || 0);
-    }
-  }
-  const accounts = summary.accountBalances || {};
-  const balanceSet = (id, value, currency = false) => {
-    const el = document.getElementById(id);
-    if (el)
-      el.textContent = currency
-        ? "KSh " + fmtN(Number(value) || 0)
-        : fmtN(Number(value) || 0);
-  };
-  const accountFunds = [...BUSINESS_MONEY_POOL_ACCOUNTS].reduce(
-    (total, account) => total + Number(accounts[account] || 0),
-    0,
-  );
-  balanceSet("bs-cash", accounts.cash);
-  balanceSet("bs-till", accounts.till);
-  balanceSet("bs-pochi", accounts.pochi);
-  balanceSet("bs-mpesa", accounts.mpesa);
-  balanceSet("bs-bank", accounts.bank);
-  balanceSet("bs-funds", accountFunds, true);
-  balanceSet("bs-funds-table", accountFunds);
-  const canonicalStockValue = Math.max(0, Number(summary.stockValue) || 0);
-  balanceSet("bs-stock", canonicalStockValue, true);
-  balanceSet("bs-stock-table", canonicalStockValue);
-  const stockWarning = document.getElementById("bs-stock-valuation-warning");
-  if (stockWarning) {
-    const unavailable = [];
-    if (stockValuation.unknownHistoryCount)
-      unavailable.push(
-        stockValuation.unknownHistoryCount +
-          " item/size historical quantities unavailable",
-      );
-    if (stockValuation.unknownCostCount)
-      unavailable.push(
-        stockValuation.unknownCostCount + " item/size costs not recorded",
-      );
-    stockWarning.hidden = unavailable.length === 0;
-    stockWarning.textContent = unavailable.length
-      ? "Stock value is incomplete for this date: " +
-        unavailable.join("; ") +
-        ". The displayed total excludes those records."
-      : "";
-  }
-  balanceSet("bs-period-sales", periodSales, true);
-  balanceSet("bs-period-withdrawals", periodWithdrawals);
-  balanceSet("bs-period-stock-added", periodStockAdded);
-  balanceSet("bs-period-assets-purchased", periodAssetsPurchased);
-  balanceSet("bs-period-other", periodOther);
-  balanceSet("bs-receivables", Math.max(0, summary.customerReceivables));
-  balanceSet("bs-customer-credit-held", Math.max(0, -summary.customerReceivables));
-  balanceSet("bs-equipment", Math.max(0, summary.equipment));
-  balanceSet("bs-supplier-advances", summary.supplierAdvances);
-  balanceSet("bs-stock-cost-adjustments", summary.stockCostAdjustments);
-  balanceSet("bs-payables", summary.supplierPayables);
-  balanceSet("bs-customer-deposits", summary.customerDeposits);
-  balanceSet("bs-loans", summary.loans);
-  balanceSet("bs-taxes", summary.taxesPayable);
-  const asAt = document.getElementById("bs-as-at");
-  if (asAt) {
-    const date = new Date(asOfDate + "T00:00:00");
-    asAt.textContent = Number.isNaN(date.getTime())
-      ? asOfDate
-      : new Intl.DateTimeFormat("en-GB", {
-          day: "numeric",
-          month: "long",
-          year: "numeric",
-        }).format(date);
-  }
-  const footwearStock = stockValuation.rows.reduce(
-    (total, row) => total + (row.item.isShoe ? Number(row.value) || 0 : 0),
-    0,
-  );
-  const generalStock = stockValuation.rows.reduce(
-    (total, row) => total + (!row.item.isShoe ? Number(row.value) || 0 : 0),
-    0,
-  );
-  balanceSet("bs-general-stock", generalStock);
-  balanceSet("bs-footwear-stock", footwearStock);
-  const stockRowsByItem = new Map();
-  for (const row of stockValuation.rows) {
-    const key = String(row.item.id);
-    if (!stockRowsByItem.has(key)) stockRowsByItem.set(key, []);
-    stockRowsByItem.get(key).push(row);
-  }
-  const outOfStock = (items || []).filter((item) => {
-    if (item.isRecord) return false;
-    const rows = stockRowsByItem.get(String(item.id)) || [];
-    return (
-      rows.length > 0 &&
-      rows.every((row) => !row.unknownHistory && Number(row.quantity) <= 0)
-    );
-  }).length;
-  const outElement = document.getElementById("bs-out-of-stock");
-  if (outElement) outElement.textContent = outOfStock + " items";
-  const overdrafts = [...BUSINESS_MONEY_POOL_ACCOUNTS].reduce(
-    (total, account) => total + Math.max(0, -Number(accounts[account]) || 0),
-    0,
-  );
-  balanceSet("bs-overdrafts", overdrafts);
-  const totalAssets =
-    [...BUSINESS_MONEY_POOL_ACCOUNTS].reduce(
-      (total, account) =>
-        total + Math.max(0, Number(accounts[account]) || 0),
-      0,
-    ) +
-    canonicalStockValue +
-    Math.max(0, Number(summary.customerReceivables) || 0) +
-    Math.max(0, Number(summary.supplierAdvances) || 0) +
-    Math.max(0, Number(summary.equipment) || 0) +
-    Number(summary.stockCostAdjustments || 0);
-  const totalLiabilities =
-    Math.max(0, Number(summary.supplierPayables) || 0) +
-    Math.max(0, Number(summary.loans) || 0) +
-    Math.max(0, Number(summary.taxesPayable) || 0) +
-    Math.max(0, Number(summary.customerDeposits) || 0) +
-    Math.max(0, -Number(summary.customerReceivables) || 0) +
-    overdrafts +
-    Math.max(0, -Number(summary.equipment) || 0);
-  const netWorth = totalAssets - totalLiabilities;
-  balanceSet("bs-total-assets", totalAssets, true);
-  balanceSet("bs-net-worth", netWorth, true);
   const receivablesKpi = document.getElementById("ledger-receivables-kpi");
   if (receivablesKpi)
     receivablesKpi.className =
@@ -22994,7 +12254,7 @@ async function renderBusinessLedger() {
           ? " · " + String(entry.paymentMethod)
           : "";
         const transfer = entry.direction === "transfer"
-          ? " · " + entry.fromAccount + " â†’ " + entry.toAccount
+          ? " · " + entry.fromAccount + " → " + entry.toAccount
           : "";
         const nonCash =
           !entry.cashEffect && entry.direction !== "transfer"
@@ -23008,7 +12268,7 @@ async function renderBusinessLedger() {
             entry.stockQty +
             " pcs" +
             (entry.locationFrom && entry.locationTo
-              ? " · " + entry.locationFrom + " â†’ " + entry.locationTo
+              ? " · " + entry.locationFrom + " → " + entry.locationTo
               : "")
           : "";
         const actor = entry.createdBy ? " · By " + entry.createdBy : "";
@@ -23069,20 +12329,12 @@ async function renderBusinessLedger() {
 }
 
 async function getBusinessLedgerSnapshot() {
-  const [finances, sales, customerTransactions, businessDays] = await Promise.all([
+  const [finances, sales, customerTransactions] = await Promise.all([
     dbAll("finances"),
     dbAll("sales"),
     dbAll("customer_txns"),
-    dbAll("business_days"),
   ]);
-  return buildBusinessLedgerData(
-    finances,
-    sales,
-    customerTransactions,
-    [],
-    [],
-    businessDays,
-  );
+  return buildBusinessLedgerData(finances, sales, customerTransactions);
 }
 
 function updateBusinessLedgerOptionSigns() {
@@ -23114,12 +12366,6 @@ async function updateBusinessLedgerForm() {
   const adjustmentField = document.getElementById("ledger-adjustment-field");
   const transferFields = document.getElementById("ledger-transfer-fields");
   const locationFields = document.getElementById("ledger-location-fields");
-  const partyFields = document.getElementById("ledger-party-fields");
-  const partyLiabilityTypes = new Set([
-    "customer_deposit",
-    "customer_deposit_applied",
-    "customer_deposit_refund",
-  ]);
   const stockRequired = BUSINESS_LEDGER_STOCK_TYPES.has(type);
   const supplierReturn =
     type === "supplier_return_refund" || type === "supplier_return_credit";
@@ -23128,7 +12374,7 @@ async function updateBusinessLedgerForm() {
     amountInput.placeholder = supplierReturn
       ? "Refund / credit amount *"
       : stockRequired
-        ? "Calculated from item cost Ã— quantity"
+        ? "Calculated from item cost × quantity"
         : "Amount *";
   }
   if (stockFields) stockFields.hidden = !stockRequired;
@@ -23137,7 +12383,6 @@ async function updateBusinessLedgerForm() {
       type !== "cash_adjustment" && type !== "stock_count_adjustment";
   if (transferFields) transferFields.hidden = type !== "account_transfer";
   if (locationFields) locationFields.hidden = type !== "stock_transfer";
-  if (partyFields) partyFields.hidden = !partyLiabilityTypes.has(type);
 
   const stockSelect = document.getElementById("ledger-stock-item");
   if (stockSelect && stockRequired) {
@@ -23155,23 +12400,11 @@ async function updateBusinessLedgerForm() {
     }
     const options = ['<option value="">Choose tracked item *</option>'];
     items
-      .filter((item) =>
-        item.isShoe
-          ? sizes.some(
-              (size) =>
-                String(size.itemId) === String(item.id) &&
-                !isStockRecordOnly(item, size),
-            )
-          : !item.isRecord,
-      )
+      .filter((item) => !item.isRecord)
       .forEach((item) => {
         if (item.isShoe) {
           sizes
-            .filter(
-              (size) =>
-                String(size.itemId) === String(item.id) &&
-                !isStockRecordOnly(item, size),
-            )
+            .filter((size) => String(size.itemId) === String(item.id))
             .forEach((size) => {
               options.push(
                 '<option value="' +
@@ -23233,7 +12466,7 @@ async function previewBusinessLedgerStockValue() {
   }
   try {
     const item = await dbGet("items", itemId);
-    if (!item) {
+    if (!item || item.isRecord) {
       amountInput.value = "";
       return;
     }
@@ -23244,14 +12477,7 @@ async function previewBusinessLedgerStockValue() {
         amountInput.value = "";
         return;
       }
-      if (isStockRecordOnly(item, size)) {
-        amountInput.value = "";
-        return;
-      }
       cost = Number(size.buyPrice ?? size.buy ?? cost);
-    } else if (item.isRecord) {
-      amountInput.value = "";
-      return;
     }
     amountInput.value =
       Number.isFinite(cost) && cost >= 0 ? String(cost * qty) : "";
@@ -23318,28 +12544,10 @@ async function _saveBusinessLedgerEntry() {
     document.getElementById("ledger-adjustment-direction")?.value || "in";
   if (!BUSINESS_LEDGER_LABELS[type])
     return Validate.fail("Choose a transaction type", "ledger-type");
-  if (type === "voucher_sale" || type === "voucher_redemption")
-    return Validate.fail("Gift vouchers are not used in this business", "ledger-type");
   if (!description)
     return Validate.fail("Enter notes for this transaction", "ledger-desc");
   if (description.length > 200)
     return Validate.fail("Notes are too long", "ledger-desc");
-  const partyLiabilityTypes = new Set([
-    "customer_deposit",
-    "customer_deposit_applied",
-    "customer_deposit_refund",
-  ]);
-  const party = String(
-    document.getElementById("ledger-party")?.value || "",
-  ).trim();
-  const reference = String(
-    document.getElementById("ledger-reference")?.value || "",
-  ).trim();
-  if (partyLiabilityTypes.has(type) && !party)
-    return Validate.fail(
-      "Enter the customer deposit holder",
-      "ledger-party",
-    );
   const cashFlowType = BUSINESS_LEDGER_LABELS[type];
   const dateCheck = Validate.financeDate(date, "ledger-date");
   if (dateCheck === false) return;
@@ -23363,7 +12571,7 @@ async function _saveBusinessLedgerEntry() {
     const [itemIdText, sizeIdText] = target.split("::");
     const itemId = Number(itemIdText);
     const item = itemId ? await dbGet("items", itemId) : null;
-    if (!item)
+    if (!item || item.isRecord)
       return Validate.fail("Choose a tracked item", "ledger-stock-item");
     stockSizeId = sizeIdText || null;
     stockItemId = item.id;
@@ -23378,12 +12586,8 @@ async function _saveBusinessLedgerEntry() {
       const size = await dbGet("shoe_sizes", Number(stockSizeId));
       if (!size || String(size.itemId) !== String(item.id))
         return Validate.fail("Choose a valid shoe size", "ledger-stock-item");
-      if (isStockRecordOnly(item, size))
-        return Validate.fail("Choose a tracked shoe size", "ledger-stock-item");
       targetRecord = size;
       cost = Number(size.buyPrice ?? size.buy ?? cost);
-    } else if (item.isRecord) {
-      return Validate.fail("Choose a tracked item", "ledger-stock-item");
     }
     if (!Number.isFinite(cost) || cost < 0)
       return Validate.fail(
@@ -23409,7 +12613,7 @@ async function _saveBusinessLedgerEntry() {
       stockDelta = (adjustmentDirection === "out" ? -1 : 1) * stockQty;
     else stockDelta = stockOut ? -stockQty : stockQty;
     if (stockDelta < 0) {
-      const available = await getAvailableStock(targetRecord, stockSizeId);
+      const available = await readableStockQty(targetRecord, stockSizeId);
       if (available < Math.abs(stockDelta))
         return Validate.fail(
           "There are only " + available + " in stock",
@@ -23464,7 +12668,7 @@ async function _saveBusinessLedgerEntry() {
     const transferTarget = sizeIdText
       ? await dbGet("shoe_sizes", Number(sizeIdText))
       : transferItem;
-    const available = await getAvailableStock(transferTarget, sizeIdText || null);
+    const available = await readableStockQty(transferTarget, sizeIdText || null);
     if (available < stockQty)
       return Validate.fail(
         "There are only " + available + " in stock to transfer",
@@ -23477,25 +12681,16 @@ async function _saveBusinessLedgerEntry() {
     adjustmentDirection,
   );
   if (!effects) return Validate.fail("This transaction is not supported", "ledger-type");
-  const [
-    existingFinances,
-    existingSales,
-    existingCustomerTransactions,
-    businessDays,
-  ] =
+  const [existingFinances, existingSales, existingCustomerTransactions] =
     await Promise.all([
       dbAll("finances"),
       dbAll("sales"),
       dbAll("customer_txns"),
-      dbAll("business_days"),
     ]);
   const currentBalances = buildBusinessLedgerData(
     existingFinances,
     existingSales,
     existingCustomerTransactions,
-    [],
-    [],
-    businessDays,
   );
   const balanceConstraints = {
     customer_payment: ["customerReceivables"],
@@ -23505,6 +12700,7 @@ async function _saveBusinessLedgerEntry() {
     supplier_advance_settled: ["supplierAdvances"],
     supplier_payment: ["supplierPayables"],
     supplier_return_credit: ["supplierPayables"],
+    voucher_redemption: ["vouchers", "customerReceivables"],
     loan_repayment: ["loans"],
     tax_remittance: ["taxesPayable"],
     bad_debt: ["customerReceivables"],
@@ -23518,24 +12714,6 @@ async function _saveBusinessLedgerEntry() {
           BUSINESS_LEDGER_LABELS[type].toLowerCase(),
         "err",
       );
-  }
-  const partyLiabilityBalanceTypes = {
-    customer_deposit_applied: "customerDeposits",
-    customer_deposit_refund: "customerDeposits",
-    customer_deposit_forfeit: "customerDeposits",
-  };
-  const partyLiabilityField = partyLiabilityBalanceTypes[type];
-  if (partyLiabilityField) {
-    const partyKey = normalizeBusinessLedgerParty(party);
-    const partyBalance =
-      currentBalances.customerDepositBalancesByParty?.[partyKey] || 0;
-    if (amount > Math.max(0, partyBalance)) {
-      return toast(
-        "This exceeds the recorded deposit balance for " +
-          party,
-        "err",
-      );
-    }
   }
   const entry = {
     type: "ledger_entry",
@@ -23552,8 +12730,6 @@ async function _saveBusinessLedgerEntry() {
     createdAt: new Date().toISOString(),
     createdBy: currentUser ? currentUser.username : "system",
   };
-  if (party) entry.party = party;
-  if (reference) entry.reference = reference;
   if (type === "account_transfer") {
     entry.fromAccount = normalizeBusinessLedgerAccount(
       document.getElementById("ledger-transfer-from")?.value,
@@ -23594,8 +12770,6 @@ async function _saveBusinessLedgerEntry() {
     "ledger-type",
     "ledger-amount",
     "ledger-desc",
-    "ledger-party",
-    "ledger-reference",
     "ledger-stock-item",
     "ledger-stock-qty",
     "ledger-location-from",
@@ -23645,14 +12819,6 @@ async function _reverseBusinessLedgerEntry(id) {
   const reversedEffects = Object.fromEntries(
     Object.entries(effects).map(([key, value]) => [key, -Number(value || 0)]),
   );
-  const reversedAccountAdjustments = original.accountAdjustments
-    ? Object.fromEntries(
-        Object.entries(original.accountAdjustments).map(([account, value]) => [
-          account,
-          -Number(value || 0),
-        ]),
-      )
-    : null;
   const stockMutation =
     original.stockItemId && Number(original.stockDelta || 0) !== 0
     ? {
@@ -23670,7 +12836,7 @@ async function _reverseBusinessLedgerEntry(id) {
     const target = stockMutation.sizeId
       ? await dbGet("shoe_sizes", Number(stockMutation.sizeId))
       : item;
-    const available = await getAvailableStock(target, stockMutation.sizeId);
+    const available = await readableStockQty(target, stockMutation.sizeId);
     if (available < Math.abs(stockMutation.delta))
       return toast("Not enough stock to reverse this entry safely", "err");
   }
@@ -23690,10 +12856,7 @@ async function _reverseBusinessLedgerEntry(id) {
       reference: original.reference || "",
       adjustmentDirection: original.adjustmentDirection || "in",
       accountingEffects: reversedEffects,
-      accountAdjustments: reversedAccountAdjustments,
       reversalOf: original.id,
-      fromAccount: original.toAccount || "",
-      toAccount: original.fromAccount || "",
       createdAt: new Date().toISOString(),
       createdBy: currentUser ? currentUser.username : "system",
       },
@@ -23739,124 +12902,12 @@ function changeBusinessLedgerCustomRange() {
   renderBusinessLedger();
 }
 
-async function openBusinessLedgerBalances() {
-  try {
-    const dialog = document.getElementById("business-ledger-balances-dialog");
-    if (!dialog || typeof dialog.showModal !== "function")
-      throw new Error("The balance form is unavailable.");
-    const snapshot = await getBusinessLedgerSnapshot();
-    for (const account of BUSINESS_MONEY_POOL_ACCOUNTS) {
-      const input = document.getElementById("bs-balance-" + account);
-      if (input)
-        input.value = (
-          Math.round(Number(snapshot.accountBalances[account] || 0) * 100) /
-          100
-        ).toFixed(2);
-    }
-    dialog.showModal();
-  } catch (error) {
-    console.error("[openBusinessLedgerBalances]", error);
-    toast("Could not load account balances: " + error.message, "err");
-  }
-}
-
-async function saveBusinessLedgerBalances() {
-  const dialog = document.getElementById("business-ledger-balances-dialog");
-  const inputs = {};
-  for (const account of BUSINESS_MONEY_POOL_ACCOUNTS) {
-    const input = document.getElementById("bs-balance-" + account);
-    const value = input?.value ?? "";
-    if (value.trim() === "")
-      return Validate.fail("Enter a balance for every account", input?.id);
-    const parsed = Number(value);
-    if (
-      !Number.isFinite(parsed) ||
-      Math.abs(parsed) > Number.MAX_SAFE_INTEGER / 100 ||
-      (account !== "bank" && parsed < 0)
-    )
-      return Validate.fail("Enter a valid account balance", input?.id);
-    inputs[account] = Math.round(parsed * 100) / 100;
-  }
-
-  try {
-    const snapshot = await getBusinessLedgerSnapshot();
-    const accountAdjustments = {};
-    for (const account of BUSINESS_MONEY_POOL_ACCOUNTS) {
-      const current = Math.round(
-        Number(snapshot.accountBalances[account] || 0) * 100,
-      );
-      const target = Math.round(inputs[account] * 100);
-      const deltaCents = target - current;
-      if (deltaCents) accountAdjustments[account] = deltaCents / 100;
-    }
-    const changes = Object.entries(accountAdjustments);
-    if (!changes.length) {
-      if (dialog?.open) dialog.close();
-      toast("Account balances already match", "ok");
-      return;
-    }
-    if (
-      !confirm(
-        "Override the recorded balances for " +
-          changes.map(([account]) => BUSINESS_LEDGER_ACCOUNTS[account]).join(", ") +
-          "? Previous ledger history will be kept.",
-      )
-    )
-      return;
-
-    const netAdjustment = Object.values(accountAdjustments).reduce(
-      (total, amount) => total + amount,
-      0,
-    );
-    const grossAdjustment = Object.values(accountAdjustments).reduce(
-      (total, amount) => total + Math.abs(amount),
-      0,
-    );
-    const effects = businessLedgerEffects("account_balance_update", 0);
-    effects.cash = netAdjustment;
-    const details = changes
-      .map(
-        ([account, amount]) =>
-          BUSINESS_LEDGER_ACCOUNTS[account] +
-          " " +
-          (amount > 0 ? "+" : "−") +
-          fmtN(Math.abs(amount)),
-      )
-      .join("; ");
-    await persistBusinessLedgerEntry({
-      type: "ledger_entry",
-      ledgerType: "account_balance_update",
-      cashFlowType: "Balance update",
-      amount: grossAdjustment,
-      description: "Balances overridden: " + details,
-      category: "account_balance_update",
-      date: todayDateStr(),
-      account: "cash",
-      paymentMethod: "cash",
-      accountingEffects: effects,
-      accountAdjustments,
-      createdAt: new Date().toISOString(),
-      createdBy: currentUser ? currentUser.username : "system",
-    });
-    if (dialog?.open) dialog.close();
-    await renderBusinessLedger();
-    renderDashboard();
-    await updateDayLiveStats();
-    scheduleSync();
-    toast("Account balances updated", "ok");
-  } catch (error) {
-    console.error("[saveBusinessLedgerBalances]", error);
-    toast("Could not update account balances: " + error.message, "err");
-  }
-}
-
 function openBusinessLedgerForm() {
   const panel = document.getElementById("ledger-entry-panel");
   if (!panel) {
     toast("Ledger entry form is unavailable", "err");
     return;
   }
-  if (typeof showFinanceTab === "function") showFinanceTab("entry");
   panel.hidden = false;
   const transactionType = document.getElementById("ledger-type");
   if (transactionType) {
@@ -23865,70 +12916,8 @@ function openBusinessLedgerForm() {
   }
 }
 
-function openFinanceAssetEntry() {
-  openBalanceSheetEntry("assets");
-}
-
-function filterBalanceSheetEntryTypes(section) {
-  const select = document.getElementById("ledger-type");
-  if (!select) return;
-  const mappings = {
-    funds: ["injection", "withdrawal", "wages", "customer_payment", "rent", "expense", "damages", "personal_usage", "other_income", "customer_deposit", "customer_deposit_refund", "equipment_purchase", "loan_received", "loan_repayment", "supplier_advance", "supplier_payment", "tax_collected", "tax_remittance", "account_transfer", "cash_adjustment"],
-    stock: ["stock_purchase"],
-    assets: ["customer_payment", "supplier_advance", "equipment_purchase", "equipment_contribution", "depreciation"],
-    liabilities: ["customer_deposit", "customer_deposit_applied", "customer_deposit_refund", "loan_received", "loan_repayment", "supplier_payment", "tax_collected", "tax_remittance"],
-    worth: ["injection", "equipment_contribution", "loan_received"],
-  };
-  const allowed = mappings[section] || null;
-  Array.from(select.options).forEach((option) => {
-    if (!option.value) {
-      option.hidden = false;
-      option.disabled = false;
-      return;
-    }
-    const relevant = !allowed || allowed.includes(option.value);
-    option.hidden = !relevant;
-    option.disabled = !relevant;
-  });
-  if (allowed) {
-    const available = allowed.find((value) =>
-      Array.from(select.options).some((option) => option.value === value && !option.disabled),
-    );
-    if (available) select.value = available;
-  } else if (select.value && select.options[select.selectedIndex]?.disabled) {
-    select.value = "";
-  }
-  if (typeof updateBusinessLedgerForm === "function")
-    updateBusinessLedgerForm();
-}
-
-function openBalanceSheetEntry(section) {
-  _activeFinanceSection = section;
-  if (typeof showFinanceTab === "function") showFinanceTab("entry");
-  const panel = document.getElementById("ledger-entry-panel");
-  if (panel) panel.hidden = false;
-  filterBalanceSheetEntryTypes(section);
-  const amount = document.getElementById("ledger-amount");
-  if (amount) {
-    amount.focus();
-    amount.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-}
-
-function resetFinanceEntryTab() {
-  _activeFinanceSection = "";
-  showFinanceTab("entry");
-  filterBalanceSheetEntryTypes(null);
-}
-
 window.filterBusinessLedger = filterBusinessLedger;
 window.openBusinessLedgerForm = openBusinessLedgerForm;
-window.openBusinessLedgerBalances = openBusinessLedgerBalances;
-window.saveBusinessLedgerBalances = saveBusinessLedgerBalances;
-window.openFinanceAssetEntry = openFinanceAssetEntry;
-window.openBalanceSheetEntry = openBalanceSheetEntry;
-window.filterBalanceSheetEntryTypes = filterBalanceSheetEntryTypes;
-window.resetFinanceEntryTab = resetFinanceEntryTab;
 window.showBusinessLedgerCardInfo = showBusinessLedgerCardInfo;
 window.changeBusinessLedgerPeriod = changeBusinessLedgerPeriod;
 window.changeBusinessLedgerCustomRange = changeBusinessLedgerCustomRange;
@@ -23941,15 +12930,8 @@ window.deployStagingDataToProduction = deployStagingDataToProduction;
 window.forcePushToFirebase = forcePushToFirebase;
 window.installAppUpdate = installAppUpdate;
 window.checkForAppUpdate = checkForAppUpdate;
-window.onCodeInput = onCodeInput;
-window.openStockMonitor = openStockMonitor;
-window.openSellFromSheet = openSellFromSheet;
-window.pickEmoji = pickEmoji;
 window.pullFromFirebase = pullFromFirebase;
-window.removeAddPhoto = removeAddPhoto;
 renderList = renderInventoryStockTable;
-window.renderList = renderList;
-window.selectExistingItemFromDropdown = selectExistingItemFromDropdown;
 window.resetAllData = resetAllData;
 window.clearLocalData = clearLocalData;
 window.clearCloudData = clearCloudData;
@@ -23957,78 +12939,19 @@ window.clearBothLocalAndCloud = clearBothLocalAndCloud;
 window.clearAppCacheAndReload = clearAppCacheAndReload;
 window.runSyncDebug = runSyncDebug;
 window.saveFirebaseConfig = saveFirebaseConfig;
-window.saveItem = saveItem;
-window.saveWishlistItem = saveWishlistItem;
 window.showPage = showPage;
-window.showInventoryTab = showInventoryTab;
-window.showStockControlTab = showStockControlTab;
-window.renderDuplicateReviewPage = renderDuplicateReviewPage;
-window.filterDuplicateReviewGroups = filterDuplicateReviewGroups;
-window.editDuplicateInventoryItem = editDuplicateInventoryItem;
-window.archiveDuplicateInventoryItem = archiveDuplicateInventoryItem;
-window.restoreArchivedInventoryItem = restoreArchivedInventoryItem;
-window.deleteDuplicateInventoryItem = deleteDuplicateInventoryItem;
-window.toggleDuplicateComparison = toggleDuplicateComparison;
-window.mergeDuplicateInventoryGroup = mergeDuplicateInventoryGroup;
-window.openDuplicateDecision = openDuplicateDecision;
-window.closeDuplicateDecisionDialog = closeDuplicateDecisionDialog;
-window.confirmDuplicateDecision = confirmDuplicateDecision;
-window.updateDuplicateGroupDecisionButtons = updateDuplicateGroupDecisionButtons;
-window.toggleDuplicateGroupSelection = toggleDuplicateGroupSelection;
-window.toggleDuplicateEditTaskOptions = toggleDuplicateEditTaskOptions;
-window.openDuplicateTaskCenter = openDuplicateTaskCenter;
-window.closeDuplicateTaskCenter = closeDuplicateTaskCenter;
-window.openDuplicateReviewTask = openDuplicateReviewTask;
-window.completeDuplicateReviewTask = completeDuplicateReviewTask;
-window.assignDuplicateReviewTask = assignDuplicateReviewTask;
-window.undoDuplicateReviewDecision = undoDuplicateReviewDecision;
-window.exportDuplicateReviewReport = exportDuplicateReviewReport;
-window.loadDuplicateManagerSettings = loadDuplicateManagerSettings;
-window.saveDuplicateManagerSettings = saveDuplicateManagerSettings;
-window.restoreDuplicateManagerDefaults = restoreDuplicateManagerDefaults;
-window.runDuplicateManagerScan = runDuplicateManagerScan;
-window.openDuplicateManagerFromChip = openDuplicateManagerFromChip;
 window.showOperationsTab = showOperationsTab;
-window.showFinanceTab = showFinanceTab;
-window.renderFinanceLog = renderFinanceLog;
 window.showUserProfile = showUserProfile;
 window.toggleNotifPanel = toggleNotifPanel;
-window.toggleRestock = toggleRestock;
 window.toggleUserMenu = toggleUserMenu;
-window.triggerAddPhotoUpload = triggerAddPhotoUpload;
 window.triggerInstall = triggerInstall;
-window.triggerSheetPhotoUpload = triggerSheetPhotoUpload;
-window.updateProfitPreview = updateProfitPreview;
-window.closeStockMonitor = closeStockMonitor;
-window.deleteWishlistItem = deleteWishlistItem;
-window.restockFromMonitor = restockFromMonitor;
-window.startWishlistRestock = startWishlistRestock;
 
-function onTypeChange() {
-  const typeEl = UI.el("f-type");
-  const type = typeEl ? String(typeEl.value || "").trim() : "";
-  const shoePanel = UI.el("shoe-size-panel");
-  const stdPricing = UI.el("std-pricing-section");
-  if (!shoePanel || !stdPricing) return;
 
-  const isShoe = isAddFormFootwearContext();
-  _lastAddFormType = type;
-
-  if (isShoe !== _addFormWasFootwear) {
-    _shoeState.reset();
-    if (!isShoe) resetShoeUiPanels();
-    _preloadShoeCode = "";
-  }
-  _addFormWasFootwear = isShoe;
-
-  applyAddFormFootwearUI(isShoe);
-}
-window.onTypeChange = onTypeChange;
 
 /**
  * After a new item is saved, find every sale that shares the same itemCode
  * but hasn't been linked to this item's ID yet, and update them.
- * This makes itemCode the stable cross-system key ” itemId is kept in sync.
+ * This makes itemCode the stable cross-system key — itemId is kept in sync.
  */
 async function _backfillSalesForItem(item) {
   if (!item || !item.code || !item.id) return 0;
@@ -24052,915 +12975,64 @@ async function _backfillSalesForItem(item) {
   return toFix.length;
 }
 
-// â”€â”€ History day drill-down: hide grid, show full day detail â”€â”€â”€â”€â”€â”€â”€â”€
-function renderShoeSizeButtons() {
-  const wrap = document.getElementById("shoe-size-picker");
-  if (!wrap) return;
-  const { min, max } = getShoeSizeRange();
-  const container = document.getElementById("shoe-size-picker-buttons");
-  if (!container) return;
-  wrap.hidden = false;
-  const sizes = Array.from(
-    { length: max - min + 1 },
-    (_, index) => min + index,
-  );
-  container.replaceChildren();
-  container.hidden = false;
-  sizes.forEach((size) => {
-    const btn = document.createElement("button");
-    const isLocked = _shoeState.lockedSizes.has(size);
-    const isSelected = _shoeState.sizes.has(size);
-    btn.type = "button";
-    btn.className =
-      "sz-btn" +
-      (isSelected ? " sz-active" : "") +
-      (isLocked ? " sz-locked" : "");
-    btn.id = "sz-" + size;
-    btn.textContent = String(size);
-    btn.setAttribute("aria-pressed", String(isSelected));
-    if (isLocked) {
-      btn.disabled = true;
-      btn.title = "Already in stock";
-    } else {
-      btn.onclick = () => toggleShoeSize(size);
-    }
-    container.appendChild(btn);
-  });
-}
+// ── History day drill-down: hide grid, show full day detail ────────
 
-function setShoeMode(mode) {
-  _shoeState.perSizeMode = mode === "persize";
 
-  const modeToggle = document.getElementById("shoe-mode-toggle");
-  if (modeToggle) modeToggle.checked = _shoeState.perSizeMode;
-  const sharedLabel = document.getElementById("shoe-mode-shared-label");
-  const perSizeLabel = document.getElementById("shoe-mode-persize-label");
-  if (sharedLabel)
-    sharedLabel.classList.toggle("active", !_shoeState.perSizeMode);
-  if (perSizeLabel)
-    perSizeLabel.classList.toggle("active", _shoeState.perSizeMode);
 
-  // Show/hide panels
-  const sharedWrap = document.getElementById("shoe-shared-wrap");
-  const perSizeWrap = document.getElementById("shoe-per-size-wrap");
-  if (sharedWrap)
-    sharedWrap.style.display = _shoeState.perSizeMode ? "none" : "block";
-  if (perSizeWrap)
-    perSizeWrap.style.display = _shoeState.perSizeMode ? "block" : "none";
-
-  // Rebuild per-size rows when switching to per-size
-  if (_shoeState.perSizeMode) renderShoeRows();
-  updateShoeCollectiveSummary();
-}
-window.setShoeMode = setShoeMode;
 
 let _shoeCollectiveListenersOn = false;
 
-function initShoeCollectiveSummaryListeners() {
-  if (_shoeCollectiveListenersOn) return;
-  _shoeCollectiveListenersOn = true;
-  ["shoe-shared-qty", "shoe-shared-buy", "shoe-shared-sell"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener("input", updateShoeCollectiveSummary);
-  });
-  const rows = document.getElementById("shoe-rows");
-  if (rows) {
-    rows.addEventListener("input", (e) => {
-      if (
-        e.target &&
-        e.target.classList &&
-        e.target.classList.contains("shoe-cell")
-      ) {
-        updateShoeCollectiveSummary();
-      }
-    });
-  }
-}
 
-function updateShoeCollectiveSummary() {
-  renderShoeSummary();
-}
-window.updateShoeCollectiveSummary = updateShoeCollectiveSummary;
 
-async function saveShoeItems(baseCode, baseName, type) {
-  const productNotes = readProductNotes();
-  if (productNotes === null) return false;
-  const recordOnly = !!_addFormIsRecord;
-  if (_shoeState.sizes.size === 0) {
-    toast("Warning: Select at least one size", "err");
-    return false;
-  }
-  const { min, max } = getShoeSizeRange();
-  const invalidSize = _shoeState.sortedSizes.find(
-    (size) => size < min || size > max,
-  );
-  if (invalidSize != null) {
-    toast(
-      "Size " + invalidSize + " is outside the supported range 18 to 45",
-      "err",
-    );
-    return false;
-  }
 
-  const sorted = _shoeState.sortedSizes;
-  let sharedQty = 0,
-    sharedBuy = 0,
-    sharedSell = 0;
-  const sizeRows = [];
-  if (!_shoeState.perSizeMode) {
-    const sharedQtyInput = UI.el("shoe-shared-qty");
-    const sharedQtyRaw = sharedQtyInput?.value || "";
-    sharedQty = recordOnly
-      ? 0
-      : sharedQtyRaw === ""
-        ? 0
-        : Number(sharedQtyRaw);
-    if (!recordOnly && (
-      sharedQtyInput?.validity.badInput ||
-      !Number.isInteger(sharedQty) ||
-      sharedQty < 0 ||
-      sharedQty > 999999
-    )) {
-      return Validate.fail(
-        "Enter a whole-number quantity from 0 to 999,999",
-        "shoe-shared-qty",
-      );
-    }
-    const sharedBuyRaw = UI.el("shoe-shared-buy")?.value || "";
-    const sharedSellRaw = UI.el("shoe-shared-sell")?.value || "";
-    sharedBuy = sharedBuyRaw === "" ? NaN : Number(sharedBuyRaw);
-    sharedSell = sharedSellRaw === "" ? NaN : Number(sharedSellRaw);
-    if (
-      !Validate.price(
-        sharedBuy,
-        sharedSell,
-        "shoe-shared-buy",
-        "shoe-shared-sell",
-      )
-    )
-      return false;
-    sorted.forEach((size) =>
-      sizeRows.push({ size, qty: sharedQty, buy: sharedBuy, sell: sharedSell }),
-    );
-  } else {
-    for (const size of sorted) {
-      const qtyInput = UI.el("shr-qty-" + size);
-      const qtyRaw = qtyInput?.value || "";
-      const qty = recordOnly ? 0 : qtyRaw === "" ? 0 : Number(qtyRaw);
-      if (!recordOnly && (
-        qtyInput?.validity.badInput ||
-        !Number.isInteger(qty) ||
-        qty < 0 ||
-        qty > 999999
-      )) {
-        return Validate.fail(
-          "Size " + size + ": enter a whole-number quantity from 0 to 999,999",
-          "shr-qty-" + size,
-        );
-      }
 
-      const buyRaw = UI.el("shr-buy-" + size)?.value || "";
-      const sellRaw = UI.el("shr-sell-" + size)?.value || "";
-      const buy = buyRaw === "" ? NaN : Number(buyRaw);
-      const sell = sellRaw === "" ? NaN : Number(sellRaw);
-      if (!Validate.price(buy, sell, "shr-buy-" + size, "shr-sell-" + size))
-        return false;
-      sizeRows.push({ size, qty, buy, sell });
-    }
-  }
 
-  const allItms = await dbAll("items");
-  const dedupKey =
-    "shoe:" +
-    String(baseCode || "").trim().toLowerCase() +
-    ":" +
-    sorted.map(String).join(",");
-  const existingShoeSizes = await dbAll("shoe_sizes");
-  let product = allItms.find((i) => {
-    if (!i.isShoe) return false;
-    if (i.dedupKey) return i.dedupKey === dedupKey;
-    const codeMatches =
-      String(i.code || "").trim().toLowerCase() ===
-      String(baseCode || "").trim().toLowerCase();
-    if (!codeMatches) return false;
-    const existingSizeSet = existingShoeSizes
-      .filter(
-        (size) =>
-          String(size.itemId) === String(i.id) ||
-          String(size.itemCode || "").trim().toLowerCase() ===
-            String(baseCode || "").trim().toLowerCase(),
-      )
-      .map((size) => String(size.size))
-      .filter(Boolean)
-      .sort()
-      .join(",");
-    return existingSizeSet === sorted.map(String).sort().join(",");
-  });
 
-  if (!product) {
-    const pid = await dbAdd("items", {
-      code: baseCode,
-      name: baseName || type + " " + baseCode,
-      type,
-      category: type,
-      isShoe: true,
-      isRecord: recordOnly,
-      dedupKey,
-      sizeSet: sorted.map(String).join(","),
-      notes: productNotes,
-      buyPrice: _shoeState.perSizeMode ? 0 : sharedBuy,
-      sellPrice: _shoeState.perSizeMode ? 0 : sharedSell,
-      profit: _shoeState.perSizeMode ? 0 : sharedSell - sharedBuy,
-      qty: 0,
-      createdAt: new Date().toISOString(),
-    });
-    product = await dbGet("items", pid);
-  } else {
-    product.notes = productNotes;
-    product.dedupKey = dedupKey;
-    product.sizeSet = sorted.map(String).join(",");
-    if (!_shoeState.perSizeMode) {
-      product.buyPrice = sharedBuy;
-      product.sellPrice = sharedSell;
-      product.profit = sharedSell - sharedBuy;
-    }
-    await dbPut("items", product);
-  }
 
-  let saved = 0;
-  let stockCost = 0;
-  let stockQty = 0;
-  const atomicRows = [];
-  for (const { size, qty, buy, sell } of sizeRows) {
-    const existingSize = findShoeSizeRecord(
-      existingShoeSizes.filter(
-        (record) =>
-          String(record.itemId) === String(product.id) ||
-          String(record.itemCode || "").trim().toLowerCase() ===
-            String(baseCode || "").trim().toLowerCase(),
-      ),
-      size,
-    );
-    const sizeIsRecord = existingSize
-      ? isStockRecordOnly(product, existingSize)
-      : recordOnly;
-    atomicRows.push({
-      size,
-      qty: sizeIsRecord ? 0 : qty,
-      isRecord: sizeIsRecord,
-      buy,
-      sell,
-      delta: sizeIsRecord ? 0 : qty,
-    });
-    saved++;
-    if (!sizeIsRecord) {
-      stockCost += qty * buy;
-      stockQty += qty;
-    }
-  }
 
-  if (saved === 0) {
-    toast("Warning: No sizes saved - check quantity and price values", "err");
-    return false;
-  }
 
-  await persistFootwearSaveAtomically({
-    item: product,
-    sizeRows: atomicRows,
-    refId: `shoe-stock:${product.id}:${_inventorySaveOperationId || _syncUuid()}`,
-    actor: currentUser ? currentUser.username : "system",
-  });
 
-  const allSz = await getShoeSizes(baseCode);
-  product.qty = allSz.reduce(
-    (total, size) =>
-      total +
-      (isStockRecordOnly(product, size) ? 0 : Number(size.qty || 0)),
-    0,
-  );
-  await dbPut("items", product);
-  await recordStockInvestment(product, stockCost, stockQty, "Shoe stock");
-  await markWishlistStockedForItem(product);
-  fbSyncItem(product);
+// ── Shoe size action handlers ─────────────────────────────────────
 
-  if (_addFormPhotoData && product?.id) {
-    await setItemPhoto(product.id, _addFormPhotoData);
-  }
 
-  for (const sz of allSz) await fbSyncShoeSize(sz);
-  return saved;
-}
-window.saveShoeItems = saveShoeItems;
 
-function toggleShoeSize(s) {
-  if (_shoeState.lockedSizes.has(s)) return; // already in stock - restock-mode disables these
-  if (_shoeState.sizes.has(s)) _shoeState.sizes.delete(s);
-  else _shoeState.sizes.add(s);
 
-  renderShoeSizeButtons();
-  showShoePricingPanel();
 
-  // If switching to persize and rows already rendered, rebuild them
-  if (_shoeState.perSizeMode) renderShoeRows();
-  renderShoeSummary();
-  updateShoeCollectiveSummary();
-}
-window.toggleShoeSize = toggleShoeSize;
 
-// â”€â”€ Shoe size action handlers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-async function openShoeSizeRestock(itemId, size) {
-  const item = await dbGet("items", itemId);
-  if (!item) {
-    toast("Item not found", "err");
-    return;
-  }
-  const sizes = await getShoeSizes(item.code);
-  const sizeRec =
-    findShoeSizeRecord(sizes, size) ||
-    (await ensureShoeSizeRecord(item, size));
-  if (!sizeRec) {
-    toast("Size record not found", "err");
-    return;
-  }
-  if (isStockRecordOnly(item, sizeRec)) {
-    toast("Record Only sizes cannot be restocked. Turn on stock tracking first.", "err");
-    return;
-  }
-  closeShoeSizeActions();
-  closeSheet();
-  showPage("add");
-  const stock = await getAvailableStock(sizeRec, sizeRec.id);
-  setTimeout(() => {
-    setAddFormType(item.type || "", { skipTypeChange: true });
-    UI.el("f-code").value = item.code || "";
-    UI.el("f-name").value = item.name || "";
-    UI.el("edit-id").value = "shoe_restock_" + itemId + "_" + size;
-    UI.el("f-size").value = size;
-    UI.el("f-qty").value = "";
-    UI.el("f-buy").value = sizeRec.buyPrice || "";
-    UI.el("f-sell").value = sizeRec.sellPrice || "";
-    setAddTypeLocked(true);
-    showRestockView({
-      code: item.code,
-      name: item.name,
-      type: item.type,
-      size,
-      stock,
-      stockUnit: " pcs",
-      buy: sizeRec.buyPrice || item.buyPrice || 0,
-      sell: sizeRec.sellPrice || item.sellPrice || 0,
-    });
-    updateProfitPreview();
-  }, 100);
-}
-window.openShoeSizeRestock = openShoeSizeRestock;
+// ── Restored missing shoe functions ─────────────────────────────
 
-async function openShoeSizeEdit(itemId, size) {
-  const item = await dbGet("items", itemId);
-  if (!item) {
-    toast("Item not found", "err");
-    return;
-  }
-  const sizes = await getShoeSizes(item.code);
-  const sizeRec =
-    findShoeSizeRecord(sizes, size) ||
-    (await ensureShoeSizeRecord(item, size));
-  if (!sizeRec) {
-    toast("Size record not found", "err");
-    return;
-  }
-  showPage("add");
-  setTimeout(() => {
-    setAddFormType(item.type || "", { skipTypeChange: true });
-    UI.el("f-code").value = item.code || "";
-    UI.el("f-name").value = item.name || "";
-    UI.el("f-notes").value = item.notes || "";
-    UI.el("f-size").value = size;
-    UI.el("f-qty").value = sizeRec.qty ?? "";
-    UI.el("f-buy").value = sizeRec.buyPrice || "";
-    UI.el("f-sell").value = sizeRec.sellPrice || "";
-    UI.el("edit-id").value = "shoe_edit_" + itemId + "_" + size;
-    onTypeChange();
-    ["f-code", "f-name", "f-size"].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.disabled = true;
-        el.style.opacity = "0.45";
-        el.style.cursor = "not-allowed";
-      }
-    });
-    setAddTypeLocked(true);
-    setSaveBtnLabel("Save size " + size);
-    const _ml3 = UI.el("form-mode-label");
-    if (_ml3) {
-      _ml3.hidden = false;
-      _ml3.textContent = "Edit size " + size + " - " + item.code;
-    }
-    updateProfitPreview();
-  }, 100);
-}
-window.openShoeSizeEdit = openShoeSizeEdit;
 
-async function closeShoeSizeActions() {
-  const sheet = document.getElementById("shoe-size-action-sheet");
-  if (sheet) sheet.classList.remove("open");
-}
-window.closeShoeSizeActions = closeShoeSizeActions;
 
-// â”€â”€ Restored missing shoe functions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-function getShoeSizeRange() {
-  return SHOE_SIZE_RANGE_DEFAULTS;
-}
-function renderShoeRows() {
-  const rows = document.getElementById("shoe-rows");
-  if (!rows) return;
-  if (!_shoeState.perSizeMode) {
-    rows.innerHTML = "";
-    return;
-  }
-  const sorted = _shoeState.sortedSizes;
-  rows.innerHTML = sorted
-    .map(
-      (s) =>
-        '<div class="shoe-row">' +
-        '<span class="shoe-sz-lbl">' +
-        s +
-        "</span>" +
-        '<input type="number" class="shoe-cell" id="shr-qty-' +
-        s +
-        '" min="0" inputmode="numeric" placeholder="Qty"' +
-        (_addFormIsRecord ? ' style="display:none"' : "") +
-        ">" +
-        '<input type="number" step="any" class="shoe-cell" id="shr-buy-' +
-        s +
-        '" min="0" inputmode="decimal" placeholder="BP">' +
-        '<input type="number" step="any" class="shoe-cell" id="shr-sell-' +
-        s +
-        '" min="0" inputmode="decimal" placeholder="SP">' +
-        "</div>",
-    )
-    .join("");
-  updateShoeCollectiveSummary();
-}
-function renderShoeSummary() {
-  const sorted = _shoeState.sortedSizes;
-  const saveBtn = UI.el("save-btn");
-  const panel = UI.el("shoe-size-panel");
-  if (saveBtn && panel && panel.style.display !== "none" && sorted.length) {
-    setSaveBtnLabel(
-      "Save " + sorted.length + " size" + (sorted.length > 1 ? "s" : ""),
-    );
-  }
-}
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// PHOTO IMPORT MODULE ” Import inventory from a handwritten stock photo
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
+// PHOTO IMPORT MODULE — Import inventory from a handwritten stock photo
+// ═══════════════════════════════════════════════════════════
 
 var _piExtractedRows = [];
 var _piImageDataUrl = "";
 
-function openPhotoImport() {
-  _piExtractedRows = [];
-  _piImageDataUrl = "";
-  var sheet = document.getElementById("photo-import-sheet");
-  if (!sheet) return;
-  _piShowStep("capture");
-  var prevWrap = document.getElementById("pi-preview-wrap");
-  if (prevWrap) prevWrap.style.display = "none";
-  var img = document.getElementById("pi-image-preview");
-  if (img) img.src = "";
-  sheet.classList.add("active");
-}
 
-function closePhotoImport() {
-  var sheet = document.getElementById("photo-import-sheet");
-  if (sheet) sheet.classList.remove("active");
-}
 
-function _piShowStep(step) {
-  var steps = ["capture", "loading", "preview", "importing"];
-  for (var i = 0; i < steps.length; i++) {
-    var el = document.getElementById("pi-step-" + steps[i]);
-    if (el) el.style.display = steps[i] === step ? "" : "none";
-  }
-}
 
-function onPhotoImportFileSelected(input) {
-  if (!input || !input.files || !input.files[0]) return;
-  var file = input.files[0];
-  var reader = new FileReader();
-  reader.onload = function (e) {
-    _piImageDataUrl = e.target.result;
-    // Show thumbnail briefly on capture step
-    var img = document.getElementById("pi-image-preview");
-    if (img) {
-      img.src = _piImageDataUrl;
-      img.style.display = "block";
-    }
-    // Auto-extract ” no extra button tap needed
-    extractFromPhoto();
-  };
-  reader.readAsDataURL(file);
-}
 
-async function extractFromPhoto() {
-  if (!_piImageDataUrl) {
-    toast("Please select an image first", "err");
-    return;
-  }
-  var key = getGeminiKey();
-  if (!key) {
-    toast("Add your Gemini API key in Settings first", "err");
-    return;
-  }
 
-  _piShowStep("loading");
-  // Show photo thumbnail in loading screen for context
-  var thumb = document.getElementById("pi-loading-thumb");
-  if (thumb && _piImageDataUrl) {
-    thumb.src = _piImageDataUrl;
-    thumb.style.display = "block";
-  }
 
-  try {
-    var base64Match = _piImageDataUrl.match(/^data:([^;]+);base64,(.+)$/);
-    if (!base64Match) throw new Error("Invalid image format");
-    var mimeType = base64Match[1];
-    var base64Data = base64Match[2];
 
-    var prompt =
-      "Look at this handwritten stock list image. Extract all inventory items you can see. " +
-      "Return ONLY a valid JSON array (no markdown, no code fences, no explanation) where each element has these fields: " +
-      '"name" (string, product name), "code" (string, short product code or abbreviation, uppercase, max 12 chars), ' +
-      '"category" (string, product category if visible, else empty string), ' +
-      '"qty" (number, quantity, default 0 if not visible), ' +
-      '"buyPrice" (number, buying/cost price, default 0 if not visible), ' +
-      '"sellPrice" (number, selling price, default 0 if not visible). ' +
-      "Return an empty array [] if no items are found. Output only the JSON array.";
 
-    var url =
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=" +
-      key;
 
-    var body = {
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: mimeType, data: base64Data } },
-          ],
-        },
-      ],
-      generationConfig: { temperature: 0.1, maxOutputTokens: 2048 },
-    };
 
-    var response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
 
-    if (!response.ok) {
-      var errText = await response.text();
-      throw new Error(
-        "Gemini API error " + response.status + ": " + errText.slice(0, 200),
-      );
-    }
 
-    var data = await response.json();
-    var rawText = "";
-    try {
-      rawText = data.candidates[0].content.parts[0].text || "";
-    } catch (_e) {
-      throw new Error("Unexpected Gemini response format");
-    }
 
-    // Strip markdown code fences if present
-    rawText = rawText.trim();
-    rawText = rawText
-      .replace(/^```(?:json)?\s*/i, "")
-      .replace(/\s*```\s*$/, "")
-      .trim();
 
-    var parsed = JSON.parse(rawText);
-    if (!Array.isArray(parsed)) throw new Error("AI did not return an array");
 
-    _piExtractedRows = parsed.map(function (r) {
-      return {
-        name: String(r.name || "").trim(),
-        code: String(r.code || "")
-          .trim()
-          .toUpperCase(),
-        category: String(r.category || "").trim(),
-        qty: parseFloat(r.qty) || 0,
-        buyPrice: parseFloat(r.buyPrice) || 0,
-        sellPrice: parseFloat(r.sellPrice) || 0,
-      };
-    });
 
-    if (_piExtractedRows.length === 0) {
-      toast("No items found in image. Try a clearer photo.", "err");
-      _piShowStep("capture");
-      return;
-    }
 
-    _piRenderPreviewTable();
-    _piShowStep("preview");
-  } catch (err) {
-    console.error("[PhotoImport] extractFromPhoto error:", err);
-    toast("AI extraction failed: " + (err.message || "Unknown error"), "err");
-    _piShowStep("capture");
-  }
-}
 
-function _piRenderPreviewTable() {
-  var tbody = document.getElementById("pi-preview-tbody");
-  if (!tbody) return;
 
-  var badge = document.getElementById("pi-count-badge");
-  if (badge)
-    badge.textContent =
-      _piExtractedRows.length +
-      " item" +
-      (_piExtractedRows.length !== 1 ? "s" : "");
-
-  // Build category options from global types array
-  var catOptions = '<option value="">” None ”</option>';
-  var sortedTypes = (types || []).slice().sort(function (a, b) {
-    return (a.name || "").localeCompare(b.name || "");
-  });
-  for (var ti = 0; ti < sortedTypes.length; ti++) {
-    var t = sortedTypes[ti];
-    catOptions +=
-      '<option value="' +
-      escapeHtml(t.name) +
-      '">' +
-      escapeHtml((t.emoji || "") + " " + t.name) +
-      "</option>";
-  }
-
-  var html = "";
-  for (var i = 0; i < _piExtractedRows.length; i++) {
-    var row = _piExtractedRows[i];
-    var catSel = catOptions.replace(
-      'value="' + escapeHtml(row.category) + '"',
-      'value="' + escapeHtml(row.category) + '" selected',
-    );
-    html +=
-      '<tr id="pi-row-' +
-      i +
-      '">' +
-      '<td><input class="pi-cell" type="text" value="' +
-      escapeHtml(row.name) +
-      '"' +
-      ' onchange="_piUpdateRow(' +
-      i +
-      ',\'name\',this.value)" placeholder="Item name"></td>' +
-      '<td><input class="pi-cell pi-mono" type="text" value="' +
-      escapeHtml(row.code) +
-      '"' +
-      ' onchange="_piUpdateRow(' +
-      i +
-      ',\'code\',this.value)" placeholder="CODE" style="text-transform:uppercase;"></td>' +
-      '<td><select class="pi-select" onchange="_piUpdateRow(' +
-      i +
-      ",'category',this.value)\">" +
-      catSel +
-      "</select></td>" +
-      '<td class="pi-num"><input class="pi-cell pi-num" type="number" value="' +
-      row.qty +
-      '" min="0"' +
-      ' onchange="_piUpdateRow(' +
-      i +
-      ",'qty',this.value)\"></td>" +
-      '<td class="pi-num"><input class="pi-cell pi-num" type="number" value="' +
-      row.buyPrice +
-      '" min="0"' +
-      ' onchange="_piUpdateRow(' +
-      i +
-      ",'buyPrice',this.value)\"></td>" +
-      '<td class="pi-num"><input class="pi-cell pi-num" type="number" value="' +
-      row.sellPrice +
-      '" min="0"' +
-      ' onchange="_piUpdateRow(' +
-      i +
-      ",'sellPrice',this.value)\"></td>" +
-      '<td><button class="pi-del-btn" onclick="_piDeleteRow(' +
-      i +
-      ')" title="Remove row">' +
-      '<i class="fa-solid fa-trash-can"></i></button></td>' +
-      "</tr>";
-  }
-  tbody.innerHTML = html;
-}
-
-function _piUpdateRow(i, field, value) {
-  if (!_piExtractedRows[i]) return;
-  if (field === "qty" || field === "buyPrice" || field === "sellPrice") {
-    _piExtractedRows[i][field] = parseFloat(value) || 0;
-  } else {
-    _piExtractedRows[i][field] = String(value || "").trim();
-  }
-}
-
-function _piDeleteRow(i) {
-  _piExtractedRows.splice(i, 1);
-  _piRenderPreviewTable();
-}
-
-function piAddRow() {
-  _piExtractedRows.push({
-    name: "",
-    code: "",
-    category: "",
-    qty: 0,
-    buyPrice: 0,
-    sellPrice: 0,
-  });
-  _piRenderPreviewTable();
-  // Scroll to new row
-  var tbody = document.getElementById("pi-preview-tbody");
-  if (tbody) {
-    var rows = tbody.querySelectorAll("tr");
-    if (rows.length)
-      rows[rows.length - 1].scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-      });
-  }
-}
-
-async function importPhotoItems() {
-  // Collect current input values from DOM (user may have typed without triggering onchange)
-  var tbody = document.getElementById("pi-preview-tbody");
-  if (tbody) {
-    var domRows = tbody.querySelectorAll('tr[id^="pi-row-"]');
-    for (var di = 0; di < domRows.length; di++) {
-      var inputs = domRows[di].querySelectorAll("input, select");
-      var idx = parseInt(domRows[di].id.replace("pi-row-", ""), 10);
-      if (isNaN(idx) || !_piExtractedRows[idx]) continue;
-      var fields = ["name", "code", "category", "qty", "buyPrice", "sellPrice"];
-      for (var fi = 0; fi < inputs.length && fi < fields.length; fi++) {
-        var val = inputs[fi].value;
-        var fld = fields[fi];
-        if (fld === "qty" || fld === "buyPrice" || fld === "sellPrice") {
-          _piExtractedRows[idx][fld] = parseFloat(val) || 0;
-        } else {
-          _piExtractedRows[idx][fld] = String(val || "").trim();
-        }
-      }
-    }
-  }
-
-  // Validate rows
-  var valid = [];
-  var skipped = 0;
-  for (var vi = 0; vi < _piExtractedRows.length; vi++) {
-    var r = _piExtractedRows[vi];
-    if (!r.name || !r.code) {
-      skipped++;
-      continue;
-    }
-    valid.push(r);
-  }
-
-  if (valid.length === 0) {
-    toast("No valid rows (name + code required for each item)", "err");
-    return;
-  }
-
-  _piShowStep("importing");
-
-  var imported = 0;
-  var restocked = 0;
-  var errors = 0;
-
-  for (var ii = 0; ii < valid.length; ii++) {
-    var row = valid[ii];
-
-    // Update progress UI
-    var pct = Math.round(((ii + 1) / valid.length) * 100);
-    var fill = document.getElementById("pi-progress-fill");
-    var label = document.getElementById("pi-progress-label");
-    if (fill) fill.style.width = pct + "%";
-    if (label)
-      label.textContent =
-        "Importing " +
-        (ii + 1) +
-        " of " +
-        valid.length +
-        ": " +
-        escapeHtml(row.name);
-
-    try {
-      var buy = parseFloat(row.buyPrice) || 0;
-      var sell = parseFloat(row.sellPrice) || 0;
-      var qty = parseFloat(row.qty) || 0;
-      var profit = sell - buy;
-
-      // Check if item with this code already exists
-      var existing = null;
-      for (var ei = 0; ei < allItems.length; ei++) {
-        if (
-          (allItems[ei].code || "").trim().toUpperCase() ===
-          row.code.toUpperCase()
-        ) {
-          existing = allItems[ei];
-          break;
-        }
-      }
-
-      if (existing) {
-        // Restock existing item
-        existing.qty = (parseFloat(existing.qty) || 0) + qty;
-        if (buy > 0) existing.buyPrice = buy;
-        if (sell > 0) existing.sellPrice = sell;
-        if (buy > 0 && sell > 0) existing.profit = profit;
-        existing.updatedAt = new Date().toISOString();
-        await dbPut("items", existing);
-        await recordStockInvestment(
-          existing,
-          qty * buy,
-          qty,
-          "Photo import restock",
-        );
-        fbSyncItem(existing);
-        restocked++;
-      } else {
-        // Create new item
-        var now = new Date().toISOString();
-        var newItem = {
-          code: row.code.toUpperCase(),
-          name: row.name,
-          notes: "",
-          type: row.category || "",
-          category: row.category || "",
-          buyPrice: buy,
-          sellPrice: sell,
-          profit: profit,
-          qty: qty,
-          isRecord: false,
-          isShoe: false,
-          hasVariants: false,
-          variant: "",
-          createdAt: now,
-          updatedAt: now,
-        };
-        newItem.fbId = stableItemFbId(newItem);
-        var newId = await dbAdd("items", newItem);
-        newItem.id = newId;
-        await markWishlistStockedForItem(newItem);
-        await recordStockInvestment(newItem, qty * buy, qty, "Photo import");
-        fbSyncItem(newItem);
-        imported++;
-      }
-    } catch (rowErr) {
-      console.error("[PhotoImport] Row error for", row.code, rowErr);
-      errors++;
-    }
-  }
-
-  // Refresh app state
-  allItems = await dbAll("items");
-  await enrichShoeItems(allItems);
-  renderList();
-  renderDashboard();
-  updateHeader();
-  scheduleSync();
-
-  closePhotoImport();
-
-  var msg = "";
-  if (imported > 0)
-    msg += imported + " new item" + (imported !== 1 ? "s" : "") + " added. ";
-  if (restocked > 0)
-    msg += restocked + " item" + (restocked !== 1 ? "s" : "") + " restocked. ";
-  if (skipped > 0)
-    msg +=
-      skipped +
-      " row" +
-      (skipped !== 1 ? "s" : "") +
-      " skipped (missing name/code). ";
-  if (errors > 0) msg += errors + " error" + (errors !== 1 ? "s" : "") + ".";
-
-  if (errors > 0 && imported === 0 && restocked === 0) {
-    toast(msg.trim() || "Import failed", "err");
-  } else {
-    toast(msg.trim() || "Import complete", "ok");
-  }
-}
 
 // Window exports for photo import
-window.openPhotoImport = openPhotoImport;
-window.closePhotoImport = closePhotoImport;
-window.onPhotoImportFileSelected = onPhotoImportFileSelected;
-window.extractFromPhoto = extractFromPhoto;
-window._piUpdateRow = _piUpdateRow;
-window._piDeleteRow = _piDeleteRow;
-window.piAddRow = piAddRow;
-window.importPhotoItems = importPhotoItems;
 
 // ===================================================================
 // Keep customer balances coherent for legacy transaction sync.

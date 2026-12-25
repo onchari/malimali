@@ -4,95 +4,76 @@
 //   Firebase SDK  to  Cache-first (static SDK, rarely changes)
 //   Firestore API  to  Network-only (never cache live data)
 
-const CACHE_VERSION = "2026.12.24.02";
+const CACHE_VERSION = "2026.12.17.20";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
-const BACKGROUND_QUOTA_RETRY_BASE_MS = 5 * 60 * 1000;
-const BACKGROUND_QUOTA_RETRY_MAX_MS = 60 * 60 * 1000;
 
 const APP_FILES = [
   "./",
   "./index.html",
   "./app.css",
   "./app.js",
-  "./app.js?v=20261224.02",
-  "./core/database.js",
-  "./core/database.js?v=20261224.02",
-  "./src/transactions/transaction-service.js",
-  "./src/transactions/transaction-service.js?v=20261224.02",
-  "./core/utilities.js",
-  "./core/utilities.js?v=20261224.02",
-  "./Inventory/categories.js",
-  "./Inventory/categories.js?v=20261224.02",
-  "./Inventory/footwear.js",
-  "./Inventory/footwear.js?v=20261224.02",
-  "./core/photo-viewer.js",
-  "./core/photo-viewer.js?v=20261224.02",
-  "./Inventory/stock-ledger.js",
-  "./Inventory/stock-ledger.js?v=20261224.02",
-  "./plugins/sync-core/src/sync-engine.js",
-  "./plugins/sync-core/src/sync-engine.js?v=20261224.02",
+  "./app.js?v=20261217.05",
+  "./Sync_Core_plugin/src/sync-engine.js",
+  "./Sync_Core_plugin/src/sync-engine.js?v=20261217.05",
   "./Inventory/inventory.html",
-  "./Inventory/inventory.html?v=20261224.02",
-  "./Inventory/stocklist.html?v=20261224.02",
+  "./Inventory/inventory.html?v=20261217.03",
+  "./Inventory/stocklist.html?v=20261217.03",
   "./Inventory/inventory.css",
+  "./Inventory/inventory-utils.js",
+  "./Inventory/inventory-utils.js?v=20261217.04",
+  "./Inventory/stock-ledger.js",
+  "./Inventory/stock-ledger.js?v=20261217.04",
+  "./Inventory/inventory-assist.js",
+  "./Inventory/inventory-assist.js?v=20261217.04",
+  "./Inventory/categories.js",
+  "./Inventory/categories.js?v=20261217.04",
+  "./Inventory/product-photos.js",
+  "./Inventory/product-photos.js?v=20261217.04",
   "./Inventory/navigation.js",
-  "./Inventory/navigation.js?v=20261224.02",
+  "./Inventory/navigation.js?v=20261217.03",
   "./Inventory/inventory-items.js",
-  "./Inventory/inventory-items.js?v=20261224.02",
+  "./Inventory/inventory-items.js?v=20261217.03",
   "./Inventory/inventory-planning.js",
-  "./Inventory/inventory-planning.js?v=20261224.02",
-  "./Sales/sales-service.js",
-  "./Sales/sales-service.js?v=20261224.02",
+  "./Inventory/inventory-planning.js?v=20261217.03",
   "./Sales/sales.html",
   "./Sales/sales.css",
-  "./Sales/sales.css?v=20261224.02",
-  "./Sales/sales.html?v=20261224.02",
+  "./Sales/sales.css?v=20261217.03",
+  "./Sales/sales.html?v=20261217.03",
   "./Sales/sales.js",
-  "./Sales/sales.js?v=20261224.02",
-  "./plugins/duplicate-management/manifest.json",
-  "./plugins/duplicate-management/index.js",
-  "./plugins/duplicate-management/core/normalizer.js",
-  "./plugins/duplicate-management/core/variants.js",
-  "./plugins/duplicate-management/core/algorithms.js",
-  "./plugins/duplicate-management/core/candidates.js",
-  "./plugins/duplicate-management/core/scoring.js",
-  "./plugins/duplicate-management/core/detector.js",
-  "./plugins/duplicate-management/core/scan-worker.js",
-  "./plugins/duplicate-management/styles/duplicate-manager.css",
-  "./plugins/sync-ui/manifest.json",
-  "./plugins/sync-ui/src/sync-plugin.js",
-  "./plugins/sync-ui/src/sync-plugin.css",
-  "./plugins/sync-ui/assets/icons/authenticating.svg",
-  "./plugins/sync-ui/assets/icons/blocked.svg",
-  "./plugins/sync-ui/assets/icons/cancelled.svg",
-  "./plugins/sync-ui/assets/icons/checking-connection.svg",
-  "./plugins/sync-ui/assets/icons/completed.svg",
-  "./plugins/sync-ui/assets/icons/conflict.svg",
-  "./plugins/sync-ui/assets/icons/connected.svg",
-  "./plugins/sync-ui/assets/icons/download-queued.svg",
-  "./plugins/sync-ui/assets/icons/downloading.svg",
-  "./plugins/sync-ui/assets/icons/duplicate-detected.svg",
-  "./plugins/sync-ui/assets/icons/finalising.svg",
-  "./plugins/sync-ui/assets/icons/initialising.svg",
-  "./plugins/sync-ui/assets/icons/not-connected.svg",
-  "./plugins/sync-ui/assets/icons/paused.svg",
-  "./plugins/sync-ui/assets/icons/pending.svg",
-  "./plugins/sync-ui/assets/icons/permission-denied.svg",
-  "./plugins/sync-ui/assets/icons/preparing-queue.svg",
-  "./plugins/sync-ui/assets/icons/processing.svg",
-  "./plugins/sync-ui/assets/icons/reconnected.svg",
-  "./plugins/sync-ui/assets/icons/restoring.svg",
-  "./plugins/sync-ui/assets/icons/retrying.svg",
-  "./plugins/sync-ui/assets/icons/saving-locally.svg",
-  "./plugins/sync-ui/assets/icons/sync-error.svg",
-  "./plugins/sync-ui/assets/icons/timeout.svg",
-  "./plugins/sync-ui/assets/icons/upload-queued.svg",
-  "./plugins/sync-ui/assets/icons/uploading.svg",
-  "./plugins/sync-ui/assets/icons/validating.svg",
-  "./plugins/sync-ui/assets/icons/verified.svg",
-  "./plugins/sync-ui/assets/icons/waiting-for-network.svg",
+  "./Sales/sales.js?v=20261217.03",
+  "./Sync_UI_plugin/src/sync-plugin.js",
+  "./Sync_UI_plugin/src/sync-plugin.css",
+  "./Sync_UI_plugin/assets/icons/authenticating.svg",
+  "./Sync_UI_plugin/assets/icons/blocked.svg",
+  "./Sync_UI_plugin/assets/icons/cancelled.svg",
+  "./Sync_UI_plugin/assets/icons/checking-connection.svg",
+  "./Sync_UI_plugin/assets/icons/completed.svg",
+  "./Sync_UI_plugin/assets/icons/conflict.svg",
+  "./Sync_UI_plugin/assets/icons/connected.svg",
+  "./Sync_UI_plugin/assets/icons/download-queued.svg",
+  "./Sync_UI_plugin/assets/icons/downloading.svg",
+  "./Sync_UI_plugin/assets/icons/duplicate-detected.svg",
+  "./Sync_UI_plugin/assets/icons/finalising.svg",
+  "./Sync_UI_plugin/assets/icons/initialising.svg",
+  "./Sync_UI_plugin/assets/icons/not-connected.svg",
+  "./Sync_UI_plugin/assets/icons/paused.svg",
+  "./Sync_UI_plugin/assets/icons/pending.svg",
+  "./Sync_UI_plugin/assets/icons/permission-denied.svg",
+  "./Sync_UI_plugin/assets/icons/preparing-queue.svg",
+  "./Sync_UI_plugin/assets/icons/processing.svg",
+  "./Sync_UI_plugin/assets/icons/reconnected.svg",
+  "./Sync_UI_plugin/assets/icons/restoring.svg",
+  "./Sync_UI_plugin/assets/icons/retrying.svg",
+  "./Sync_UI_plugin/assets/icons/saving-locally.svg",
+  "./Sync_UI_plugin/assets/icons/sync-error.svg",
+  "./Sync_UI_plugin/assets/icons/timeout.svg",
+  "./Sync_UI_plugin/assets/icons/upload-queued.svg",
+  "./Sync_UI_plugin/assets/icons/uploading.svg",
+  "./Sync_UI_plugin/assets/icons/validating.svg",
+  "./Sync_UI_plugin/assets/icons/verified.svg",
+  "./Sync_UI_plugin/assets/icons/waiting-for-network.svg",
   "./manifest.json",
   "./version.json",
   "./icon-192.png",
@@ -241,54 +222,6 @@ function readBackgroundSyncStore(database, storeName) {
   });
 }
 
-function readBackgroundSyncMeta(database, key) {
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction("sync_meta", "readonly");
-    const request = transaction.objectStore("sync_meta").get(key);
-    let result = null;
-    request.onsuccess = () => {
-      result = request.result || null;
-    };
-    request.onerror = () =>
-      reject(request.error || new Error("Unable to read sync metadata"));
-    transaction.oncomplete = () => resolve(result);
-    transaction.onerror = () =>
-      reject(transaction.error || new Error("Unable to read sync metadata"));
-    transaction.onabort = () =>
-      reject(transaction.error || new Error("Unable to read sync metadata"));
-  });
-}
-
-function isBackgroundQuotaError(error) {
-  const code = String((error && error.code) || "");
-  const message = String((error && error.message) || error || "");
-  return (
-    /(^|\/)resource-exhausted$/i.test(code) ||
-    /quota[\s_-]*(?:exceeded|limit)|resource[\s_-]*exhausted|too many requests/i.test(
-      code + " " + message,
-    ) ||
-    /\b429\b/.test(message)
-  );
-}
-
-function backgroundQuotaRetryDelay(attempts) {
-  const exponent = Math.min(Math.max(0, (attempts || 1) - 1), 10);
-  const delay = Math.min(
-    BACKGROUND_QUOTA_RETRY_MAX_MS,
-    BACKGROUND_QUOTA_RETRY_BASE_MS * Math.pow(2, exponent),
-  );
-  return Math.min(
-    BACKGROUND_QUOTA_RETRY_MAX_MS,
-    Math.floor(delay * (0.8 + Math.random() * 0.4)),
-  );
-}
-
-async function registerBackgroundSyncRetry(environment) {
-  const backgroundSync = self.registration && self.registration.sync;
-  if (!backgroundSync || typeof backgroundSync.register !== "function") return;
-  await backgroundSync.register("firebase-sync-" + environment);
-}
-
 function writeBackgroundSyncEntry(database, entry) {
   return new Promise((resolve, reject) => {
     const transaction = database.transaction("sync_queue", "readwrite");
@@ -311,6 +244,29 @@ function writeBackgroundSyncMeta(database, value) {
     transaction.onabort = () =>
       reject(transaction.error || new Error("Sync metadata transaction aborted"));
   });
+}
+
+async function saveBackgroundSyncLog(database, entry) {
+  try {
+    await writeBackgroundSyncMeta(database, entry);
+    return true;
+  } catch (error) {
+    console.error("[SW] Could not save sync history:", error);
+    return false;
+  }
+}
+
+async function pruneBackgroundSyncLogs(database) {
+  try {
+    const logs = (await readBackgroundSyncStore(database, "sync_meta"))
+      .filter((entry) => String(entry.key || "").startsWith("sync-log:"))
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+    for (const entry of logs.slice(500)) {
+      await deleteBackgroundSyncMeta(database, entry.key);
+    }
+  } catch (error) {
+    console.error("[SW] Could not prune sync history:", error);
+  }
 }
 
 function deleteBackgroundSyncMeta(database, key) {
@@ -701,26 +657,13 @@ async function syncBackgroundOutbox(environment) {
   const database = await openBackgroundSyncDatabase(config.database);
   let leaseOwner = null;
   let leaseRenewTimer = null;
+  let syncLog = null;
   try {
     if (
       !database.objectStoreNames.contains("sync_queue") ||
       !database.objectStoreNames.contains("sync_meta")
     )
       return;
-
-    const quotaRetryKey = "quota-retry-until:" + environment;
-    const quotaRetryRecord = await readBackgroundSyncMeta(
-      database,
-      quotaRetryKey,
-    );
-    const quotaRetryAt = Number(quotaRetryRecord && quotaRetryRecord.retryAt) || 0;
-    if (quotaRetryAt > Date.now()) {
-      await registerBackgroundSyncRetry(environment);
-      return { deferred: true, retryAt: quotaRetryAt };
-    }
-    if (quotaRetryRecord) {
-      await deleteBackgroundSyncMeta(database, quotaRetryKey);
-    }
 
     leaseOwner =
       "service-worker-" +
@@ -785,6 +728,42 @@ async function syncBackgroundOutbox(environment) {
     const entries = Array.from(newestByRecord.values()).sort(
       (a, b) => (a.createdAt || 0) - (b.createdAt || 0),
     );
+    if (entries.length) {
+      const collectionCounts = {};
+      for (const entry of entries) {
+        const collection = entry.collection || "unknown";
+        collectionCounts[collection] = (collectionCounts[collection] || 0) + 1;
+      }
+      const startedAt = new Date().toISOString();
+      const clientId =
+        entries[0].payload?._syncClient ||
+        entries[0].clientId ||
+        "background-worker";
+      const logId =
+        self.crypto && self.crypto.randomUUID
+          ? self.crypto.randomUUID()
+          : Date.now() + "-" + Math.random().toString(36).slice(2);
+      syncLog = {
+        key: "sync-log:" + logId,
+        direction: "push",
+        syncType: "background_upload",
+        deviceId: clientId,
+        deviceName: "Background sync",
+        environment,
+        status: "in_progress",
+        startedAt,
+        updatedAt: startedAt,
+        finishedAt: null,
+        collections: Object.keys(collectionCounts),
+        collectionCounts,
+        recordsTotal: entries.length,
+        recordsProcessed: 0,
+        recordsFailed: 0,
+        error: null,
+      };
+      await saveBackgroundSyncLog(database, syncLog);
+      await pruneBackgroundSyncLogs(database);
+    }
     const needsForeignKeys = entries.some(
       (entry) =>
         entry.operation !== "delete" &&
@@ -865,21 +844,11 @@ async function syncBackgroundOutbox(environment) {
           total: Math.max(entries.length, resumeDone + entries.length),
         });
         processed++;
+        if (syncLog) syncLog.recordsProcessed = processed;
       } catch (error) {
         entry.status = "pending";
         entry.lastError = error.message || String(error);
         entry.nextAttemptAt = 0;
-        if (isBackgroundQuotaError(error)) {
-          const retryAt =
-            Date.now() + backgroundQuotaRetryDelay(entry.attempts);
-          await writeBackgroundSyncMeta(database, {
-            key: quotaRetryKey,
-            retryAt,
-            updatedAt: Date.now(),
-          });
-          entry.nextAttemptAt = retryAt;
-          error.retryAt = retryAt;
-        }
         delete entry.processingAt;
         await writeBackgroundSyncEntry(database, entry);
         throw error;
@@ -891,6 +860,18 @@ async function syncBackgroundOutbox(environment) {
         entry.status !== "done" && entry.status !== "dead-letter",
     );
     if (!outstanding) await deleteBackgroundSyncMeta(database, resumeKey);
+    if (syncLog) {
+      const finishedAt = new Date().toISOString();
+      syncLog.status = "passed";
+      syncLog.updatedAt = finishedAt;
+      syncLog.finishedAt = finishedAt;
+      syncLog.durationMs = Math.max(
+        0,
+        Date.parse(finishedAt) - Date.parse(syncLog.startedAt),
+      );
+      syncLog.recordsProcessed = processed;
+      await saveBackgroundSyncLog(database, syncLog);
+    }
     const backgroundSync = self.registration && self.registration.sync;
     if (
       remaining.some(
@@ -901,6 +882,21 @@ async function syncBackgroundOutbox(environment) {
       typeof backgroundSync.register === "function"
     )
       await backgroundSync.register("firebase-sync-" + environment);
+  } catch (error) {
+    if (syncLog) {
+      const finishedAt = new Date().toISOString();
+      syncLog.status = "failed";
+      syncLog.updatedAt = finishedAt;
+      syncLog.finishedAt = finishedAt;
+      syncLog.durationMs = Math.max(
+        0,
+        Date.parse(finishedAt) - Date.parse(syncLog.startedAt),
+      );
+      syncLog.recordsFailed = 1;
+      syncLog.error = error.message || String(error);
+      await saveBackgroundSyncLog(database, syncLog);
+    }
+    throw error;
   } finally {
     if (leaseRenewTimer && typeof clearInterval === "function")
       clearInterval(leaseRenewTimer);
@@ -930,21 +926,13 @@ self.addEventListener("sync", (event) => {
     return;
   event.waitUntil(
     syncBackgroundOutbox(environment)
-      .then((result) =>
-        result && result.deferred
-          ? notifyBackgroundSyncClients({
-              type: "BACKGROUND_SYNC_FAILED",
-              error:
-                "Firestore quota limit reached. Changes remain saved locally.",
-              retryAt: result.retryAt,
-            })
-          : notifyBackgroundSyncClients({ type: "BACKGROUND_SYNC" }),
+      .then(() =>
+        notifyBackgroundSyncClients({ type: "BACKGROUND_SYNC" }),
       )
       .catch(async (error) => {
         await notifyBackgroundSyncClients({
           type: "BACKGROUND_SYNC_FAILED",
           error: error.message || String(error),
-          retryAt: error.retryAt || 0,
         });
         throw error;
       }),

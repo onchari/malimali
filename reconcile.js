@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const StockReconciliation = require('./stock-reconciliation');
 
 function toNumber(value, fallback = 0) {
   const n = Number(value ?? fallback);
@@ -20,91 +21,7 @@ function normalizeArray(value) {
 }
 
 function computeDrift(data) {
-  const items = normalizeArray(data.items);
-  const shoeSizes = normalizeArray(data.shoe_sizes || data.shoeSizes);
-  const stockMoves = normalizeArray(data.stock_moves || data.stockMoves);
-
-  const rows = [];
-  for (const item of items) {
-    const itemIdRaw = item.id ?? item.itemId ?? item.code;
-    const itemKey = String(itemIdRaw ?? 'unknown');
-    let currentQty;
-    let ledgerQty = null;
-    let comparable = false;
-
-    if (item.isShoe) {
-      const sizes = shoeSizes.filter((size) => {
-        const sizeItemRaw = size.itemId ?? size.item_id ?? size.itemCode ?? size.item_code;
-        return String(sizeItemRaw ?? 'unknown') === itemKey;
-      });
-      const sizeParts = sizes.map((size) => {
-        if (size.isRecord === true || item.isRecord === true) {
-          return {
-            current: 0,
-            ledger: 0,
-            hasOpening: true,
-          };
-        }
-        const sizeKeys = [
-          size.id,
-          size.size,
-          size.codeSize,
-        ].filter((value) => value != null).map((value) => String(value));
-        const moves = stockMoves.filter((move) => {
-          const moveItemRaw = move.itemId ?? move.item_id ?? move.itemCode ?? move.item_code;
-          if (String(moveItemRaw ?? 'unknown') !== itemKey) return false;
-          const moveSize = move.sizeId ?? move.size_id ?? move.size;
-          return moveSize != null && sizeKeys.includes(String(moveSize));
-        });
-        return {
-          current: toNumber(size.qty, 0),
-          ledger: moves.reduce((sum, move) => sum + toNumber(move.delta, 0), 0),
-          hasOpening: moves.some((move) => move.reason === 'migrate'),
-        };
-      });
-      comparable = sizes.length > 0 && sizeParts.every((part) => part.hasOpening);
-      currentQty = sizeParts.reduce((sum, part) => sum + part.current, 0);
-      ledgerQty = comparable
-        ? sizeParts.reduce((sum, part) => sum + part.ledger, 0)
-        : null;
-    } else {
-      const moves = stockMoves.filter((move) => {
-        const moveItemRaw = move.itemId ?? move.item_id ?? move.itemCode ?? move.item_code;
-        const moveSize = move.sizeId ?? move.size_id;
-        return String(moveItemRaw ?? 'unknown') === itemKey &&
-          (moveSize == null || moveSize === '');
-      });
-      const hasOpening = moves.some((move) => move.reason === 'migrate');
-      currentQty = toNumber(item.qty, 0);
-      comparable = hasOpening;
-      ledgerQty = comparable
-        ? moves.reduce((sum, move) => sum + toNumber(move.delta, 0), 0)
-        : null;
-    }
-    const delta = comparable ? ledgerQty - currentQty : null;
-    rows.push({
-      itemId: item.id ?? item.itemId ?? item.code ?? itemKey,
-      code: item.code || item.name || itemKey,
-      name: item.name || item.code || itemKey,
-      isShoe: !!item.isShoe,
-      currentQty,
-      ledgerQty,
-      comparable,
-      delta,
-    });
-  }
-
-  const comparableRows = rows.filter((row) => row.comparable);
-  const totalDrift =
-    comparableRows.length === rows.length
-      ? comparableRows.reduce((sum, row) => sum + row.delta, 0)
-      : null;
-  return {
-    rows,
-    totalDrift,
-    comparable: comparableRows.length,
-    notComparable: rows.length - comparableRows.length,
-  };
+  return StockReconciliation.createLedgerReport(data);
 }
 
 function loadDataFromFile(filePath) {

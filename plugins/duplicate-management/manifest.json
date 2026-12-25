@@ -1,8 +1,0 @@
-{
-  "id": "duplicate-management",
-  "name": "Duplicate Manager",
-  "version": "1.2",
-  "description": "Review product matches and unlinked records without automatic data changes.",
-  "entry": "index.js",
-  "dependsOn": ["sync-core"]
-}

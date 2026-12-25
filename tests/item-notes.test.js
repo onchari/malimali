@@ -8,23 +8,18 @@ const appSource = fs.readFileSync(
   path.join(__dirname, "..", "app.js"),
   "utf8",
 );
-const databaseSource = fs.readFileSync(
-  path.join(__dirname, "..", "core", "database.js"),
+const inventorySource = fs.readFileSync(
+  path.join(__dirname, "..", "Inventory", "inventory-items.js"),
   "utf8",
 );
-const footwearSource = fs.readFileSync(
-  path.join(__dirname, "..", "Inventory", "footwear.js"),
+const inventoryUtilitiesSource = fs.readFileSync(
+  path.join(__dirname, "..", "Inventory", "inventory-utils.js"),
   "utf8",
 );
-const root = path.join(__dirname, "..");
-const stagingRoot = path.join(root, "staging");
-const hasStagingBuild = fs.existsSync(stagingRoot);
-function readStagingOrRoot(relativePath) {
-  return fs.readFileSync(
-    path.join(hasStagingBuild ? stagingRoot : root, relativePath),
-    "utf8",
-  );
-}
+const planningSource = fs.readFileSync(
+  path.join(__dirname, "..", "Inventory", "inventory-planning.js"),
+  "utf8",
+);
 
 function extractFunction(source, name) {
   const declaration = new RegExp(`function\\s+${name}\\s*\\(`);
@@ -101,7 +96,7 @@ function readProductNotes(value) {
       fail: (message, id) => errors.push({ message, id }),
     },
   });
-  vm.runInContext(extractFunction(appSource, "readProductNotes"), context);
+  vm.runInContext(extractFunction(inventorySource, "readProductNotes"), context);
   return { notes: context.readProductNotes(), errors };
 }
 
@@ -135,13 +130,8 @@ test("development seed items include valid item descriptions", () => {
     const shoes = extractSeedArray(source, "DEV_SEED_SHOE_ITEMS");
     const items = [...standard, ...shoes];
 
-    assert.equal(standard.length, 31);
+    assert.equal(standard.length, 30);
     assert.equal(shoes.length, 4);
-    assert.equal(
-      standard.filter((item) => item.code === "CL-001").length,
-      2,
-      "CL-001 intentionally has a duplicate seed record for Inventory review",
-    );
     for (const item of items) {
       assert.ok(item.notes, `${item.code} should have a description`);
       assert.ok(
@@ -156,73 +146,54 @@ test("development seed items include valid item descriptions", () => {
   }
 });
 
-test("development seed includes 100+ Duplicate Manager fixture items", () => {
-  assert.match(
-    appSource,
-    /Duplicate Manager fixtures \(120 products \+ 30 unlinked sales\)/,
-  );
-  assert.match(appSource, /for \(let pair = 1; pair <= 60; pair \+= 1\)/);
-  assert.match(appSource, /for \(let index = 1; index <= 30; index \+= 1\)/);
-  assert.match(appSource, /_unresolvedRefs/);
-});
-
 test("development seed data is release-versioned and auto-updates", () => {
-  assert.match(databaseSource, /const DEV_SEED_DATA_VERSION = "1\.4"/);
-  const releaseMetadata = JSON.parse(
-    fs.readFileSync(path.join(root, "version.json"), "utf8"),
-  );
-  assert.equal(releaseMetadata.seedDataVersion, "1.4");
-  assert.match(databaseSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
+  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.0"/);
+  assert.match(appSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
   assert.match(appSource, /async function _ensureDevSeedDataCurrent\(\)/);
   assert.match(appSource, /preservedSales/);
   assert.match(appSource, /preservedBusinessDays/);
-  assert.match(
-    appSource + databaseSource,
-    /await _ensureDevSeedDataCurrent\(\)/,
-  );
+  assert.match(appSource, /await _ensureDevSeedDataCurrent\(\)/);
   assert.match(appSource, /GE-RO-001/);
   assert.match(appSource, /CL-VAR-001/);
   assert.match(appSource, /index <= 300/);
-  assert.doesNotMatch(appSource, /Seed gift voucher \/ card sale/);
-});
-
-test("production app version matches the published release metadata", () => {
-  const appVersion = databaseSource.match(/const APP_VERSION = "([^"]+)"/);
-  assert.ok(appVersion, "core/database.js declares APP_VERSION");
-  const releaseMetadata = JSON.parse(
-    fs.readFileSync(path.join(root, "version.json"), "utf8"),
-  );
-  assert.equal(releaseMetadata.version, appVersion[1]);
 });
 
 test("shoe size matching treats numeric strings and numbers as the same size", () => {
-  const context = vm.createContext({});
-  vm.runInContext(
-    [
-      extractFunction(footwearSource, "normalizeShoeSizeValue"),
-      extractFunction(footwearSource, "findShoeSizeRecord"),
-    ].join("\n"),
-    context,
+  const stagingSource = fs.readFileSync(
+    path.join(__dirname, "..", "staging", "app.js"),
+    "utf8",
   );
-  const match = context.findShoeSizeRecord(
-    [{ itemCode: "SH-1", size: "42", codeSize: "SH-1_42", qty: 3 }],
-    42,
-  );
-  assert.ok(match);
-  assert.equal(context.normalizeShoeSizeValue("042"), "42");
+  for (const source of [inventoryUtilitiesSource, stagingSource]) {
+    const context = vm.createContext({});
+    vm.runInContext(
+      [
+        extractFunction(source, "normalizeShoeSizeValue"),
+        extractFunction(source, "findShoeSizeRecord"),
+      ].join("\n"),
+      context,
+    );
+    const match = context.findShoeSizeRecord(
+      [{ itemCode: "SH-1", size: "42", codeSize: "SH-1_42", qty: 3 }],
+      42,
+    );
+    assert.ok(match);
+    assert.equal(context.normalizeShoeSizeValue("042"), "42");
+  }
 });
 
 test("item deletion closes the detail sheet and awaits inventory refresh", () => {
-  const stagingSource = readStagingOrRoot("app.js");
+  const stagingSource = fs.readFileSync(
+    path.join(__dirname, "..", "staging", "app.js"),
+    "utf8",
+  );
   const inventorySource = fs.readFileSync(
     path.join(__dirname, "..", "Inventory", "inventory-items.js"),
     "utf8",
   );
 
   for (const [name, source] of [
-    ["production", appSource],
+    ["production inventory module", inventorySource],
     ["staging", stagingSource],
-    ["inventory script", inventorySource],
   ]) {
     assert.match(source, /sheet\.classList\.remove\("active"\)/, name);
     assert.match(source, /await renderList\(\)/, name);
@@ -235,7 +206,7 @@ test("item deletion closes the detail sheet and awaits inventory refresh", () =>
 test("CRUD sheets and sales refreshes use null-safe closes and awaited refreshes", () => {
   const salesSources = [
     fs.readFileSync(path.join(__dirname, "..", "Sales", "sales.js"), "utf8"),
-    readStagingOrRoot(path.join("Sales", "sales.js")),
+    fs.readFileSync(path.join(__dirname, "..", "staging", "Sales", "sales.js"), "utf8"),
   ];
   for (const source of salesSources) {
     assert.match(source, /async function refreshSalesAfterSave/);
@@ -243,20 +214,17 @@ test("CRUD sheets and sales refreshes use null-safe closes and awaited refreshes
   }
 
   const appSources = [
-    appSource,
-    readStagingOrRoot("app.js"),
+    planningSource,
+    fs.readFileSync(path.join(__dirname, "..", "staging", "app.js"), "utf8"),
   ];
   for (const source of appSources) {
     assert.match(source, /await renderWishlistPage\(\)/);
-    assert.match(source, /Item deleted successfully/);
   }
-});
-
-test("sale void rejects missing quantities instead of restoring a default", () => {
-  const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
   assert.match(
-    appSource,
-    /sale\.qty == null \|\| sale\.qty === ""[\s\S]*recorded quantity is missing/,
+    fs.readFileSync(
+      path.join(__dirname, "..", "Inventory", "inventory-items.js"),
+      "utf8",
+    ),
+    /Item deleted successfully/,
   );
-  assert.doesNotMatch(appSource, /restoreQty = Number\(sale\.qty == null \? 1 : sale\.qty\)/);
 });

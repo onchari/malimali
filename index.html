@@ -58,10 +58,9 @@
     />
     <!-- App styles -->
     <link rel="stylesheet" href="app.css" />
-    <link rel="stylesheet" href="plugins/sync-ui/src/sync-plugin.css" />
+    <link rel="stylesheet" href="Sync_UI_plugin/src/sync-plugin.css" />
     <link rel="stylesheet" href="Inventory/inventory.css" />
-    <link rel="stylesheet" href="Sales/sales.css?v=20261224.02" />
-    <link rel="stylesheet" href="plugins/duplicate-management/styles/duplicate-manager.css" />
+    <link rel="stylesheet" href="Sales/sales.css?v=20261215.05" />
 
     <!-- ── Firebase SDK (ES module - must stay inline in <head>) ── -->
     <!-- Loaded as a module so Firebase ESM imports work correctly.
@@ -479,19 +478,6 @@
         </span>
       </div>
 
-      <div id="duplicate-task-notification-wrap" class="duplicate-task-notification-wrap" hidden>
-        <button
-          type="button"
-          class="duplicate-task-bell"
-          onclick="openDuplicateTaskCenter()"
-          aria-label="Open duplicate review notifications"
-          title="Duplicate review notifications"
-        >
-          <i class="fa-solid fa-bell" aria-hidden="true"></i>
-          <span id="duplicate-task-notification-count" class="duplicate-task-notification-count"></span>
-        </button>
-      </div>
-
       <!-- User menu (hidden until login) -->
       <span
         id="low-stock-badge"
@@ -646,6 +632,7 @@
       <span id="sync-status-last" class="global-sync-last" hidden></span>
       <i class="fa-solid fa-chevron-right global-sync-chevron" aria-hidden="true"></i>
     </button>
+
     <!-- Sync plugin panel -->
     <div
       id="notif-backdrop"
@@ -692,7 +679,7 @@
 
     <!-- ==============================================================
      BOTTOM NAVIGATION BAR
-     Nav: Dashboard - Inventory - Sales - Finance - Settings
+     Nav: Dashboard - Inventory - Sales - Finances - Settings
      Role-gated: app.js hides tabs based on currentUser.tabs[]
      Day reconciliation does not lock or gray out the other tabs
      ============================================================== -->
@@ -702,7 +689,7 @@
       </button>
       <button
         class="nav-btn"
-        onclick="navigateToInventory()"
+        onclick="showPage('inventory')"
         id="tab-inventory"
       >
         <span class="icon"><i class="fa-solid fa-boxes-stacked"></i></span
@@ -717,7 +704,7 @@
         id="tab-operations"
       >
         <span class="icon"><i class="fa-solid fa-briefcase"></i></span
-        >Finance
+        >Finances
       </button>
       <button class="nav-btn" onclick="showPage('settings')" id="tab-settings">
         <span class="icon"><i class="fa-solid fa-gear"></i></span>Settings
@@ -1003,67 +990,22 @@
 
     <!-- ==============================================================
      PAGE: FINANCES  (id="page-operations")
-     Combines Day Activities and Finance.
+     Combines Day Activities and the Business Ledger.
      ============================================================== -->
     <div class="page" id="page-operations" style="padding: 12px 12px 0">
       <div class="ops-header">
         <div>
-          <div class="stock-title">Finance</div>
+          <div class="stock-title">Finances</div>
         </div>
-      </div>
-      <div class="finance-tab-nav" role="tablist" aria-label="Finance sections">
-        <button type="button" id="finance-tab-ledger" class="active" role="tab" aria-selected="true" onclick="showFinanceTab('ledger')">Ledger</button>
-        <button type="button" id="finance-tab-day" role="tab" aria-selected="false" onclick="showFinanceTab('day')">Day</button>
-        <button type="button" id="finance-tab-entry" role="tab" aria-selected="false" onclick="resetFinanceEntryTab()">Entry</button>
-        <button type="button" id="finance-tab-log" role="tab" aria-selected="false" onclick="showFinanceTab('log')">Log</button>
       </div>
       <div id="ops-finances-slot"></div>
-      <div id="finance-entry-slot" hidden></div>
-      <div id="finance-log-slot" hidden>
-        <div class="finance-log">
-          <h3>Cash Movement Log</h3>
-          <div class="finance-log-filters">
-            <label>Period
-              <select id="finance-log-period" onchange="renderFinanceLog()">
-                <option value="all">All</option>
-                <option value="today">Today</option>
-                <option value="week">This week</option>
-                <option value="month">This month</option>
-              </select>
-            </label>
-            <label>Movement
-              <select id="finance-log-direction" onchange="renderFinanceLog()">
-                <option value="all">All</option>
-                <option value="in">Money in</option>
-                <option value="out">Money out</option>
-                <option value="transfer">Account transfers</option>
-              </select>
-            </label>
-            <label>Account
-              <select id="finance-log-account" onchange="renderFinanceLog()">
-                <option value="all">All accounts</option>
-                <option value="cash">Cash at hand</option>
-                <option value="till">Till Balance</option>
-                <option value="pochi">Pochi la Biashara</option>
-                <option value="mpesa">MPESA</option>
-                <option value="bank">Bank balance</option>
-              </select>
-            </label>
-          </div>
-          <div class="finance-log-table-wrap">
-            <table class="finance-log-table">
-              <thead><tr><th>Date</th><th>Transaction</th><th>Account</th><th>Amount</th></tr></thead>
-              <tbody id="finance-log-rows"><tr><td colspan="4">No cash movements.</td></tr></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
     </div>
 
     <div id="inventory-add-mount"></div>
 
     <div class="page" id="page-business-ledger">
-      <div class="ledger-top-filters" role="group" aria-label="Finance filters">
+      <div class="sec-label" style="padding: 10px 14px 0">LEDGER</div>
+      <div class="ledger-top-filters" role="group" aria-label="Business Ledger filters">
         <div class="ledger-history-controls">
           <label for="ledger-period-filter">Balance period</label>
           <select
@@ -1071,14 +1013,14 @@
             class="add-select"
             onchange="changeBusinessLedgerPeriod(this.value)"
           >
-            <option value="today">Today</option>
+            <option value="today" selected>Today</option>
             <option value="yesterday">Yesterday</option>
             <option value="week">This Week</option>
             <option value="prev_week">Last Week</option>
             <option value="month">This Month</option>
             <option value="prev_month">Last Month</option>
             <option value="custom">Custom range</option>
-            <option value="all" selected>All</option>
+            <option value="all">All</option>
           </select>
         </div>
         <div id="ledger-custom-range" class="ledger-custom-range" hidden>
@@ -1102,175 +1044,35 @@
           </label>
         </div>
       </div>
-      <section class="bs-dashboard">
-        <header class="bs-dashboard-header">
-          <div>
-            <span>As at <strong id="bs-as-at">—</strong></span>
-          </div>
-          <button type="button" onclick="openFinanceAssetEntry()">+ Add business asset</button>
-        </header>
-        <div class="bs-kpis">
-          <article class="bs-kpi bs-kpi-assets">
-            <span>Total Assets</span>
-            <strong id="bs-total-assets">KSh 0.00</strong>
-          </article>
-          <article class="bs-kpi bs-kpi-worth">
-            <span>Net Business Worth</span>
-            <strong id="bs-net-worth">KSh 0.00</strong>
-          </article>
-          <article class="bs-kpi bs-kpi-funds">
-            <span>Available Funds</span>
-            <strong id="bs-funds">KSh 0.00</strong>
-          </article>
-          <article class="bs-kpi bs-kpi-stock">
-            <span>Stock at Cost</span>
-            <strong id="bs-stock">KSh 0.00</strong>
-          </article>
-          <article class="bs-kpi bs-kpi-sales">
-            <span>Period Sales</span>
-            <strong id="bs-period-sales">KSh 0.00</strong>
-          </article>
-        </div>
-        <div class="bs-detail-grid">
-          <section>
-            <h3><span>1. Available Funds</span><span><button type="button" class="bs-section-add" onclick="openBusinessLedgerBalances()">Add balances</button><button type="button" class="bs-section-info" aria-label="Information about Available Funds" onclick="showBusinessLedgerCardInfo('availableFunds')">i</button></span></h3>
-            <table>
-              <thead><tr><th>Account</th><th>Amount (KSh)</th></tr></thead>
-              <tbody>
-                <tr><td>Cash at hand</td><td id="bs-cash">0.00</td></tr>
-                <tr><td>Till Balance</td><td id="bs-till">0.00</td></tr>
-                <tr><td>Pochi la Biashara</td><td id="bs-pochi">0.00</td></tr>
-                <tr><td>MPESA</td><td id="bs-mpesa">0.00</td></tr>
-                <tr><td>Bank balance</td><td id="bs-bank">0.00</td></tr>
-                <tr class="bs-total"><td>Total available funds</td><td id="bs-funds-table">0.00</td></tr>
-              </tbody>
-            </table>
-          </section>
-          <section>
-            <h3><span>2. Inventory / Stock Position</span><span><button type="button" class="bs-section-add" onclick="openBalanceSheetEntry('stock')">Add</button><button type="button" class="bs-section-info" aria-label="Information about Stock Cost" onclick="showBusinessLedgerCardEntries('trackedStock')">i</button></span></h3>
-            <table>
-              <thead><tr><th>Item</th><th>KSh</th></tr></thead>
-              <tbody>
-                <tr><td>Footwear at cost</td><td id="bs-footwear-stock">0.00</td></tr>
-                <tr><td>Other items sold at cost</td><td id="bs-general-stock">0.00</td></tr>
-                <tr class="bs-total"><td>Total stock value</td><td id="bs-stock-table">0.00</td></tr>
-                <tr><td>Out-of-stock items</td><td id="bs-out-of-stock">0 items</td></tr>
-              </tbody>
-            </table>
-          </section>
-          <section>
-            <h3><span>3. Other Assets</span><span><button type="button" class="bs-section-add" onclick="openBalanceSheetEntry('assets')">Add</button><button type="button" class="bs-section-info" aria-label="Information about Other Assets" onclick="showBusinessLedgerCardInfo('otherAssets')">i</button></span></h3>
-            <table>
-              <thead><tr><th>Description</th><th>KSh</th></tr></thead>
-              <tbody>
-                <tr><td>Customer debts (receivables)</td><td id="bs-receivables">0.00</td></tr>
-                <tr><td>Equipment &amp; furniture</td><td id="bs-equipment">0.00</td></tr>
-                <tr><td>Supplier advances</td><td id="bs-supplier-advances">0.00</td></tr>
-                <tr><td>Stock cost adjustments</td><td id="bs-stock-cost-adjustments">0.00</td></tr>
-              </tbody>
-            </table>
-          </section>
-          <section>
-            <h3><span>4. Liabilities</span><span><button type="button" class="bs-section-add" onclick="openBalanceSheetEntry('liabilities')">Add</button><button type="button" class="bs-section-info" aria-label="Information about Liabilities" onclick="showBusinessLedgerCardInfo('liabilities')">i</button></span></h3>
-            <table>
-              <thead><tr><th>Description</th><th>Amount (KSh)</th></tr></thead>
-              <tbody>
-                <tr><td>Supplier debts</td><td id="bs-payables">0.00</td></tr>
-                <tr><td>Customer deposits owed</td><td id="bs-customer-deposits">0.00</td></tr>
-                <tr><td>Customer credit held</td><td id="bs-customer-credit-held">0.00</td></tr>
-                <tr><td>Loans</td><td id="bs-loans">0.00</td></tr>
-                <tr><td>Taxes payable</td><td id="bs-taxes">0.00</td></tr>
-                <tr><td>Account overdrafts</td><td id="bs-overdrafts">0.00</td></tr>
-              </tbody>
-            </table>
-          </section>
-          <section>
-            <h3><span>Other / Period Movements</span><button type="button" class="bs-section-info" aria-label="Information about Other / Period Movements" onclick="showBusinessLedgerCardInfo('periodMovements')">i</button></h3>
-            <table>
-              <thead><tr><th>Movement</th><th>KSh</th></tr></thead>
-              <tbody>
-                <tr><td>Cash withdrawn</td><td id="bs-period-withdrawals">0.00</td></tr>
-                <tr><td>Stock added</td><td id="bs-period-stock-added">0.00</td></tr>
-                <tr><td>Assets purchased / contributed</td><td id="bs-period-assets-purchased">0.00</td></tr>
-                <tr><td>Other period movements</td><td id="bs-period-other">0.00</td></tr>
-              </tbody>
-            </table>
-          </section>
-        </div>
-        <p id="bs-stock-valuation-warning" class="bs-disclaimer" hidden></p>
-        <p class="bs-disclaimer">Figures are calculated from the ledger and inventory records stored on this device. Stock uses the latest recorded buy cost.</p>
-      </section>
-      <dialog id="business-ledger-balances-dialog" class="ledger-info-dialog" aria-labelledby="business-ledger-balances-title">
-        <div class="ledger-info-header">
-          <h2 id="business-ledger-balances-title">Add balances</h2>
-          <form method="dialog">
-            <button type="submit" class="ledger-info-close" aria-label="Close Add balances">×</button>
-          </form>
-        </div>
-        <p>Enter the current counted balance for each account. These amounts override the recorded balances; the differences are saved as an audited update and prior ledger history is kept.</p>
-        <div class="day-ledger-entry-grid">
-          <label class="add-field"><span class="add-label">Cash at hand</span><input id="bs-balance-cash" class="add-input" type="number" min="0" step="0.01" inputmode="decimal" /></label>
-          <label class="add-field"><span class="add-label">Till Balance</span><input id="bs-balance-till" class="add-input" type="number" min="0" step="0.01" inputmode="decimal" /></label>
-          <label class="add-field"><span class="add-label">Pochi la Biashara</span><input id="bs-balance-pochi" class="add-input" type="number" min="0" step="0.01" inputmode="decimal" /></label>
-          <label class="add-field"><span class="add-label">MPESA</span><input id="bs-balance-mpesa" class="add-input" type="number" min="0" step="0.01" inputmode="decimal" /></label>
-          <label class="add-field"><span class="add-label">Bank balance</span><input id="bs-balance-bank" class="add-input" type="number" step="0.01" inputmode="decimal" /></label>
-        </div>
-        <div class="quick-sell-actions">
-          <button type="button" class="quick-sell-cancel" onclick="document.getElementById('business-ledger-balances-dialog').close()">Cancel</button>
-          <button type="button" class="quick-sell-submit" onclick="saveBusinessLedgerBalances()">Save balances</button>
-        </div>
-      </dialog>
+      <div class="ledger-filter-note">
+        Balances use records through this period end. Stock Cost is current.
+      </div>
+      <div class="ledger-summary-table-wrap">
+        <table id="ledger-summary-grid" class="ledger-summary-table" aria-label="Business balances">
+          <thead>
+            <tr><th scope="col">Measure</th><th scope="col">Amount</th></tr>
+          </thead>
+          <tbody>
+            <tr class="ledger-summary-row" id="ledger-net-kpi" data-ledger-card="availableFunds">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Available Funds</button><button type="button" class="ledger-info-button" aria-label="Information about Available Funds" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('availableFunds')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-net">0</td>
+            </tr>
+            <tr class="ledger-summary-row is-positive" data-ledger-card="trackedStock">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Stock Cost</button><button type="button" class="ledger-info-button" aria-label="Information about Stock Cost" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('trackedStock')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-stock-value">0</td>
+            </tr>
+            <tr class="ledger-summary-row" id="ledger-receivables-kpi" data-ledger-card="customerCredit">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button"><span id="ledger-receivables-label">Customer Credit (Deni Letu)</span></button><button type="button" class="ledger-info-button" aria-label="Information about Customer Credit" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('customerCredit')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-receivables">0</td>
+            </tr>
+            <tr class="ledger-summary-row" id="ledger-net-position-kpi" data-ledger-card="netPosition">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Net Business Position</button><button type="button" class="ledger-info-button" aria-label="Information about Net Business Position" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" onclick="showBusinessLedgerCardInfo('netPosition')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-net-position">0</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <dialog id="business-ledger-info-dialog" class="ledger-info-dialog" aria-labelledby="business-ledger-info-title" aria-describedby="business-ledger-info-calculation business-ledger-info-description">
-        <div id="ledger-stock-details-header" class="ledger-stock-details-header" hidden>
-          <div class="ledger-stock-details-header-main">
-            <div class="ledger-stock-details-icon" aria-hidden="true">
-              <i class="fa-solid fa-cube"></i>
-            </div>
-            <div class="ledger-stock-details-heading">
-              <h2>Stock Cost details</h2>
-              <p><strong id="ledger-stock-details-entry-count">0 tracked entries</strong> · <span id="ledger-stock-details-description">Quantities as at the selected date × latest recorded buy cost.</span></p>
-            </div>
-            <div class="ledger-stock-details-date">
-              <i class="fa-regular fa-calendar" aria-hidden="true"></i>
-              <span id="ledger-stock-details-date"></span>
-            </div>
-            <form method="dialog">
-              <button type="submit" class="ledger-stock-details-close" aria-label="Close Stock Cost details">×</button>
-            </form>
-          </div>
-          <div class="ledger-stock-details-kpis">
-            <div class="ledger-stock-details-kpi ledger-stock-details-kpi-blue">
-              <div class="ledger-stock-details-kpi-icon" aria-hidden="true"><i class="fa-solid fa-cube"></i></div>
-              <div>
-                <div class="ledger-stock-details-kpi-label">Total Stock Cost</div>
-                <strong id="ledger-stock-details-total-cost">KSh 0</strong>
-                <small>At recorded buy costs</small>
-              </div>
-            </div>
-            <div class="ledger-stock-details-kpi ledger-stock-details-kpi-green">
-              <div class="ledger-stock-details-kpi-icon" aria-hidden="true"><i class="fa-solid fa-cube"></i></div>
-              <div>
-                <div class="ledger-stock-details-kpi-label">Total Tracked Items</div>
-                <strong id="ledger-stock-details-item-count">0</strong>
-                <small>Different items</small>
-              </div>
-            </div>
-            <div class="ledger-stock-details-kpi ledger-stock-details-kpi-purple">
-              <div class="ledger-stock-details-kpi-icon" aria-hidden="true"><i class="fa-solid fa-cubes"></i></div>
-              <div>
-                <div class="ledger-stock-details-kpi-label">Total Units in Stock</div>
-                <strong id="ledger-stock-details-unit-count">0</strong>
-                <small>Across all items</small>
-              </div>
-            </div>
-          </div>
-          <div class="ledger-stock-details-table-heading">
-            <h3>Stock Cost details</h3>
-            <form method="dialog">
-              <button type="submit" class="ledger-stock-details-close" aria-label="Close Stock Cost details">×</button>
-            </form>
-          </div>
-        </div>
         <div class="ledger-info-header">
           <h2 id="business-ledger-info-title"></h2>
           <form method="dialog">
@@ -1281,7 +1083,6 @@
         <p id="business-ledger-info-description"></p>
         <div id="business-ledger-info-entries" class="ledger-card-detail-entries" hidden></div>
         <form method="dialog" class="ledger-info-footer">
-          <button type="button" id="business-ledger-info-view-entries" class="ledger-info-view-entries">View entries</button>
           <button type="submit" class="ledger-info-done">Done</button>
         </form>
       </dialog>
@@ -1321,20 +1122,6 @@
               <option value="damages">− Damages</option>
               <option value="personal_usage">− Personal Usage</option>
               <option value="other_income">+ Other</option>
-              <option value="customer_deposit">+ Customer deposit received</option>
-              <option value="customer_deposit_applied">− Customer deposit applied</option>
-              <option value="customer_deposit_refund">− Customer deposit refunded</option>
-              <option value="equipment_purchase">− Equipment purchased</option>
-              <option value="equipment_contribution">+ Owner contributed equipment</option>
-              <option value="depreciation">− Equipment depreciation</option>
-              <option value="account_transfer">Account transfer</option>
-              <option value="cash_adjustment">Cash-count adjustment</option>
-              <option value="loan_received">+ Loan received</option>
-              <option value="loan_repayment">− Loan repayment</option>
-              <option value="supplier_advance">− Supplier advance paid</option>
-              <option value="supplier_payment">− Supplier payable paid</option>
-              <option value="tax_collected">+ Tax collected</option>
-              <option value="tax_remittance">− Tax remittance</option>
             </select>
           </label>
           <label style="font-size: 11px; font-weight: 700">
@@ -1352,23 +1139,12 @@
           <label style="font-size: 11px; font-weight: 700">
             Payment account
             <select id="ledger-account" class="add-select">
-              <option value="cash">Cash at hand</option>
-              <option value="pochi">Pochi la Biashara</option>
-              <option value="mpesa">MPESA</option>
-              <option value="till">Till Balance</option>
-              <option value="bank">Bank balance</option>
+              <option value="cash">Cash</option>
+              <option value="mpesa">M-Pesa</option>
+              <option value="till">Till</option>
+              <option value="bank">Bank</option>
             </select>
           </label>
-          <div id="ledger-party-fields" hidden style="grid-column: 1 / -1">
-            <label style="font-size: 11px; font-weight: 700">
-              Customer / deposit holder *
-              <input id="ledger-party" class="add-input" type="text" maxlength="80" />
-            </label>
-            <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
-              Reference
-              <input id="ledger-reference" class="add-input" type="text" maxlength="80" />
-            </label>
-          </div>
           <div id="ledger-stock-fields" hidden style="grid-column: 1 / -1">
             <label style="font-size: 11px; font-weight: 700">
               Tracked item / shoe size
@@ -1407,21 +1183,19 @@
             <label style="font-size: 11px; font-weight: 700">
               Transfer from
               <select id="ledger-transfer-from" class="add-select">
-                <option value="cash">Cash at hand</option>
-                <option value="pochi">Pochi la Biashara</option>
-                <option value="mpesa">MPESA</option>
-                <option value="till">Till Balance</option>
-                <option value="bank">Bank balance</option>
+                <option value="cash">Cash</option>
+                <option value="mpesa">M-Pesa</option>
+                <option value="till">Till</option>
+                <option value="bank">Bank</option>
               </select>
             </label>
             <label style="font-size: 11px; font-weight: 700; display: block; margin-top: 8px">
               Transfer to
               <select id="ledger-transfer-to" class="add-select">
-                <option value="pochi">Pochi la Biashara</option>
-                <option value="cash">Cash at hand</option>
-                <option value="mpesa">MPESA</option>
-                <option value="till">Till Balance</option>
-                <option value="bank">Bank balance</option>
+                <option value="mpesa">M-Pesa</option>
+                <option value="cash">Cash</option>
+                <option value="till">Till</option>
+                <option value="bank">Bank</option>
               </select>
             </label>
           </div>
@@ -1884,9 +1658,9 @@
       <div class="sec-label" style="margin-top: 16px">Cloud sync</div>
       <p class="settings-hint">
         Production syncs to the live cloud database. Staging uses a separate
-        local database and stage_-prefixed Firestore collections in the same
-        Development runs on its own local database only - cloud sync is
-        disabled.
+        local database and stage_-prefixed Firestore collections. On localhost
+        or a local network address, select Staging to test sync with shared
+        Staging data; Production is unavailable. Development stays local-only.
       </p>
 
       <div class="card settings-card" id="firebase-setup-card">
@@ -1952,6 +1726,20 @@
             onclick="deployStagingDataToProduction()"
           >
             Deploy Staging data to Production
+          </button>
+        </div>
+        <div id="staging-seed-wrap" style="display: none; margin-top: 12px">
+          <p class="settings-hint">
+            Replace this device’s local Staging database with the Development
+            sample dataset. Sample changes may sync to Staging; this does not
+            delete Staging cloud data or touch Production.
+          </p>
+          <button
+            type="button"
+            class="settings-btn settings-btn--purple"
+            onclick="rebuildStagingDatabaseWithSeed()"
+          >
+            Reset Staging database &amp; load sample data
           </button>
         </div>
 
@@ -2424,21 +2212,6 @@
           </p>
         </section>
       </div>
-
-      <aside
-        id="duplicate-task-panel"
-        class="duplicate-task-panel"
-        aria-labelledby="duplicate-task-panel-title"
-        hidden
-      >
-        <div class="duplicate-task-panel-heading">
-          <h2 id="duplicate-task-panel-title">Notifications</h2>
-          <button type="button" class="duplicate-task-panel-close" onclick="closeDuplicateTaskCenter()" aria-label="Close notifications">
-            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-          </button>
-        </div>
-        <div id="duplicate-task-notification-list"></div>
-      </aside>
       <div
         id="settings-panel-sync-logs"
         class="settings-tab-panel"
@@ -2447,11 +2220,12 @@
         hidden
       >
         <div class="sync-history-header">
-          <div>
+          <div class="sync-history-heading">
+            <p class="sync-history-eyebrow">SYNC ACTIVITY</p>
             <h2>Sync History</h2>
             <p class="settings-hint">
-              Recent downloads and uploads from this device. The latest 500
-              sync attempts are kept locally.
+              Review downloads, uploads, realtime updates, and sync results.
+              History is stored on this device.
             </p>
           </div>
           <div class="sync-history-actions">
@@ -2471,26 +2245,48 @@
             </button>
           </div>
         </div>
-        <p id="sync-history-summary" class="sync-history-summary" aria-live="polite">
-          Loading sync history…
-        </p>
+        <div
+          id="sync-history-summary"
+          class="sync-history-overview"
+          role="group"
+          aria-label="Sync summary"
+          aria-live="polite"
+        >
+          <div class="sync-history-stat">
+            <span class="sync-history-stat-label">Attempts</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">recent on this device</small>
+          </div>
+          <div class="sync-history-stat">
+            <span class="sync-history-stat-label">Successful</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">completed syncs</small>
+          </div>
+          <div class="sync-history-stat" data-tone="attention">
+            <span class="sync-history-stat-label">Needs attention</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">issues to review</small>
+          </div>
+          <div class="sync-history-stat">
+            <span class="sync-history-stat-label">Records processed</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">across these attempts</small>
+          </div>
+        </div>
         <div class="sync-history-table-wrap">
           <table class="sync-history-table">
             <thead>
               <tr>
-                <th scope="col">Started</th>
-                <th scope="col">Finished</th>
+                <th scope="col">Time</th>
                 <th scope="col">Device</th>
-                <th scope="col">Direction</th>
-                <th scope="col">What synced</th>
+                <th scope="col">Activity</th>
+                <th scope="col">Data changed</th>
                 <th scope="col">Records</th>
-                <th scope="col">Status</th>
-                <th scope="col">Duration</th>
-                <th scope="col">Error</th>
+                <th scope="col">Result</th>
               </tr>
             </thead>
             <tbody id="sync-history-rows">
-              <tr><td colspan="9">Loading sync history…</td></tr>
+              <tr><td colspan="6">Loading sync history…</td></tr>
             </tbody>
           </table>
         </div>
@@ -3136,24 +2932,6 @@
               </td>
             </tr>
             <tr>
-              <th scope="row">Pochi</th>
-              <td>
-                <div class="day-opening-value-cell">
-                  <span class="day-opening-currency">KES</span>
-                  <input id="day-opening-pochi" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input day-opening-summary-input" aria-label="Opening Pochi" disabled />
-                </div>
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">Bank</th>
-              <td>
-                <div class="day-opening-value-cell">
-                  <span class="day-opening-currency">KES</span>
-                  <input id="day-opening-bank" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input day-opening-summary-input" aria-label="Opening Bank" disabled />
-                </div>
-              </td>
-            </tr>
-            <tr>
               <th scope="row">Opening Total</th>
               <td id="day-opening-total" class="day-kpi-val">—</td>
             </tr>
@@ -3205,14 +2983,6 @@
             <tr>
               <th scope="row">M-Pesa</th>
               <td><input id="cl-mpesa" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input" aria-label="M-Pesa balance" /></td>
-            </tr>
-            <tr>
-              <th scope="row">Pochi</th>
-              <td><input id="cl-pochi" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input" aria-label="Pochi balance" /></td>
-            </tr>
-            <tr>
-              <th scope="row">Bank</th>
-              <td><input id="cl-bank" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input" aria-label="Bank balance" /></td>
             </tr>
             <tr>
               <td colspan="2"><button onclick="reconcileDay()" class="day-recon-btn">Reconcile Day</button></td>
@@ -3292,20 +3062,6 @@
                 class="day-recon-input"
                 aria-label="M-Pesa float"
               />
-            </div>
-            <div class="day-recon-row">
-              <div class="day-recon-info">
-                <div class="day-recon-field-label">Pochi</div>
-                <div class="day-recon-field-sub">Pochi balance</div>
-              </div>
-              <input id="op-pochi" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input" aria-label="Pochi balance" />
-            </div>
-            <div class="day-recon-row" style="border-bottom: none">
-              <div class="day-recon-info">
-                <div class="day-recon-field-label">Bank</div>
-                <div class="day-recon-field-sub">Bank balance</div>
-              </div>
-              <input id="op-bank" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input" aria-label="Bank balance" />
             </div>
             <button
               onclick="lockOpeningBalances()"
@@ -3682,7 +3438,7 @@
 
     <script>
       (async function loadInventoryAndApp() {
-        const response = await fetch("Inventory/inventory.html?v=20261224.02");
+        const response = await fetch("Inventory/inventory.html?v=20261217.03");
         if (!response.ok) {
           throw new Error(
             "Inventory markup request failed: " + response.status,
@@ -3708,7 +3464,7 @@
         });
 
         const stocklistResponse = await fetch(
-          "Inventory/stocklist.html?v=20261224.02",
+          "Inventory/stocklist.html?v=20261217.03",
         );
         if (!stocklistResponse.ok) {
           throw new Error(
@@ -3724,7 +3480,7 @@
           throw new Error("Unable to load shared stock list markup");
         }
 
-        const salesResponse = await fetch("Sales/sales.html?v=20261224.02");
+        const salesResponse = await fetch("Sales/sales.html?v=20261217.03");
         if (!salesResponse.ok) {
           throw new Error(
             "Sales markup request failed: " + salesResponse.status,
@@ -3789,26 +3545,16 @@
         );
 
         const scripts = [
-          "core/database.js",
-          "src/transactions/transaction-service.js",
-          "core/utilities.js",
-          "Inventory/categories.js",
-          "Inventory/footwear.js",
-          "core/photo-viewer.js",
+          "Inventory/inventory-utils.js",
           "Inventory/stock-ledger.js",
+          "Inventory/inventory-assist.js",
+          "Inventory/categories.js",
+          "Inventory/product-photos.js",
           "Inventory/navigation.js",
           "Inventory/inventory-items.js",
           "Inventory/inventory-planning.js",
-          "Sales/sales-service.js",
           "Sales/sales.js",
-          "plugins/sync-core/src/sync-engine.js",
-          "plugins/duplicate-management/core/normalizer.js",
-          "plugins/duplicate-management/core/variants.js",
-          "plugins/duplicate-management/core/algorithms.js",
-          "plugins/duplicate-management/core/candidates.js",
-          "plugins/duplicate-management/core/scoring.js",
-          "plugins/duplicate-management/core/detector.js",
-          "plugins/duplicate-management/index.js",
+          "Sync_Core_plugin/src/sync-engine.js",
           "app.js",
         ];
         for (const path of scripts) {
@@ -3816,8 +3562,8 @@
             const script = document.createElement("script");
             script.src =
               path === "app.js"
-                ? "app.js?v=20261224.02"
-                : path + "?v=20261224.02";
+                ? "app.js?v=20261217.04"
+                : path + "?v=20261217.04";
             script.onload = resolve;
             script.onerror = () => reject(new Error("Unable to load " + path));
             document.body.appendChild(script);

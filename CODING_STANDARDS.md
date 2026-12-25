@@ -17,7 +17,7 @@ architecture; they do not automatically require new frameworks or tooling.
 - Keep code in its established area:
   - `app.js`: shared state, storage, business workflows, and atomic local sync
     persistence adapters.
-  - `plugins/sync-core/`: always-on Firebase sync orchestration, loaded before
+  - `Sync_Core_plugin/`: always-on Firebase sync orchestration, loaded before
     `app.js`.
   - `Inventory/`: inventory markup, navigation, item forms, planning, and styles.
   - `Sales/`: sales markup, sale flows, history, and styles.
@@ -166,8 +166,8 @@ architecture; they do not automatically require new frameworks or tooling.
 At the time this document was written, the source reports:
 
 - `DB_VER = 19`
-- `APP_VERSION = "1.4"`
-- Service-worker cache version `2026.12.23.11`
+- `APP_VERSION = "1.3"`
+- Service-worker cache version `2026.12.17.13`
 
 These are current values, not permanent standards. Update the source and
 documentation together when they change. Older numeric examples in

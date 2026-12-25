@@ -1,4 +1,7 @@
 /* ===== item-form.js ===== */
+const CODE_MAX_QTY = 9999;
+let _shoeCollectionRestockItemId = null;
+
 function parsePriceInput(value) {
   const raw = String(value ?? "").trim();
   if (!raw) return NaN;
@@ -30,49 +33,7 @@ function readProductNotes() {
   return notes;
 }
 
-async function _notifyDuplicateManagerItemSaved(item) {
-  const manager = window.DuplicateManager;
-  if (!manager?.active || typeof manager.onItemSaved !== "function") return;
-  try {
-    await manager.onItemSaved(item);
-  } catch (error) {
-    console.error("[Duplicate Manager] targeted item scan failed:", error);
-    toast("Item saved, but duplicate scanning failed: " + error.message, "err");
-  }
-}
-
-async function _confirmDuplicateManagerItemSave(item) {
-  const manager = window.DuplicateManager;
-  if (!manager?.active || typeof manager.checkItem !== "function") return true;
-  let matches;
-  try {
-    matches = await manager.checkItem(item);
-  } catch (error) {
-    console.error("[Duplicate Manager] pre-save check failed:", error);
-    toast("Could not check for duplicates. The product was not saved: " + error.message, "err");
-    return false;
-  }
-  if (!matches.length) return true;
-  const names = [
-    ...new Set(
-      matches.flatMap((group) =>
-        group.items
-          .filter((entry) => String(entry.id) !== String(group.candidateId))
-          .map((entry) => entry.name || entry.code)
-          .filter(Boolean),
-      ),
-    ),
-  ];
-  return confirm(
-    "Possible duplicate product found" +
-      (names.length ? ":\n" + names.join("\n") : "") +
-      "\n\nSave this product anyway?",
-  );
-}
-
-// Canonical Inventory save is implemented in app.js. This legacy copy is kept
-// for code reuse/reference only; app.js exports the active saveItem handler.
-async function legacyInventorySaveItem(addNew = false) {
+async function saveItem(addNew = false) {
   _overlay.show("Saving...");
   try {
     const keepAdding = addNew && !_wishStockingFromId;
@@ -96,16 +57,20 @@ async function legacyInventorySaveItem(addNew = false) {
       const allSz = await getShoeSizes(item ? item.code : "");
       const sizeRec =
         findShoeSizeRecord(allSz, size) ||
-        (item ? await ensureShoeSizeRecord(item, size) : null);
-      if (!sizeRec) {
+        (item
+          ? {
+              itemId: item.id,
+              itemCode: item.code,
+              size,
+              codeSize: item.code + "_" + size,
+              buyPrice: item.buyPrice || item.buy || 0,
+              sellPrice: item.sellPrice || item.sell || 0,
+              qty: 0,
+              createdAt: new Date().toISOString(),
+            }
+          : null);
+      if (!item || !sizeRec) {
         toast("Size record not found", "err");
-        return;
-      }
-      if (item && isStockRecordOnly(item, sizeRec)) {
-        toast(
-          "Record Only sizes cannot be restocked. Turn on stock tracking first.",
-          "err",
-        );
         return;
       }
       const addQty = parseInt(UI.el("f-qty")?.value);
@@ -131,40 +96,43 @@ async function legacyInventorySaveItem(addNew = false) {
       sizeRec.buyPrice = nextBuy;
       sizeRec.sellPrice = nextSell;
       sizeRec.profit = nextSell - nextBuy;
-      sizeRec.updatedAt = new Date().toISOString();
-      await dbPut("shoe_sizes", sizeRec);
-      await appendStockMove({
-        itemId: item?.id || sizeRec.itemId,
-        sizeId: sizeRec.id,
-        delta: addQty,
-        reason: "receive",
-        refId: `restock:${item?.id || sizeRec.itemId}:${sizeRec.id}`,
+      const mutationAt = new Date().toISOString();
+      sizeRec.updatedAt = mutationAt;
+      item.qty =
+        allSz.reduce(
+          (total, record) =>
+            total +
+            Number(
+              record.id === sizeRec.id ? sizeRec.qty : record.qty || 0,
+            ),
+          0,
+        ) + (allSz.some((record) => record.id === sizeRec.id) ? 0 : sizeRec.qty);
+      item.buyPrice = nextBuy;
+      item.sellPrice = nextSell;
+      item.profit = nextSell - nextBuy;
+      item.updatedAt = mutationAt;
+      item.updatedBy = currentUser ? currentUser.username : "system";
+      await persistFootwearMutationAtomically({
+        item,
+        sizes: [sizeRec],
+        stockDeltas: [
+          {
+            codeSize: sizeRec.codeSize,
+            delta: addQty,
+            reason: "receive",
+            refId: `restock:${item.id}:${sizeRec.id}:${mutationAt}`,
+          },
+        ],
         actor: currentUser ? currentUser.username : "system",
       });
       fbSyncShoeSize(sizeRec);
-      if (item) {
-        const updSz = await getShoeSizes(item.code);
-        item.qty = updSz.reduce(
-          (total, size) =>
-            total +
-            (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
-          0,
-        );
-        item.buyPrice = nextBuy;
-        item.sellPrice = nextSell;
-        item.profit = nextSell - nextBuy;
-        item.updatedAt = new Date().toISOString();
-        item.updatedBy = currentUser ? currentUser.username : "system";
-        await dbPut("items", item);
-        fbSyncItem(item);
-      }
+      fbSyncItem(item);
       await recordStockInvestment(
         item || sizeRec,
         addQty * nextBuy,
         addQty,
         "Shoe restock",
       );
-      fbSyncShoeSize(sizeRec);
       clearForm();
       allItems = await dbAll("items");
       await enrichShoeItems(allItems);
@@ -187,8 +155,19 @@ async function legacyInventorySaveItem(addNew = false) {
       const allSz = await getShoeSizes(item ? item.code : "");
       const sizeRec =
         findShoeSizeRecord(allSz, size) ||
-        (item ? await ensureShoeSizeRecord(item, size) : null);
-      if (!sizeRec) {
+        (item
+          ? {
+              itemId: item.id,
+              itemCode: item.code,
+              size,
+              codeSize: item.code + "_" + size,
+              buyPrice: item.buyPrice || item.buy || 0,
+              sellPrice: item.sellPrice || item.sell || 0,
+              qty: 0,
+              createdAt: new Date().toISOString(),
+            }
+          : null);
+      if (!item || !sizeRec) {
         toast("Size record not found", "err");
         return;
       }
@@ -202,38 +181,43 @@ async function legacyInventorySaveItem(addNew = false) {
         return Validate.fail("Enter a valid quantity (0 or more)", "f-qty");
       if (!Validate.price(buy, sell, "f-buy", "f-sell")) return;
       sizeRec.qty = qty;
-      sizeRec.isRecord = !!_addFormIsRecord;
       sizeRec.buyPrice = buy;
       sizeRec.sellPrice = sell;
       sizeRec.profit = sell - buy;
-      sizeRec.updatedAt = new Date().toISOString();
-      await dbPut("shoe_sizes", sizeRec);
-      if (qty !== previousQty) {
-        await appendStockMove({
-          itemId: item?.id || sizeRec.itemId,
-          sizeId: sizeRec.id,
-          delta: qty - previousQty,
-          reason: "adjust",
-          refId: `edit:${item?.id || sizeRec.itemId}:${sizeRec.id}:${sizeRec.updatedAt}`,
-          actor: currentUser ? currentUser.username : "system",
-        });
-      }
-      if (item) {
-        const updSz = await getShoeSizes(item.code);
-        item.qty = updSz.reduce(
-          (total, size) =>
+      const mutationAt = new Date().toISOString();
+      sizeRec.updatedAt = mutationAt;
+      item.qty =
+        allSz.reduce(
+          (total, record) =>
             total +
-            (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
+            Number(
+              record.id === sizeRec.id ? sizeRec.qty : record.qty || 0,
+            ),
           0,
-        );
-        item.buyPrice = buy;
-        item.sellPrice = sell;
-        item.notes = notes;
-        item.updatedAt = new Date().toISOString();
-        item.updatedBy = currentUser ? currentUser.username : "system";
-        await dbPut("items", item);
-        fbSyncItem(item);
-      }
+        ) + (allSz.some((record) => record.id === sizeRec.id) ? 0 : sizeRec.qty);
+      item.buyPrice = buy;
+      item.sellPrice = sell;
+      item.notes = notes;
+      item.updatedAt = mutationAt;
+      item.updatedBy = currentUser ? currentUser.username : "system";
+      await persistFootwearMutationAtomically({
+        item,
+        sizes: [sizeRec],
+        stockDeltas:
+          qty !== previousQty
+            ? [
+                {
+                  codeSize: sizeRec.codeSize,
+                  delta: qty - previousQty,
+                  reason: "adjust",
+                  refId: `edit:${item.id}:${sizeRec.id}:${mutationAt}`,
+                },
+              ]
+            : [],
+        actor: currentUser ? currentUser.username : "system",
+      });
+      fbSyncShoeSize(sizeRec);
+      fbSyncItem(item);
       ["f-code", "f-name", "f-size"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) {
@@ -333,28 +317,39 @@ async function legacyInventorySaveItem(addNew = false) {
     const type = UI.el("f-type")?.value || "";
     const code = sanitiseCode(UI.el("f-code")?.value || "");
     const name = (UI.el("f-name")?.value || "").trim().replace(/[ \t]+/g, " ");
+    const editIdNumber = /^\d+$/.test(editIdRaw) ? Number(editIdRaw) : null;
+    const originalForEdit = editIdNumber
+      ? await dbGet("items", editIdNumber)
+      : null;
+    if (editIdNumber && !originalForEdit) {
+      toast("Warning: Item not found", "err");
+      return;
+    }
+    const isIncompleteEdit = !!originalForEdit?.incomplete;
     if (!name) {
       return Validate.fail("Enter item name", "f-name");
     }
-    if (!type.trim()) {
+    if (!isIncompleteEdit && !type.trim()) {
       return Validate.fail("Select a category", "f-type");
     }
     if (
-      !editIdRaw &&
+      !isIncompleteEdit &&
+      !editIdNumber &&
       !types.some(
-        (category) =>
-          category.name === type && isCategoryActive(category),
+        (category) => category.name === type && isCategoryActive(category),
       )
     ) {
       return Validate.fail("Select an active category", "f-type");
     }
-    if (!code) {
+    if (!code && !isIncompleteEdit) {
       toast("Warning: Enter item code", "err");
       return;
     }
-    if (!editIdRaw) {
+    if (code && (!editIdRaw || isIncompleteEdit)) {
       const codeMatches = await findCodeMatchesForSave(code);
-      const existingCode = codeMatches.find((i) => i.code === code);
+      const existingCode = codeMatches.find(
+        (i) => i.code === code && Number(i.id) !== editIdNumber,
+      );
       // Footwear: same code is OK when adding/updating sizes on an existing shoe SKU
       const addingShoeSizes =
         existingCode && isFootwearType(type) && existingCode.isShoe;
@@ -369,7 +364,7 @@ async function legacyInventorySaveItem(addNew = false) {
       }
     }
 
-    // Determine Record Only mode early ” affects both shoe and standard paths
+    // Determine Record Only mode early — affects both shoe and standard paths
     const isRecord = !!_addFormIsRecord;
     const notes = readProductNotes();
     if (notes === null) return;
@@ -438,7 +433,16 @@ async function legacyInventorySaveItem(addNew = false) {
       !confirm("Adding " + qty + " units - confirm?")
     )
       return;
-    if (
+    if (isIncompleteEdit) {
+      if (
+        !Validate.moneyOptional(
+          buyRaw === "" ? null : buy,
+          "f-buy",
+          "Buy price",
+        )
+      )
+        return;
+    } else if (
       !Validate.moneyRequired(
         buyRaw === "" ? null : buy,
         "f-buy",
@@ -454,12 +458,6 @@ async function legacyInventorySaveItem(addNew = false) {
       )
     )
       return;
-    if (sellMinRaw !== "" && sellRaw === "") {
-      return Validate.fail(
-        "Enter a sell price before setting a minimum sell price",
-        "f-sell",
-      );
-    }
     if (
       !Validate.moneyOptional(
         sellMinRaw === "" ? null : sellPriceMin,
@@ -468,6 +466,12 @@ async function legacyInventorySaveItem(addNew = false) {
       )
     )
       return;
+    if (sellMinRaw !== "" && sellRaw === "") {
+      return Validate.fail(
+        "Enter a sell price before setting a minimum sell price",
+        "f-sell",
+      );
+    }
     if (sellRaw !== "" && sell <= buy) {
       return Validate.fail(
         "Sell price must be greater than buy price (" + fmt(buy) + ")",
@@ -508,7 +512,6 @@ async function legacyInventorySaveItem(addNew = false) {
       isRecord,
       createdAt: new Date().toISOString(),
     };
-
     if (editIdRaw) {
       const resolvedId = parseInt(editIdRaw);
       if (!resolvedId || isNaN(resolvedId)) {
@@ -516,24 +519,12 @@ async function legacyInventorySaveItem(addNew = false) {
         return;
       }
       const original = await dbGet("items", resolvedId);
-      if (
-        original &&
-        !original.isShoe &&
-        !original.isRecord &&
-        isFootwearType(type)
-      ) {
-        return Validate.fail(
-          "To categorize an item as footwear, add it using the footwear size workflow",
-          "f-type",
-        );
-      }
       const previousQty = Number(original?.qty || 0);
       // Merge: start from original to preserve all fields (isShoe, photo refs, etc)
       // then overwrite only what the form controls
       const saved = Object.assign({}, original || {}, {
         id: resolvedId,
         type,
-        category: type,
         code,
         name,
         notes,
@@ -552,7 +543,40 @@ async function legacyInventorySaveItem(addNew = false) {
         updatedBy: currentUser ? currentUser.username : "system",
         fbId: original ? original.fbId : undefined,
       });
-      if (!(await _confirmDuplicateManagerItemSave(saved))) return;
+      saved.dedupKey = _itemNaturalKey(saved);
+      if (isIncompleteEdit) {
+        const missingFields = [];
+        if (!name) missingFields.push("name");
+        if (!type.trim()) missingFields.push("category");
+        if (!code) {
+          missingFields.push("code");
+          delete saved.code;
+        }
+        if (buyRaw.trim() === "" || !Number.isFinite(buy))
+          missingFields.push("buyPrice");
+        if (sellRaw.trim() === "" || !Number.isFinite(sell))
+          missingFields.push("sellPrice");
+        if (buyRaw.trim() === "") {
+          delete saved.buyPrice;
+          delete saved.buy;
+        }
+        if (sellRaw.trim() === "") {
+          delete saved.sellPrice;
+          delete saved.sell;
+        }
+        saved.incomplete = missingFields.length > 0;
+        saved.missingFields = missingFields;
+        saved.profit =
+          missingFields.includes("buyPrice") ||
+          missingFields.includes("sellPrice")
+            ? null
+            : sell - buy;
+        if (!saved.fbId) {
+          saved.fbId = saved.code
+            ? stableItemFbId(saved)
+            : "itm_offstock_" + String(saved.id);
+        }
+      }
       await dbPut("items", saved);
       if (!isRecord && qty !== previousQty) {
         await appendStockMove({
@@ -566,7 +590,6 @@ async function legacyInventorySaveItem(addNew = false) {
       if (_addFormPhotoData) await setItemPhoto(saved.id, _addFormPhotoData);
       fbSyncItem(saved);
       await _backfillSalesForItem(saved); // keep itemId in sync with any code changes
-      await _notifyDuplicateManagerItemSaved(saved);
       clearForm();
       allItems = await dbAll("items");
       await enrichShoeItems(allItems);
@@ -580,9 +603,26 @@ async function legacyInventorySaveItem(addNew = false) {
       toast("Item updated!", "ok");
       showPage("list");
     } else {
-      // Pre-assign fbId so it's stored in IndexedDB immediately ” prevents stale allItems
+      // Pre-assign fbId so it's stored in IndexedDB immediately — prevents stale allItems
+      const existingItems = await dbAll("items");
+      const existingMatch = existingItems.find(
+        (existing) => _itemNaturalKey(existing) === _itemNaturalKey(item),
+      );
+      if (existingMatch) {
+        toast(
+          "Item already exists with this code" +
+            (item.variant ? " and variant" : ""),
+          "info",
+        );
+        clearForm();
+        allItems = await dbAll("items");
+        await enrichShoeItems(allItems);
+        renderList();
+        showPage("list");
+        return;
+      }
+      item.dedupKey = _itemNaturalKey(item);
       item.fbId = stableItemFbId(item);
-      if (!(await _confirmDuplicateManagerItemSave(item))) return;
       const newId = await dbAdd("items", item);
       item.id = newId;
       await appendStockMove({
@@ -613,7 +653,6 @@ async function legacyInventorySaveItem(addNew = false) {
       fbSyncItem(item);
       // Link any existing sales with this code to the new item ID
       const _backfilled = await _backfillSalesForItem(item);
-      await _notifyDuplicateManagerItemSaved(item);
       clearForm();
       clearAddFormPhoto();
       resetInventoryListForNewItem();
@@ -692,6 +731,7 @@ function clearForm() {
   setAddTypeLocked(false);
 
   _shoeState.reset();
+  _shoeCollectionRestockItemId = null;
   resetShoeUiPanels();
   _addFormWasFootwear = false;
   _addFormIsRecord = true;
@@ -830,16 +870,13 @@ async function preloadShoeSizesForAdd(code) {
   updateShoeCollectiveSummary();
 }
 
-// â”€â”€ Restock an existing footwear collection - only missing/out-of-stock
+// ── Restock an existing footwear collection - only missing/out-of-stock
 // sizes are selectable. Sizes already carrying stock (qty > 0) are locked.
 async function preloadShoeSizesForRestock(code) {
   _shoeState.reset();
-  const items = allItems && allItems.length ? allItems : await dbAll("items");
-  const item = items.find((record) => record.isShoe && record.code === code);
-  if (!item) throw new Error("Footwear item not found.");
   const records = await getShoeSizes(code);
   records
-    .filter((r) => isStockRecordOnly(item, r) || (r.qty || 0) > 0)
+    .filter((r) => (r.qty || 0) > 0)
     .forEach((r) => _shoeState.lockedSizes.add(Number(r.size)));
   renderShoeSizeButtons();
   showShoePricingPanel();
@@ -857,6 +894,7 @@ async function openShoeCollectionRestock(code) {
     return;
   }
 
+  _shoeCollectionRestockItemId = item.id;
   showPage("add");
   setTimeout(async () => {
     setAddFormType(item.type || "", { skipTypeChange: true });
@@ -1013,8 +1051,7 @@ async function renderList() {
   const search = (UI.el("search")?.value || "").toLowerCase();
   renderTypeChips();
 
-  // Filter ” if there's a query, rank by match score; otherwise sort by recency
-  const trackingSizes = await dbAll("shoe_sizes");
+  // Filter — if there's a query, rank by match score; otherwise sort by recency
   const filtered = allItems
     .filter((item) => {
       const matchSearch = !search || _gscScore(item, search) > 0;
@@ -1022,7 +1059,6 @@ async function renderList() {
       const matchTracking = itemMatchesTrackingFilter(
         item,
         activeTrackingFilter,
-        trackingSizes,
       );
       return matchSearch && matchType && matchTracking;
     })
@@ -1098,7 +1134,7 @@ async function renderList() {
     await Promise.all(
       allSizes.map(async (size) => [
         size.id,
-        await getAvailableStock(size, size.id),
+        await readableStockQty(size, size.id),
       ]),
     ),
   );
@@ -1132,7 +1168,7 @@ async function renderList() {
     const t = getTypeObj(item.type);
 
     if (item.isShoe) {
-      // â”€â”€ SHOE ITEM - one card per SIZE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── SHOE ITEM - one card per SIZE ─────────────────────────────
       const sizes = allSizes
         .filter((s) => s.itemCode === item.code)
         .sort((a, b) => a.size - b.size);
@@ -1156,7 +1192,7 @@ async function renderList() {
         continue;
       }
 
-      // â”€â”€ Aggregates for the group header â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── Aggregates for the group header ──────────────────────
       const groupTotalPcs = sizes.reduce(
         (s, sz) => s + (ledgerSizeQty.get(sz.id) || 0),
         0,
@@ -1202,7 +1238,7 @@ async function renderList() {
               <i class="fa-solid fa-plus"></i>
             </button>
             <span class="tag tag-cyan" style="font-size:10px;">${escapeHtml(item.type)}</span>
-            <span style="font-size:16px;color:var(--muted);transition:transform .2s;display:inline-block;transform:rotate(${isExpanded ? 180 : 0}deg);">â–¼</span>
+            <span style="font-size:16px;color:var(--muted);transition:transform .2s;display:inline-block;transform:rotate(${isExpanded ? 180 : 0}deg);">▼</span>
           </div>
         </div>`);
 
@@ -1244,7 +1280,7 @@ async function renderList() {
         cards.push('<div style="height:6px;"></div>');
       }
     } else if (item.hasVariants) {
-      // â”€â”€ GENERAL VARIANT ITEM - expandable like footwear â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── GENERAL VARIANT ITEM - expandable like footwear ───────────
       const variants = allSizes
         .filter((s) => s.itemCode === item.code)
         .sort((a, b) =>
@@ -1304,7 +1340,7 @@ async function renderList() {
           </div>
           <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0;">
             <span class="tag tag-cyan" style="font-size:10px;">${escapeHtml(item.variantType || "Variants")}</span>
-            <span style="font-size:16px;color:var(--muted);transition:transform .2s;display:inline-block;transform:rotate(${isExpanded ? 180 : 0}deg);">â–¼</span>
+            <span style="font-size:16px;color:var(--muted);transition:transform .2s;display:inline-block;transform:rotate(${isExpanded ? 180 : 0}deg);">▼</span>
           </div>
         </div>`);
 
@@ -1342,7 +1378,7 @@ async function renderList() {
         cards.push('<div style="height:6px;"></div>');
       }
     } else if (_groupedItemIds.has(item.id)) {
-      // â”€â”€ SUB-CATEGORY GROUP - expandable like footwear â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── SUB-CATEGORY GROUP - expandable like footwear ─────────────
       const ptId = getTypeObj(item.type).parentId;
       if (_seenTypeGroups.has(ptId)) continue;
       _seenTypeGroups.add(ptId);
@@ -1367,7 +1403,7 @@ async function renderList() {
 
       cards.push(`
         <div class="type-group-header" onclick="toggleTypeGroup(${ptId})" style="cursor:pointer;">
-          <div class="shoe-group-icon" style="background:${parentType.color || "#334155"};">${parentType.emoji || "ðŸ“¦"}</div>
+          <div class="shoe-group-icon" style="background:${parentType.color || "#334155"};">${parentType.emoji || "📦"}</div>
           <div class="shoe-group-info" style="flex:1;min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;">
               <span class="shoe-group-code">${escapeHtml(parentType.name)}</span>
@@ -1380,7 +1416,7 @@ async function renderList() {
             </div>
           </div>
           <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0;">
-            <span style="font-size:16px;color:rgba(255,255,255,.6);transition:transform .2s;display:inline-block;transform:rotate(${isExpanded ? 180 : 0}deg);">â–¼</span>
+            <span style="font-size:16px;color:rgba(255,255,255,.6);transition:transform .2s;display:inline-block;transform:rotate(${isExpanded ? 180 : 0}deg);">▼</span>
           </div>
         </div>`);
 
@@ -1404,7 +1440,7 @@ async function renderList() {
             <div class="item-card type-group-child-row${ciQty <= 0 ? " shoe-out-card" : ""}" onclick="openSheet(${ci.id})">
               ${ciQty <= 0 ? '<div class="out-of-stock-overlay"><span>OUT OF STOCK - RESTOCK</span></div>' : ""}
               <div class="item-top">
-                <div class="item-icon" style="background:${ct.color || "var(--surface2)"};">${ct.emoji || "ðŸ“¦"}</div>
+                <div class="item-icon" style="background:${ct.color || "var(--surface2)"};">${ct.emoji || "📦"}</div>
                 <div class="item-body">
                   <div class="item-code">${escapeHtml(ci.code)}${ci.variant || ci.size ? " - " + escapeHtml(ci.variant || ci.size) : ""}</div>
                   <div class="item-name">${escapeHtml(ci.name || "")}</div>
@@ -1424,7 +1460,7 @@ async function renderList() {
         cards.push('<div style="height:6px;"></div>');
       }
     } else {
-      // â”€â”€ STANDARD ITEM - single card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── STANDARD ITEM - single card ───────────────────────────────
       const isRec = !!item.isRecord;
       const availableQty = ledgerItemQty.get(item.id) || 0;
       const stockColor = isRec
@@ -1482,19 +1518,11 @@ async function renderList() {
 }
 
 async function renderInventoryStockTable() {
-  const allItemRecords = await dbAll("items");
+  allItems = await dbAll("items");
   const search = (
     document.querySelector("[data-stocklist-search]")?.value || ""
   ).toLowerCase();
   const allSizes = await dbAll("shoe_sizes");
-  if (typeof findInventoryDuplicateGroups === "function") {
-    const duplicateGroups = findInventoryDuplicateGroups(allItemRecords, allSizes);
-    updateInventoryDuplicateIndicators(
-      duplicateGroups,
-      allItemRecords.filter((item) => item.archived).length,
-    );
-  }
-  allItems = allItemRecords.filter((item) => !item.archived);
   const shoeCodes = new Set(
     allItems.filter((item) => item.isShoe).map((item) => item.code),
   );
@@ -1531,7 +1559,7 @@ async function renderInventoryStockTable() {
       (item) =>
         (!search || scoreItem(item) > 0) &&
         itemMatchesTypeFilter(item, activeTypeFilter) &&
-        itemMatchesTrackingFilter(item, activeTrackingFilter, allSizes),
+        itemMatchesTrackingFilter(item, activeTrackingFilter),
     )
     .sort((a, b) => {
       if (search) return scoreItem(b) - scoreItem(a);
@@ -1592,7 +1620,7 @@ async function renderInventoryStockTable() {
     await Promise.all(
       allSizes.map(async (size) => [
         size.id,
-        await getAvailableStock(size, size.id),
+        await readableStockQty(size, size.id),
       ]),
     ),
   );
@@ -1621,7 +1649,7 @@ async function renderInventoryStockTable() {
     quantity = 0,
     buyPrice = item.buyPrice || item.buy || 0,
     sellPrice = item.sellPrice || item.sell || 0,
-    isRecord = isStockRecordOnly(item),
+    isRecord = !!item.isRecord,
     size = "",
     targetRows = rows,
   }) => {
@@ -1629,11 +1657,11 @@ async function renderInventoryStockTable() {
     const safeItemCode = escapeHtml(item.code || "");
     const safeName = escapeHtml(item.name || item.code || "");
     const safeNotes = escapeHtml(String(item.notes || "").trim());
-    const safeVariant = escapeHtml(variant || "”");
+    const safeVariant = escapeHtml(variant || "—");
     const itemPhoto = getItemPhoto(item.id);
-    const itemEmoji = escapeHtml(getTypeObj(item.type)?.emoji || "ðŸ“¦");
+    const itemEmoji = escapeHtml(getTypeObj(item.type)?.emoji || "📦");
     const displayName =
-      variant && variant !== "”"
+      variant && variant !== "—"
         ? safeName + " · " + safeVariant
         : safeName;
     targetRows.push(`
@@ -1657,7 +1685,7 @@ async function renderInventoryStockTable() {
           </span>
         </td>
         <td class="stock-table-quantity" title="Status: ${stockState.label}">
-          <span class="stock-table-qty">${isRecord ? "”" : fmtN(quantity) + " pcs"}</span>
+          <span class="stock-table-qty">${isRecord ? "—" : fmtN(quantity) + " pcs"}</span>
         </td>
         <td class="stock-table-number stock-table-selling">
           <span class="stock-table-sell-control">
@@ -1672,10 +1700,7 @@ async function renderInventoryStockTable() {
       (total, size) => total + (sizeQuantities.get(size.id) || 0),
       0,
     );
-    const stockState = getStockState(
-      totalQuantity,
-      sizes.length > 0 && sizes.every((size) => isStockRecordOnly(item, size)),
-    );
+    const stockState = getStockState(totalQuantity, !!item.isRecord);
     const safeItemCode = escapeHtml(item.code || "");
     const safeName = escapeHtml(item.name || item.code || "");
     const safeNotes = escapeHtml(String(item.notes || "").trim());
@@ -1703,12 +1728,11 @@ async function renderInventoryStockTable() {
         quantity: sizeQuantities.get(size.id) || 0,
         buyPrice: size.buyPrice || item.buyPrice || item.buy || 0,
         sellPrice: size.sellPrice || item.sellPrice || item.sell || 0,
-        isRecord: isStockRecordOnly(item, size),
         targetRows: childRows,
       }),
     );
     const itemPhoto = getItemPhoto(item.id);
-    const itemEmoji = escapeHtml(getTypeObj(item.type)?.emoji || "ðŸ“¦");
+    const itemEmoji = escapeHtml(getTypeObj(item.type)?.emoji || "📦");
     const commonBuy = groupPrice("buyPrice", "buy");
     const commonSell = groupPrice("sellPrice", "sell");
     rows.push(`
@@ -1778,7 +1802,6 @@ async function renderInventoryStockTable() {
           quantity: sizeQuantities.get(size.id) || 0,
           buyPrice: size.buyPrice || item.buyPrice || item.buy || 0,
           sellPrice: size.sellPrice || item.sellPrice || item.sell || 0,
-          isRecord: isStockRecordOnly(item, size),
         });
       });
       continue;
@@ -1891,8 +1914,7 @@ async function getStockMonitorRows() {
       for (const sz of sizes.filter(
         (record) => record.itemCode === item.code,
       )) {
-        if (isStockRecordOnly(item, sz)) continue;
-        const availableQty = await getAvailableStock(sz, sz.id);
+        const availableQty = await readableStockQty(sz, sz.id);
         if (availableQty > 0) continue;
         rows.push({
           kind: "out",
@@ -1906,7 +1928,7 @@ async function getStockMonitorRows() {
           label: "Out of stock - size " + sz.size,
         });
       }
-    } else if (!item.isRecord && (await getAvailableStock(item)) <= 0) {
+    } else if (!item.isRecord && (await readableStockQty(item)) <= 0) {
       rows.push({
         kind: "out",
         itemId: item.id,
@@ -2079,9 +2101,9 @@ function toggleShoeGroup(code) {
 }
 window.toggleShoeGroup = toggleShoeGroup;
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// AI ASSISTANT  ”  Google Gemini 2.5 Flash
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ══════════════════════════════════════════════════════════════════
+// AI ASSISTANT  —  Google Gemini 2.5 Flash
+// ══════════════════════════════════════════════════════════════════
 // Shared settings keys are declared by app.js.
 
 /* ===== item-details.js ===== */
@@ -2105,22 +2127,11 @@ async function openShoeSizeCard(itemCode, size) {
   const price = sizeRec.sellPrice || item.sellPrice || 0;
   const buy = sizeRec.buyPrice || item.buyPrice || 0;
   const profit = price - buy;
-  const availableQty = await getAvailableStock(sizeRec, sizeRec.id);
-  const recordOnly = isStockRecordOnly(item, sizeRec);
-  const isOut = !recordOnly && availableQty <= 0;
-  const isLow = !recordOnly && !isOut && availableQty <= LOW_STOCK_LEVEL;
-  const stockCol = recordOnly
-    ? "var(--muted)"
-    : isOut
-      ? "var(--red)"
-      : isLow
-        ? "#d97706"
-        : "var(--green)";
-  const stockLbl = recordOnly
-    ? "Record Only"
-    : isOut
-      ? "Out of stock"
-      : availableQty + " pcs in stock";
+  const availableQty = await readableStockQty(sizeRec, sizeRec.id);
+  const isOut = availableQty <= 0;
+  const isLow = !isOut && availableQty <= LOW_STOCK_LEVEL;
+  const stockCol = isOut ? "var(--red)" : isLow ? "#d97706" : "var(--green)";
+  const stockLbl = isOut ? "Out of stock" : availableQty + " pcs in stock";
 
   let sheet = document.getElementById("shoe-size-action-sheet");
   if (!sheet) {
@@ -2151,15 +2162,15 @@ async function openShoeSizeCard(itemCode, size) {
       <div class="sh-stat-box"><div class="sh-stat-lbl">Buying</div><div class="sh-stat-val muted">${fmt(buy)}</div></div>
       <div class="sh-stat-box"><div class="sh-stat-lbl">Selling</div><div class="sh-stat-val accent2">${fmt(price)}</div></div>
       <div class="sh-stat-box accent-bg"><div class="sh-stat-lbl">Profit</div><div class="sh-stat-val ${profit > 0 ? "green" : "muted"}">${fmt(profit)}</div></div>
-      <div class="sh-stat-box"><div class="sh-stat-lbl">Stock</div><div class="sh-stat-val accent">${recordOnly ? "Record Only" : availableQty + " pcs"}</div></div>
+      <div class="sh-stat-box"><div class="sh-stat-lbl">Stock</div><div class="sh-stat-val accent">${availableQty} pcs</div></div>
     </div>
     <div class="detail-action-row">
       <button type="button" class="btn-del detail-action-btn" onclick="closeShoeSizeActions();openSheet(${item.id})">
         <i class="fa-solid fa-box"></i> Product
       </button>
-      ${recordOnly ? "" : `<button type="button" class="detail-action-btn detail-action-restock" onclick="closeShoeSizeActions();openShoeSizeRestock(${item.id},${size})">
+      <button type="button" class="detail-action-btn detail-action-restock" onclick="closeShoeSizeActions();openShoeSizeRestock(${item.id},${size})">
         <i class="fa-solid fa-boxes-stacked"></i> Restock
-      </button>`}
+      </button>
     </div>
     <div class="detail-sell-wrap">
       ${
@@ -2192,7 +2203,7 @@ async function renderShoeDetailGrid(item) {
   }
 
   const quantities = await Promise.all(
-    sizes.map((size) => getAvailableStock(size, size.id)),
+    sizes.map((size) => readableStockQty(size, size.id)),
   );
 
   wrap.style.display = "block";
@@ -2203,14 +2214,8 @@ async function renderShoeDetailGrid(item) {
         const n = Number(s.size);
         const selected = _selectedShoeSizes.has(n);
         const quantity = quantities[index];
-        const recordOnly = isStockRecordOnly(item, s);
-        const state = recordOnly
-          ? " record"
-          : quantity <= 0
-            ? " out"
-            : quantity <= LOW_STOCK_LEVEL
-              ? " low"
-              : "";
+        const state =
+          quantity <= 0 ? " out" : quantity <= LOW_STOCK_LEVEL ? " low" : "";
         return (
           '<button type="button" class="sh-detail-size-btn' +
           state +
@@ -2287,15 +2292,8 @@ async function restockSelectedShoeSizes(itemId) {
 }
 window.restockSelectedShoeSizes = restockSelectedShoeSizes;
 
-let _bulkShoeRestock = null;
-let _bulkShoeRestockInFlight = false;
-
 function openBulkShoeRestockSheet(itemId, sizes) {
-  const operationId =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  _bulkShoeRestock = { itemId, sizes: [...sizes], operationId };
+  _bulkShoeRestock = { itemId, sizes: [...sizes] };
   let sheet = document.getElementById("bulk-shoe-restock-sheet");
   if (!sheet) {
     sheet = document.createElement("div");
@@ -2332,61 +2330,75 @@ function openBulkShoeRestockSheet(itemId, sizes) {
 function closeBulkShoeRestock() {
   const sheet = document.getElementById("bulk-shoe-restock-sheet");
   if (sheet) sheet.classList.remove("open");
-  if (!_bulkShoeRestockInFlight) _bulkShoeRestock = null;
 }
 window.closeBulkShoeRestock = closeBulkShoeRestock;
 
 async function confirmBulkShoeRestock() {
-  if (!_bulkShoeRestock || _bulkShoeRestockInFlight) return;
+  if (!_bulkShoeRestock) return;
   const qty = parseInt(
     document.getElementById("bulk-shoe-restock-qty")?.value || "0",
   );
   if (!Validate.restockQty(qty, "bulk-shoe-restock-qty")) return;
 
-  _bulkShoeRestockInFlight = true;
-  try {
-    const { itemId, sizes, operationId } = _bulkShoeRestock;
-    const item = await dbGet("items", itemId);
-    if (!item) {
-      toast("Item not found", "err");
-      return;
-    }
-
-    const records = await getShoeSizes(item.code);
-    const selectedRecords = sizes.map((size) =>
-      records.find((record) => Number(record.size) === Number(size)),
-    );
-    if (
-      selectedRecords.some(
-        (record) => !record || isStockRecordOnly(item, record),
-      )
-    ) {
-      toast("Record Only sizes cannot be restocked.", "err");
-      return;
-    }
-
-    const result = await persistFootwearBulkRestock(
-      item,
-      selectedRecords,
-      qty,
-      {
-        refId: operationId,
-        actor: currentUser ? currentUser.username : "system",
-      },
-    );
-    _bulkShoeRestock = null;
-    scheduleSync();
-    closeBulkShoeRestock();
-    allItems = await dbAll("items");
-    await enrichShoeItems(allItems);
-    renderList();
-    renderDashboard();
-    updateHeader();
-    toast("Added " + qty + " to " + result.changed.length + " sizes", "ok");
-    await openSheet(itemId);
-  } finally {
-    _bulkShoeRestockInFlight = false;
+  const { itemId, sizes } = _bulkShoeRestock;
+  const item = await dbGet("items", itemId);
+  if (!item) {
+    toast("Item not found", "err");
+    return;
   }
+
+  const records = await getShoeSizes(item.code);
+  const changed = [];
+  const stockDeltas = [];
+  const mutationAt = new Date().toISOString();
+  for (const size of sizes) {
+    const rec = records.find((s) => Number(s.size) === Number(size));
+    if (!rec) continue;
+    rec.qty = (rec.qty || 0) + qty;
+    rec.updatedAt = mutationAt;
+    changed.push(rec);
+    stockDeltas.push({
+      codeSize: rec.codeSize,
+      size: rec.size,
+      delta: qty,
+      reason: "receive",
+      refId: `shoe-restock:${item.id}:${rec.id}:${mutationAt}`,
+    });
+  }
+
+  item.qty = records.reduce((total, record) => {
+    const updated = changed.find((size) => size.id === record.id);
+    return total + Number((updated || record).qty || 0);
+  }, 0);
+  item.updatedAt = mutationAt;
+  await persistFootwearMutationAtomically({
+    item,
+    sizes: changed,
+    stockDeltas,
+    actor: currentUser ? currentUser.username : "system",
+  });
+  for (const rec of changed) fbSyncShoeSize(rec);
+  await recordStockInvestment(
+    item,
+    changed.reduce(
+      (sum, rec) =>
+        sum + qty * (rec.buyPrice || rec.buy || item.buyPrice || item.buy || 0),
+      0,
+    ),
+    qty * changed.length,
+    "Shoe restock",
+  );
+  fbSyncItem(item);
+
+  scheduleSync();
+  closeBulkShoeRestock();
+  allItems = await dbAll("items");
+  await enrichShoeItems(allItems);
+  renderList();
+  renderDashboard();
+  updateHeader();
+  toast("Added " + qty + " to " + changed.length + " sizes", "ok");
+  await openSheet(itemId);
 }
 window.confirmBulkShoeRestock = confirmBulkShoeRestock;
 
@@ -2509,7 +2521,7 @@ async function openSheet(id) {
   set("sh-qty", item.qty + " pcs");
   set("sh-code-large", item.code + (item.size ? " - " + item.size : ""));
 
-  // â”€â”€ SHOE ITEMS - load fresh sizes, show size grid â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── SHOE ITEMS - load fresh sizes, show size grid ─────────────
   const priceCols = document.getElementById("sh-price-cols");
   if (priceCols) priceCols.style.display = "grid";
   const sizeSec = document.getElementById("sh-shoe-sizes");
@@ -2520,7 +2532,7 @@ async function openSheet(id) {
   if (item.isShoe) {
     const freshSizes = await getShoeSizes(item.code);
     const sizeQtys = await Promise.all(
-      freshSizes.map((size) => getAvailableStock(size, size.id)),
+      freshSizes.map((size) => readableStockQty(size, size.id)),
     );
     const totalQty = sizeQtys.reduce((total, qty) => total + qty, 0);
     item.qty = totalQty;
@@ -2535,7 +2547,7 @@ async function openSheet(id) {
     }
     await renderShoeDetailGrid(item);
   } else {
-    item.qty = await getAvailableStock(item);
+    item.qty = await readableStockQty(item);
     set("sh-buy", fmt(item.buyPrice || item.buy || 0));
     set("sh-sell", fmt(item.sellPrice || item.sell || 0));
     set("sh-qty", item.qty + " pcs");
@@ -2618,11 +2630,19 @@ function closeSheet() {
   if (ov) ov.style.display = "none";
 }
 
-async function legacyInventoryDeleteItem() {
+async function deleteItem() {
   try {
     const toDelete = await dbGet("items", currentDetailId);
     if (!toDelete) {
       toast("Item not found", "err");
+      return;
+    }
+    const stockMoves = await _stockMovesForItem(toDelete.id);
+    if (stockMoves.length) {
+      toast(
+        "This item has stock-movement history and cannot be deleted. Keep it in inventory and set its quantity to zero instead.",
+        "err",
+      );
       return;
     }
     // Warn if item has sales history
@@ -2660,7 +2680,7 @@ async function legacyInventoryDeleteItem() {
   }
 }
 
-async function legacyInventoryEditItem() {
+async function editItem() {
   try {
     const item = await dbGet("items", currentDetailId);
     if (!item) {
@@ -2688,7 +2708,7 @@ async function legacyInventoryEditItem() {
       UI.el("edit-id").value = "shoe_edit_" + item.id + "_" + size;
       setAddFormType(item.type || "", { skipTypeChange: true });
       renderItemUnitOptions(item.unit || "");
-      setItemMode(isStockRecordOnly(item, sizeRec));
+      setItemMode(!!item.isRecord);
       UI.el("f-code").value = item.code || "";
       UI.el("f-name").value = item.name || "";
       UI.el("f-notes").value = item.notes || "";
@@ -2723,7 +2743,7 @@ async function legacyInventoryEditItem() {
       return;
     }
 
-    // â”€â”€ STANDARD ITEM EDIT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── STANDARD ITEM EDIT ────────────────────────────────────────
     _editingItemId = item.id; // store reliably in JS variable
     showPage("add");
     UI.el("edit-id").value = item.id;
@@ -2767,7 +2787,7 @@ async function legacyInventoryEditItem() {
 }
 
 // ===== DASHBOARD =====
-// â”€â”€ Dashboard period state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Dashboard period state ──────────────────────────────────
 
 
 async function toggleRestock() {
@@ -2801,7 +2821,7 @@ function updateDetailRestockBtnLabel() {
   btn.textContent = hasSize ? "RESTOCK (" + sizeText + ")" : "RESTOCK";
 }
 
-async function legacyInventoryConfirmRestock() {
+async function confirmRestock() {
   const restockBtn = document.getElementById("detail-restock-btn");
   if (restockBtn) {
     restockBtn.disabled = true;
@@ -2825,14 +2845,24 @@ async function legacyInventoryConfirmRestock() {
       toast("Restock a shoe size from the size list", "err");
       return;
     }
-    await persistStandardItemRestock({
+    const unitBuy = buyRaw !== null ? buyRaw : item.buyPrice || item.buy || 0;
+    if (sellRaw !== null) {
+      item.sellPrice = sellRaw;
+    }
+    if (buyRaw !== null) {
+      item.buyPrice = buyRaw;
+    }
+    item.qty += qty;
+    item.updatedAt = new Date().toISOString();
+    await persistStockMutationAtomically({
       item,
-      quantity: qty,
-      buyPrice: buyRaw,
-      sellPrice: sellRaw,
-      refId: `restock:${item.id}:${typeof _syncUuid === "function" ? _syncUuid() : Date.now()}`,
+      delta: qty,
+      reason: "receive",
+      refId: `restock:${item.id}:${item.updatedAt}`,
       actor: currentUser ? currentUser.username : "system",
     });
+    await recordStockInvestment(item, qty * unitBuy, qty, "Restock");
+    fbSyncItem(item);
     scheduleSync();
     const set = (id, val) => {
       const el = document.getElementById(id);
@@ -2861,9 +2891,9 @@ async function legacyInventoryConfirmRestock() {
   }
 }
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 // LOW STOCK BADGE IN HEADER
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// ═══════════════════════════════════════════════════════════
 
 /* ===== shoe-management.js ===== */
 function renderShoeSizeButtons() {
@@ -2950,6 +2980,49 @@ function updateShoeCollectiveSummary() {
 }
 window.updateShoeCollectiveSummary = updateShoeCollectiveSummary;
 
+async function upsertShoeSize(record, opts) {
+  const addQty = !!(opts && opts.addQty);
+  const all = await dbAll("shoe_sizes");
+  const codeMatches = all.filter(
+    (s) =>
+      String(s.itemCode || "").trim().toLowerCase() ===
+      String(record.itemCode || "").trim().toLowerCase(),
+  );
+  const existing = findShoeSizeRecord(codeMatches, record.size);
+  if (existing) {
+    const incomingQty = record.qty || 0;
+    const updated = {
+      ...existing,
+      ...record,
+      qty: addQty ? (existing.qty || 0) + incomingQty : incomingQty,
+      id: existing.id,
+    };
+    await dbPut("shoe_sizes", updated);
+    fbSyncShoeSize(updated);
+    return updated;
+  } else {
+    record.codeSize = record.itemCode + "_" + record.size;
+    try {
+      const id = await dbAdd("shoe_sizes", record);
+      record.id = id;
+      fbSyncShoeSize(record);
+      return record;
+    } catch (e) {
+      if (e.name === "ConstraintError") {
+        // Unique codeSize violation - find and update existing
+        const byCS = all.find((s) => s.codeSize === record.codeSize);
+        if (byCS) {
+          const updated = { ...byCS, ...record, id: byCS.id };
+          await dbPut("shoe_sizes", updated);
+          fbSyncShoeSize(updated);
+          return updated;
+        }
+      }
+      throw e;
+    }
+  }
+}
+
 async function saveShoeItems(baseCode, baseName, type) {
   const productNotes = readProductNotes();
   if (productNotes === null) return false;
@@ -3033,52 +3106,116 @@ async function saveShoeItems(baseCode, baseName, type) {
   }
 
   const allItms = await dbAll("items");
-  let product = allItms.find((i) => i.code === baseCode);
+  const dedupKey =
+    "shoe:" +
+    String(baseCode || "").trim().toLowerCase() +
+    ":" +
+    sorted.map(String).join(",");
+  const existingShoeSizes = await dbAll("shoe_sizes");
+  const requestedCollection = allItms.find(
+    (item) => String(item.id) === String(_shoeCollectionRestockItemId),
+  );
+  if (
+    _shoeCollectionRestockItemId != null &&
+    (!requestedCollection ||
+      requestedCollection.code !== baseCode ||
+      !isFootwearType(type))
+  ) {
+    _shoeCollectionRestockItemId = null;
+  }
+  let product = allItms.find((i) => {
+    if (
+      _shoeCollectionRestockItemId != null &&
+      String(i.id) === String(_shoeCollectionRestockItemId)
+    )
+      return i.isShoe;
+    if (!i.isShoe) return false;
+    if (i.dedupKey) return i.dedupKey === dedupKey;
+    const codeMatches =
+      String(i.code || "").trim().toLowerCase() ===
+      String(baseCode || "").trim().toLowerCase();
+    if (!codeMatches) return false;
+    const existingSizeSet = existingShoeSizes
+      .filter(
+        (size) =>
+          String(size.itemId) === String(i.id) ||
+          String(size.itemCode || "").trim().toLowerCase() ===
+            String(baseCode || "").trim().toLowerCase(),
+      )
+      .map((size) => String(size.size))
+      .filter(Boolean)
+      .sort()
+      .join(",");
+    return existingSizeSet === sorted.map(String).sort().join(",");
+  });
 
+  const mutationAt = new Date().toISOString();
   if (!product) {
-    const pid = await dbAdd("items", {
+    product = {
       code: baseCode,
       name: baseName || type + " " + baseCode,
       type,
       category: type,
       isShoe: true,
+      dedupKey,
+      sizeSet: sorted.map(String).join(","),
       notes: productNotes,
       buyPrice: _shoeState.perSizeMode ? 0 : sharedBuy,
       sellPrice: _shoeState.perSizeMode ? 0 : sharedSell,
       profit: _shoeState.perSizeMode ? 0 : sharedSell - sharedBuy,
       qty: 0,
-      createdAt: new Date().toISOString(),
-    });
-    product = await dbGet("items", pid);
+      createdAt: mutationAt,
+      updatedAt: mutationAt,
+    };
   } else {
-    product.notes = productNotes;
-    if (!_shoeState.perSizeMode) {
+    if (_shoeCollectionRestockItemId == null) {
+      product.notes = productNotes;
+      product.dedupKey = dedupKey;
+      product.sizeSet = sorted.map(String).join(",");
+    }
+    product.updatedAt = mutationAt;
+    if (_shoeCollectionRestockItemId == null && !_shoeState.perSizeMode) {
       product.buyPrice = sharedBuy;
       product.sellPrice = sharedSell;
       product.profit = sharedSell - sharedBuy;
     }
-    await dbPut("items", product);
   }
 
   let saved = 0;
   let stockCost = 0;
   let stockQty = 0;
+  const matchingShoeSizes = existingShoeSizes.filter(
+    (size) =>
+      String(size.itemCode || "").trim().toLowerCase() ===
+        String(baseCode || "").trim().toLowerCase() ||
+      (product.id != null && String(size.itemId) === String(product.id)),
+  );
+  const sizeRecords = [];
+  const stockDeltas = [];
   for (const { size, qty, buy, sell } of sizeRows) {
-    await upsertShoeSize(
-      {
-        itemCode: baseCode,
-        itemId: product.id,
-        size,
-        qty,
-        buyPrice: buy,
-        sellPrice: sell,
-        profit: sell - buy,
-        codeSize: baseCode + "_" + size,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-      { addQty: true },
-    );
+    const codeSize = baseCode + "_" + size;
+    const existingSize = findShoeSizeRecord(matchingShoeSizes, size);
+    const nextSize = {
+      ...(existingSize || {}),
+      itemCode: baseCode,
+      itemId: product.id,
+      size,
+      qty: (existingSize?.qty || 0) + qty,
+      buyPrice: buy,
+      sellPrice: sell,
+      profit: sell - buy,
+      codeSize,
+      createdAt: existingSize?.createdAt || mutationAt,
+      updatedAt: mutationAt,
+    };
+    sizeRecords.push(nextSize);
+    stockDeltas.push({
+      codeSize,
+      size,
+      delta: qty,
+      reason: "receive",
+      refId: `shoe-stock:${baseCode}:${codeSize}:${mutationAt}`,
+    });
     saved++;
     stockCost += qty * buy;
     stockQty += qty;
@@ -3089,17 +3226,22 @@ async function saveShoeItems(baseCode, baseName, type) {
     return false;
   }
 
-  const allSz = await getShoeSizes(baseCode);
-  product.qty = allSz.reduce(
-    (total, size) =>
-      total +
-      (isStockRecordOnly(product, size) ? 0 : Number(size.qty || 0)),
+  const existingTotal = matchingShoeSizes.reduce(
+    (total, size) => total + Number(size.qty || 0),
     0,
   );
-  await dbPut("items", product);
+  product.qty =
+    existingTotal + sizeRows.reduce((total, row) => total + row.qty, 0);
+  await persistFootwearMutationAtomically({
+    item: product,
+    sizes: sizeRecords,
+    stockDeltas,
+    actor: currentUser ? currentUser.username : "system",
+  });
+
+  const allSz = await getShoeSizes(baseCode);
   await recordStockInvestment(product, stockCost, stockQty, "Shoe stock");
   await markWishlistStockedForItem(product);
-  await _notifyDuplicateManagerItemSaved(product);
   fbSyncItem(product);
 
   if (_addFormPhotoData && product?.id) {
@@ -3126,7 +3268,7 @@ function toggleShoeSize(s) {
 }
 window.toggleShoeSize = toggleShoeSize;
 
-// â”€â”€ Shoe size action handlers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Shoe size action handlers ─────────────────────────────────────
 async function openShoeSizeRestock(itemId, size) {
   const item = await dbGet("items", itemId);
   if (!item) {
@@ -3139,10 +3281,6 @@ async function openShoeSizeRestock(itemId, size) {
     (await ensureShoeSizeRecord(item, size));
   if (!sizeRec) {
     toast("Size record not found", "err");
-    return;
-  }
-  if (isStockRecordOnly(item, sizeRec)) {
-    toast("Record Only sizes cannot be restocked. Turn on stock tracking first.", "err");
     return;
   }
   closeShoeSizeActions();
@@ -3267,9 +3405,754 @@ function renderShoeSummary() {
   }
 }
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// PHOTO IMPORT MODULE ” Import inventory from a handwritten stock photo
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+class ShoeState {
+  constructor() {
+    this.reset();
+  }
 
-var _piExtractedRows = [];
-var _piImageDataUrl = "";
+  reset() {
+    this.sizes = new Set(); // selected size numbers
+    this.perSizeMode = false; // true = per-size pricing
+    this.lockedSizes = new Set(); // sizes already in stock - not selectable (restock-mode)
+  }
+
+  // Add or remove a size
+  toggleSize(s) {
+    if (this.sizes.has(s)) this.sizes.delete(s);
+    else this.sizes.add(s);
+  }
+
+  // Sorted array of selected sizes
+  get sortedSizes() {
+    return [...this.sizes].sort((a, b) => a - b);
+  }
+
+  // True if at least one size selected
+  get hasSelection() {
+    return this.sizes.size > 0;
+  }
+}
+
+const _shoeState = new ShoeState();
+
+let activeTypeFilter = "all";
+let activeTrackingFilter = "all";
+let currentDetailId = null;
+let _addFormIsRecord = true; // Record Only is the default mode
+
+function _pathIdsIndicateFootwear(pathIds) {
+  if (!pathIds || !pathIds.length) return false;
+  return pathIds.some((id) => {
+    const rec = getTypeById(id);
+    return rec && categoryRecordIsFootwear(rec);
+  });
+}
+
+function _isFootwearAddFormActive() {
+  return !!document
+    .getElementById("page-add")
+    ?.classList.contains("footwear-add-mode");
+}
+
+function syncAddCascadeFootwearDataset(pathIds) {
+  const wrap = document.getElementById("f-type-cascade");
+  if (!wrap) return;
+  const ids = pathIds || _getAddCascadePathIds();
+  const typeVal = (UI.el("f-type")?.value || "").trim();
+  const footwear = !!(
+    (typeVal && isFootwearType(typeVal)) ||
+    _pathIdsIndicateFootwear(ids) ||
+    _addTypeBreadcrumbIndicatesFootwear()
+  );
+  if (footwear) wrap.dataset.footwearMode = "1";
+  else delete wrap.dataset.footwearMode;
+}
+
+function isAddFormFootwearContext() {
+  const wrap = document.getElementById("f-type-cascade");
+  if (wrap?.dataset.footwearMode === "1") return true;
+
+  const type = (UI.el("f-type")?.value || "").trim();
+  if (type && isFootwearType(type)) return true;
+
+  const pathIds = _getAddCascadePathIds();
+  if (_pathIdsIndicateFootwear(pathIds)) return true;
+
+  if (getAddCascadePathRecords().some(categoryRecordIsFootwear)) return true;
+  if (_addTypeBreadcrumbIndicatesFootwear()) return true;
+
+  return false;
+}
+
+function showShoePricingPanel() {
+  if (!_isFootwearAddFormActive()) return;
+  const rowsWrap = document.getElementById("shoe-rows-wrap");
+  const sharedWrap = document.getElementById("shoe-shared-wrap");
+  if (rowsWrap) rowsWrap.style.display = "block";
+  if (sharedWrap && !_shoeState.perSizeMode)
+    sharedWrap.style.display = "block";
+}
+
+function prepareShoeSizePickerUI() {
+  renderShoeSizeButtons();
+  showShoePricingPanel();
+}
+
+function revealShoeSizePickerUI() {
+  prepareShoeSizePickerUI();
+}
+
+function applyAddFormFootwearUI(isShoe) {
+  const pageAdd = document.getElementById("page-add");
+  if (pageAdd) pageAdd.classList.toggle("footwear-add-mode", !!isShoe);
+  const shoePanel = UI.el("shoe-size-panel");
+  const stdPricing = UI.el("std-pricing-section");
+  const sizeField = document.getElementById("f-size-field");
+  const modeToggle = document.getElementById("item-mode-toggle");
+  const inRestock = pageAdd?.classList.contains("restock-mode");
+  if (inRestock) {
+    if (shoePanel) shoePanel.style.display = "none";
+    if (stdPricing) stdPricing.style.display = "block";
+    if (modeToggle) modeToggle.style.display = "none";
+    return;
+  }
+  if (modeToggle) modeToggle.style.removeProperty("display");
+  const showShoePanel = isShoe && !_addFormIsRecord;
+  if (shoePanel) shoePanel.style.display = showShoePanel ? "block" : "none";
+  if (stdPricing) stdPricing.style.display = showShoePanel ? "none" : "";
+  // Hide the text size/variant field for footwear (sizes tracked externally)
+  if (sizeField) sizeField.style.display = showShoePanel ? "none" : "";
+  if (showShoePanel) prepareShoeSizePickerUI();
+}
+
+function itemMatchesTypeFilter(item, filterName) {
+  if (filterName === "all") return true;
+  if (filterName === "incomplete") return !!item.incomplete;
+  if ((item.type || "") === filterName) return true;
+  const itemRec = getTypeRecord(item.type);
+  const filterRec = getTypeRecord(filterName);
+  if (itemRec && filterRec && isDescendantOfType(itemRec, filterRec.id))
+    return true;
+  return false;
+}
+
+function itemMatchesTrackingFilter(item, filterName) {
+  if (filterName === "all") return true;
+  if (filterName === "record") return item.isRecord !== false;
+  if (filterName === "track") return item.isRecord === false;
+  return false;
+}
+
+function setAddFormSubtitle(text) {
+  const el = document.getElementById("add-form-sub");
+  if (!el) return;
+  const t = (text || "").trim();
+  el.textContent = t;
+  el.hidden = !t;
+}
+
+function setSaveBtnLabel(label, icon) {
+  const sb = UI.el("save-btn");
+  if (sb) {
+    const ic = icon || "fa-check";
+    sb.innerHTML = '<i class="fa-solid ' + ic + '"></i> ' + escapeHtml(label);
+  }
+  const saveOnlyBtn = UI.el("save-only-btn");
+  if (saveOnlyBtn) {
+    const editId = UI.el("edit-id")?.value || "";
+    saveOnlyBtn.hidden =
+      !!editId ||
+      label === "Save" ||
+      label === "Save new sizes";
+  }
+}
+
+function setRestockBanner(show, message) {
+  const banner = document.getElementById("restock-mode-banner");
+  if (!banner) return;
+  banner.style.display = "none";
+}
+
+function _mountRestockPricingSection() {
+  const view = document.getElementById("restock-view");
+  const stdPricing = document.getElementById("std-pricing-section");
+  if (!view || !stdPricing) return;
+  if (!view.contains(stdPricing)) view.appendChild(stdPricing);
+  stdPricing.style.display = "block";
+  const shoePanel = document.getElementById("shoe-size-panel");
+  if (shoePanel) shoePanel.style.display = "none";
+}
+
+function _unmountRestockPricingSection() {
+  const flow = document.querySelector("#page-add .add-flow");
+  const stdPricing = document.getElementById("std-pricing-section");
+  if (!flow || !stdPricing) return;
+  const entryCard = flow.querySelector(".add-entry-card");
+  const view = document.getElementById("restock-view");
+  if (entryCard && view?.contains(stdPricing)) {
+    const footer = entryCard.querySelector(".add-footer");
+    entryCard.insertBefore(stdPricing, footer || null);
+  }
+  stdPricing.style.removeProperty("display");
+}
+
+function showRestockView(meta) {
+  const page = document.getElementById("page-add");
+  const view = document.getElementById("restock-view");
+  const flow = document.querySelector("#page-add .add-flow");
+  if (page) page.classList.add("restock-mode");
+  if (view) view.hidden = false;
+  if (flow) {
+    const entryCard = flow.querySelector(".add-entry-card");
+    if (entryCard) {
+      entryCard.style.removeProperty("display");
+      entryCard
+        .querySelectorAll(".add-entry-toolbar, .add-entry-fields, #shoe-size-panel")
+        .forEach((el) => {
+          el.style.display = "none";
+        });
+    }
+  }
+  _mountRestockPricingSection();
+
+  const setCell = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val != null && val !== "" ? val : "-";
+  };
+  setCell("rs-code", meta.code);
+  setCell("rs-name", meta.name);
+  const typeObj = meta.type ? getTypeObj(meta.type) : null;
+  setCell(
+    "rs-category",
+    typeObj ? (typeObj.emoji || "📦") + " " + meta.type : meta.type,
+  );
+  const sizeRow = document.getElementById("rs-size-row");
+  if (sizeRow) sizeRow.hidden = meta.size == null;
+  setCell("rs-size", meta.size != null ? String(meta.size) : "");
+  const stockEl = document.getElementById("rs-stock");
+  if (stockEl) {
+    const stock = meta.stock != null ? meta.stock : null;
+    stockEl.textContent = stock != null ? stock + (meta.stockUnit || "") : "-";
+    stockEl.classList.toggle("rs-stock-out", stock === 0);
+    stockEl.classList.toggle("rs-stock-ok", stock != null && stock > 0);
+  }
+  setCell("rs-buy", meta.buy != null ? fmt(meta.buy) : "-");
+  setCell("rs-sell", meta.sell != null ? fmt(meta.sell) : "-");
+
+  setRestockBanner(false);
+  const ml = UI.el("form-mode-label");
+  if (ml) {
+    ml.hidden = false;
+    ml.textContent =
+      meta.size != null ? "Restock - Size " + meta.size : "Restock";
+  }
+  setAddFormSubtitle(
+    meta.code ? meta.code + (meta.name ? " - " + meta.name : "") : "",
+  );
+
+  const sizeLabel = meta.size != null ? String(meta.size) : "";
+  setSaveBtnLabel(
+    sizeLabel ? "RESTOCK (" + sizeLabel + ")" : "RESTOCK",
+    "fa-boxes-stacked",
+  );
+  const pricingTitle = document.querySelector(
+    "#std-pricing-section .add-card-title",
+  );
+  if (pricingTitle) pricingTitle.innerHTML = _RESTOCK_QTY_TITLE;
+
+  const qtyEl = UI.el("f-qty");
+  if (qtyEl) {
+    qtyEl.placeholder = "Qty to add *";
+    qtyEl.disabled = false;
+    qtyEl.style.opacity = "1";
+    qtyEl.style.cursor = "";
+  }
+  ["f-buy", "f-sell"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.disabled = false;
+      el.style.opacity = "1";
+      el.style.cursor = "";
+    }
+  });
+  setTimeout(() => qtyEl?.focus(), 120);
+}
+
+function hideRestockView() {
+  const page = document.getElementById("page-add");
+  if (page) page.classList.remove("restock-mode");
+  const view = document.getElementById("restock-view");
+  if (view) view.hidden = true;
+  _unmountRestockPricingSection();
+  const flow = document.querySelector("#page-add .add-flow");
+  if (flow) {
+    const entryCard = flow.querySelector(".add-entry-card");
+    if (entryCard) {
+      entryCard.style.removeProperty("display");
+      entryCard
+        .querySelectorAll(".add-entry-toolbar, .add-entry-fields, #shoe-size-panel")
+        .forEach((el) => {
+          el.style.removeProperty("display");
+        });
+    }
+  }
+  const pricingTitle = document.querySelector(
+    "#std-pricing-section .add-card-title",
+  );
+  if (pricingTitle) pricingTitle.innerHTML = _RESTOCK_PRICING_TITLE;
+  const qtyEl = UI.el("f-qty");
+  if (qtyEl) qtyEl.placeholder = "How many items are in stock?";
+  if (typeof onTypeChange === "function") onTypeChange();
+}
+
+function resetShoeUiPanels() {
+  _shoeState.perSizeMode = false;
+  if (typeof setShoeMode === "function") setShoeMode("shared");
+  const picker = document.getElementById("shoe-size-picker");
+  if (picker) picker.hidden = true;
+  const sharedWrap = document.getElementById("shoe-shared-wrap");
+  const perSizeWrap = document.getElementById("shoe-per-size-wrap");
+  if (sharedWrap) sharedWrap.style.display = "block";
+  if (perSizeWrap) perSizeWrap.style.display = "none";
+  const szWrap = UI.el("shoe-rows-wrap");
+  if (!_isFootwearAddFormActive() && szWrap) szWrap.style.display = "none";
+  renderShoeSizeButtons();
+  showShoePricingPanel();
+}
+
+function renderTypeChips() {
+  const chipContainers = document.querySelectorAll("[data-stocklist-chips]");
+  if (!chipContainers.length) return;
+  const topActive = types
+    .filter((t) => t.parentId == null && isCategoryActive(t))
+    .sort(_sortTypes);
+  const options = [
+    { value: "all", label: "All items" },
+    {
+      value: "incomplete",
+      label: "Incomplete",
+    },
+    ...topActive.map((type) => ({
+      value: type.name,
+      label: type.name,
+    })),
+  ];
+  const selectedOption =
+    options.find((option) => option.value === activeTypeFilter) || options[0];
+  if (activeTypeFilter !== selectedOption.value)
+    activeTypeFilter = selectedOption.value;
+  chipContainers.forEach((chips) => {
+    chips.innerHTML = `
+      <div class="inventory-category-filter-group">
+        <div class="inventory-category-navigation">
+          <button
+            type="button"
+            class="inventory-category-scroll-button"
+            data-category-scroll="-1"
+            aria-label="Scroll categories backward"
+            title="Previous categories"
+            disabled
+          ><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+          <div class="inventory-filter-bar" data-category-filter-scroll role="group" aria-label="Filter stock by category">
+          ${options
+            .map(
+              (option) => `
+                <button
+                  type="button"
+                  class="inventory-category-chip${activeTypeFilter === option.value ? " active" : ""}"
+                  data-type-filter="${escapeHtml(option.value)}"
+                  aria-pressed="${activeTypeFilter === option.value}"
+                >${escapeHtml(option.label)}</button>`,
+            )
+            .join("")}
+          </div>
+          <button
+            type="button"
+            class="inventory-category-scroll-button"
+            data-category-scroll="1"
+            aria-label="Scroll categories forward"
+            title="Next categories"
+            disabled
+          ><span aria-hidden="true">&gt;</span></button>
+        </div>
+      </div>`;
+    chips.querySelectorAll("[data-type-filter]").forEach((button) => {
+      button.addEventListener("click", () =>
+        setTypeFilter(button.dataset.typeFilter),
+      );
+    });
+    chips
+      .querySelectorAll(".inventory-category-navigation")
+      .forEach((navigation) => {
+        const scroller = navigation.querySelector(
+          "[data-category-filter-scroll]",
+        );
+        scroller.addEventListener(
+          "scroll",
+          () => updateCategoryScrollButtons(navigation),
+          { passive: true },
+        );
+        updateCategoryScrollButtons(navigation);
+      });
+  });
+}
+
+function setTrackingFilter(name) {
+  if (!["all", "record", "track"].includes(name)) return;
+  activeTrackingFilter = name;
+  renderList();
+}
+
+function setTypeFilter(name) {
+  activeTypeFilter = name;
+  renderList();
+  requestAnimationFrame(() => {
+    document
+      .querySelectorAll('[data-category-filter-scroll]')
+      .forEach((scroller) => {
+        const button = Array.from(
+          scroller.querySelectorAll("[data-type-filter]"),
+        ).find(
+          (chip) => chip.dataset.typeFilter === name,
+        );
+        if (!button) return;
+        const scrollerRect = scroller.getBoundingClientRect();
+        const buttonRect = button.getBoundingClientRect();
+        if (
+          buttonRect.left < scrollerRect.left ||
+          buttonRect.right > scrollerRect.right
+        ) {
+          scroller.scrollTo({
+            left:
+              scroller.scrollLeft +
+              buttonRect.left -
+              scrollerRect.left -
+              (scrollerRect.width - buttonRect.width) / 2,
+            behavior: "smooth",
+          });
+        }
+      });
+  });
+}
+
+function updateProfitPreview() {
+  const buy = parsePriceInput(UI.el("f-buy")?.value) || 0;
+  const sell = parsePriceInput(UI.el("f-sell")?.value) || 0;
+  const sellMin = parsePriceInput(UI.el("f-sell-min")?.value) || 0;
+  const qty = parseInt(UI.el("f-qty")?.value) || 0;
+  const preview = UI.el("profit-preview");
+  if (!preview) return;
+
+  if (buy > 0 && sell > 0) {
+    const profitMax = sell - buy;
+    const profitMin = sellMin > 0 ? sellMin - buy : profitMax;
+    const hasRange = sellMin > 0 && sellMin < sell;
+    const marginMax = ((profitMax / sell) * 100).toFixed(1);
+    const colorMax = profitMax >= 0 ? "var(--green)" : "var(--red)";
+    const colorMin = profitMin >= 0 ? "var(--green)" : "var(--red)";
+
+    const ppProfit = document.getElementById("pp-profit");
+    const ppMargin = document.getElementById("pp-margin");
+    const ppTotal = document.getElementById("pp-total");
+    const ppTotalRow = document.getElementById("pp-total-row");
+
+    if (ppProfit) {
+      ppProfit.textContent = hasRange
+        ? (profitMin >= 0 ? "+" : "") +
+          fmt(profitMin) +
+          " – " +
+          (profitMax >= 0 ? "+" : "") +
+          fmt(profitMax)
+        : (profitMax >= 0 ? "+" : "") + fmt(profitMax);
+      ppProfit.style.color = colorMin;
+    }
+    if (ppMargin) {
+      ppMargin.textContent = marginMax + "%";
+      ppMargin.style.color = profitMax >= 0 ? "var(--accent)" : "var(--red)";
+    }
+
+    if (qty > 0) {
+      if (ppTotal) {
+        ppTotal.textContent = hasRange
+          ? (profitMin >= 0 ? "+" : "") +
+            fmt(profitMin * qty) +
+            " – " +
+            (profitMax >= 0 ? "+" : "") +
+            fmt(profitMax * qty)
+          : (profitMax >= 0 ? "+" : "") + fmt(profitMax * qty);
+        ppTotal.style.color = colorMin;
+      }
+      if (ppTotalRow) ppTotalRow.style.display = "";
+    } else {
+      if (ppTotalRow) ppTotalRow.style.display = "none";
+    }
+
+    const ppBuy = document.getElementById("pp-buy");
+    const ppSell = document.getElementById("pp-sell");
+    if (ppBuy) ppBuy.textContent = fmt(buy);
+    if (ppSell)
+      ppSell.textContent = hasRange
+        ? fmt(sellMin) + " – " + fmt(sell)
+        : fmt(sell);
+
+    preview.style.display = "block";
+  } else {
+    preview.style.display = "none";
+  }
+}
+
+function triggerPhotoUpload(itemId, event) {
+  event.stopPropagation();
+  showImagePickerSheet({
+    title: "Item photo",
+    photoPreset: "item",
+    onPick: async (dataUrl) => {
+      await setItemPhoto(itemId, dataUrl);
+      renderList();
+      toast("Photo saved", "ok");
+    },
+  });
+}
+
+function triggerAddPhotoUpload() {
+  showImagePickerSheet({
+    title: "Item photo",
+    photoPreset: "item",
+    onPick: async (dataUrl) => {
+      _addFormPhotoData = dataUrl;
+      const photoImg = document.getElementById("add-photo-img");
+      const placeholder = document.getElementById("add-photo-placeholder");
+      const removeBtn = document.getElementById("add-photo-remove");
+      if (photoImg) {
+        photoImg.src = _addFormPhotoData;
+        photoImg.style.display = "block";
+      }
+      if (placeholder) placeholder.style.display = "none";
+      if (removeBtn) removeBtn.style.display = "block";
+      const pv = _photoViewerRegistry.get("add");
+      if (pv) requestAnimationFrame(() => pv.reset());
+      toast("Photo ready", "ok");
+    },
+  });
+}
+
+function removeAddPhoto(event) {
+  event.stopPropagation();
+  _addFormPhotoData = null;
+  const photoImg = document.getElementById("add-photo-img");
+  const placeholder = document.getElementById("add-photo-placeholder");
+  const removeBtn = document.getElementById("add-photo-remove");
+  if (photoImg) {
+    photoImg.src = "";
+    photoImg.style.display = "none";
+  }
+  if (placeholder) placeholder.style.display = "flex";
+  if (removeBtn) removeBtn.style.display = "none";
+}
+
+function applyAddFormPhotoPreview(dataUrl) {
+  if (!dataUrl) {
+    clearAddFormPhoto();
+    return;
+  }
+  _addFormPhotoData = dataUrl;
+  const photoImg = document.getElementById("add-photo-img");
+  const placeholder = document.getElementById("add-photo-placeholder");
+  const removeBtn = document.getElementById("add-photo-remove");
+  if (photoImg) {
+    photoImg.src = dataUrl;
+    photoImg.style.display = "block";
+  }
+  if (placeholder) placeholder.style.display = "none";
+  if (removeBtn) removeBtn.style.display = "block";
+  const pv = _photoViewerRegistry.get("add");
+  if (pv) requestAnimationFrame(() => pv.reset());
+}
+
+function clearAddFormPhoto() {
+  _addFormPhotoData = null;
+  const el = document.getElementById("add-photo-img");
+  const ph = document.getElementById("add-photo-placeholder");
+  const rb = document.getElementById("add-photo-remove");
+  if (el) {
+    el.src = "";
+    el.style.display = "none";
+  }
+  if (ph) ph.style.display = "flex";
+  if (rb) rb.style.display = "none";
+}
+
+async function updateLowStockBadge() {
+  try {
+    const items = await dbAll("items");
+    const badge = document.getElementById("low-stock-badge");
+    // low stock badge removed from header
+  } catch (e) {
+    console.error("[updateLowStockBadge]", e);
+    toast("Error: " + e.message, "err");
+  }
+}
+
+function onInventorySearch(val, source) {
+  document.querySelectorAll("[data-stocklist]").forEach((component) => {
+    const search = component.querySelector("[data-stocklist-search]");
+    const clearButton = component.querySelector(
+      "[data-stocklist-search-clear]",
+    );
+    if (search && search !== source) search.value = val;
+    if (clearButton) clearButton.style.display = val ? "flex" : "none";
+  });
+  renderList();
+  if (source?.closest("[data-stocklist-sales]")) {
+    onSellSearch(val, source);
+  }
+}
+
+function clearInventorySearch(trigger) {
+  const component = trigger?.closest("[data-stocklist]");
+  const inp =
+    component?.querySelector("[data-stocklist-search]") ||
+    document.querySelector("[data-stocklist-search]");
+  if (inp) {
+    inp.value = "";
+    onInventorySearch("", inp);
+    inp.focus();
+  } else {
+    renderList();
+  }
+}
+
+function toggleTypeGroup(parentTypeId) {
+  if (_expandedTypeGroups.has(parentTypeId)) {
+    _expandedTypeGroups.delete(parentTypeId);
+  } else {
+    _expandedTypeGroups.add(parentTypeId);
+  }
+  renderList();
+}
+
+function renderItemUnitOptions(preferredUnit) {
+  const valueInput = document.getElementById("f-unit");
+  const picker = document.getElementById("f-unit-picker");
+  if (!valueInput || !picker) return;
+
+  const activeUnits = getActiveUnits();
+  const selectedUnit = preferredUnit || valueInput.value;
+  picker.replaceChildren();
+  if (!activeUnits.length) {
+    valueInput.value = "";
+    const empty = document.createElement("span");
+    empty.className = "item-unit-empty";
+    empty.textContent = "No active units";
+    picker.appendChild(empty);
+    return;
+  }
+
+  const currentUnit = activeUnits.some((unit) => unit.abbr === selectedUnit)
+    ? selectedUnit
+    : activeUnits[0].abbr;
+  valueInput.value = currentUnit;
+  activeUnits.forEach((unit) => {
+    const card = document.createElement("label");
+    const selected = unit.abbr === currentUnit;
+    card.className = "item-unit-card" + (selected ? " is-selected" : "");
+    card.title = unit.name;
+
+    const radio = document.createElement("input");
+    radio.className = "item-unit-radio";
+    radio.type = "radio";
+    radio.name = "f-unit-option";
+    radio.value = unit.abbr;
+    radio.checked = selected;
+    radio.setAttribute("aria-label", unit.name);
+    radio.addEventListener("change", () => selectItemUnit(unit.abbr));
+
+    const abbr = document.createElement("span");
+    abbr.textContent = unit.abbr;
+    card.append(radio, abbr);
+    picker.appendChild(card);
+  });
+}
+
+function selectItemUnit(abbr) {
+  const valueInput = document.getElementById("f-unit");
+  const picker = document.getElementById("f-unit-picker");
+  if (!valueInput || !picker) return;
+  if (!getActiveUnits().some((unit) => unit.abbr === abbr)) return;
+
+  valueInput.value = abbr;
+  picker.querySelectorAll(".item-unit-radio").forEach((radio) => {
+    const selected = radio.value === abbr;
+    radio.checked = selected;
+    radio.closest(".item-unit-card")?.classList.toggle("is-selected", selected);
+  });
+}
+
+function setItemMode(isRecord) {
+  _addFormIsRecord = !!isRecord;
+
+  const pageAdd = document.getElementById("page-add");
+  if (pageAdd) pageAdd.classList.toggle("record-only-mode", !!isRecord);
+
+  // Sync checkbox state (called programmatically during clearForm)
+  const toggleInput = document.getElementById("mode-toggle-input");
+  if (toggleInput) toggleInput.checked = !isRecord;
+
+  // Highlight the active label
+  const modeBar = document.getElementById("item-mode-toggle");
+  const optRecord = document.getElementById("mode-opt-record");
+  const optTrack = document.getElementById("mode-opt-track");
+  if (optRecord) optRecord.classList.toggle("mode-opt-active", !!isRecord);
+  if (optTrack) optTrack.classList.toggle("mode-opt-active", !isRecord);
+  if (modeBar) modeBar.classList.toggle("record-mode", !!isRecord);
+
+  // Show/hide qty and keep the mode guidance beside the switch.
+  const qtyField = document.getElementById("f-stock-row");
+  renderItemUnitOptions();
+  const recordNote = document.getElementById("record-mode-note");
+  const recordMessage = document.getElementById("record-mode-message");
+  if (recordMessage) {
+    recordMessage.textContent = isRecord
+      ? "Qty not tracked - item always shows as available for sale."
+      : "Qty is tracked - ALWAYS enter the correct item quantities.";
+  }
+  if (recordNote) recordNote.classList.toggle("track-mode-note", !isRecord);
+  if (isRecord) {
+    if (qtyField) qtyField.style.display = "none";
+    const qtyEl = document.getElementById("f-qty");
+    if (qtyEl) qtyEl.value = "0";
+  } else {
+    if (qtyField) qtyField.style.removeProperty("display");
+  }
+
+  // Re-evaluate shoe panel visibility — toggling mode on a footwear category
+  // must show/hide sizes immediately without waiting for onTypeChange
+  applyAddFormFootwearUI(isAddFormFootwearContext());
+}
+
+function onTypeChange() {
+  const typeEl = UI.el("f-type");
+  const type = typeEl ? String(typeEl.value || "").trim() : "";
+  const shoePanel = UI.el("shoe-size-panel");
+  const stdPricing = UI.el("std-pricing-section");
+  if (!shoePanel || !stdPricing) return;
+
+  const isShoe = isAddFormFootwearContext();
+  if (isShoe && _addFormIsRecord && !UI.el("edit-id")?.value) {
+    setItemMode(false);
+  }
+  _lastAddFormType = type;
+
+  if (isShoe !== _addFormWasFootwear) {
+    _shoeState.reset();
+    if (!isShoe) resetShoeUiPanels();
+    _preloadShoeCode = "";
+  }
+  _addFormWasFootwear = isShoe;
+
+  applyAddFormFootwearUI(isShoe);
+}
+
+function getShoeSizeRange() {
+  return SHOE_SIZE_RANGE_DEFAULTS;
+}

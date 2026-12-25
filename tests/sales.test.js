@@ -5,74 +5,23 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
-const stagingRoot = path.join(root, "staging");
-const hasStagingBuild = fs.existsSync(stagingRoot);
 const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
-const stockLedgerSource = fs.readFileSync(
-  path.join(root, "Inventory", "stock-ledger.js"),
-  "utf8",
-);
 const engineSource = fs.readFileSync(
-  path.join(root, "plugins", "sync-core", "src", "sync-engine.js"),
+  path.join(root, "Sync_Core_plugin", "src", "sync-engine.js"),
   "utf8",
 );
-const stagingEnginePath = path.join(
-  stagingRoot,
-  "plugins",
-  "sync-core",
-  "src",
-  "sync-engine.js",
+const stagingEngineSource = fs.readFileSync(
+  path.join(root, "staging", "Sync_Core_plugin", "src", "sync-engine.js"),
+  "utf8",
 );
-const stagingEngineSource = hasStagingBuild
-  ? fs.readFileSync(stagingEnginePath, "utf8")
-  : engineSource;
 const salesSource = fs.readFileSync(
   path.join(root, "Sales", "sales.js"),
-  "utf8",
-);
-const salesServiceSource = fs.readFileSync(
-  path.join(root, "Sales", "sales-service.js"),
   "utf8",
 );
 const salesHtml = fs.readFileSync(
   path.join(root, "Sales", "sales.html"),
   "utf8",
 );
-function readStagingOrRoot(relativePath) {
-  return fs.readFileSync(
-    path.join(hasStagingBuild ? stagingRoot : root, relativePath),
-    "utf8",
-  );
-}
-
-test("opening the Sell tab does not force focus into search", async () => {
-  const search = { focusCount: 0, focus() { this.focusCount += 1; } };
-  const elements = {
-    "sales-tab-sell": { classList: { toggle() {} } },
-    "sales-tab-history": { classList: { toggle() {} } },
-    "sales-slot-sell": { classList: { toggle() {} } },
-    "sales-slot-history": { classList: { toggle() {} } },
-    "sales-sub": { textContent: "" },
-    "sell-search": search,
-  };
-  const context = vm.createContext({
-    _activeSalesTab: "history",
-    document: { getElementById: (id) => elements[id] || null },
-    renderSellPage() {},
-    renderList: async () => {},
-    renderHistoryPage() {},
-    saveLastView() {},
-    console,
-    toast() {},
-  });
-  vm.runInContext(extractFunction(salesSource, "showSalesTab"), context);
-
-  context.showSalesTab("sell");
-  await Promise.resolve();
-
-  assert.equal(search.focusCount, 0);
-  assert.equal(context._activeSalesTab, "sell");
-});
 
 function extractFunction(source, name) {
   const declaration = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`);
@@ -133,168 +82,6 @@ function createContext(functionSources, globals = {}) {
   return context;
 }
 
-test("sales persistence has one owner in the Sales service", () => {
-  for (const name of [
-    "persistSaleAtomically",
-    "persistQuickSaleWithoutInventory",
-    "persistQuickSellAtomically",
-    "persistSaleEditAtomically",
-    "persistSaleVoidAtomically",
-  ]) {
-    assert.match(salesServiceSource, new RegExp("function " + name + "\\("));
-    assert.doesNotMatch(appSource, new RegExp("function " + name + "\\("));
-  }
-  const indexSource = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  assert.ok(
-    indexSource.indexOf('"Sales/sales-service.js"') <
-      indexSource.indexOf('"Sales/sales.js"'),
-  );
-});
-
-test("missing sale items can be recovered from sale snapshots without replacing a conflicting product", async () => {
-  const context = createContext(
-    [extractFunction(appSource, "buildMissingSaleItemRecovery")],
-    {
-      dbAll: async () => [],
-      types: [{ name: "Footwear" }],
-      currentUser: { username: "reviewer" },
-    },
-  );
-  const recovered = await context.buildMissingSaleItemRecovery({
-    id: 33,
-    itemId: 44,
-    itemFbId: "item-cloud-44",
-    itemCode: "SHOE-44",
-    itemName: "Runner",
-    itemSize: 42,
-    buyPrice: 40,
-    priceUsed: 80,
-    qty: 1,
-  });
-
-  assert.equal(recovered.created, true);
-  assert.equal(recovered.item.id, 44);
-  assert.equal(recovered.item.code, "SHOE-44");
-  assert.equal(recovered.item.type, "Footwear");
-  assert.equal(recovered.item.isShoe, true);
-  assert.equal(recovered.item.isRecord, false);
-  assert.equal(recovered.item.qty, 0);
-  assert.equal(recovered.item.buyPrice, 40);
-  assert.equal(recovered.item.sellPrice, 80);
-  assert.equal(recovered.item.fbId, "item-cloud-44");
-
-  context.dbAll = async () => [{ id: 99, code: "shoe-44" }];
-  await assert.rejects(
-    context.buildMissingSaleItemRecovery({
-      itemId: 44,
-      itemCode: "SHOE-44",
-      itemName: "Runner",
-    }),
-    /already uses this product code/,
-  );
-});
-
-test("sale void commits a recovered footwear item and size with its stock movement", async () => {
-  const operations = [];
-  let tx;
-  const stores = new Set([
-    "items",
-    "shoe_sizes",
-    "sales",
-    "stock_moves",
-    "finances",
-    "wishlist",
-  ]);
-  const context = createContext(
-    [
-      extractFunction(stockLedgerSource, "isStockRecordOnly"),
-      "async " + extractFunction(salesServiceSource, "persistSaleVoidAtomically"),
-    ],
-    {
-      _dbReady: () => true,
-      _appDbReady: false,
-      _syncOutboxEnabled: () => false,
-      _syncClock: 0,
-      _saleStockMoveId: () => "void-move",
-      _nextHlc: () => ({ wallTime: 1, counter: 0, clientId: "test" }),
-      _notifySyncLocalChange: () => {},
-      stableSaleFbId: () => "sale-cloud-5",
-      currentUser: { username: "reviewer" },
-      db: {
-        objectStoreNames: { contains: (name) => stores.has(name) },
-        transaction(names) {
-          tx = {
-            error: null,
-            objectStore(name) {
-              return {
-                add(record) {
-                  operations.push({ type: "add", store: name, record });
-                  const request = {};
-                  const result = name === "items" ? 44 : 81;
-                  queueMicrotask(() => {
-                    request.onsuccess?.({ target: { result } });
-                  });
-                  return request;
-                },
-                put(record) {
-                  operations.push({ type: "put", store: name, record });
-                  if (name === "sales") {
-                    setTimeout(() => tx.oncomplete?.(), 0);
-                  }
-                },
-                delete(id) {
-                  operations.push({ type: "delete", store: name, id });
-                },
-              };
-            },
-          };
-          tx.storeNames = names;
-          return tx;
-        },
-      },
-    },
-  );
-  const recoveredItem = {
-    id: 44,
-    code: "SHOE-44",
-    isShoe: true,
-    isRecord: false,
-    qty: 2,
-  };
-  const recoveredSize = {
-    itemId: 44,
-    itemCode: "SHOE-44",
-    codeSize: "SHOE-44_42",
-    size: 42,
-    qty: 2,
-    isRecord: false,
-  };
-  const sale = { id: 5, itemId: 44, qty: 2, isRecord: false };
-
-  await context.persistSaleVoidAtomically({
-    sale,
-    item: recoveredItem,
-    createItem: true,
-    shoeSize: recoveredSize,
-    restoreQty: 2,
-  });
-
-  assert.deepEqual(
-    operations.slice(0, 2).map(({ type, store }) => [type, store]),
-    [
-      ["add", "items"],
-      ["add", "shoe_sizes"],
-    ],
-  );
-  assert.equal(operations[2].store, "stock_moves");
-  assert.equal(operations[2].record.sizeId, "81");
-  assert.equal(operations[3].store, "sales");
-  assert.equal(sale.status, "cancelled");
-  assert.ok(tx.storeNames.includes("items"));
-  assert.ok(tx.storeNames.includes("shoe_sizes"));
-  assert.ok(tx.storeNames.includes("stock_moves"));
-});
-
 for (const [environment, source] of [
   ["production", engineSource],
   ["Staging", stagingEngineSource],
@@ -329,20 +116,38 @@ for (const [environment, source] of [
   });
 }
 
+test("split tenders are allocated across cart lines without losing cents", () => {
+  const context = createContext([
+    extractFunction(salesSource, "_moneyCents"),
+    extractFunction(salesSource, "_allocatePayments"),
+  ]);
+  const result = context._allocatePayments(
+    [6, 4],
+    [
+      { method: "cash", amount: 3 },
+      { method: "mpesa", amount: 7 },
+    ],
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), [
+    [
+      { method: "cash", amount: 3 },
+      { method: "mpesa", amount: 3 },
+    ],
+    [{ method: "mpesa", amount: 4 }],
+  ]);
+});
+
 for (const [environment, source] of [
   ["production", salesSource],
 ]) {
   test(`prepaid ledger tenders validate available and previously applied balances in ${environment}`, async () => {
     let toastMessage = "";
     const context = createContext(
-      [
-        extractFunction(source, "_normalizeDepositHolder"),
-        extractFunction(source, "_validateLedgerTender"),
-      ],
+      [extractFunction(source, "_validateLedgerTender")],
       {
         window: {
           getBusinessLedgerSnapshot: async () => ({
-            customerDepositBalancesByParty: { "amina wanjiku": 30 },
+            customerDeposits: 30,
             vouchers: 0,
           }),
         },
@@ -356,82 +161,27 @@ for (const [environment, source] of [
       await context._validateLedgerTender("customer_deposit", 40, {
         paymentMethod: "cash",
         revenue: 40,
-        customerDepositHolder: "Amina Wanjiku",
         paymentBreakdown: [
-          { method: "customer_deposit", amount: 10, party: "Amina Wanjiku" },
+          { method: "customer_deposit", amount: 10 },
           { method: "cash", amount: 30 },
         ],
-      }, "Amina Wanjiku"),
+      }),
       true,
     );
     assert.equal(
       await context._validateLedgerTender("customer_deposit", 41, {
         paymentMethod: "cash",
         revenue: 41,
-        customerDepositHolder: "Amina Wanjiku",
         paymentBreakdown: [
-          { method: "customer_deposit", amount: 10, party: "Amina Wanjiku" },
+          { method: "customer_deposit", amount: 10 },
           { method: "cash", amount: 31 },
         ],
-      }, "Amina Wanjiku"),
+      }),
       false,
     );
-    assert.match(toastMessage, /deposit does not cover/i);
-    assert.equal(
-      await context._validateLedgerTender(
-        "customer_deposit",
-        1,
-        {
-          paymentMethod: "cash",
-          revenue: 40,
-          customerDepositHolder: "Amina Wanjiku",
-          paymentBreakdown: [
-            {
-              method: "customer_deposit",
-              amount: 10,
-              party: "Amina Wanjiku",
-            },
-            { method: "cash", amount: 30 },
-          ],
-        },
-        "Another customer",
-      ),
-      false,
-    );
+    assert.match(toastMessage, /deposits do not cover/i);
   });
 }
-
-test("sale edits rescale split tenders exactly and retain deposit holders", () => {
-  const context = createContext([
-    extractFunction(salesSource, "_scaleSalePaymentBreakdown"),
-  ]);
-  const scaled = context._scaleSalePaymentBreakdown(
-    [
-      { method: "cash", amount: 1.01 },
-      { method: "mpesa", amount: 0.5 },
-      {
-        method: "customer_deposit",
-        amount: 0.5,
-        party: "Amina Wanjiku",
-      },
-    ],
-    1,
-  );
-
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(scaled)),
-    [
-      { method: "cash", amount: 0.5 },
-      { method: "mpesa", amount: 0.25 },
-      {
-        method: "customer_deposit",
-        amount: 0.25,
-        party: "Amina Wanjiku",
-      },
-    ],
-  );
-  assert.equal(scaled.reduce((total, tender) => total + tender.amount, 0), 1);
-});
 
 test("business-day totals split tender revenue and preserve unknown legacy profit", () => {
   const context = createContext([
@@ -609,7 +359,7 @@ test("editing a previous-day sale refreshes its stored sales totals", async () =
 });
 
 test("previous-day sale edits persist day totals with the sale atomically", async () => {
-  for (const source of [salesServiceSource]) {
+  for (const source of [appSource]) {
     const transactionStores = [];
     const writes = [];
     let syncId = 0;
@@ -699,6 +449,81 @@ test("previous-day sale edits persist day totals with the sale atomically", asyn
       ["sales", "business_days"],
     );
   }
+});
+
+test("bounded history uses date indexes with a 10,000-sale archive", async () => {
+  const from = "2026-10-01";
+  const to = "2026-10-03";
+  const inRange = Array.from({ length: 40 }, (_, index) => ({
+    id: index + 1,
+    businessDate: `2026-10-0${1 + (index % 3)}`,
+  }));
+  const timestampMatches = inRange.slice(20).concat([
+    { id: 10001, date: "2026-10-02T15:00:00.000Z" },
+  ]);
+  const archive = inRange.concat(
+    Array.from({ length: 10000 }, (_, index) => ({
+      id: index + 20000,
+      businessDate: "2025-01-01",
+    })),
+  );
+  const indexReads = [];
+  let fullScans = 0;
+  const indexData = {
+    idx_business_date: inRange,
+    idx_date: timestampMatches,
+  };
+  const db = {
+    objectStoreNames: { contains: (name) => name === "sales" },
+    transaction() {
+      return {
+        objectStore() {
+          return {
+            indexNames: { contains: () => true },
+            index(name) {
+              return {
+                getAll() {
+                  indexReads.push(name);
+                  const request = { result: indexData[name] };
+                  queueMicrotask(() => request.onsuccess());
+                  return request;
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const context = createContext(
+    [
+      extractFunction(salesSource, "_historyDateOffset"),
+      extractFunction(salesSource, "_historyDateStartIso"),
+      extractFunction(salesSource, "_historySalesForRange"),
+    ],
+    {
+      db,
+      IDBKeyRange: {
+        bound: (...args) => args,
+        upperBound: (...args) => args,
+      },
+      dbAll: async () => {
+        fullScans += 1;
+        return archive;
+      },
+      _saleMatchesHistoryRange(sale, range, today) {
+        const date = sale.businessDate || sale.date.slice(0, 10);
+        return date >= range.from && date <= range.to && date <= today;
+      },
+    },
+  );
+  const result = await context._historySalesForRange(
+    { from, to },
+    "2026-10-04",
+  );
+  assert.deepEqual(indexReads.sort(), ["idx_business_date", "idx_date"]);
+  assert.equal(fullScans, 0);
+  assert.equal(result.length, 41);
 });
 
 test("sale migration invariant rejects any financial or quantity change", () => {
@@ -826,8 +651,8 @@ test("quick sale without inventory writes only the sale and its sync record", as
   };
   const context = createContext(
     [
-      extractFunction(salesServiceSource, "persistQuickSaleWithoutInventory"),
-      extractFunction(salesServiceSource, "persistQuickSellAtomically"),
+      extractFunction(appSource, "persistQuickSaleWithoutInventory"),
+      extractFunction(appSource, "persistQuickSellAtomically"),
     ],
     {
       db,
@@ -883,58 +708,181 @@ test("quick sale without inventory writes only the sale and its sync record", as
 });
 
 test("sale quantity fields default to one", () => {
-  const salesHtmlBuilds = [salesHtml];
-  if (hasStagingBuild) {
-    salesHtmlBuilds.push(readStagingOrRoot(path.join("Sales", "sales.html")));
-  }
-  for (const html of salesHtmlBuilds) {
-    assert.match(html, /id="quick-sell-qty"[^>]*min="1"[^>]*value="1"/);
+  for (const htmlPath of [
+    path.join(root, "Sales", "sales.html"),
+    path.join(root, "staging", "Sales", "sales.html"),
+  ]) {
+    const html = fs.readFileSync(htmlPath, "utf8");
+    assert.match(
+      html,
+      /id="quick-sell-qty"[^>]*min="1"[^>]*value="1"/,
+    );
     assert.match(html, /id="sm-qty"[^>]*min="1"[^>]*value="1"/);
   }
 
-  const salesSources = [salesSource];
-  if (hasStagingBuild) {
-    salesSources.push(readStagingOrRoot(path.join("Sales", "sales.js")));
-  }
-  for (const source of salesSources) {
+  for (const source of [
+    salesSource,
+    fs.readFileSync(path.join(root, "staging", "Sales", "sales.js"), "utf8"),
+  ]) {
     assert.match(source, /setValue\("quick-sell-qty", "1"\)/);
   }
 });
 
-test("quick sale rejects fractional quantities before saving", async () => {
+test("quick sale validates required inventory fields and explicit unknown cost", () => {
+  const context = createContext([
+    extractFunction(salesSource, "_quickSellValidationError"),
+  ]);
+  const validSaleOnly = {
+    name: "Unlisted item",
+    qty: 2,
+    stockQty: 2,
+    sellPrice: 25,
+    buyPrice: 10,
+    buyIsUnknown: false,
+    category: "",
+    code: "",
+    itemIdRaw: "",
+    addToInventory: false,
+    isRecord: true,
+  };
+  const validate = context._quickSellValidationError;
+  assert.equal(validate(validSaleOnly), null);
+  assert.equal(
+    validate({ ...validSaleOnly, addToInventory: true }),
+    "Choose a category before adding this item to inventory.",
+  );
+  assert.equal(
+    validate({
+      ...validSaleOnly,
+      addToInventory: true,
+      category: "Shoes",
+    }),
+    "Enter a code before adding this item to inventory.",
+  );
+  assert.equal(
+    validate({
+      ...validSaleOnly,
+      addToInventory: true,
+      category: "Shoes",
+      code: "SH-1",
+      buyPrice: NaN,
+    }),
+    "Enter a buy price or mark it as unknown.",
+  );
+  assert.equal(
+    validate({
+      ...validSaleOnly,
+      addToInventory: true,
+      category: "Shoes",
+      code: "SH-1",
+      buyPrice: null,
+      buyIsUnknown: true,
+    }),
+    null,
+  );
+  assert.equal(
+    validate({ ...validSaleOnly, qty: 1.5 }),
+    "Quantity must be a whole number from 1 to 999,999.",
+  );
+  assert.equal(
+    validate({
+      ...validSaleOnly,
+      addToInventory: true,
+      category: "Shoes",
+      code: "SH-1",
+      isRecord: false,
+      stockQty: 1,
+    }),
+    "Stock quantity must be at least the quantity being sold.",
+  );
+});
+
+test("quick sale adds a cart line without persisting it", async () => {
   const fields = {
-    "quick-sell-name": { value: "Sample item" },
-    "quick-sell-qty": { value: "1.5" },
-    "quick-sell-stock-qty": { value: "1" },
+    "quick-sell-name": { value: "Mystery item" },
+    "quick-sell-qty": { value: "1" },
+    "quick-sell-stock-qty": { value: "0" },
     "quick-sell-price": { value: "25" },
     "quick-sell-buy": { value: "" },
     "quick-sell-buy-unknown": { checked: true },
     "quick-sell-category": { value: "" },
     "quick-sell-code": { value: "" },
     "quick-sell-item-id": { value: "" },
-    "quick-sell-payment": { value: "cash" },
     "quick-sell-error": { hidden: true, textContent: "" },
+    "quick-sell-submit": { disabled: false, innerHTML: "" },
   };
+  const cart = [];
   let persisted = 0;
+  let openedCart = 0;
   const context = createContext(
-    [extractFunction(salesSource, "submitQuickSell")],
+    [
+      extractFunction(salesSource, "_quickSellValidationError"),
+      extractFunction(salesSource, "submitQuickSell"),
+    ],
     {
       _quickSellSaving: false,
+      _quickSellAddToInventory: false,
       _quickSellIsRecord: true,
+      _salesCart: cart,
       document: { getElementById: (id) => fields[id] || null },
       sanitiseCode: (code) => code,
+      requireCurrentOpenDay: async () => "2026-11-23",
+      dbGet: async () => null,
+      requestManagerApproval: async () => null,
+      renderSalesCart() {},
+      closeQuickSell() {},
+      openSalesCartPage() {
+        openedCart += 1;
+      },
       persistQuickSellAtomically() {
         persisted += 1;
       },
-      console: { error() {} },
+      toast() {},
+      console,
     },
   );
   await context.submitQuickSell();
-  assert.equal(
-    fields["quick-sell-error"].textContent,
-    "Quantity must be a whole number from 1 to 999,999.",
-  );
+  assert.equal(cart.length, 1);
+  assert.equal(cart[0].quickSale, true);
+  assert.equal(cart[0].addToInventory, false);
+  assert.equal(cart[0].sale.profit, 0);
   assert.equal(persisted, 0);
+  assert.equal(openedCart, 1);
+});
+
+test("cart and receipt steps switch views and receipt printing defaults off", () => {
+  const elements = {
+    "page-sell": { classList: { contains: () => true } },
+    "sales-main-view": { hidden: false },
+    "sales-cart-page": { hidden: true },
+    "sales-receipt-page": { hidden: true },
+    "quick-sell-page": { hidden: true },
+  };
+  const context = createContext(
+    [
+      extractFunction(salesSource, "openSalesCartPage"),
+      extractFunction(salesSource, "openSalesReceiptPage"),
+    ],
+    {
+      _salesCart: [{ sale: { qty: 1 } }],
+      document: { getElementById: (id) => elements[id] || null },
+      renderSalesCart() {},
+      showPage() {},
+      window: { scrollTo() {} },
+    },
+  );
+  context.openSalesCartPage();
+  assert.equal(elements["sales-main-view"].hidden, true);
+  assert.equal(elements["sales-cart-page"].hidden, false);
+  assert.equal(elements["sales-receipt-page"].hidden, true);
+
+  context.openSalesReceiptPage();
+  assert.equal(elements["sales-cart-page"].hidden, true);
+  assert.equal(elements["sales-receipt-page"].hidden, false);
+  assert.match(
+    salesHtml,
+    /<input id="sales-print-receipt" type="checkbox" \/>/,
+  );
 });
 
 function createQuickSellGuardContext(businessDate) {
@@ -958,13 +906,8 @@ function createQuickSellGuardContext(businessDate) {
     {
       _quickSellSaving: false,
       _quickSellIsRecord: true,
-      document: {
-        getElementById: (id) => fields[id] || null,
-        querySelectorAll: () => [],
-      },
-      window: {},
+      document: { getElementById: (id) => fields[id] || null },
       requireCurrentOpenDay: async () => businessDate,
-      _validateLedgerTender: async () => true,
       sanitiseCode: (code) => code,
       persistQuickSellAtomically: async ({ sale }) => {
         savedSale = { ...sale };
@@ -1056,10 +999,7 @@ for (const [environment, source] of [
     };
     let persisted = null;
     const context = createContext(
-      [
-        extractFunction(stockLedgerSource, "isStockRecordOnly"),
-        extractFunction(source, "confirmSaleUnlocked"),
-      ],
+      [extractFunction(source, "confirmSaleUnlocked")],
       {
         currentSellItemId: item.id,
         _isShoeSale: false,
@@ -1112,136 +1052,62 @@ for (const [environment, source] of [
   });
 }
 
-test("shoe sale passes the selected size and its stock to quick sell", async () => {
-  const item = { id: 8, code: "SHOE-1", name: "Sample shoe" };
-  const size = {
-    id: 21,
-    size: 42,
-    sellPrice: 1200,
-    sellPriceMin: 800,
-    buyPrice: 600,
-  };
-  let quickSellArgs = null;
+test("shoe sale shows the selected size's minimum price", async () => {
+  const elements = {};
+  [
+    "sm-icon",
+    "sm-name",
+    "sm-meta",
+    "sm-stock",
+    "sm-sell",
+    "sm-price-range",
+    "sm-price-min-val",
+    "sm-cur",
+    "sm-qty",
+    "sm-actual",
+  ].forEach((id) => {
+    elements[id] = { textContent: "", value: "", style: {} };
+  });
   const context = createContext(
     [
-      extractFunction(stockLedgerSource, "isStockRecordOnly"),
+      extractFunction(salesSource, "_firstSalePrice"),
       extractFunction(salesSource, "openSellShoeModal"),
     ],
     {
-      dbGet: async () => item,
-      getShoeSizes: async () => [size],
+      dbGet: async () => ({
+        id: 8,
+        code: "SHOE-1",
+        name: "Sample shoe",
+        type: "Footwear",
+        sellPrice: 1000,
+        sellPriceMin: 900,
+        buyPrice: 500,
+      }),
+      getShoeSizes: async () => [
+        {
+          id: 21,
+          size: 42,
+          sellPrice: 1200,
+          sellPriceMin: 800,
+          buyPrice: 600,
+        },
+      ],
       readableStockQty: async () => 3,
-      openQuickSell: (...args) => {
-        quickSellArgs = args;
-      },
-      toast() {},
+      getTypeObj: () => ({ emoji: "S", color: "red" }),
+      document: { getElementById: (id) => elements[id] || null },
+      _toggleSmBuyField() {},
+      _showSellFormPage() {},
+      updateSellModal() {},
+      fmt: (value) => String(value),
+      currency: "KES",
     },
   );
 
   await context.openSellShoeModal(8, 42);
 
-  assert.deepEqual(JSON.parse(JSON.stringify(quickSellArgs)), [
-    item,
-    "",
-    size,
-    3,
-  ]);
-});
-
-test("Record Only footwear sales preserve that size's stock", async () => {
-  const item = {
-    id: 8,
-    code: "SHOE-1",
-    name: "Sample shoe",
-    type: "Footwear",
-    isShoe: true,
-    isRecord: false,
-    qty: 6,
-  };
-  const size = {
-    id: 21,
-    itemId: 8,
-    itemCode: "SHOE-1",
-    size: 42,
-    isRecord: true,
-    qty: 3,
-    sellPrice: 1200,
-    buyPrice: 600,
-  };
-  const fields = {
-    "confirm-sale-btn": {},
-    "sm-qty": { value: "2" },
-    "sm-actual": { value: "" },
-    "sm-buy": { value: "" },
-    "quick-sell-payment": { value: "cash" },
-    "quick-sell-page": { hidden: true },
-    "sales-main-view": { hidden: false },
-    "sell-search": { value: "" },
-    "sell-results": { innerHTML: "" },
-  };
-  let persisted = null;
-  const messages = [];
-  const context = createContext(
-    [
-      extractFunction(stockLedgerSource, "isStockRecordOnly"),
-      extractFunction(salesSource, "confirmSaleUnlocked"),
-    ],
-    {
-      currentSellItemId: item.id,
-      _isShoeSale: true,
-      _sellShoeSize: size,
-      _overlay: { show() {}, hide() {} },
-      document: { getElementById: (id) => fields[id] || null },
-      requireCurrentOpenDay: async () => "2026-12-16",
-      dbGet: async () => item,
-      getShoeSizes: async () => [size],
-      _firstSalePrice: (...values) =>
-        values.find(
-          (value) =>
-            value !== null &&
-            value !== undefined &&
-            value !== "" &&
-            Number.isFinite(Number(value)),
-        ),
-      readableStockQty: async (currentSize) => currentSize.qty,
-      Validate: { fail() {}, stock: () => true },
-      _validateLedgerTender: async () => true,
-      stableSaleFbId: () => "sale-8",
-      persistSaleAtomically: async (record) => {
-        persisted = {
-          ...record,
-          item: { ...record.item },
-          sale: { ...record.sale },
-        };
-      },
-      currentUser: null,
-      window: {},
-      closeSellModal() {},
-      closeSheet() {},
-      closeShoeSizeActions() {},
-      showPage() {},
-      fmt: String,
-      toast(message) {
-        messages.push(message);
-      },
-      showSaleSuccess() {},
-      refreshSalesAfterSave() {},
-      console: {
-        error(_label, error) {
-          messages.push(error?.message || String(error));
-        },
-      },
-    },
-  );
-
-  await context.confirmSaleUnlocked();
-
-  assert.ok(persisted, messages.join("; "));
-  assert.equal(persisted.sale.isRecord, true);
-  assert.equal(persisted.delta, 0);
-  assert.equal(persisted.shoeSize, null);
-  assert.equal(persisted.item.qty, 6);
-  assert.equal(size.qty, 3);
+  assert.equal(elements["sm-sell"].textContent, "1200");
+  assert.equal(elements["sm-price-min-val"].textContent, "800");
+  assert.equal(elements["sm-price-range"].style.display, "block");
 });
 
 test("history totals count missing costs and profits as unavailable", () => {
@@ -1249,7 +1115,6 @@ test("history totals count missing costs and profits as unavailable", () => {
     [
       extractFunction(salesSource, "_histSalesTotals"),
       extractFunction(salesSource, "_histUnavailableLabel"),
-      extractFunction(salesSource, "_saleIsCancelled"),
     ],
     {
       _saleQuantity: (sale) => Number(sale.qty) || 0,
@@ -1264,7 +1129,6 @@ test("history totals count missing costs and profits as unavailable", () => {
   const totals = context._histSalesTotals([
     { qty: 1, actualPrice: 10, buyPrice: null, profit: null },
     { qty: 2, actualPrice: 20, buyPrice: 5, profit: "" },
-    { qty: 50, actualPrice: 100, buyPrice: 10, profit: 4500, cancelled: true },
   ]);
 
   assert.equal(totals.unknownCost, 1);
@@ -1273,136 +1137,4 @@ test("history totals count missing costs and profits as unavailable", () => {
     context._histUnavailableLabel(totals.unknownProfit),
     "Unavailable for 2 sales",
   );
-});
-
-test("sales history resolves merged child sales to the active mother for reports", () => {
-  const context = createContext(
-    [extractFunction(salesSource, "_resolveSaleReportItem")],
-    {},
-  );
-  const items = [
-    { id: 1, code: "MOTHER", name: "Current item", status: "active" },
-    {
-      id: 2,
-      code: "CHILD",
-      name: "Old item name",
-      status: "merged",
-      mergedIntoId: 1,
-    },
-  ];
-
-  assert.equal(
-    context._resolveSaleReportItem({ itemId: 2, itemCode: "CHILD" }, items).id,
-    1,
-  );
-  assert.equal(
-    context._resolveSaleReportItem(
-      { itemCode: "OLD-CODE" },
-      [{ ...items[0], aliases: [{ code: "OLD-CODE", name: "Old item" }] }],
-    ).id,
-    1,
-  );
-});
-
-test("tracked sales reconcile missing baselines and reject overselling atomically", async () => {
-  async function persist({ stock, moves, delta }) {
-    const writes = [];
-    let aborted = false;
-    let completionScheduled = false;
-    let tx;
-    const request = (result) => {
-      const current = {};
-      queueMicrotask(() =>
-        current.onsuccess?.({ target: { result } }),
-      );
-      return current;
-    };
-    const store = (name) => ({
-      add: () => request(18),
-      get: () => request(name === "items" ? { id: 8, qty: stock } : null),
-      put(record) {
-        writes.push({ store: name, record: { ...record } });
-        if (!completionScheduled) {
-          completionScheduled = true;
-          setTimeout(() => tx.oncomplete?.(), 0);
-        }
-        return {};
-      },
-      index: () => ({ getAll: () => request(moves) }),
-    });
-    const context = vm.createContext({
-      _dbReady: () => true,
-      _appDbReady: false,
-      _syncOutboxEnabled: () => false,
-      _stockMoveItemKeys: (itemId) => [String(itemId)],
-      _syncClient: () => "test",
-      _nextHlc: () => ({ wall: 1, counter: 0, clientId: "test" }),
-      _notifySyncLocalChange() {},
-      isStockRecordOnly: (item) => Boolean(item?.isRecord),
-      console,
-      setTimeout,
-      queueMicrotask,
-      db: {
-        objectStoreNames: {
-          contains: (name) =>
-            ["items", "sales", "stock_moves"].includes(name),
-        },
-        transaction() {
-          tx = {
-            objectStore: (name) => store(name),
-            abort() {
-              aborted = true;
-              setTimeout(() => tx.onabort?.(), 0);
-            },
-          };
-          return tx;
-        },
-      },
-    });
-    vm.runInContext(
-      [
-        extractFunction(stockLedgerSource, "_saleStockMoveId"),
-        "function stableSaleFbId(sale) { return sale.fbId; }",
-        "function _prepareSyncRecord() {}",
-        "function _queueRecord() { return {}; }",
-        "function _syncUuid() { return 'mutation'; }",
-        extractFunction(salesServiceSource, "persistSaleAtomically"),
-      ].join("\n"),
-      context,
-    );
-
-    try {
-      await context.persistSaleAtomically({
-        item: { id: 8, qty: Math.max(0, stock + delta), isRecord: false },
-        sale: { fbId: "sale-test", qty: -delta },
-        delta,
-      });
-      return { writes, aborted, rejected: false };
-    } catch (error) {
-      return { writes, aborted, rejected: true, error };
-    }
-  }
-
-  const firstSale = await persist({ stock: 1, moves: [], delta: -1 });
-  assert.equal(firstSale.rejected, false);
-  assert.equal(
-    firstSale.writes.find((entry) => entry.store === "items").record.qty,
-    0,
-  );
-  assert.deepEqual(
-    firstSale.writes
-      .filter((entry) => entry.store === "stock_moves")
-      .map((entry) => entry.record.delta),
-    [1, -1],
-  );
-
-  const oversell = await persist({
-    stock: 1,
-    moves: [{ itemId: "8", sizeId: null, delta: 1 }],
-    delta: -2,
-  });
-  assert.equal(oversell.rejected, true);
-  assert.equal(oversell.aborted, true);
-  assert.match(oversell.error.message, /Only 1 in stock/);
-  assert.equal(oversell.writes.length, 0);
 });

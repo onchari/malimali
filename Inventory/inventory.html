@@ -13,7 +13,7 @@
           aria-selected="true"
           onclick="showInventoryTab('stock')"
         >
-          <i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> List
+          <i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Stock List
         </button>
         <button
           class="ops-tab"
@@ -23,7 +23,7 @@
           aria-selected="false"
           onclick="showInventoryTab('stock-control')"
         >
-          <i class="fa-solid fa-display" aria-hidden="true"></i> Control
+          <i class="fa-solid fa-display" aria-hidden="true"></i> Stock Control
         </button>
         <button
           class="ops-tab"
@@ -33,20 +33,7 @@
           aria-selected="false"
           onclick="showInventoryTab('wishlist')"
         >
-          <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Wishlist
-        </button>
-        <button
-          class="ops-tab inventory-duplicates-tab"
-          id="inventory-tab-duplicates"
-          type="button"
-          role="tab"
-          aria-selected="false"
-          hidden
-          onclick="showInventoryTab('duplicates')"
-        >
-          <i class="fa-solid fa-copy" aria-hidden="true"></i>
-          <span>Duplicates</span>
-          <span id="inventory-duplicates-tab-count" class="inventory-duplicates-count"></span>
+          <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Stock Wishlist
         </button>
       </div>
       <div id="inventory-stock-slot" class="ops-slot active"></div>
@@ -58,98 +45,6 @@
       </div>
       <div id="inventory-wishlist-slot" class="ops-slot"></div>
       <div id="inventory-add-slot" class="ops-slot"></div>
-      <div id="inventory-duplicates-slot" class="ops-slot">
-        <section class="inventory-duplicate-page" aria-labelledby="inventory-duplicates-title">
-          <div class="inventory-duplicate-page-heading">
-            <button type="button" class="inventory-duplicate-back" onclick="showInventoryTab('stock')">
-              <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to stock
-            </button>
-            <div>
-              <h2 id="inventory-duplicates-title">Duplicate items</h2>
-              <p>Confirm whether matches are duplicates, then choose a safe resolution.</p>
-            </div>
-            <button type="button" class="inventory-duplicate-action" onclick="exportDuplicateReviewReport()">
-              <i class="fa-solid fa-file-export" aria-hidden="true"></i> Export history
-            </button>
-            <button type="button" id="duplicate-manager-scan-button" class="inventory-duplicate-action" onclick="runDuplicateManagerScan()">
-              <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Scan now
-            </button>
-          </div>
-          <div id="duplicate-manager-progress" class="duplicate-manager-progress" role="status" aria-live="polite"></div>
-          <details id="duplicate-manager-settings-panel" class="duplicate-manager-settings" ontoggle="loadDuplicateManagerSettings(this.open)">
-            <summary>Duplicate scan settings</summary>
-            <form onsubmit="saveDuplicateManagerSettings(event)">
-              <div class="duplicate-manager-settings-grid">
-                <label>Batch size<input id="duplicate-setting-batch-size" type="number" min="100" max="5000" step="100"></label>
-                <label>Scan interval (minutes)<input id="duplicate-setting-interval" type="number" min="5" max="240" step="5"></label>
-                <label>Low confidence<input id="duplicate-setting-low" type="number" min="0" max="100"></label>
-                <label>Medium confidence<input id="duplicate-setting-medium" type="number" min="0" max="100"></label>
-                <label>High confidence<input id="duplicate-setting-high" type="number" min="0" max="100"></label>
-                <label>Very high confidence<input id="duplicate-setting-very-high" type="number" min="0" max="100"></label>
-                <label>Code weight<input id="duplicate-setting-weight-code" type="number" min="0" max="100"></label>
-                <label>Name weight<input id="duplicate-setting-weight-name" type="number" min="0" max="100"></label>
-                <label>Price weight<input id="duplicate-setting-weight-price" type="number" min="0" max="100"></label>
-                <label>Variant weight<input id="duplicate-setting-weight-variant" type="number" min="0" max="100"></label>
-                <label>Type weight<input id="duplicate-setting-weight-type" type="number" min="0" max="100"></label>
-                <label>Notes weight<input id="duplicate-setting-weight-notes" type="number" min="0" max="100"></label>
-                <label class="duplicate-manager-settings-wide">Generic names (comma separated)<input id="duplicate-setting-generic-names" type="text"></label>
-                <label class="duplicate-manager-settings-wide">Abbreviations (word=canonical, comma separated)<input id="duplicate-setting-abbreviations" type="text"></label>
-                <label class="duplicate-manager-settings-wide">Synonyms (word=word, comma separated)<input id="duplicate-setting-synonyms" type="text" placeholder="kisu=knife"></label>
-                <label class="duplicate-manager-settings-wide">Colours (comma separated)<input id="duplicate-setting-colours" type="text"></label>
-              </div>
-              <label class="duplicate-manager-settings-checkbox"><input id="duplicate-setting-show-low" type="checkbox"> Show low-confidence matches</label>
-              <div class="duplicate-manager-settings-actions">
-                <button type="submit" class="inventory-duplicate-action">Save and rescan</button>
-                <button type="button" class="inventory-duplicate-back" onclick="restoreDuplicateManagerDefaults()">Restore defaults</button>
-              </div>
-            </form>
-          </details>
-          <section id="inventory-operation-recovery" class="inventory-operation-recovery" hidden aria-live="polite"></section>
-          <div class="inventory-duplicate-filters" role="search" aria-label="Filter duplicate groups">
-            <label>Search name<input id="duplicate-filter-name" type="search" oninput="filterDuplicateReviewGroups()"></label>
-            <label>Code<input id="duplicate-filter-code" type="search" oninput="filterDuplicateReviewGroups()"></label>
-            <label>Status<select id="duplicate-filter-status" onchange="filterDuplicateReviewGroups()">
-              <option value="">All statuses</option>
-              <option value="check_mother">Check mother</option>
-              <option value="auto_selected">Auto-selected</option>
-            </select></label>
-            <label>Category<input id="duplicate-filter-category" type="search" oninput="filterDuplicateReviewGroups()"></label>
-            <label>Buy price from<input id="duplicate-filter-buy-min" type="number" min="0" oninput="filterDuplicateReviewGroups()"></label>
-            <label>to<input id="duplicate-filter-buy-max" type="number" min="0" oninput="filterDuplicateReviewGroups()"></label>
-          </div>
-          <div id="inventory-duplicates-list" aria-live="polite"></div>
-          <section class="inventory-unlinked-references">
-            <h3>Unlinked records</h3>
-            <div id="inventory-unlinked-list" aria-live="polite"></div>
-          </section>
-          <section class="inventory-duplicate-history">
-            <h3>Decision history</h3>
-            <div id="inventory-duplicate-history-list" aria-live="polite"></div>
-          </section>
-          <section class="inventory-archived-items">
-            <h3>Archived items</h3>
-            <div id="inventory-archived-list"></div>
-          </section>
-        </section>
-        <dialog id="duplicate-decision-dialog" class="duplicate-decision-dialog" aria-labelledby="duplicate-decision-title">
-          <div class="duplicate-decision-content">
-            <div class="duplicate-decision-heading">
-              <div>
-                <h2 id="duplicate-decision-title">Review duplicate group</h2>
-                <p id="duplicate-decision-description"></p>
-              </div>
-              <button type="button" class="duplicate-task-panel-close" onclick="closeDuplicateDecisionDialog()" aria-label="Close dialog">
-                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-              </button>
-            </div>
-            <div id="duplicate-decision-options"></div>
-            <div class="duplicate-decision-footer">
-              <button type="button" class="inventory-duplicate-back" onclick="closeDuplicateDecisionDialog()">Cancel</button>
-              <button type="button" class="inventory-duplicate-action duplicate-decision-continue" onclick="confirmDuplicateDecision()">Continue</button>
-            </div>
-          </div>
-        </dialog>
-      </div>
     </div>
 
     <!-- Stock list module mounted inside the Inventory tab. -->
@@ -161,12 +56,30 @@
       >
         <button
           type="button"
+          class="inventory-floating-action inventory-floating-action-sell"
+          title="Sell"
+          aria-label="Sell"
+          onclick="openSalesPage()"
+        >
+          <i class="fa-solid fa-cash-register" aria-hidden="true"></i>
+        </button>
+        <button
+          type="button"
           class="inventory-floating-action inventory-floating-action-add"
           title="Add Item"
           aria-label="Add Item"
           onclick="showInventoryTab('add')"
         >
           <i class="fa-solid fa-plus" aria-hidden="true"></i>
+        </button>
+        <button
+          type="button"
+          class="inventory-floating-action inventory-floating-action-scan"
+          title="Scan to Add"
+          aria-label="Scan to Add"
+          onclick="openPhotoImport()"
+        >
+          <i class="fa-solid fa-camera" aria-hidden="true"></i>
         </button>
       </div>
       <div id="stocklist-inventory-mount"></div>
@@ -521,10 +434,6 @@
                   <td id="rs-stock">-</td>
                 </tr>
                 <tr>
-                  <th scope="row">After restock</th>
-                  <td id="rs-after-stock">-</td>
-                </tr>
-                <tr>
                   <th scope="row">Buy</th>
                   <td id="rs-buy">-</td>
                 </tr>
@@ -785,31 +694,17 @@
           <div id="std-pricing-section" class="add-entry-pricing">
             <div class="add-entry-stock-row" id="f-stock-row">
               <div class="add-field" id="f-qty-field">
-                <div class="restock-qty-stepper">
-                  <button
-                    type="button"
-                    class="restock-qty-step"
-                    aria-label="Decrease restock quantity"
-                    onclick="adjustRestockQty('f-qty', -1)"
-                  >−</button>
-                  <input
-                    class="add-input add-mono"
-                    id="f-qty"
-                    type="number"
-                    placeholder="QTY (required)"
-                    min="0"
-                    inputmode="numeric"
-                    aria-label="Quantity in stock"
-                    oninput="updateProfitPreview(); updateRestockPreview()"
-                    required
-                  />
-                  <button
-                    type="button"
-                    class="restock-qty-step"
-                    aria-label="Increase restock quantity"
-                    onclick="adjustRestockQty('f-qty', 1)"
-                  >+</button>
-                </div>
+                <input
+                  class="add-input add-mono"
+                  id="f-qty"
+                  type="number"
+                  placeholder="QTY (required)"
+                  min="0"
+                  inputmode="numeric"
+                  aria-label="Quantity in stock"
+                  oninput="updateProfitPreview()"
+                  required
+                />
               </div>
               <div class="add-field">
                 <input id="f-unit" type="hidden" value="" />
@@ -998,78 +893,279 @@
      PAGE: ITEM DETAIL  (id="detail-sheet")
      Opens when a stock card is tapped.
      openSheet(id) in app.js populates all *id* elements.
-     Product summary, pricing, stock controls, editing, and sale actions.
+     Top: 400px photo area (pannable with touch, pinch-to-zoom).
+     Bottom: prices, stock counts, restock, edit, delete, and return.
      ============================================================== -->
     <div class="page app-detail-page" id="detail-sheet">
-      <div class="sheet app-detail-page-content detail-product-card">
-        <header class="detail-product-header">
-          <div class="detail-product-header-icon" aria-hidden="true">
-            <i class="fa-solid fa-cube"></i>
-          </div>
-          <h1>Product Details</h1>
+      <header class="add-hero app-detail-page-header">
+        <div class="add-hero-text">
+          <h1 class="add-hero-title">Item details</h1>
+        </div>
+        <button type="button" class="add-cancel-btn" onclick="closeSheet()">Back</button>
+      </header>
+      <div
+        class="sheet app-detail-page-content"
+        style="
+          padding: 0;
+          display: flex;
+          flex-direction: column;
+          max-height: 92vh;
+          overflow: hidden;
+        "
+      >
+        <!-- Handle -->
+        <div
+          class="sheet-handle"
+          style="
+            position: absolute;
+            top: 8px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 3;
+            flex-shrink: 0;
+          "
+        ></div>
+
+        <!-- ── Action strip: Edit (left) - X close (right) ─────── -->
+        <div
+          style="
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 10px 0;
+            flex-shrink: 0;
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            z-index: 10;
+          "
+        >
           <button
-            type="button"
-            class="detail-sheet-close"
+            class="btn-edit"
+            onclick="editItem()"
+            style="
+              background: rgba(0, 0, 0, 0.38);
+              color: white;
+              border: none;
+              border-radius: 6px;
+              font-size: 11px;
+              font-weight: 700;
+              padding: 5px 10px;
+              cursor: pointer;
+              font-family: var(--sans);
+            "
+          >
+            Edit
+          </button>
+          <button
             onclick="closeSheet()"
-            aria-label="Close product details"
+            style="
+              background: rgba(0, 0, 0, 0.38);
+              color: white;
+              border: none;
+              border-radius: 50%;
+              width: 32px;
+              height: 32px;
+              font-size: 18px;
+              font-weight: 700;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              line-height: 1;
+            "
           >
             <i class="fa-solid fa-xmark"></i>
           </button>
-        </header>
-        <div class="detail-product-scroll">
-          <div class="detail-product-hero">
+        </div>
+
+        <!-- ── Scrollable info panel ─────────────────────────────── -->
+        <div
+          style="
+            flex: 1;
+            overflow-y: auto;
+            padding: 0 0 20px;
+            -webkit-overflow-scrolling: touch;
+          "
+        >
+          <!-- Photo block - full width at top -->
+          <div
+            id="sh-photo-area-inner"
+            class="detail-photo-hero"
+            style="
+              width: 100%;
+              height: 200px;
+              position: relative;
+              background: var(--surface2);
+              overflow: hidden;
+              flex-shrink: 0;
+            "
+          >
             <div
-              id="sh-photo-area-inner"
-              class="detail-photo-hero detail-product-photo"
+              id="sh-photo-pan"
+              class="photo-viewport"
+              style="
+                display: none;
+                width: 100%;
+                height: 100%;
+                overflow: hidden;
+                touch-action: none;
+                position: absolute;
+                inset: 0;
+                z-index: 1;
+              "
             >
-              <div id="sh-photo-pan" class="photo-viewport" style="display: none">
-                <img
-                  id="sh-photo-img"
-                  src=""
-                  alt=""
-                  class="photo-pan-img"
-                  style="user-select: none; -webkit-user-drag: none"
-                />
-              </div>
-              <p
-                class="photo-pan-hint"
-                id="sh-photo-pan-hint"
-                style="display: none"
-              >
-                Pan - 2× full
-              </p>
-              <div id="sh-photo-fallback">
-                <span id="sh-icon"></span>
-              </div>
-              <div id="sh-out-badge">
-                <div>OUT OF STOCK - RESTOCK</div>
-              </div>
-              <button
-                id="sh-photo-btn"
-                onclick="triggerSheetPhotoUpload(event)"
-                aria-label="Change product photo"
-              >
-                <i class="fa-solid fa-camera"></i>
-              </button>
+              <img
+                id="sh-photo-img"
+                src=""
+                alt=""
+                class="photo-pan-img"
+                style="user-select: none; -webkit-user-drag: none"
+              />
             </div>
-            <div class="detail-product-main">
-              <h2 id="sh-name"></h2>
-              <div class="detail-product-sub">
-                <span id="sh-code"></span>
-                <span id="sh-size"></span>
-              </div>
-              <div class="detail-product-stock" id="sh-stock-badge">
-                <i class="fa-solid fa-cube" aria-hidden="true"></i>
-                <span id="sh-qty"></span>
-              </div>
-              <span id="sh-incomplete-badge" class="detail-incomplete-badge"
-                >Incomplete</span
+            <p
+              class="photo-pan-hint"
+              id="sh-photo-pan-hint"
+              style="display: none"
+            >
+              Pan - 2× full
+            </p>
+            <div
+              id="sh-photo-fallback"
+              style="
+                width: 100%;
+                height: 100%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 64px;
+              "
+            >
+              <span id="sh-icon"></span>
+            </div>
+            <div
+              id="sh-out-badge"
+              style="
+                display: none;
+                position: absolute;
+                inset: 0;
+                pointer-events: none;
+                overflow: hidden;
+              "
+            >
+              <div
+                style="
+                  position: absolute;
+                  top: 50%;
+                  left: 50%;
+                  transform: translate(-50%, -50%) rotate(-35deg);
+                  white-space: nowrap;
+                  font-size: 18px;
+                  font-weight: 900;
+                  color: white;
+                  background: rgba(192, 57, 43, 0.82);
+                  padding: 6px 24px;
+                  border-radius: 6px;
+                  letter-spacing: 1px;
+                "
               >
-              <span id="sh-type-badge" hidden></span>
+                OUT OF STOCK - RESTOCK
+              </div>
+            </div>
+            <div
+              id="sh-type-badge"
+              style="
+                position: absolute;
+                bottom: 8px;
+                left: 10px;
+                background: rgba(0, 0, 0, 0.45);
+                color: white;
+                font-size: 10px;
+                font-weight: 700;
+                padding: 3px 9px;
+                border-radius: 20px;
+                z-index: 2;
+                max-width: 55%;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+              "
+            ></div>
+            <button
+              id="sh-photo-btn"
+              onclick="triggerSheetPhotoUpload(event)"
+              style="
+                position: absolute;
+                bottom: 8px;
+                right: 10px;
+                background: rgba(0, 0, 0, 0.4);
+                color: white;
+                border: 1px solid rgba(255, 255, 255, 0.3);
+                border-radius: 6px;
+                font-size: 10px;
+                font-weight: 700;
+                padding: 4px 8px;
+                cursor: pointer;
+                z-index: 2;
+              "
+            >
+              <i class="fa-solid fa-camera"></i>
+            </button>
+            <div
+              style="
+                position: absolute;
+                top: 38px;
+                left: 0;
+                right: 0;
+                text-align: center;
+                padding: 0 10px;
+              "
+            >
+              <div
+                id="sh-code"
+                style="
+                  font-size: 17px;
+                  font-weight: 900;
+                  color: white;
+                  font-family: var(--mono);
+                  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+                  overflow: hidden;
+                  text-overflow: ellipsis;
+                  white-space: nowrap;
+                "
+              ></div>
+              <div
+                id="sh-name"
+                style="
+                  font-size: 12px;
+                  color: rgba(255, 255, 255, 0.8);
+                  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+                  overflow: hidden;
+                  text-overflow: ellipsis;
+                  white-space: nowrap;
+                  margin-top: 2px;
+                "
+              ></div>
+                <span
+                  id="sh-incomplete-badge"
+                  style="
+                    display: none;
+                    margin-top: 4px;
+                    padding: 2px 7px;
+                    border-radius: 999px;
+                    color: #fff7ed;
+                    background: #9a3412;
+                    font-size: 9px;
+                    font-weight: 800;
+                    letter-spacing: 0.04em;
+                    text-transform: uppercase;
+                  "
+                >Incomplete</span>
             </div>
           </div>
 
-          <!-- Footwear size grid is shown for the collection view. -->
+          <!-- SELL button - large, centre ─────────────────────────── -->
           <div
             id="sh-shoe-sizes"
             style="display: none; margin: 10px 12px 8px"
@@ -1090,43 +1186,49 @@
             "
           ></div>
 
-          <div id="sh-price-cols" class="detail-product-stats">
+          <!-- Prices & stock stats -->
+          <div
+            id="sh-price-cols"
+            style="
+              display: grid;
+              grid-template-columns: 1fr 1fr 1fr 1fr;
+              gap: 6px;
+              margin: 12px 12px 10px;
+            "
+          >
             <div class="sh-stat-box">
-              <i class="fa-solid fa-cart-shopping detail-stat-icon buying" aria-hidden="true"></i>
               <div class="sh-stat-lbl">Buying</div>
-              <div class="sh-stat-val muted">KES <span id="sh-buy"></span></div>
+              <div class="sh-stat-val muted" id="sh-buy"></div>
             </div>
             <div class="sh-stat-box">
-              <i class="fa-solid fa-tag detail-stat-icon selling" aria-hidden="true"></i>
               <div class="sh-stat-lbl">Selling</div>
-              <div class="sh-stat-val accent2">KES <span id="sh-sell"></span></div>
+              <div class="sh-stat-val accent2" id="sh-sell"></div>
             </div>
             <div class="sh-stat-box accent-bg">
-              <i class="fa-solid fa-chart-simple detail-stat-icon profit" aria-hidden="true"></i>
-              <div class="sh-stat-lbl">Profit</div>
-              <div class="sh-stat-val green">KES <span id="sh-profit"></span></div>
+              <div class="sh-stat-lbl">Stock</div>
+              <div class="sh-stat-val accent" id="sh-qty"></div>
             </div>
             <div class="sh-stat-box">
-              <i class="fa-solid fa-cube detail-stat-icon sold" aria-hidden="true"></i>
               <div class="sh-stat-lbl">Sold</div>
               <div class="sh-stat-val green" id="sh-sold">0</div>
             </div>
           </div>
 
+          <!-- Delete (left) - Restock (right) -->
           <div id="sh-action-row" class="detail-action-row">
             <button
               type="button"
               class="btn-del detail-action-btn"
               onclick="deleteItem()"
             >
-              <i class="fa-solid fa-trash" aria-hidden="true"></i><span>Delete</span>
+              <i class="fa-solid fa-trash"></i> Delete
             </button>
             <button
               type="button"
               class="detail-action-btn detail-action-restock"
               onclick="toggleRestock()"
             >
-              <i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i><span>Restock</span>
+              <i class="fa-solid fa-boxes-stacked"></i> Restock
             </button>
           </div>
 
@@ -1157,36 +1259,15 @@
                 aria-label="Sell price"
                 class="detail-restock-field"
               />
-              <div class="detail-restock-qty-stepper">
-                <button
-                  type="button"
-                  class="restock-qty-step"
-                  aria-label="Decrease restock quantity"
-                  onclick="adjustRestockQty('restock-qty', -1)"
-                >−</button>
-                <input
-                  id="restock-qty"
-                  type="number"
-                  min="1"
-                  placeholder="Qty to add"
-                  inputmode="numeric"
-                  aria-label="Restock quantity"
-                  class="detail-restock-field"
-                  oninput="updateRestockPreview()"
-                />
-                <button
-                  type="button"
-                  class="restock-qty-step"
-                  aria-label="Increase restock quantity"
-                  onclick="adjustRestockQty('restock-qty', 1)"
-                >+</button>
-              </div>
-            </div>
-            <div class="detail-restock-preview">
-              <span>Current stock</span>
-              <strong id="restock-current-stock">-</strong>
-              <span>After restock</span>
-              <strong id="restock-after-stock">-</strong>
+              <input
+                id="restock-qty"
+                type="number"
+                min="1"
+                placeholder="Qty to add"
+                inputmode="numeric"
+                aria-label="Restock quantity"
+                class="detail-restock-field"
+              />
             </div>
             <div class="detail-restock-actions">
               <button
@@ -1207,22 +1288,53 @@
             </div>
           </div>
 
-          <div class="detail-product-meta">
+          <div
+            style="
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              margin: 0 12px 10px;
+            "
+          >
             <span
               class="tag tag-cyan"
               id="sh-type"
+              style="
+                font-size: 10px;
+                padding: 2px 8px;
+                flex-shrink: 0;
+                max-width: 80px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+              "
             ></span>
             <div
               id="sh-code-large"
+              style="
+                font-size: 15px;
+                font-weight: 900;
+                font-family: var(--mono);
+                color: var(--text);
+                flex: 1;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+              "
             ></div>
-            <button type="button" class="btn-edit detail-meta-edit" onclick="editItem()" aria-label="Edit item details" title="Edit item details">
-              <i class="fa-solid fa-pen" aria-hidden="true"></i>
-            </button>
+            <span
+              class="tag tag-purple"
+              id="sh-size"
+              style="font-size: 10px; padding: 2px 8px; flex-shrink: 0"
+            ></span>
           </div>
 
+          <!-- Shoe size selector -->
+          <!-- hidden compat IDs -->
           <span id="sh-total" style="display: none"></span>
           <span id="sh-revenue" style="display: none"></span>
           <span id="sh-profit-made" style="display: none"></span>
+          <span id="sh-profit" style="display: none"></span>
 
           <div class="detail-sell-wrap">
             <button
@@ -1231,8 +1343,7 @@
               class="detail-sell-btn"
               onclick="openSellFromSheet()"
             >
-              <i class="fa-solid fa-bag-shopping" aria-hidden="true"></i>
-              <span id="sh-sell-label">SELL</span>
+              SELL
             </button>
           </div>
         </div>

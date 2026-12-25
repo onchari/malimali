@@ -21,6 +21,10 @@ function showSalesTab(tab) {
       console.error("[showSalesTab] stock list failed to render", error);
       toast("Inventory list could not be loaded: " + (error.message || "Unknown error"), "err");
     });
+    setTimeout(() => {
+      const el = document.getElementById("sell-search");
+      if (el) el.focus();
+    }, 150);
   } else {
     renderHistoryPage();
   }
@@ -135,34 +139,12 @@ async function _legacySearchSell() {
       results.innerHTML = "";
       return;
     }
-    if (item.status === "merged") {
-      const all = await dbAll("items");
-      item =
-        all.find(
-          (entry) =>
-            entry.status !== "merged" &&
-            entry.status !== "deleted" &&
-            (String(entry.id) === String(item.mergedIntoId || "") ||
-              (!!item.mergedInto &&
-                String(entry.fbId || "") === String(item.mergedInto))),
-        ) || null;
-      if (!item) {
-        toast("This product was merged but its mother could not be found.", "err");
-        return;
-      }
-      itemId = item.id;
-    }
-    if (item.status === "deleted") {
-      toast("This product is deleted and cannot be sold.", "err");
-      return;
-    }
     const items = await dbAll("items");
     const matched = items.filter(
       (i) =>
-        !i.archived &&
-        (String(i.name || "").toLowerCase().includes(q) ||
-          String(i.code || "").toLowerCase().includes(q) ||
-          String(i.size || "").toLowerCase().includes(q)),
+        i.name.toLowerCase().includes(q) ||
+        i.code.toLowerCase().includes(q) ||
+        (i.size || "").toLowerCase().includes(q),
     );
     if (!matched.length) {
       results.innerHTML =
@@ -367,13 +349,8 @@ async function _renderSellMatches(version) {
     const raw = input.value.trim();
     const query = _normaliseSellName(raw);
     if (query.length < 2) return;
-    const loadedItems =
+    const items =
       Array.isArray(allItems) && allItems.length ? allItems : await dbAll("items");
-    const items = loadedItems.filter(
-      (item) =>
-        !item.archived &&
-        !["merged", "deleted"].includes(item.status),
-    );
     if (version !== _sellSearchVersion || input.value.trim() !== raw) return;
     const itemScores = new Map();
     const itemById = new Map(items.map((item) => [String(item.id), item]));
@@ -432,8 +409,7 @@ async function _renderSellMatches(version) {
       const price = matchedSize
         ? matchedSize.sellPrice ?? item.sellPrice ?? item.sell ?? null
         : item.sellPrice ?? item.sell ?? null;
-      const recordOnly = isStockRecordOnly(item, matchedSize);
-      const quantity = recordOnly
+      const quantity = item.isRecord
         ? null
         : matchedSize
           ? await readableStockQty(matchedSize, matchedSize.id)
@@ -447,7 +423,7 @@ async function _renderSellMatches(version) {
         category,
         quantity,
         price,
-        recordOnly,
+        recordOnly: !!item.isRecord,
       });
     }
     if (version !== _sellSearchVersion || input.value.trim() !== raw) return;
@@ -542,8 +518,6 @@ function openQuickSell(item, typedName, sizeRec = null, availableQty = null) {
   setValue("quick-sell-size-id", sizeRec ? sizeRec.id : "");
   setValue("quick-sell-name", item ? item.name : typedName || "");
   setValue("quick-sell-payment", "cash");
-  setValue("quick-sell-deposit-holder", "");
-  updateQuickSellPaymentFields();
   setValue("quick-sell-qty", "1");
   const startingStockQty = item
     ? availableQty ?? sizeRec?.qty ?? item.qty ?? 0
@@ -565,7 +539,7 @@ function openQuickSell(item, typedName, sizeRec = null, availableQty = null) {
   const isRecordItem = item
     ? item.incomplete
       ? item.isRecord !== false
-    : isStockRecordOnly(item, sizeRec)
+      : !!item.isRecord
     : true;
   const saleQuantityField = document.getElementById("quick-sell-qty");
   if (saleQuantityField) {
@@ -750,75 +724,27 @@ function toggleQuickSellAddToInventory() {
 }
 window.toggleQuickSellAddToInventory = toggleQuickSellAddToInventory;
 
-function _normalizeDepositHolder(value) {
-  return String(value || "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .toLowerCase();
-}
-
-function updateQuickSellPaymentFields() {
-  const method =
-    document.getElementById("quick-sell-payment")?.value || "cash";
-  const holderField = document.getElementById(
-    "quick-sell-deposit-holder-field",
-  );
-  if (holderField) holderField.hidden = method !== "customer_deposit";
-}
-window.updateQuickSellPaymentFields = updateQuickSellPaymentFields;
-
-async function _validateLedgerTender(
-  paymentMethod,
-  amount,
-  currentSale = null,
-  depositHolder = "",
-) {
+async function _validateLedgerTender(paymentMethod, amount, currentSale = null) {
   if (!["customer_deposit", "voucher"].includes(paymentMethod)) return true;
-  if (paymentMethod === "voucher" && !currentSale) {
-    toast("Gift vouchers are not used in this business", "err");
-    return false;
-  }
-  if (
-    paymentMethod === "customer_deposit" &&
-    !_normalizeDepositHolder(depositHolder)
-  ) {
-    toast("Enter the customer deposit holder", "err");
-    return false;
-  }
   if (typeof window.getBusinessLedgerSnapshot !== "function") {
     toast("Ledger balance is unavailable; try again", "err");
     return false;
   }
   const balances = await window.getBusinessLedgerSnapshot();
-  const partyKey = _normalizeDepositHolder(depositHolder);
   const balanceKey =
-    paymentMethod === "customer_deposit" ? "customerDepositBalancesByParty" : "vouchers";
-  let available =
-    paymentMethod === "customer_deposit"
-      ? Math.max(
-          0,
-          Number(balances[balanceKey]?.[partyKey] || 0),
-        )
-      : Math.max(0, Number(balances[balanceKey] || 0));
+    paymentMethod === "customer_deposit" ? "customerDeposits" : "vouchers";
+  let available = Math.max(0, Number(balances[balanceKey] || 0));
   if (currentSale) {
     const previousAmount = Array.isArray(currentSale.paymentBreakdown)
       ? currentSale.paymentBreakdown.reduce(
-          (total, tender) => {
-            if (tender?.method !== paymentMethod) return total;
-            if (
-              paymentMethod === "customer_deposit" &&
-              _normalizeDepositHolder(
-                tender.party || tender.holder || currentSale.customerDepositHolder,
-              ) !== partyKey
-            )
-              return total;
-            return total + Math.max(0, Number(tender.amount) || 0);
-          },
+          (total, tender) =>
+            total +
+            (tender?.method === paymentMethod
+              ? Math.max(0, Number(tender.amount) || 0)
+              : 0),
           0,
         )
-      : currentSale.paymentMethod === paymentMethod &&
-          (paymentMethod !== "customer_deposit" ||
-            _normalizeDepositHolder(currentSale.customerDepositHolder) === partyKey)
+      : currentSale.paymentMethod === paymentMethod
         ? Number(
             currentSale.revenue ||
               _saleUnitPrice(currentSale) * _saleQuantity(currentSale) ||
@@ -831,7 +757,7 @@ async function _validateLedgerTender(
   if (Number(amount) > available) {
     toast(
       paymentMethod === "customer_deposit"
-        ? "This customer's deposit does not cover this sale"
+        ? "Customer deposits do not cover this sale"
         : "Gift card / voucher balance does not cover this sale",
       "err",
     );
@@ -861,9 +787,6 @@ async function submitQuickSell() {
   const itemIdRaw = document.getElementById("quick-sell-item-id")?.value || "";
   const paymentMethod =
     document.getElementById("quick-sell-payment")?.value || "cash";
-  const depositHolder = String(
-    document.getElementById("quick-sell-deposit-holder")?.value || "",
-  ).trim();
   const addToInventory =
     !!itemIdRaw ||
     !!document.getElementById("quick-sell-add-to-inventory")?.checked;
@@ -894,6 +817,7 @@ async function submitQuickSell() {
       "till",
       "credit",
       "customer_deposit",
+      "voucher",
     ].includes(paymentMethod)
   )
     return showError("Choose a valid payment method.");
@@ -929,10 +853,6 @@ async function submitQuickSell() {
     profit: buyPrice == null ? null : saleQty * (sellPrice - buyPrice),
     paymentMethod,
   };
-  if (paymentMethod === "customer_deposit") {
-    if (!depositHolder) return showError("Enter the customer deposit holder.");
-    sale.customerDepositHolder = depositHolder;
-  }
   const totalCost = buyPrice == null ? null : saleQty * buyPrice;
   if (
     !Number.isFinite(sale.revenue) ||
@@ -993,15 +913,7 @@ async function submitQuickSell() {
       await confirmSale();
       return;
     }
-    if (
-      !(await _validateLedgerTender(
-        paymentMethod,
-        sale.revenue,
-        null,
-        depositHolder,
-      ))
-    )
-      return;
+    if (!(await _validateLedgerTender(paymentMethod, sale.revenue))) return;
     const businessDate = await requireCurrentOpenDay();
     if (!businessDate) return;
     sale.businessDate = businessDate;
@@ -1048,13 +960,9 @@ function _toggleSmBuyField(currentBuy) {
 
 async function openSellModal(itemId) {
   try {
-    let item = await dbGet("items", itemId);
+    const item = await dbGet("items", itemId);
     if (!item) {
       toast("Warning: Item not found", "err");
-      return;
-    }
-    if (item.archived) {
-      toast("This item is archived and cannot be sold. Restore it from Duplicate review first.", "err");
       return;
     }
     const availableQty = item.isRecord ? 0 : await readableStockQty(item);
@@ -1074,15 +982,14 @@ async function openSellModal(itemId) {
   }
 }
 
-function closeSellModal(suppressNavigation = false) {
+function closeSellModal() {
   const modal = document.getElementById("sell-modal");
   const wasActive = modal?.classList.contains("active");
   currentSellItemId = null;
   _isShoeSale = false;
   _sellShoeItem = null;
   _sellShoeSize = null;
-  if (wasActive && !suppressNavigation)
-    showPage(window._sellFormReturnPage || "sell");
+  if (wasActive) showPage(window._sellFormReturnPage || "sell");
 }
 
 async function updateSellModal() {
@@ -1108,11 +1015,7 @@ async function updateSellModal() {
       buyRaw != null && Number.isFinite(buyRaw) && buyRaw >= 0
         ? buyRaw
         : buyOnRecord;
-    const recordOnly = isStockRecordOnly(
-      item,
-      _isShoeSale ? _sellShoeSize : null,
-    );
-    const maxStock = recordOnly
+    const maxStock = item.isRecord
       ? 999999
       : await readableStockQty(
           _isShoeSale && _sellShoeSize ? _sellShoeSize : item,
@@ -1243,12 +1146,6 @@ async function confirmSaleUnlocked() {
       _overlay.hide();
       return;
     }
-    if (["merged", "deleted"].includes(item.status)) {
-      toast("This product is no longer active. Search for its current mother.", "err");
-      closeSellModal();
-      _overlay.hide();
-      return;
-    }
     if (_isShoeSale && _sellShoeSize) {
       const currentSizes = await getShoeSizes(item.code);
       const currentSize = currentSizes.find(
@@ -1315,11 +1212,7 @@ async function confirmSaleUnlocked() {
       _overlay.hide();
       return;
     }
-    const recordOnly = isStockRecordOnly(
-      item,
-      _isShoeSale ? _sellShoeSize : null,
-    );
-    if (!recordOnly) {
+    if (!item.isRecord) {
       if (qty > maxQty) {
         Validate.fail(
           "Only " + maxQty + " in stock - cannot sell " + qty,
@@ -1389,9 +1282,6 @@ async function confirmSaleUnlocked() {
 
     const paymentMethod =
       document.getElementById("quick-sell-payment")?.value || "cash";
-    const depositHolder = String(
-      document.getElementById("quick-sell-deposit-holder")?.value || "",
-    ).trim();
     if (
       ![
         "cash",
@@ -1399,25 +1289,14 @@ async function confirmSaleUnlocked() {
         "till",
         "credit",
         "customer_deposit",
+        "voucher",
       ].includes(paymentMethod)
     ) {
       toast("Invalid payment method", "err");
       _overlay.hide();
       return;
     }
-    if (paymentMethod === "customer_deposit" && !depositHolder) {
-      toast("Enter the customer deposit holder", "err");
-      _overlay.hide();
-      return;
-    }
-    if (
-      !(await _validateLedgerTender(
-        paymentMethod,
-        revenue,
-        null,
-        depositHolder,
-      ))
-    ) {
+    if (!(await _validateLedgerTender(paymentMethod, revenue))) {
       _overlay.hide();
       return;
     }
@@ -1427,7 +1306,7 @@ async function confirmSaleUnlocked() {
       itemCode: item.code,
       itemName: item.name || item.code,
       itemType: item.type || "",
-      isRecord: recordOnly,
+      isRecord: Boolean(item.isRecord),
       itemSize:
         _isShoeSale && _sellShoeSize
           ? String(_sellShoeSize.size)
@@ -1440,9 +1319,6 @@ async function confirmSaleUnlocked() {
       profit,
       overridden: !isNaN(actualRaw) && actualRaw > 0 && actualRaw !== sellPrice,
       paymentMethod,
-      ...(paymentMethod === "customer_deposit"
-        ? { customerDepositHolder: depositHolder }
-        : {}),
       soldBy: currentUser ? currentUser.username : "system",
       businessDate,
       date: new Date().toISOString(),
@@ -1461,17 +1337,12 @@ async function confirmSaleUnlocked() {
     }
 
     // ── Deduct stock (skip for record-only items) ─────────────────
-    if (!recordOnly) {
+    if (!item.isRecord) {
       if (_isShoeSale && _sellShoeSize) {
         _sellShoeSize.qty = Math.max(0, (_sellShoeSize.qty || 0) - qty);
         _sellShoeSize.updatedAt = new Date().toISOString();
         const allSz = await getShoeSizes(item.code);
-        item.qty = allSz.reduce(
-          (total, size) =>
-            total +
-            (isStockRecordOnly(item, size) ? 0 : Number(size.qty || 0)),
-          0,
-        );
+        item.qty = allSz.reduce((t, s) => t + s.qty, 0);
         _sellShoeSize.qtyCache = Number(_sellShoeSize.qty || 0);
         item.qtyCache = Number(item.qty || 0);
       } else {
@@ -1488,9 +1359,9 @@ async function confirmSaleUnlocked() {
     sale.fbId = stableSaleFbId(sale);
     await persistSaleAtomically({
       item,
-      shoeSize: !recordOnly && _isShoeSale ? _sellShoeSize : null,
+      shoeSize: !item.isRecord && _isShoeSale ? _sellShoeSize : null,
       sale,
-      delta: recordOnly ? 0 : -qty,
+      delta: item.isRecord ? 0 : -qty,
       actor: currentUser ? currentUser.username : "system",
     });
 
@@ -1728,46 +1599,10 @@ function _histUnavailableLabel(count) {
   return `Unavailable for ${fmtN(count)} sale${count === 1 ? "" : "s"}`;
 }
 
-function _saleIsCancelled(sale) {
-  return !!sale && (sale.cancelled === true || sale.status === "cancelled");
-}
-
-function _resolveSaleReportItem(sale, items) {
-  const byId = new Map((items || []).map((item) => [String(item.id), item]));
-  let item = sale.itemId == null ? null : byId.get(String(sale.itemId));
-  if (!item && sale.itemCode) {
-    const code = String(sale.itemCode).toUpperCase().replace(/[^A-Z0-9]/g, "");
-    item = (items || []).find((candidate) => {
-      if (candidate.archived || ["merged", "deleted"].includes(candidate.status))
-        return false;
-      const codes = [
-        candidate.code,
-        ...(Array.isArray(candidate.aliases)
-          ? candidate.aliases.map((alias) =>
-              typeof alias === "string" ? "" : alias.code,
-            )
-          : []),
-      ]
-        .map((value) => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, ""))
-        .filter(Boolean);
-      return codes.includes(code);
-    });
-  }
-  const visited = new Set();
-  while (item?.status === "merged" && item.mergedIntoId != null) {
-    const id = String(item.id);
-    if (visited.has(id)) break;
-    visited.add(id);
-    const parent = byId.get(String(item.mergedIntoId));
-    if (!parent || ["merged", "deleted"].includes(parent.status)) break;
-    item = parent;
-  }
-  return item;
-}
-
 async function _renderHistoryPage(generation) {
   const today = todayDateStr();
-  allItems = await dbAll("items");
+  // Ensure allItems is fresh for inventory status badges
+  if (!allItems.length) allItems = await dbAll("items");
 
   const allSales = await dbAll("sales");
   if (generation !== _histRenderGeneration) return;
@@ -1794,9 +1629,6 @@ async function _renderHistoryPage(generation) {
   });
   Object.values(byDate).forEach((day) => {
     const totals = _histSalesTotals(day.sales);
-    day.transactionCount = day.sales.filter(
-      (sale) => !_saleIsCancelled(sale),
-    ).length;
     day.revenue = totals.sale;
     day.profit = totals.profit;
     day.cost = totals.buy;
@@ -1871,14 +1703,10 @@ async function _renderHistoryPage(generation) {
   const itemTotals = {};
   Object.values(byDate).forEach((day) =>
     day.sales.forEach((s) => {
-      if (_saleIsCancelled(s)) return;
-      const reportItem = _resolveSaleReportItem(s, allItems);
-      const key = reportItem
-        ? "item:" + String(reportItem.id)
-        : s.itemCode || s.itemName || "Item";
+      const key = s.itemCode || s.itemName || "Item";
       if (!itemTotals[key])
         itemTotals[key] = {
-          name: reportItem?.name || s.itemName || s.itemCode || "Item",
+          name: s.itemName || s.itemCode || "Item",
           qty: 0,
           profit: 0,
         };
@@ -1944,7 +1772,7 @@ async function _renderHistoryPage(generation) {
           : "";
       return `<tr class="hist-day-tr${rowCls}" onclick="expandHistDay('${safeId}')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();expandHistDay('${safeId}');}" style="cursor:pointer;">
       <td class="hdt-date">${label}${isBest ? " ★" : ""}</td>
-      <td class="hdt-num">${day.transactionCount ?? day.sales.length}</td>
+      <td class="hdt-num">${day.sales.length}</td>
       <td class="hdt-num">${fmtN(day.qty)}</td>
       <td class="hdt-num">${costTotal}</td>
       <td class="hdt-num">${_fmtNum(day.revenue)}</td>
@@ -2061,7 +1889,6 @@ window.sortHistTable = sortHistTable;
 function _histSalesTotals(sales) {
   return sales.reduce(
     (sum, sale) => {
-      if (_saleIsCancelled(sale)) return sum;
       const qty = _saleQuantity(sale);
       sum.transactions += 1;
       sum.qty += qty;
@@ -2152,7 +1979,6 @@ function _histTable(sales) {
 
   const detailRows = sorted
     .map((s, i) => {
-      const cancelled = _saleIsCancelled(s);
       const qty = _saleQuantity(s);
       const unitCost = _saleBuyPrice(s);
       const hasCost = unitCost != null;
@@ -2163,8 +1989,7 @@ function _histTable(sales) {
       const rawName =
         (s.itemName || s.itemCode || "Item") +
         (s.itemSize ? " · Sz " + s.itemSize : "") +
-        (qty > 1 ? " ×" + qty : "") +
-        (cancelled ? " · Cancelled" : "");
+        (qty > 1 ? " ×" + qty : "");
       const click = s.id ? `onclick="openSaleDetail(${s.id})"` : "";
       const profCls = !hasProfit ? "" : profit >= 0 ? "hp-pos" : "hp-neg";
       const inInv = allItems.some(
@@ -2177,13 +2002,13 @@ function _histTable(sales) {
         : '<span class="inv-circle inv-circle-missing" title="Not in inventory">✕</span>';
       // Row number: 1 = most recent (top), n = oldest (bottom)
       return (
-        `<tr class="hist-clickable-row${cancelled ? " hist-cancelled-row" : ""}" ${click}>` +
+        `<tr class="hist-clickable-row" ${click}>` +
         `<td class="hist-num">${i + 1}</td>` +
         `<td>${escapeHtml(rawName)}</td>` +
-        `<td>${cancelled ? "—" : hasCost ? _fmtNum(unitCost) : "N/A"}</td>` +
-        `<td>${cancelled ? "—" : hasCost ? _fmtNum(buy) : "N/A"}</td>` +
-        `<td>${cancelled ? "—" : _fmtNum(sell)}</td>` +
-        `<td class="${profCls}">${cancelled ? "—" : hasProfit ? _fmtNum(profit) : "N/A"}</td>` +
+        `<td>${hasCost ? _fmtNum(unitCost) : "N/A"}</td>` +
+        `<td>${hasCost ? _fmtNum(buy) : "N/A"}</td>` +
+        `<td>${_fmtNum(sell)}</td>` +
+        `<td class="${profCls}">${hasProfit ? _fmtNum(profit) : "N/A"}</td>` +
         `<td class="hist-td-chevron">${invBadge}</td>` +
         `</tr>`
       );
@@ -2404,108 +2229,6 @@ window.toggleHistDay = toggleHistDay;
 // SALE DETAIL SHEET
 // ══════════════════════════════════════════════════════════════════
 
-function updateSaleEditTenderFields() {
-  const payment = document.getElementById("sds-edit-payment");
-  const isSplit = Boolean(payment?.disabled);
-  const holderField = document.getElementById(
-    "sds-edit-deposit-holder-field",
-  );
-  const splitNote = document.getElementById("sds-edit-split-note");
-  if (holderField)
-    holderField.hidden = isSplit || payment?.value !== "customer_deposit";
-  if (splitNote) splitNote.hidden = !isSplit;
-}
-window.updateSaleEditTenderFields = updateSaleEditTenderFields;
-
-function _scaleSalePaymentBreakdown(breakdown, revenue) {
-  if (!Array.isArray(breakdown) || !breakdown.length) return null;
-  const targetCents = Math.round(Number(revenue) * 100);
-  const tenders = breakdown
-    .map((tender, index) => ({
-      tender,
-      index,
-      cents: Math.round(Number(tender?.amount) * 100),
-    }))
-    .filter(
-      ({ tender, cents }) =>
-        tender &&
-        typeof tender.method === "string" &&
-        Number.isSafeInteger(cents) &&
-        cents > 0,
-    );
-  const originalCents = tenders.reduce((total, tender) => total + tender.cents, 0);
-  if (
-    !Number.isSafeInteger(targetCents) ||
-    targetCents <= 0 ||
-    !Number.isSafeInteger(originalCents) ||
-    originalCents <= 0
-  )
-    return null;
-  const allocations = tenders.map((tender) => {
-    const exact = (targetCents * tender.cents) / originalCents;
-    return {
-      ...tender,
-      cents: Math.floor(exact),
-      remainder: exact - Math.floor(exact),
-    };
-  });
-  let remaining =
-    targetCents - allocations.reduce((total, tender) => total + tender.cents, 0);
-  allocations
-    .slice()
-    .sort(
-      (a, b) =>
-        b.remainder - a.remainder || a.index - b.index,
-    )
-    .slice(0, remaining)
-    .forEach((tender) => {
-      allocations.find((entry) => entry.index === tender.index).cents += 1;
-    });
-  return allocations
-    .filter((tender) => tender.cents > 0)
-    .map(({ tender, cents }) => ({
-      ...tender,
-      method: String(tender.method).toLowerCase(),
-      amount: cents / 100,
-    }));
-}
-
-async function _validateSalePaymentBreakdown(breakdown, currentSale) {
-  const groups = new Map();
-  for (const tender of breakdown || []) {
-    const method = String(tender.method || "").toLowerCase();
-    if (!["customer_deposit", "voucher"].includes(method)) continue;
-    const party =
-      method === "customer_deposit"
-        ? String(
-            tender.party ||
-              tender.holder ||
-              currentSale.customerDepositHolder ||
-              "",
-          ).trim()
-        : "";
-    const key = method + "::" + _normalizeDepositHolder(party);
-    groups.set(key, {
-      method,
-      party,
-      amount:
-        Number(groups.get(key)?.amount || 0) + Number(tender.amount || 0),
-    });
-  }
-  for (const tender of groups.values()) {
-    if (
-      !(await _validateLedgerTender(
-        tender.method,
-        tender.amount,
-        currentSale,
-        tender.party,
-      ))
-    )
-      return false;
-  }
-  return true;
-}
-
 async function openSaleDetail(saleId) {
   const sale = await dbGet("sales", saleId);
   if (!sale) {
@@ -2551,11 +2274,7 @@ async function openSaleDetail(saleId) {
     : "var(--muted)";
   document.getElementById("sds-date").textContent = dateStr;
 
-  const pm = (
-    Array.isArray(sale.paymentBreakdown) && sale.paymentBreakdown.length > 1
-      ? "split"
-      : sale.paymentMethod || "cash"
-  ).toUpperCase();
+  const pm = (sale.paymentMethod || "cash").toUpperCase();
   const pmBadge = document.getElementById("sds-payment-badge");
   pmBadge.textContent = pm;
   pmBadge.className =
@@ -2565,75 +2284,35 @@ async function openSaleDetail(saleId) {
   document.getElementById("sds-edit-qty").value = qty;
   document.getElementById("sds-edit-price").value = price;
   const pmSel = document.getElementById("sds-edit-payment");
-  const savedTenders = Array.isArray(sale.paymentBreakdown)
-    ? sale.paymentBreakdown.filter(
-        (tender) => tender && Number(tender.amount) > 0,
-      )
-    : [];
-  const isSplitTender = savedTenders.length > 1;
-  const hasLegacyVoucher =
-    sale.paymentMethod === "voucher" ||
-    savedTenders.some((tender) => tender.method === "voucher");
-  if (pmSel) {
-    const legacyVoucherOption = pmSel.querySelector(
-      'option[value="voucher"]',
-    );
-    if (legacyVoucherOption)
-      legacyVoucherOption.hidden = !hasLegacyVoucher;
-    pmSel.disabled = isSplitTender;
-    pmSel.value =
-      isSplitTender && sale.paymentMethod === "split"
-        ? savedTenders[0].method
-        : sale.paymentMethod || savedTenders[0]?.method || "cash";
-  }
-  const depositTender = savedTenders.find(
-    (tender) => tender.method === "customer_deposit",
-  );
-  const depositHolderInput = document.getElementById(
-    "sds-edit-deposit-holder",
-  );
-  if (depositHolderInput)
-    depositHolderInput.value =
-      sale.customerDepositHolder ||
-      depositTender?.party ||
-      depositTender?.holder ||
-      "";
-  updateSaleEditTenderFields();
+  if (pmSel) pmSel.value = sale.paymentMethod || "cash";
 
-  const isCancelled = _saleIsCancelled(sale);
-  const canMutate = !isCancelled && canMutateSale(sale);
-  const canEdit = !isCancelled && _canEditSale(currentUser, canMutate);
+  const canMutate = canMutateSale(sale);
+  const canEdit = _canEditSale(currentUser, canMutate);
   const editButton = document.getElementById("sds-edit-btn");
   const deleteButton = document.getElementById("sds-delete-btn");
   const addButton = document.getElementById("sds-add-btn");
   if (editButton) {
     editButton.style.display = "flex";
-    editButton.disabled = !canEdit;
-    editButton.style.opacity = canEdit ? "1" : "0.5";
-    editButton.style.cursor = canEdit ? "pointer" : "not-allowed";
+    editButton.disabled = false;
+    editButton.style.opacity = "1";
+    editButton.style.cursor = "pointer";
     editButton.title = canEdit
       ? "Edit this sale"
-      : isCancelled
-        ? "Cancelled sales cannot be edited"
-        : "Only Onchari can edit sales outside the open business day";
+      : "Only Onchari can edit sales outside the open business day";
   }
   if (deleteButton) {
     deleteButton.style.display = "flex";
-    deleteButton.disabled = !canMutate;
-    deleteButton.style.opacity = canMutate ? "1" : "0.5";
-    deleteButton.style.cursor = canMutate ? "pointer" : "not-allowed";
+    deleteButton.disabled = false;
+    deleteButton.style.opacity = "1";
+    deleteButton.style.cursor = "pointer";
     deleteButton.title = canMutate
       ? "Delete or void this sale"
-      : isCancelled
-        ? "This sale is already cancelled"
-        : "Deletion is restricted until the business day is open and an authorized account is signed in";
+      : "Deletion is restricted until the business day is open and an authorized account is signed in";
   }
   if (addButton) {
     addButton.style.display = "flex";
-    addButton.disabled = isCancelled || !!linkedItem;
-    addButton.title = isCancelled
-      ? "Cancelled sales cannot be added to inventory"
-      : linkedItem
+    addButton.disabled = false;
+    addButton.title = linkedItem
       ? "This sale is already linked to inventory"
       : "Add this sale to inventory";
   }
@@ -2770,10 +2449,6 @@ async function saveSaleEdit() {
       toast("Sale not found", "err");
       return;
     }
-    if (_saleIsCancelled(sale)) {
-      toast("Cancelled sales cannot be edited.", "err");
-      return;
-    }
     const lockId = sale.itemId == null ? "unlinked:" + id : sale.itemId;
     await withSaleLock(lockId, () => _saveSaleEditUnlocked(id));
   } catch (error) {
@@ -2796,8 +2471,7 @@ async function _saveSaleEditUnlocked(id) {
     const priceInput = document.getElementById("sds-edit-price").value;
     const qty = Number(qtyInput);
     const price = Number(priceInput);
-    const selectedPm =
-      document.getElementById("sds-edit-payment").value || "cash";
+    const pm = document.getElementById("sds-edit-payment").value || "cash";
     if (!Number.isInteger(id) || id <= 0) {
       toast("Sale record not found", "err");
       return;
@@ -2810,18 +2484,7 @@ async function _saveSaleEditUnlocked(id) {
       toast("Price must be greater than zero", "err");
       return;
     }
-    const sale = await dbGet("sales", id);
-    if (!sale) {
-      toast("Sale not found", "err");
-      return;
-    }
-    const isSplitTender =
-      Array.isArray(sale.paymentBreakdown) && sale.paymentBreakdown.length > 1;
-    const pm = isSplitTender
-      ? sale.paymentMethod || "split"
-      : selectedPm;
     if (
-      !isSplitTender &&
       ![
         "cash",
         "mpesa",
@@ -2832,6 +2495,12 @@ async function _saveSaleEditUnlocked(id) {
       ].includes(pm)
     ) {
       toast("Invalid payment method", "err");
+      return;
+    }
+
+    const sale = await dbGet("sales", id);
+    if (!sale) {
+      toast("Sale not found", "err");
       return;
     }
     const canEditOpenSale = canMutateSale(sale);
@@ -2846,12 +2515,7 @@ async function _saveSaleEditUnlocked(id) {
       ? await _getOnchariSaleBusinessDay(sale)
       : null;
 
-    let item = sale.itemId == null ? null : await dbGet("items", sale.itemId);
-    if (item?.status === "merged") {
-      if (typeof window.resolveMergedInventoryItem !== "function")
-        throw new Error("The current mother for this sale is unavailable.");
-      item = await window.resolveMergedInventoryItem(item);
-    }
+    const item = sale.itemId == null ? null : await dbGet("items", sale.itemId);
     const saleSize = sale.itemSize || sale.size;
     const size =
       item?.isShoe && saleSize
@@ -2883,44 +2547,7 @@ async function _saveSaleEditUnlocked(id) {
       toast("Sale totals are too large to record", "err");
       return;
     }
-    const depositHolder = String(
-      document.getElementById("sds-edit-deposit-holder")?.value || "",
-    ).trim();
-    let scaledBreakdown = null;
-    if (isSplitTender) {
-      scaledBreakdown = _scaleSalePaymentBreakdown(
-        sale.paymentBreakdown,
-        revenue,
-      );
-      if (!scaledBreakdown) {
-        toast("The split payment amounts could not be recalculated", "err");
-        return;
-      }
-      scaledBreakdown = scaledBreakdown.map((tender) =>
-        tender.method === "customer_deposit" &&
-        !tender.party &&
-        !tender.holder &&
-        sale.customerDepositHolder
-          ? { ...tender, party: sale.customerDepositHolder }
-          : tender,
-      );
-      if (!(await _validateSalePaymentBreakdown(scaledBreakdown, sale)))
-        return;
-    } else {
-      if (pm === "customer_deposit" && !depositHolder) {
-        toast("Enter the customer deposit holder", "err");
-        return;
-      }
-      if (
-        !(await _validateLedgerTender(
-          pm,
-          revenue,
-          sale,
-          depositHolder,
-        ))
-      )
-        return;
-    }
+    if (!(await _validateLedgerTender(pm, revenue, sale))) return;
 
     const oldQty = _saleQuantity(sale);
     if (!Number.isInteger(oldQty) || oldQty < 1 || oldQty > 999999) {
@@ -2932,29 +2559,23 @@ async function _saveSaleEditUnlocked(id) {
       toast("The original shoe size could not be found", "err");
       return;
     }
-    const saleRecordOnly =
-      sale.isRecord == null
-        ? isStockRecordOnly(item, size)
-        : Boolean(sale.isRecord);
-    if (stockDelta < 0 && item && !saleRecordOnly) {
+    if (stockDelta < 0 && item && !item.isRecord) {
       const available = size
-        ? await readableStockQty({ ...size, isRecord: false }, size.id)
+        ? await readableStockQty(size, size.id)
         : await readableStockQty(item);
       if (-stockDelta > available) {
         toast("Not enough stock for the increased sale quantity", "err");
         return;
       }
     }
-    if (stockDelta !== 0 && item && !saleRecordOnly) {
+    if (stockDelta !== 0 && item && !item.isRecord) {
       if (size) {
         size.qty = Math.max(0, Number(size.qty || 0) + stockDelta);
         size.qtyCache = Number(size.qty);
         size.updatedAt = new Date().toISOString();
         const allSizes = await getShoeSizes(item.code);
         item.qty = allSizes.reduce(
-          (total, record) =>
-            total +
-            (isStockRecordOnly(item, record) ? 0 : Number(record.qty || 0)),
+          (total, record) => total + Number(record.qty || 0),
           0,
         );
       } else {
@@ -2991,29 +2612,8 @@ async function _saveSaleEditUnlocked(id) {
         sale.priceUsed,
       ) ?? price;
     sale.overridden = price !== sale.sellPrice;
-    if (isSplitTender) {
-      sale.paymentMethod = "split";
-      sale.paymentBreakdown = scaledBreakdown;
-      const depositParties = new Set(
-        scaledBreakdown
-          .filter((tender) => tender.method === "customer_deposit")
-          .map((tender) =>
-            String(
-              tender.party || tender.holder || sale.customerDepositHolder || "",
-            ).trim(),
-          )
-          .filter(Boolean),
-      );
-      if (depositParties.size === 1)
-        sale.customerDepositHolder = Array.from(depositParties)[0];
-      else if (!depositParties.size) delete sale.customerDepositHolder;
-    } else {
-      sale.paymentMethod = pm;
-      delete sale.paymentBreakdown;
-      if (pm === "customer_deposit")
-        sale.customerDepositHolder = depositHolder;
-      else delete sale.customerDepositHolder;
-    }
+    sale.paymentMethod = pm;
+    delete sale.paymentBreakdown;
     sale.priceUsed = price;
     sale.revenue = revenue;
     sale.profit = profit;
@@ -3024,13 +2624,12 @@ async function _saveSaleEditUnlocked(id) {
       : null;
     await persistSaleEditAtomically({
       item,
-      shoeSize: size && item && !saleRecordOnly ? size : null,
+      shoeSize: size && item && !item.isRecord ? size : null,
       sale,
-      delta: saleRecordOnly ? 0 : stockDelta,
+      delta: item?.isRecord ? 0 : stockDelta,
       actor: currentUser.username,
       monitorRows,
       businessDay: updatedBusinessDay,
-      editEventId: sale.updatedAt,
     });
     closeSaleDetailSheet();
     toast("Sale updated", "ok");
@@ -3121,17 +2720,12 @@ async function openSellShoeModal(itemId, size) {
       toast("Item not found", "err");
       return;
     }
-    if (item.archived) {
-      toast("This item is archived and cannot be sold. Restore it from Duplicate review first.", "err");
-      return;
-    }
     const sizes = await getShoeSizes(item.code);
     const sizeRec = sizes.find((entry) => String(entry.size) === String(size));
     const availableQty = sizeRec
       ? await readableStockQty(sizeRec, sizeRec.id)
       : 0;
-    const recordOnly = isStockRecordOnly(item, sizeRec);
-    if (!sizeRec || (!recordOnly && availableQty <= 0)) {
+    if (!sizeRec || availableQty <= 0) {
       toast("Size " + size + " is out of stock", "err");
       return;
     }

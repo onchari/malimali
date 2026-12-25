@@ -5,10 +5,6 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
-const stockLedgerSource = fs.readFileSync(
-  path.join(root, "Inventory", "stock-ledger.js"),
-  "utf8",
-);
 
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
@@ -73,9 +69,6 @@ function loadLedgerModel(source) {
   );
   const context = vm.createContext({});
   context.fmtN = (value) => String(value);
-  context.todayDateStr = () => "2026-12-23";
-  context.toast = () => {};
-  context.escapeHtml = (value) => String(value);
   vm.runInContext(
     [
       extractFunction(historySource, "_historyDateOffset"),
@@ -84,21 +77,17 @@ function loadLedgerModel(source) {
       extractFunction(historySource, "_historySaleDate"),
       extractFunction(historySource, "_saleMatchesHistoryRange"),
       extractConstDeclaration(source, "BUSINESS_LEDGER_ACCOUNTS"),
-      'const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till", "pochi", "bank"]);',
+      'const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till"]);',
       extractConstDeclaration(source, "BUSINESS_LEDGER_LABELS"),
       extractConstDeclaration(source, "BUSINESS_LEDGER_CARD_INFO"),
-      extractFunction(stockLedgerSource, "isStockRecordOnly"),
       extractFunction(source, "businessLedgerEffects"),
       extractFunction(source, "_businessDaySalesTotals"),
       extractFunction(source, "businessLedgerPoolEffect"),
       extractFunction(source, "businessLedgerAccountEffect"),
       extractFunction(source, "businessLedgerAccountBalance"),
-      extractFunction(source, "normalizeBusinessLedgerParty"),
       extractFunction(source, "businessLedgerBalanceAnchors"),
       extractFunction(source, "businessLedgerLatestBalanceAnchor"),
       extractFunction(source, "businessLedgerAvailableFunds"),
-      extractFunction(source, "businessLedgerAccountBalances"),
-      extractFunction(source, "businessLedgerNetPosition"),
       extractFunction(source, "businessLedgerStockPurchaseSummary"),
       extractFunction(source, "businessLedgerFilters"),
       extractFunction(source, "businessLedgerEntryMatchesDirection"),
@@ -114,21 +103,12 @@ function loadLedgerModel(source) {
       extractFunction(source, "businessLedgerCardEntryRows"),
       "async " + extractFunction(source, "showBusinessLedgerCardEntries"),
       extractFunction(source, "bindBusinessLedgerSummaryActions"),
-      "async " + extractFunction(source, "setBusinessLedgerStockTracking"),
-      extractFunction(source, "openBusinessLedgerStockEntry"),
       extractFunction(source, "normalizeBusinessLedgerAccount"),
       extractFunction(source, "businessLedgerRecordedValue"),
-      extractFunction(stockLedgerSource, "stockQtyKey"),
-      extractFunction(stockLedgerSource, "stockSizeQtyKey"),
-      extractFunction(stockLedgerSource, "buildStockQuantitySnapshot"),
-      extractFunction(stockLedgerSource, "stockQuantityFromSnapshot"),
       extractFunction(source, "businessLedgerStockValue"),
-      extractFunction(source, "businessLedgerStockValuationAtDate"),
       extractFunction(source, "businessLedgerStockRetailValue"),
       extractFunction(source, "buildBusinessLedgerData"),
       "async " + extractFunction(source, "_computeFinanceMovement"),
-      "async " + extractFunction(source, "_reverseBusinessLedgerEntry"),
-      "async " + extractFunction(source, "saveBusinessLedgerBalances"),
     ].join("\n"),
     context,
   );
@@ -151,7 +131,7 @@ for (const appPath of [
     );
   });
 
-  test(`Business Ledger mounts the hidden cash flow form below the date financial summary in ${path.relative(root, appPath)}`, () => {
+  test(`Finances mounts the hidden cash flow form below the date financial summary in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
     const html = fs.readFileSync(
       path.join(root, "index.html"),
@@ -160,11 +140,7 @@ for (const appPath of [
     const makeNode = (children) => {
       const node = {
         children: children || [],
-        classList: {
-          add() {},
-          remove() {},
-          toggle() {},
-        },
+        classList: { add() {}, remove() {} },
         appendChild(child) {
           if (child.parentNode) {
             const previousIndex = child.parentNode.children.indexOf(child);
@@ -198,30 +174,18 @@ for (const appPath of [
     const dayPage = makeNode([summary, dayStepOpen, reconciledSection]);
     const ledgerPage = makeNode([entryPanel]);
     const financesSlot = makeNode([]);
-    const entrySlot = makeNode([]);
-    entrySlot.hidden = true;
-    entrySlot.querySelector = () => entryPanel;
-    const logSlot = makeNode([]);
-    logSlot.hidden = true;
     const elements = {
       "ops-finances-slot": financesSlot,
-      "finance-entry-slot": entrySlot,
-      "finance-log-slot": logSlot,
       "page-day": dayPage,
       "page-business-ledger": ledgerPage,
       "ledger-entry-panel": entryPanel,
       "day-cash-flow-form-slot": formSlot,
       "day-step-open": dayStepOpen,
       "day-step-reconciled": reconciledSection,
-      "finance-tab-ledger": { classList: { toggle() {} }, setAttribute() {} },
-      "finance-tab-day": { classList: { toggle() {} }, setAttribute() {} },
-      "finance-tab-entry": { classList: { toggle() {} }, setAttribute() {} },
-      "finance-tab-log": { classList: { toggle() {} }, setAttribute() {} },
     };
     const rendered = [];
     const context = vm.createContext({
       _operationsMounted: false,
-      _activeFinanceTab: "ledger",
       document: { getElementById: (id) => elements[id] || null },
       updateDayLiveStats: () => rendered.push("day"),
       renderDaySessionsList: () => {},
@@ -232,7 +196,6 @@ for (const appPath of [
     vm.runInContext(
       [
         extractFunction(source, "mountOperationsPage"),
-        extractFunction(source, "showFinanceTab"),
         extractFunction(source, "showOperationsTab"),
       ].join("\n"),
       context,
@@ -243,9 +206,10 @@ for (const appPath of [
     assert.deepEqual(financesSlot.children, [ledgerPage, dayPage]);
     assert.deepEqual(dayPage.children, [summary, dayStepOpen, reconciledSection]);
     assert.deepEqual(summary.children, [formSlot]);
-    assert.equal(entryPanel.parentNode, entrySlot);
-    assert.deepEqual(rendered, ["ledger"]);
-    assert.match(html, /<div class="stock-title">Finance<\/div>/);
+    assert.deepEqual(formSlot.children, [entryPanel]);
+    assert.equal(entryPanel.parentNode, formSlot);
+    assert.deepEqual(rendered, ["day", "ledger"]);
+    assert.match(html, /<div class="stock-title">Finances<\/div>/);
     assert.match(html, /id="ops-finances-slot"/);
     assert.ok(
       html.indexOf('id="ledger-summary-grid"') <
@@ -427,12 +391,9 @@ for (const appPath of [
             "day-opening-cash": "900",
             "day-opening-till": "6500",
             "day-opening-mpesa": "300",
-            "day-opening-pochi": "400",
-            "day-opening-bank": "500",
           }[id];
         },
-        moneyZero: (cash, till, mpesa, pochi, bank) =>
-          [cash, till, mpesa, pochi, bank].map(Number),
+        moneyZero: (cash, till, mpesa) => [cash, till, mpesa].map(Number),
       },
       Validate: { dayOpening: () => true },
       _saveDayRecon: (date, data) => saved.push({ date, data }),
@@ -456,14 +417,12 @@ for (const appPath of [
       "day-opening-cash",
       "day-opening-till",
       "day-opening-mpesa",
-      "day-opening-pochi",
-      "day-opening-bank",
     ]);
     assert.equal(saved[0].date, "2026-12-16");
     assert.equal(saved[0].data.step, "opening_locked");
     assert.deepEqual(
       JSON.parse(JSON.stringify(saved[0].data.opening)),
-      { cash: 900, till: 6500, mpesa: 300, pochi: 400, bank: 500, total: 8600 },
+      { cash: 900, till: 6500, mpesa: 300, total: 7700 },
     );
   });
 
@@ -602,7 +561,7 @@ for (const appPath of [
 
     assert.deepEqual(
       { ...flows },
-      { moneyIn: 240, moneyOut: 40, net: 200 },
+      { moneyIn: 195, moneyOut: 55, net: 140 },
     );
   });
 
@@ -799,8 +758,8 @@ for (const appPath of [
       }),
       Input: {
         money: (id) => (id === "cl-cash" ? "62" : "0"),
-        moneyZero: (cash, till, mpesa, pochi, bank) =>
-          [cash, till, mpesa, pochi, bank].map((value) => Number(value)),
+        moneyZero: (cash, till, mpesa) =>
+          [cash, till, mpesa].map((value) => Number(value)),
       },
       Validate: { dayClosingPhysical: () => true },
       _businessLedgerTotalsForDay: async () => ({
@@ -1001,10 +960,7 @@ for (const appPath of [
         { id: 2, name: "Record only", qty: 9, buyPrice: 5, isRecord: true },
         { id: 3, name: "Shoes", isShoe: true },
       ],
-      [
-        { itemId: 3, size: 42, qty: 2, buyPrice: 30 },
-        { itemId: 3, size: 43, qty: 5, buyPrice: 30, isRecord: true },
-      ],
+      [{ itemId: 3, size: 42, qty: 2, buyPrice: 30 }],
     );
 
     assert.equal(moneyIn.length, 3);
@@ -1018,9 +974,7 @@ for (const appPath of [
     assert.equal(customerDeposits[0].amount, 12);
     assert.equal(stockCost.length, 2);
     assert.equal(stockCost[0].amount, 40);
-    assert.equal(stockCost[0].itemId, 1);
     assert.equal(stockCost[1].amount, 60);
-    assert.equal(stockCost[1].itemId, 3);
   });
 
   test(`card details respect selected periods and direction where applicable in ${path.relative(root, appPath)}`, () => {
@@ -1100,55 +1054,12 @@ for (const appPath of [
     assert.deepEqual(moneyIn.map((row) => row.label), ["In-range income"]);
     assert.deepEqual(moneyOut, []);
     assert.deepEqual(
-      Array.from(availableFunds, (row) => row.label),
+      availableFunds.map((row) => row.label),
       ["Opening balance", "In-range income", "In-range expense"],
     );
     assert.deepEqual(
       customerCredit.map((row) => row.label),
       ["In-range customer credit"],
-    );
-  });
-
-  test(`Available Funds groups sales by day in ${path.relative(root, appPath)}`, () => {
-    const source = fs.readFileSync(appPath, "utf8");
-    const context = loadLedgerModel(source);
-    const saleEntry = (id, date, amount) => ({
-      id,
-      source: "sale",
-      ledgerType: "sale",
-      date,
-      label: "Sale",
-      amount,
-      cashEffect: amount,
-      poolEffect: amount,
-      accountingEffects: { cash: amount },
-    });
-    const rows = context.businessLedgerCardEntryRows(
-      "availableFunds",
-      {
-        entries: [
-          saleEntry("sale-1", "2027-12-26", 2000),
-          saleEntry("sale-2", "2027-12-26", 2466),
-          saleEntry("sale-3", "2027-12-27", 500),
-        ],
-        balanceAnchors: [],
-      },
-      [],
-      [],
-      {
-        period: "all",
-        historyRange: { from: null, to: "2027-12-27" },
-        today: "2027-12-27",
-      },
-    );
-    assert.deepEqual(
-      Array.from(rows, (row) =>
-        Array.from([row.date, row.label, row.amount]),
-      ),
-      [
-        ["2027-12-26", "Sales", 4466],
-        ["2027-12-27", "Sales", 500],
-      ],
     );
   });
 
@@ -1238,10 +1149,10 @@ for (const appPath of [
     assert.equal(data.taxesPayable, 3);
     assert.equal(data.equipment, 7);
     assert.equal(data.stockValue, 20);
-    assert.equal(data.netBusinessPosition, 152);
+    assert.equal(data.netBusinessPosition, 147);
   });
 
-  test(`Available Funds includes Cash, Till, Pochi, M-Pesa, and Bank and uses day opening balances as anchors in ${path.relative(root, appPath)}`, () => {
+  test(`Available Funds only includes Cash, Till, and M-Pesa and uses day opening balances as anchors in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
     const context = loadLedgerModel(source);
     const entry = (id, ledgerType, amount, date, account, extra = {}) => ({
@@ -1284,7 +1195,7 @@ for (const appPath of [
       ],
     );
 
-    assert.equal(data.currentBalance, 1715);
+    assert.equal(data.currentBalance, 1018);
     assert.equal(data.netBusinessPosition, 1715);
     assert.equal(
       context.businessLedgerAvailableFunds(
@@ -1320,105 +1231,6 @@ for (const appPath of [
       "2026-12-14",
     );
     assert.equal(summary.currentBalance, 150);
-  });
-
-  test(`Add balances records one audited override across all five accounts in ${path.relative(root, appPath)}`, async () => {
-    const source = fs.readFileSync(appPath, "utf8");
-    const context = loadLedgerModel(source);
-    const values = {
-      cash: "150",
-      till: "30",
-      pochi: "17",
-      mpesa: "30",
-      bank: "250",
-    };
-    const inputs = Object.fromEntries(
-      Object.entries(values).map(([account, value]) => [
-        "bs-balance-" + account,
-        { value },
-      ]),
-    );
-    const dialog = {
-      open: true,
-      close() {
-        this.open = false;
-      },
-    };
-    inputs["business-ledger-balances-dialog"] = dialog;
-    context.document = { getElementById: (id) => inputs[id] || null };
-    context.getBusinessLedgerSnapshot = async () => ({
-      accountBalances: {
-        cash: 100,
-        till: 40,
-        pochi: 5,
-        mpesa: 30,
-        bank: 200,
-      },
-    });
-    context.Validate = {
-      fail(message) {
-        throw new Error(message);
-      },
-    };
-    context.confirm = () => true;
-    context.currentUser = { username: "onchari" };
-    context.persistBusinessLedgerEntry = async (entry) => {
-      context.savedEntry = entry;
-    };
-    context.renderBusinessLedger = async () => {};
-    context.renderDashboard = () => {};
-    context.updateDayLiveStats = async () => {};
-    context.scheduleSync = () => {};
-    context.toast = () => {};
-
-    await context.saveBusinessLedgerBalances();
-
-    assert.equal(context.savedEntry.ledgerType, "account_balance_update");
-    assert.equal(context.savedEntry.amount, 122);
-    assert.equal(context.savedEntry.accountingEffects.cash, 102);
-    assert.deepEqual(
-      JSON.parse(JSON.stringify(context.savedEntry.accountAdjustments)),
-      { cash: 50, till: -10, pochi: 12, bank: 50 },
-    );
-    assert.equal(dialog.open, false);
-  });
-
-  test(`reversing a ledger entry negates account adjustments and swaps transfer accounts in ${path.relative(root, appPath)}`, async () => {
-    const source = fs.readFileSync(appPath, "utf8");
-    const context = loadLedgerModel(source);
-    const original = {
-      id: 8,
-      type: "ledger_entry",
-      ledgerType: "account_transfer",
-      amount: 20,
-      fromAccount: "cash",
-      toAccount: "bank",
-      accountAdjustments: { cash: -20, bank: 20 },
-      accountingEffects: { cash: 0, bank: 0 },
-    };
-    context.dbGet = async () => original;
-    context.dbAll = async () => [original];
-    context.confirm = () => true;
-    context.currentUser = { username: "onchari" };
-    context.todayDateStr = () => "2026-12-23";
-    context.persistBusinessLedgerEntry = async (entry) => {
-      context.savedEntry = entry;
-    };
-    context.renderBusinessLedger = async () => {};
-    context.renderDashboard = () => {};
-    context.updateDayLiveStats = async () => {};
-    context.scheduleSync = () => {};
-    context.toast = () => {};
-
-    await context._reverseBusinessLedgerEntry(8);
-
-    assert.deepEqual(
-      JSON.parse(JSON.stringify(context.savedEntry.accountAdjustments)),
-      { cash: 20, bank: -20 },
-    );
-    assert.equal(context.savedEntry.fromAccount, "bank");
-    assert.equal(context.savedEntry.toAccount, "cash");
-    assert.equal(context.savedEntry.reversalOf, 8);
   });
 
   test(`daily stocking totals include restocks and ledger stock purchases in ${path.relative(root, appPath)}`, () => {
@@ -1515,7 +1327,7 @@ for (const appPath of [
 
     const result = await context._computeFinanceMovement();
 
-    assert.equal(result.businessPool, 1170);
+    assert.equal(result.businessPool, 160);
     assert.equal(result.salesProfit, 60);
   });
 
@@ -1607,7 +1419,7 @@ for (const appPath of [
       elements.get("ledger-customer-deposits").textContent,
       "15",
     );
-    assert.equal(elements.get("ledger-net-position").textContent, "152");
+    assert.equal(elements.get("ledger-net-position").textContent, "147");
   });
 
   test(`ledger tracks non-cash balances and stock valuation in ${path.relative(root, appPath)}`, () => {
@@ -1625,157 +1437,6 @@ for (const appPath of [
         amount,
         adjustmentDirection,
       ),
-    });
-
-    test(`footwear stock valuation honors per-size Record Only mode in ${path.relative(root, appPath)}`, () => {
-      const source = fs.readFileSync(appPath, "utf8");
-      const context = loadLedgerModel(source);
-      const item = {
-        id: 8,
-        isShoe: true,
-        isRecord: true,
-        name: "Runner",
-        buyPrice: 100,
-        sellPrice: 200,
-      };
-      const shoeSizes = [
-        {
-          id: 81,
-          itemId: 8,
-          size: 41,
-          isRecord: false,
-          qty: 2,
-          buyPrice: 50,
-          sellPrice: 120,
-        },
-        {
-          id: 82,
-          itemId: 8,
-          size: 42,
-          isRecord: true,
-          qty: 3,
-          buyPrice: 75,
-          sellPrice: 150,
-        },
-      ];
-
-      assert.deepEqual(
-        { ...context.businessLedgerStockValue([item], shoeSizes) },
-        { value: 100, unknownCostCount: 0 },
-      );
-      assert.equal(context.businessLedgerStockRetailValue([item], shoeSizes), 240);
-      assert.deepEqual(
-        shoeSizes.map((size) =>
-          context.isStockRecordOnly(item, size),
-        ),
-        [false, true],
-      );
-    });
-
-    test("stock valuation prefers ledger quantities over stale cached quantities", () => {
-      const source = fs.readFileSync(appPath, "utf8");
-      const context = loadLedgerModel(source);
-      const item = {
-        id: 12,
-        isRecord: false,
-        qty: 9,
-        qtyCache: 99,
-        buyPrice: 4,
-        sellPrice: 10,
-      };
-      const quantities = new Map([[context.stockQtyKey(item.id), 3]]);
-
-      assert.deepEqual(
-        { ...context.businessLedgerStockValue([item], []) },
-        { value: 36, unknownCostCount: 0 },
-      );
-      assert.deepEqual(
-        {
-          ...context.businessLedgerStockValue([item], [], quantities),
-        },
-        { value: 12, unknownCostCount: 0 },
-      );
-      assert.equal(
-        context.businessLedgerStockRetailValue([item], [], quantities),
-        30,
-      );
-    });
-
-    test("current stock valuation derives quantity from stock movements", () => {
-      const source = fs.readFileSync(appPath, "utf8");
-      const context = loadLedgerModel(source);
-      const item = {
-        id: 13,
-        name: "Rice",
-        isRecord: false,
-        qty: 9,
-        qtyCache: 9,
-        buyPrice: 4,
-      };
-      const valuation = context.businessLedgerStockValuationAtDate(
-        [item],
-        [],
-        [
-          {
-            itemId: 13,
-            delta: 3,
-            reason: "restock",
-            businessDate: "2026-12-23",
-          },
-        ],
-        [],
-        "2026-12-23",
-      );
-
-      assert.equal(valuation.rows[0].quantity, 3);
-      assert.equal(valuation.value, 12);
-    });
-
-    test(`footwear tracking can be toggled per size without losing quantity in ${path.relative(root, appPath)}`, async () => {
-      const source = fs.readFileSync(appPath, "utf8");
-      const context = loadLedgerModel(source);
-      const item = { id: 8, code: "SHOE-1", isShoe: true, isRecord: false };
-      const size = {
-        id: 81,
-        itemId: 8,
-        itemCode: "SHOE-1",
-        size: 41,
-        isRecord: false,
-        qty: 5,
-      };
-      const records = { items: item, shoe_sizes: size };
-      context.dbGet = async (store) => records[store];
-      context.dbPut = async (store, record) => {
-        records[store] = record;
-      };
-      context.getShoeSizes = async () => [size];
-      context.fbSyncShoeSize = async () => {};
-      context.fbSyncItem = async () => {};
-      context.scheduleSync = () => {};
-      context.renderList = async () => {};
-      context.renderDashboard = async () => {};
-      context.updateHeader = () => {};
-      context.renderBusinessLedger = async () => {};
-      context.showBusinessLedgerCardEntries = async () => {};
-      context.toast = () => {};
-      context.console = { error() {} };
-      const toggle = {
-        checked: false,
-        disabled: false,
-        dataset: { stockItemId: "8", stockSizeId: "81" },
-      };
-
-      await context.setBusinessLedgerStockTracking(toggle);
-      assert.equal(size.isRecord, true);
-      assert.equal(size.qty, 5);
-      assert.equal(item.isRecord, false);
-      assert.equal(item.qty, 0);
-
-      toggle.checked = true;
-      await context.setBusinessLedgerStockTracking(toggle);
-      assert.equal(size.isRecord, false);
-      assert.equal(size.qty, 5);
-      assert.equal(item.qty, 5);
     });
     const data = context.buildBusinessLedgerData(
       [
@@ -1825,78 +1486,6 @@ for (const appPath of [
     assert.equal(
       data.entries.find((row) => row.id === "sale_1").direction,
       "memo",
-    );
-  });
-
-  test(`historical stock valuation reconstructs movements and flags dates before baselines in ${path.relative(root, appPath)}`, () => {
-    const source = fs.readFileSync(appPath, "utf8");
-    const context = loadLedgerModel(source);
-    const items = [
-      {
-        id: 1,
-        name: "Rice",
-        qty: 3,
-        buyPrice: 10,
-        createdAt: "2026-01-01",
-      },
-      {
-        id: 2,
-        name: "Sugar",
-        qty: 3,
-        buyPrice: 20,
-        createdAt: "2026-01-01",
-      },
-    ];
-    const stockMoves = [
-      {
-        itemId: 1,
-        delta: 5,
-        reason: "migrate",
-        source: "backfill",
-        createdAt: "2026-12-01T10:00:00.000Z",
-      },
-      {
-        itemId: 1,
-        delta: -2,
-        reason: "sale",
-        businessDate: "2026-12-10",
-        createdAt: "2026-12-10T10:00:00.000Z",
-      },
-      {
-        itemId: 2,
-        delta: 3,
-        reason: "migrate",
-        source: "backfill",
-        createdAt: "2026-12-07T10:00:00.000Z",
-      },
-    ];
-
-    const beforeSugarBaseline = context.businessLedgerStockValuationAtDate(
-      items,
-      [],
-      stockMoves,
-      [],
-      "2026-12-05",
-    );
-    assert.equal(beforeSugarBaseline.value, 50);
-    assert.equal(beforeSugarBaseline.unknownHistoryCount, 1);
-    assert.equal(beforeSugarBaseline.rows[0].quantity, 5);
-    assert.equal(beforeSugarBaseline.rows[1].quantity, null);
-
-    const afterBothBaselines = context.businessLedgerStockValuationAtDate(
-      items,
-      [],
-      stockMoves,
-      [],
-      "2026-12-11",
-    );
-    assert.equal(afterBothBaselines.value, 90);
-    assert.equal(afterBothBaselines.unknownHistoryCount, 0);
-    assert.deepEqual(
-      JSON.parse(
-        JSON.stringify(afterBothBaselines.rows.map((row) => row.quantity)),
-      ),
-      [3, 3],
     );
   });
 
@@ -1951,24 +1540,11 @@ for (const appPath of [
     );
 
     assert.equal(data.moneyIn, 120);
-    assert.equal(data.moneyOut, 0);
-    assert.equal(data.currentBalance, 120);
-    assert.equal(data.accountBalances.cash, 70, JSON.stringify(data.accountBalances));
+    assert.equal(data.moneyOut, 20);
+    assert.equal(data.currentBalance, 100);
+    assert.equal(data.accountBalances.cash, 70);
     assert.equal(data.accountBalances.mpesa, 30);
-    assert.deepEqual(
-      JSON.parse(
-        JSON.stringify(
-          data.entries
-            .filter((entry) => entry.ledgerType === "account_transfer")
-            .map((entry) => ({
-              fromAccount: entry.fromAccount,
-              toAccount: entry.toAccount,
-              amount: entry.amount,
-            })),
-        ),
-      ),
-      [{ fromAccount: "cash", toAccount: "bank", amount: 20 }],
-    );
+    assert.equal(data.accountBalances.bank, 20);
     assert.equal(data.stockValue, 50);
     assert.equal(data.customerReceivables, 30);
     assert.equal(data.entries.filter((row) => row.source === "sale").length, 4);
@@ -2147,20 +1723,6 @@ for (const appPath of [
         ["damages", "− Damages"],
         ["personal_usage", "− Personal Usage"],
         ["other_income", "+ Other"],
-        ["customer_deposit", "+ Customer deposit received"],
-        ["customer_deposit_applied", "− Customer deposit applied"],
-        ["customer_deposit_refund", "− Customer deposit refunded"],
-        ["equipment_purchase", "− Equipment purchased"],
-        ["equipment_contribution", "+ Owner contributed equipment"],
-        ["depreciation", "− Equipment depreciation"],
-        ["account_transfer", "Account transfer"],
-        ["cash_adjustment", "Cash-count adjustment"],
-        ["loan_received", "+ Loan received"],
-        ["loan_repayment", "− Loan repayment"],
-        ["supplier_advance", "− Supplier advance paid"],
-        ["supplier_payment", "− Supplier payable paid"],
-        ["tax_collected", "+ Tax collected"],
-        ["tax_remittance", "− Tax remittance"],
       ],
     );
   });
@@ -2189,7 +1751,7 @@ for (const appPath of [
     assert.equal(effect("other_income").income, 10);
   });
 
-  test(`Available Funds combines Cash, M-Pesa, Till, Pochi, and Bank movements in ${path.relative(root, appPath)}`, () => {
+  test(`Available Funds combines Cash, M-Pesa, and Till movements in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
     const context = loadLedgerModel(source);
     const entry = (id, ledgerType, amount, account, extra = {}) => ({
@@ -2415,8 +1977,8 @@ for (const appPath of [
       /Sales, credit payments, and inventory restocks are linked from their modules/,
     );
     assert.match(app, /const date = todayDateStr\(\);/);
-    assert.match(html, /id="ledger-party"/);
-    assert.match(html, /id="ledger-reference"/);
+    assert.doesNotMatch(html, /id="ledger-party"|id="ledger-reference"/);
+    assert.doesNotMatch(html, /Supplier \/ customer \/ reference|Receipt \/ reference number/);
     assert.match(html, /id="ops-finances-slot"/);
     assert.match(html, /class="[^"]*day-ledger-entry-panel/);
     assert.doesNotMatch(html, /Add Record|Record another business transaction/);
@@ -2438,28 +2000,29 @@ for (const appPath of [
     );
     const app = fs.readFileSync(appPath, "utf8");
     const filterPosition = html.indexOf('class="ledger-top-filters"');
-    const summaryPosition = html.indexOf('class="bs-dashboard"');
+    const summaryPosition = html.indexOf('id="ledger-summary-grid"');
     const entryPosition = html.indexOf('id="ledger-entry-panel"');
     assert.ok(filterPosition >= 0);
-    assert.ok(summaryPosition >= 0);
     assert.ok(filterPosition < summaryPosition);
     assert.ok(entryPosition >= 0);
-    assert.doesNotMatch(html, /<option value="today" selected>Today<\/option>/);
-    assert.match(html, /<option value="all" selected>All<\/option>/);
+    assert.match(html, /<option value="today" selected>Today<\/option>/);
+    assert.match(html, /class="ledger-filter-note"/);
     assert.doesNotMatch(
       html,
       /Transaction history|business-ledger-history-panel|business-ledger-list/,
     );
     assert.doesNotMatch(html, /id="ledger-filter-(?:all|in|out|memo)"/);
-    for (const id of [
-      "bs-funds",
-      "bs-stock",
-      "bs-receivables",
-      "bs-net-worth",
-    ])
+    const summaryOrder = [
+      "ledger-net",
+      "ledger-stock-value",
+      "ledger-receivables",
+      "ledger-net-position",
+    ];
+    for (const id of summaryOrder)
       assert.match(html, new RegExp(`id="${id}"`));
+    const summaryPositions = summaryOrder.map((id) => html.indexOf(`id="${id}"`));
+    assert.deepEqual(summaryPositions, [...summaryPositions].sort((a, b) => a - b));
     assert.match(html, /Available Funds/);
-    assert.match(html, /As at/);
     assert.doesNotMatch(html, /Cash Balance/);
     assert.doesNotMatch(html, /Supplier Payables|Customer Deposits Owed/);
     assert.doesNotMatch(
@@ -2472,17 +2035,7 @@ for (const appPath of [
       path.join(path.dirname(appPath), "app.css"),
       "utf8",
     );
-    assert.match(
-      css,
-      /\.ledger-history-controls \.add-select \{\s*width:\s*100px;[\s\S]*?height:\s*23px;[\s\S]*?font-size:\s*10px;/,
-    );
-    assert.match(
-      css,
-      /\.ledger-custom-range \.add-input \{\s*width:\s*100%;[\s\S]*?height:\s*23px;[\s\S]*?font-size:\s*10px;/,
-    );
-    assert.match(html, /class="bs-dashboard"/);
-    assert.match(html, /1\. Available Funds/);
-    assert.match(html, /2\. Inventory \/ Stock Position/);
+    assert.match(html, /<table id="ledger-summary-grid" class="ledger-summary-table"/);
     assert.match(
       html,
       /<details id="day-financial-summary" class="day-card day-overview-card">/,
@@ -2630,49 +2183,29 @@ for (const appPath of [
     assert.doesNotMatch(css, /#page-business-ledger > #ledger-entry-panel/);
     for (const key of [
       "availableFunds",
-      "otherAssets",
-      "liabilities",
-      "periodMovements",
+      "trackedStock",
+      "customerCredit",
+      "netPosition",
     ])
       assert.match(
         html,
         new RegExp(`showBusinessLedgerCardInfo\\('${key}'\\)`),
       );
-    assert.match(
-      html,
-      /showBusinessLedgerCardEntries\('trackedStock'\)/,
-    );
-    assert.match(html, /class="bs-dashboard"/);
-    assert.match(html, /class="bs-detail-grid"/);
-    assert.match(html, /bs-section-info/);
+    for (const key of [
+      "availableFunds",
+      "trackedStock",
+      "customerCredit",
+      "netPosition",
+    ])
+      assert.match(html, new RegExp(`data-ledger-card="${key}"`));
     assert.match(html, /<dialog id="business-ledger-info-dialog"/);
     assert.match(html, /id="business-ledger-info-calculation"/);
     assert.match(html, /id="business-ledger-info-entries"/);
-    assert.match(html, /id="business-ledger-info-view-entries"/);
-    assert.match(html, /id="ledger-stock-details-header"/);
-    assert.match(html, /Stock Cost details/);
-    assert.match(html, /id="ledger-stock-details-total-cost"/);
-    assert.match(html, /id="ledger-stock-details-item-count"/);
-    assert.match(html, /id="ledger-stock-details-unit-count"/);
-    assert.match(
-      html,
-      /aria-label="Information about Other Assets" onclick="showBusinessLedgerCardInfo\('otherAssets'\)"/,
-    );
-    assert.match(
-      html,
-      /aria-label="Information about Liabilities" onclick="showBusinessLedgerCardInfo\('liabilities'\)"/,
-    );
-    assert.match(
-      html,
-      /aria-label="Information about Other \/ Period Movements" onclick="showBusinessLedgerCardInfo\('periodMovements'\)"/,
-    );
   });
 
   test(`ledger card info opens the matching explanation in ${path.relative(root, appPath)}`, () => {
     const source = fs.readFileSync(appPath, "utf8");
     const context = loadLedgerModel(source);
-    const openedEntries = [];
-    context.showBusinessLedgerCardEntries = (key) => openedEntries.push(key);
     const elements = {
       "business-ledger-info-dialog": {
         open: false,
@@ -2681,19 +2214,15 @@ for (const appPath of [
         },
       },
       "business-ledger-info-title": { textContent: "" },
-      "business-ledger-info-calculation": { hidden: true, textContent: "" },
+      "business-ledger-info-calculation": { textContent: "" },
       "business-ledger-info-description": { textContent: "" },
       "business-ledger-info-entries": { hidden: false },
-      "business-ledger-info-view-entries": { hidden: true, onclick: null },
     };
     context.document = {
       getElementById: (id) => elements[id] || null,
     };
 
     const cardInfo = vm.runInContext("BUSINESS_LEDGER_CARD_INFO", context);
-    assert.match(cardInfo.otherAssets.calculation, /Customer receivables.*supplier advances.*equipment.*stock-cost adjustments/);
-    assert.match(cardInfo.liabilities.calculation, /Supplier debts.*customer deposits.*customer credit held.*loans.*taxes payable.*account overdrafts/);
-    assert.match(cardInfo.periodMovements.description, /period totals.*not current balances or profit/);
     for (const [key, info] of Object.entries(cardInfo)) {
       elements["business-ledger-info-dialog"].open = false;
       context.showBusinessLedgerCardInfo(key);
@@ -2703,60 +2232,16 @@ for (const appPath of [
         elements["business-ledger-info-calculation"].textContent,
         info.calculation,
       );
-      assert.equal(elements["business-ledger-info-calculation"].hidden, false);
       assert.equal(
         elements["business-ledger-info-description"].textContent,
         info.description,
       );
       assert.equal(elements["business-ledger-info-entries"].hidden, true);
-      assert.equal(
-        elements["business-ledger-info-view-entries"].hidden,
-        false,
-      );
-      elements["business-ledger-info-view-entries"].onclick();
     }
-    assert.deepEqual(openedEntries, Object.keys(cardInfo));
 
     assert.throws(
       () => context.showBusinessLedgerCardInfo("unknown"),
       /Unknown Business Ledger card information/,
-    );
-  });
-
-  test(`Available Funds counts split-tender sales once in ${path.relative(root, appPath)}`, () => {
-    const source = fs.readFileSync(appPath, "utf8");
-    const context = loadLedgerModel(source);
-    const splitTender = (id, income) => ({
-      id,
-      source: "sale",
-      sourceId: 44,
-      ledgerType: "sale",
-      date: "2027-12-26",
-      label: "Sale",
-      amount: income ? 4466 : 1000,
-      cashEffect: income ? 3466 : 0,
-      poolEffect: income ? 3466 : 0,
-      accountingEffects: { cash: income ? 3466 : 0, income },
-    });
-    const rows = context.businessLedgerCardEntryRows(
-      "availableFunds",
-      {
-        entries: [splitTender("sale-44-tender-1", 4466), splitTender("sale-44-tender-2", 0)],
-        balanceAnchors: [],
-      },
-      [],
-      [],
-      {
-        period: "all",
-        historyRange: { from: null, to: "2027-12-26" },
-        today: "2027-12-26",
-      },
-    );
-    assert.deepEqual(
-      Array.from(rows, (row) =>
-        Array.from([row.date, row.label, row.amount]),
-      ),
-      [["2027-12-26", "Sales", 4466]],
     );
   });
 
@@ -2771,15 +2256,9 @@ for (const appPath of [
         },
       },
       "business-ledger-info-title": { textContent: "" },
-      "business-ledger-info-calculation": { hidden: false, textContent: "" },
+      "business-ledger-info-calculation": { textContent: "" },
       "business-ledger-info-description": { textContent: "" },
       "business-ledger-info-entries": { hidden: true, innerHTML: "" },
-      "business-ledger-info-view-entries": { hidden: false },
-    };
-    let openCount = 0;
-    elements["business-ledger-info-dialog"].showModal = function () {
-      this.open = true;
-      openCount += 1;
     };
     context.dbAll = async (store) =>
       ({
@@ -2799,7 +2278,7 @@ for (const appPath of [
         customer_txns: [],
         items: [{ id: 1, name: "Rice", qty: 3, buyPrice: 10 }],
         shoe_sizes: [],
-      })[store] || [];
+      })[store];
     context.document = {
       getElementById: (id) => elements[id] || null,
     };
@@ -2825,11 +2304,7 @@ for (const appPath of [
       elements["business-ledger-info-title"].textContent,
       "Money In details",
     );
-    assert.equal(elements["business-ledger-info-calculation"].hidden, true);
-    assert.equal(
-      elements["business-ledger-info-description"].textContent,
-      "1 tracked entry — Transactions matching the selected period and direction.",
-    );
+    assert.equal(elements["business-ledger-info-calculation"].textContent, "1 entry");
     assert.match(elements["business-ledger-info-entries"].innerHTML, /\+30/);
     assert.match(
       elements["business-ledger-info-entries"].innerHTML,
@@ -2839,9 +2314,6 @@ for (const appPath of [
       elements["business-ledger-info-entries"].innerHTML,
       /<script>Rice<\/script>/,
     );
-    assert.equal(elements["business-ledger-info-view-entries"].hidden, true);
-    await context.showBusinessLedgerCardEntries("moneyIn");
-    assert.equal(openCount, 1);
   });
 
   test(`ledger summary table buttons open matching details in ${path.relative(root, appPath)}`, () => {
@@ -2867,32 +2339,11 @@ for (const appPath of [
     buttons.forEach((button) => button.onclick());
     assert.deepEqual(openedCards, ["availableFunds", "netPosition"]);
   });
-
-  test(`stock cost entries open their item details in ${path.relative(root, appPath)}`, () => {
-    const source = fs.readFileSync(appPath, "utf8");
-    const context = loadLedgerModel(source);
-    const openedIds = [];
-    let closed = false;
-    context.document = {
-      getElementById: () => ({
-        open: true,
-        close: () => {
-          closed = true;
-        },
-      }),
-    };
-    context.openSheet = (itemId) => openedIds.push(itemId);
-
-    context.openBusinessLedgerStockEntry("3");
-
-    assert.equal(closed, true);
-    assert.deepEqual(openedIds, [3]);
-  });
 }
 
 test("Production bulk conversion preserves stock and historical sale modes", async () => {
   const source = fs.readFileSync(
-    path.join(root, "plugins", "sync-core", "src", "sync-engine.js"),
+    path.join(root, "Sync_Core_plugin", "src", "sync-engine.js"),
     "utf8",
   );
   const stores = {
@@ -2945,7 +2396,7 @@ test("Production bulk conversion preserves stock and historical sale modes", asy
 
   await context.setAllProductionItemsUntracked();
 
-  assert.equal(pullOptions, undefined);
+  assert.equal(pullOptions.full, true);
   assert.equal(pushCount, 2);
   assert.equal(stores.items[0].isRecord, true);
   assert.equal(stores.items[0].qty, 8);
@@ -2961,7 +2412,7 @@ test("Production bulk conversion preserves stock and historical sale modes", asy
 
 test("Production bulk conversion cannot run from local Development", async () => {
   const source = fs.readFileSync(
-    path.join(root, "plugins", "sync-core", "src", "sync-engine.js"),
+    path.join(root, "Sync_Core_plugin", "src", "sync-engine.js"),
     "utf8",
   );
   let pushCount = 0;

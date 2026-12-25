@@ -175,17 +175,14 @@
           </label>
           <label class="add-field">
             <span class="add-label">Payment method</span>
-            <select class="add-select" id="quick-sell-payment" onchange="updateQuickSellPaymentFields()">
+            <select class="add-select" id="quick-sell-payment">
               <option value="cash">Cash</option>
               <option value="mpesa">M-Pesa</option>
               <option value="till">Till</option>
               <option value="credit">Credit</option>
               <option value="customer_deposit">Customer deposit</option>
+              <option value="voucher">Gift card / voucher</option>
             </select>
-          </label>
-          <label class="add-field" id="quick-sell-deposit-holder-field" hidden>
-            <span class="add-label">Customer deposit holder <span class="add-required">*</span></span>
-            <input class="add-input" id="quick-sell-deposit-holder" type="text" maxlength="80" autocomplete="off" />
           </label>
           <div class="add-field">
             <label class="add-label" for="quick-sell-buy">Buy price</label>
@@ -787,7 +784,6 @@
             <select
               id="sds-edit-payment"
               class="add-select"
-              onchange="updateSaleEditTenderFields()"
               style="width: 100%; margin-top: 4px"
             >
               <option value="cash">Cash</option>
@@ -795,16 +791,9 @@
               <option value="till">Till</option>
               <option value="credit">Credit</option>
               <option value="customer_deposit">Customer deposit</option>
-              <option value="voucher" hidden>Legacy voucher payment</option>
+              <option value="voucher">Gift card / voucher</option>
             </select>
           </div>
-          <label class="add-field" id="sds-edit-deposit-holder-field" hidden style="margin-bottom: 12px">
-            <span class="add-field-lbl">Customer deposit holder <span class="add-required">*</span></span>
-            <input id="sds-edit-deposit-holder" class="add-input" type="text" maxlength="80" autocomplete="off" />
-          </label>
-          <p id="sds-edit-split-note" class="add-hint" hidden style="margin: -4px 0 12px">
-            Split tender amounts will keep their existing proportions when the sale total changes.
-          </p>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
             <button
               class="btn-primary"

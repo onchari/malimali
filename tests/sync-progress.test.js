@@ -8,56 +8,28 @@ const appSource = fs.readFileSync(
   path.resolve(__dirname, "..", "app.js"),
   "utf8",
 );
-const databaseSource = fs.readFileSync(
-  path.resolve(__dirname, "..", "core", "database.js"),
-  "utf8",
-);
-const transactionServicesSource = fs.readFileSync(
-  path.resolve(
-    __dirname,
-    "..",
-    "src",
-    "transactions",
-    "transaction-service.js",
-  ),
-  "utf8",
-);
 const stockLedgerSource = fs.readFileSync(
   path.resolve(__dirname, "..", "Inventory", "stock-ledger.js"),
   "utf8",
 );
-const root = path.resolve(__dirname, "..");
-const stagingRoot = path.resolve(root, "staging");
-const hasStagingBuild = fs.existsSync(stagingRoot);
-function readStagingOrRoot(relativePath) {
-  return fs.readFileSync(
-    path.resolve(hasStagingBuild ? stagingRoot : root, relativePath),
-    "utf8",
-  );
-}
 const engineSource = fs.readFileSync(
-  path.resolve(__dirname, "..", "plugins", "sync-core", "src", "sync-engine.js"),
+  path.resolve(__dirname, "..", "Sync_Core_plugin", "src", "sync-engine.js"),
   "utf8",
 );
-const stagingAppSource = readStagingOrRoot("app.js");
-const salesServiceSource = fs.readFileSync(
-  path.resolve(__dirname, "..", "Sales", "sales-service.js"),
+const stagingAppSource = fs.readFileSync(
+  path.resolve(__dirname, "..", "staging", "app.js"),
   "utf8",
 );
-const stagingSalesServiceSource = readStagingOrRoot(
-  path.join("Sales", "sales-service.js"),
-);
-const stagingDatabaseSource = readStagingOrRoot(
-  path.join("core", "database.js"),
-);
-const stagingTransactionServicesSource = readStagingOrRoot(
-  path.join("src", "transactions", "transaction-service.js"),
-);
-const stagingStockLedgerSource = readStagingOrRoot(
-  path.join("Inventory", "stock-ledger.js"),
-);
-const stagingEngineSource = readStagingOrRoot(
-  path.join("plugins", "sync-core", "src", "sync-engine.js"),
+const stagingEngineSource = fs.readFileSync(
+  path.resolve(
+    __dirname,
+    "..",
+    "staging",
+    "Sync_Core_plugin",
+    "src",
+    "sync-engine.js",
+  ),
+  "utf8",
 );
 
 function extractFunction(source, name) {
@@ -148,9 +120,9 @@ function createGlobalStatusContext(state) {
 }
 
 test("sync core loads before the host app and stays in sync across environments", () => {
-  if (hasStagingBuild) assert.equal(engineSource, stagingEngineSource);
+  assert.equal(engineSource, stagingEngineSource);
 
-  for (const environment of hasStagingBuild ? ["", "staging"] : [""]) {
+  for (const environment of ["", "staging"]) {
     const root = path.resolve(__dirname, "..", environment);
     const indexSource = fs.readFileSync(path.join(root, "index.html"), "utf8");
     const serviceWorkerSource = fs.readFileSync(
@@ -158,7 +130,7 @@ test("sync core loads before the host app and stays in sync across environments"
       "utf8",
     );
     const engineLoad = indexSource.indexOf(
-      '"plugins/sync-core/src/sync-engine.js"',
+      '"Sync_Core_plugin/src/sync-engine.js"',
     );
     const appLoad = indexSource.indexOf('"app.js"', engineLoad);
 
@@ -167,14 +139,11 @@ test("sync core loads before the host app and stays in sync across environments"
       appLoad > engineLoad,
       `${environment || "production"} loads sync core before app.js`,
     );
-    const versionedEngine = serviceWorkerSource.match(
-      /"\.\/plugins\/sync-core\/src\/sync-engine\.js\?v=([^"]+)"/,
-    );
-    assert.ok(
-      versionedEngine,
+    assert.match(
+      serviceWorkerSource,
+      /"\.\/Sync_Core_plugin\/src\/sync-engine\.js\?v=20261217\.05"/,
       `${environment || "production"} precaches the versioned engine`,
     );
-    assert.match(versionedEngine[1], /^\d{8}\.\d{2}$/);
   }
 });
 
@@ -690,16 +659,8 @@ test("interrupted sync reconciliation, realtime locking, and atomic acknowledgem
     assert.match(source, /resetProcessing/, name);
     assert.match(source, /await _withSyncLock\(async \(\) =>/, name);
   }
-  assert.match(
-    appSource + databaseSource,
-    /await _reconcileInterruptedSync\(\)/,
-    "production",
-  );
-  assert.match(
-    stagingAppSource + stagingDatabaseSource,
-    /await _reconcileInterruptedSync\(\)/,
-    "staging",
-  );
+  assert.match(appSource, /await _reconcileInterruptedSync\(\)/, "production");
+  assert.match(stagingAppSource, /await _reconcileInterruptedSync\(\)/, "staging");
 
   const swSource = fs.readFileSync(
     path.resolve(__dirname, "..", "sw.js"),
@@ -769,17 +730,157 @@ test("business-day realtime changes refresh the active day used by sale guards",
   }
 });
 
-test("sync core has no item merge routine and the Duplicate Manager owns reviewed merges", () => {
-  for (const source of [engineSource, stagingEngineSource]) {
-    assert.doesNotMatch(source, /_deduplicateItemsUnlocked|deduplicateItems\(/);
-    assert.match(source, /claimDuplicateResolution/);
+test("shoe dedup preserves distinct size sets before realtime sizes arrive", async () => {
+  for (const [name, source] of [
+    ["production", engineSource],
+    ["staging", stagingEngineSource],
+  ]) {
+    const deduplicate = extractFunction(source, "_deduplicateItemsUnlocked");
+    const initFirebase = extractFunction(source, "initFirebase");
+    const pull = extractFunction(source, "pullFromFirebase");
+
+    assert.match(
+      initFirebase,
+      /await _reconcileInterruptedSync\(\)/,
+      name,
+    );
+    assert.match(
+      pull,
+      /await _deduplicateItemsUnlocked\(\{\s*inferLegacyShoeSizeSets:\s*false\s*,?\s*\}\)/,
+      name,
+    );
+
+    async function runDedup(items, shoeSizes, options) {
+      const stores = {
+        items,
+        shoe_sizes: shoeSizes,
+        sync_queue: [],
+      };
+      const context = vm.createContext({
+        db: {
+          objectStoreNames: {
+            contains: (store) =>
+              Object.prototype.hasOwnProperty.call(stores, store),
+          },
+        },
+        dbAll: async (store) => stores[store] || [],
+        dbPut: async (store, record) => {
+          const records = stores[store];
+          const index = records.findIndex((entry) => entry.id === record.id);
+          if (index < 0) records.push(record);
+          else records[index] = record;
+          return record.id;
+        },
+        dbDelete: async (store, id) => {
+          stores[store] = stores[store].filter((record) => record.id !== id);
+        },
+        stableItemFbId: (item) => "itm_" + item.code + "_" + item.sizeSet,
+        _compareSyncVersion: () => 0,
+        _queueSyncUnlocked: async () => {},
+        _syncUuid: () => "mutation",
+        requestFirebaseBackgroundSync: async () => {},
+        scheduleSync: () => {},
+        _syncWriteContext: 0,
+      });
+      vm.runInContext("async " + deduplicate, context);
+      const repairs = await context._deduplicateItemsUnlocked(options);
+      return { repairs, items: stores.items };
+    }
+
+    const distinctDeclaredSets = await runDedup(
+      [
+        {
+          id: 1,
+          code: "SHOE",
+          name: "Shared shoe name",
+          isShoe: true,
+          buyPrice: 100,
+          sellPrice: 200,
+          dedupKey: "shoe:shoe:38",
+          sizeSet: "38",
+        },
+        {
+          id: 2,
+          code: "SHOE",
+          name: "Shared shoe name",
+          isShoe: true,
+          buyPrice: 100,
+          sellPrice: 200,
+          dedupKey: "shoe:shoe:39",
+          sizeSet: "39",
+        },
+      ],
+      [],
+      { inferLegacyShoeSizeSets: false },
+    );
+    assert.equal(distinctDeclaredSets.repairs, 0, name);
+    assert.equal(distinctDeclaredSets.items.length, 2, name);
+
+    const sameDeclaredSet = await runDedup(
+      [
+        {
+          id: 1,
+          code: "SHOE",
+          isShoe: true,
+          dedupKey: "shoe:shoe:38,39",
+          sizeSet: "38,39",
+        },
+        {
+          id: 2,
+          code: "SHOE",
+          isShoe: true,
+          dedupKey: "shoe:shoe:39,38",
+          sizeSet: "39,38",
+        },
+      ],
+      [],
+      { inferLegacyShoeSizeSets: false },
+    );
+    assert.equal(sameDeclaredSet.repairs, 1, name);
+    assert.equal(sameDeclaredSet.items.length, 1, name);
+
+    const legacyPartialSets = await runDedup(
+      [
+        { id: 1, code: "SHOE", isShoe: true },
+        { id: 2, code: "SHOE", isShoe: true },
+      ],
+      [
+        { id: 1, itemId: 1, itemCode: "SHOE", size: 38 },
+        { id: 2, itemId: 2, itemCode: "SHOE", size: 38 },
+      ],
+      { inferLegacyShoeSizeSets: false },
+    );
+    assert.equal(legacyPartialSets.repairs, 0, name);
+    assert.equal(legacyPartialSets.items.length, 2, name);
+
+    const legacyDifferentSets = await runDedup(
+      [
+        { id: 1, code: "SHOE", isShoe: true },
+        { id: 2, code: "SHOE", isShoe: true },
+      ],
+      [
+        { id: 1, itemId: 1, itemCode: "SHOE", size: 38 },
+        { id: 2, itemId: 2, itemCode: "SHOE", size: 39 },
+      ],
+    );
+    assert.equal(legacyDifferentSets.repairs, 0, name);
+    assert.equal(legacyDifferentSets.items.length, 2, name);
+
+    const legacySameSets = await runDedup(
+      [
+        { id: 1, code: "SHOE", isShoe: true },
+        { id: 2, code: "SHOE", isShoe: true },
+      ],
+      [
+        { id: 1, itemId: 1, itemCode: "SHOE", size: 38 },
+        { id: 2, itemId: 1, itemCode: "SHOE", size: 39 },
+        { id: 3, itemId: 2, itemCode: "SHOE", size: 39 },
+        { id: 4, itemId: 2, itemCode: "SHOE", size: 38 },
+      ],
+    );
+    assert.equal(legacySameSets.repairs, 1, name);
+    assert.equal(legacySameSets.items.length, 1, name);
   }
-  const pluginSource = fs.readFileSync(
-    path.join(root, "plugins", "duplicate-management", "index.js"),
-    "utf8",
-  );
-  assert.match(pluginSource, /async function mergeItems/);
-  assert.match(appSource, /window\.DuplicateManager\.mergeItems/);
 });
 
 test("locked pull and realtime handlers use unlocked reconciliation helpers", () => {
@@ -790,15 +891,23 @@ test("locked pull and realtime handlers use unlocked reconciliation helpers", ()
     const pull = extractFunction(source, "pullFromFirebase");
     const reconcile = extractFunction(source, "_reconcileInterruptedSyncUnlocked");
     const reconcilePublic = extractFunction(source, "_reconcileInterruptedSync");
+    const deduplicateItems = extractFunction(source, "deduplicateItems");
     const deduplicateSales = extractFunction(source, "deduplicateSales");
     const initFirebase = extractFunction(source, "initFirebase");
 
-    assert.doesNotMatch(source, /_deduplicateItemsUnlocked|deduplicateItems\(/, name);
+    assert.match(source, /async function _deduplicateItemsUnlocked/, name);
     assert.match(source, /async function _deduplicateSalesUnlocked/, name);
+    assert.match(
+      pull,
+      /await _deduplicateItemsUnlocked\(\{\s*inferLegacyShoeSizeSets:\s*false/,
+      name,
+    );
     assert.doesNotMatch(pull, /await _reconcileInterruptedSyncUnlocked\(\)/, name);
-    assert.match(reconcile, /sync:sale-id-repair:v1/);
-    assert.match(reconcile, /_deduplicateSalesUnlocked\(\)/, name);
+    assert.doesNotMatch(pull, /await deduplicateItems\(\)/, name);
+    assert.match(reconcile, /await _deduplicateItemsUnlocked\(\)/, name);
+    assert.match(reconcile, /await _deduplicateSalesUnlocked\(\)/, name);
     assert.match(reconcilePublic, /_withSyncLock\(_reconcileInterruptedSyncUnlocked\)/, name);
+    assert.match(deduplicateItems, /_withSyncLock\(_deduplicateItemsUnlocked\)/, name);
     assert.match(deduplicateSales, /_withSyncLock\(_deduplicateSalesUnlocked\)/, name);
     assert.match(initFirebase, /await _reconcileInterruptedSync\(\)/, name);
   }
@@ -825,7 +934,7 @@ test("sale movement identity is based on stable sale and event IDs", () => {
   );
   assert.equal(
     extractFunction(stockLedgerSource, "_saleStockMoveId"),
-    extractFunction(stagingStockLedgerSource, "_saleStockMoveId"),
+    extractFunction(stagingAppSource, "_saleStockMoveId"),
   );
   for (const [name, source] of [
     ["production", engineSource],
@@ -847,11 +956,12 @@ test("sale movement identity is based on stable sale and event IDs", () => {
   }
 
   for (const [name, source] of [
-    ["production", stockLedgerSource],
-    ["staging", stagingStockLedgerSource],
+    ["production", appSource],
+    ["staging", stagingAppSource],
   ]) {
+    const stockSource = name === "production" ? stockLedgerSource : source;
     const context = vm.createContext({});
-    vm.runInContext(extractFunction(source, "_saleStockMoveId"), context);
+    vm.runInContext(extractFunction(stockSource, "_saleStockMoveId"), context);
     const first = context._saleStockMoveId("sale", "sale-device-a-1");
     const retry = context._saleStockMoveId("sale", "sale-device-a-1");
     const otherDevice = context._saleStockMoveId("sale", "sale-device-b-1");
@@ -869,21 +979,12 @@ test("sale movement identity is based on stable sale and event IDs", () => {
       /stable sale ID/,
       name,
     );
+    assert.match(source, /if \(!syncable\) saleStore\.put\(sale\)/, name);
   }
-  assert.match(
-    salesServiceSource,
-    /if \(!syncable\) saleStore\.put\(sale\)/,
-    "production",
-  );
-  assert.match(
-    stagingSalesServiceSource,
-    /if \(!syncable\) saleStore\.put\(sale\)/,
-    "staging",
-  );
 
   for (const [name, source] of [
-    ["production", salesServiceSource],
-    ["staging", stagingSalesServiceSource],
+    ["production", appSource],
+    ["staging", stagingAppSource],
   ]) {
     for (const functionName of [
       "persistSaleAtomically",
@@ -901,8 +1002,8 @@ test("sale movement identity is based on stable sale and event IDs", () => {
     "persistSaleVoidAtomically",
   ]) {
     assert.equal(
-      extractFunction(salesServiceSource, functionName),
-      extractFunction(stagingSalesServiceSource, functionName),
+      extractFunction(appSource, functionName),
+      extractFunction(stagingAppSource, functionName),
       functionName,
     );
   }
@@ -1059,26 +1160,20 @@ test("stock-ledger baselines queue atomically before app readiness", async () =>
     "_repairStockLedgerBaselineOutbox",
     "backfillStockMovesFromCurrentQty",
     "runStockLedgerMigrationCutover",
+    "_writeLocal",
   ]) {
     assert.equal(
-      extractFunction(stockLedgerSource, functionName),
-      extractFunction(stagingStockLedgerSource, functionName),
+      extractFunction(
+        functionName === "_writeLocal" ? appSource : stockLedgerSource,
+        functionName,
+      ),
+      extractFunction(stagingAppSource, functionName),
       functionName,
     );
   }
-  assert.equal(
-    extractFunction(transactionServicesSource, "_writeLocal"),
-    extractFunction(stagingTransactionServicesSource, "_writeLocal"),
-    "_writeLocal",
-  );
-  for (const [name, source, transactionSource, saleSource] of [
-    ["production", appSource, transactionServicesSource, salesServiceSource],
-    [
-      "staging",
-      stagingAppSource,
-      stagingTransactionServicesSource,
-      stagingSalesServiceSource,
-    ],
+  for (const [name, source] of [
+    ["production", appSource],
+    ["staging", stagingAppSource],
   ]) {
     const transactions = [];
     const operations = [];
@@ -1146,7 +1241,7 @@ test("stock-ledger baselines queue atomically before app readiness", async () =>
     vm.runInContext(
       [
         extractFunction(source, "_syncOutboxEnabled"),
-        extractFunction(transactionSource, "_writeLocal"),
+        extractFunction(source, "_writeLocal"),
       ].join("\n"),
       context,
     );
@@ -1184,10 +1279,11 @@ test("stock-ledger baselines queue atomically before app readiness", async () =>
 });
 
 test("initial stock-ledger backfill queues records before marking cutover", async () => {
-  for (const [name, source, transactionSource] of [
-    ["production", appSource, transactionServicesSource],
-    ["staging", stagingAppSource, stagingTransactionServicesSource],
+  for (const [name, source] of [
+    ["production", appSource],
+    ["staging", stagingAppSource],
   ]) {
+    const stockSource = name === "production" ? stockLedgerSource : source;
     const calls = [];
     const context = vm.createContext({
       db: { objectStoreNames: { contains: () => true } },
@@ -1212,12 +1308,7 @@ test("initial stock-ledger backfill queues records before marking cutover", asyn
     });
     vm.runInContext(
       "async " +
-        extractFunction(
-          name === "production"
-            ? stockLedgerSource
-            : stagingStockLedgerSource,
-          "backfillStockMovesFromCurrentQty",
-        ),
+        extractFunction(stockSource, "backfillStockMovesFromCurrentQty"),
       context,
     );
 
@@ -1237,6 +1328,7 @@ test("an applied ledger cutover repairs old unqueued baselines once", async () =
     ["production", appSource],
     ["staging", stagingAppSource],
   ]) {
+    const stockSource = name === "production" ? stockLedgerSource : source;
     const baseline = {
       id: "migrate:cutover:12:_",
       fbId: "migrate:cutover:12:_",
@@ -1249,7 +1341,7 @@ test("an applied ledger cutover repairs old unqueued baselines once", async () =
       STOCK_LEDGER_OUTBOX_REPAIR_KEY: "stock_ledger_outbox_repair",
       dbGet: async (store, key) =>
         store === "sync_meta" && key === "stock_ledger_migration"
-          ? { key, version: 2 }
+          ? { key, version: 1 }
           : undefined,
       dbAll: async (store) =>
         store === "stock_moves" ? [baseline] : [],
@@ -1262,19 +1354,9 @@ test("an applied ledger cutover repairs old unqueued baselines once", async () =
     vm.runInContext(
       [
         "async " +
-          extractFunction(
-            name === "production"
-              ? stockLedgerSource
-              : stagingStockLedgerSource,
-            "_repairStockLedgerBaselineOutbox",
-          ),
+          extractFunction(stockSource, "_repairStockLedgerBaselineOutbox"),
         "async " +
-          extractFunction(
-            name === "production"
-              ? stockLedgerSource
-              : stagingStockLedgerSource,
-            "runStockLedgerMigrationCutover",
-          ),
+          extractFunction(stockSource, "runStockLedgerMigrationCutover"),
       ].join("\n"),
       context,
     );
@@ -1284,74 +1366,6 @@ test("an applied ledger cutover repairs old unqueued baselines once", async () =
     assert.equal(result.outboxRepaired, 1, name);
     assert.equal(queuedRecords.length, 1, name);
     assert.equal(queuedRecords[0].fbId, baseline.fbId, name);
-  }
-});
-
-test("stock-ledger cutover repairs missing and stale current balances", async () => {
-  for (const [name, source] of [
-    ["production", appSource],
-    ["staging", stagingAppSource],
-  ]) {
-    const items = [
-      { id: 1, qty: 0, isRecord: false },
-      { id: 2, qty: 0, isRecord: false, isShoe: true },
-      { id: 3, qty: 0, isRecord: true },
-      { id: 4, qty: 5, isRecord: false },
-    ];
-    const sizes = [
-      { id: 21, itemId: 2, qty: 4, isRecord: false },
-    ];
-    const moves = [
-      { itemId: 1, sizeId: null, delta: -3 },
-      { itemId: 2, sizeId: "21", delta: -1 },
-      { itemId: 3, sizeId: null, delta: 2 },
-      { itemId: 4, sizeId: null, delta: 5 },
-    ];
-    let queued = [];
-    const context = vm.createContext({
-      dbAll: async (store) =>
-        store === "items" ? items : store === "shoe_sizes" ? sizes : moves,
-      isStockRecordOnly: (item, size) =>
-        size?.isRecord != null ? size.isRecord : Boolean(item?.isRecord),
-      _stockMoveId: ({ reason, refId, itemId, sizeId }) =>
-        `${reason}:${refId}:${itemId}:${sizeId ?? "_"}`,
-      _nextHlc: () => ({ wall: 1, counter: 0, clientId: "test" }),
-      _queueStockLedgerBaselineRecords: async (records) => {
-        queued = records;
-        return records.length;
-      },
-    });
-    vm.runInContext(
-      "async " +
-        extractFunction(
-          name === "production"
-            ? stockLedgerSource
-            : stagingStockLedgerSource,
-          "reconcileStockLedgerCurrentBalances",
-        ),
-      context,
-    );
-
-    const repairs = await context.reconcileStockLedgerCurrentBalances();
-
-    assert.deepEqual(
-      JSON.parse(
-        JSON.stringify(
-          repairs.map(({ itemId, sizeId, delta }) => ({
-            itemId,
-            sizeId,
-            delta,
-          })),
-        ),
-      ),
-      [
-        { itemId: "1", sizeId: null, delta: 3 },
-        { itemId: "3", sizeId: null, delta: -2 },
-        { itemId: "2", sizeId: "21", delta: 5 },
-      ],
-      name,
-    );
-    assert.equal(queued.length, 3, name);
   }
 });
 
@@ -1739,139 +1753,10 @@ test("realtime listeners use Firestore server timestamps", () => {
     );
     assert.deepEqual(
       Array.from(extractArrayDeclaration(source, "SYNC_PULL_ORDER")),
-      [
-        "items",
-        "shoe_sizes",
-        "customers",
-        "sales",
-        "stock_moves",
-        "customer_txns",
-        "finances",
-        "business_days",
-        "purchase_budgets",
-        "wishlist",
-        "dup_settings",
-        "dup_exceptions",
-        "dup_groups",
-        "dup_decisions",
-        "dup_tasks",
-        "dup_audit",
-        "duplicate_reviews",
-        "duplicate_review_events",
-      ],
+      ["items", "shoe_sizes", "customers", "sales", "stock_moves", "customer_txns", "finances", "business_days", "purchase_budgets", "wishlist"],
       name,
     );
   }
-});
-
-test("queued sale collisions receive a new cloud ID without altering either sale", async () => {
-  const sales = [
-    { id: 1, fbId: "sale-shared", date: "2026-12-17T10:00:00Z", itemCode: "A", revenue: 10 },
-    { id: 2, fbId: "sale-shared", date: "2026-12-17T10:05:00Z", itemCode: "B", revenue: 20 },
-  ];
-  const queue = [
-    {
-      id: 41,
-      collection: "sales",
-      recordKey: "sale-shared",
-      payload: { id: 2 },
-    },
-  ];
-  const context = vm.createContext({
-    dbAll: async (store) => (store === "sales" ? sales : queue),
-    dbPut: async (store, record) => {
-      const target = store === "sales" ? sales : queue;
-      const index = target.findIndex((entry) => entry.id === record.id);
-      if (index >= 0) target[index] = record;
-      else target.push(record);
-    },
-    dbDelete: async (store, id) => {
-      const target = store === "sync_queue" ? queue : sales;
-      const index = target.findIndex((entry) => entry.id === id);
-      if (index >= 0) target.splice(index, 1);
-    },
-    _saleSignature: (sale) => `${sale.date}|${sale.itemCode}|${sale.revenue}`,
-    _saleTimestampKey: (sale) => String(Date.parse(sale.date)),
-    _fbSlug: (value, fallback) =>
-      String(value || fallback).replace(/[^a-z0-9]+/gi, "_"),
-    _syncUuid: () => "mutation",
-    console: { warn() {} },
-  });
-  vm.runInContext(
-    "async " + extractFunction(engineSource, "_repairQueuedSaleCollision"),
-    context,
-  );
-
-  assert.equal(await context._repairQueuedSaleCollision(queue[0]), true);
-  assert.equal(sales[0].fbId, "sale-shared");
-  assert.notEqual(sales[1].fbId, "sale-shared");
-  assert.equal(queue.length, 0);
-  assert.equal(sales[1].date, "2026-12-17T10:05:00Z");
-  assert.equal(sales[1].revenue, 20);
-});
-
-test("sync report includes duplicate summaries only when the manager is active", async () => {
-  const context = vm.createContext({
-    _syncProcessing: false,
-    _syncLeaseOwner: null,
-    _syncState: { phase: "idle", lastSuccessAt: 123 },
-    _lastSyncError: null,
-    dbAll: async () => [
-      { status: "pending" },
-      { status: "dead-letter" },
-      { status: "done" },
-    ],
-    window: {
-      DuplicateManager: {
-        active: true,
-        getSyncReport: async () => ({ pending: 2, veryHigh: 1 }),
-      },
-    },
-  });
-  vm.runInContext(
-    "async " + extractFunction(engineSource, "getSyncReport"),
-    context,
-  );
-  const report = await context.getSyncReport();
-  assert.equal(report.busy, false);
-  assert.deepEqual({ ...report.counts }, { pendingUploads: 1, failed: 1 });
-  assert.deepEqual({ ...report.duplicates }, { pending: 2, veryHigh: 1 });
-
-  context._syncState.phase = "pull";
-  context.window.DuplicateManager.active = false;
-  const inactive = await context.getSyncReport();
-  assert.equal(inactive.busy, true);
-  assert.equal("duplicates" in inactive, false);
-});
-
-test("sync events publish per-collection Firebase IDs without duplicates", () => {
-  const events = [];
-  const context = vm.createContext({
-    window: { dispatchEvent: (event) => events.push(event) },
-    CustomEvent: class {
-      constructor(type, options) {
-        this.type = type;
-        this.detail = options.detail;
-      }
-    },
-  });
-  vm.runInContext(extractFunction(engineSource, "_appendChangedId"), context);
-  vm.runInContext(extractFunction(engineSource, "_dispatchSyncEvent"), context);
-  const changed = {};
-  context._appendChangedId(changed, "items", "fb-1");
-  context._appendChangedId(changed, "items", "fb-1");
-  context._appendChangedId(changed, "sales", "sale-2");
-  context._dispatchSyncEvent("pulled", changed);
-
-  assert.equal(events.length, 1);
-  assert.equal(events[0].type, "mm:sync");
-  assert.equal(
-    JSON.stringify(events[0].detail),
-    JSON.stringify({
-      type: "pulled",
-      changed: { items: ["fb-1"], sales: ["sale-2"] },
-    }),
-  );
 });
 
 test("startup and recovery pull deltas before pushing the outbox", () => {
@@ -1885,8 +1770,6 @@ test("startup and recovery pull deltas before pushing the outbox", () => {
       "_onVisibilityChange",
     ]) {
       const body = extractFunction(source, functionName);
-      if (functionName === "runForceSync")
-        assert.doesNotMatch(body, /deduplicateSales/);
       const pullIndex = body.indexOf("await pullFromFirebase(true)");
       const pushIndex = Math.min(
         ...[
@@ -2134,7 +2017,6 @@ test("sync indicator reports persisted dead-letter failures after reload", async
       _lastSyncError: null,
       _syncRetryTimer: null,
       _syncState: { phase: "idle" },
-      _activeQuotaRetryAt: () => 0,
       _scheduleClearSyncProgress() {},
       console: { error() {} },
     });
@@ -2165,7 +2047,11 @@ test("sync attempts persist direction, device, timing, records, and result", asy
     let id = 0;
     const context = vm.createContext({
       db: { objectStoreNames: { contains: () => true } },
-      navigator: { platform: "Test platform" },
+      navigator: {
+        platform: "Win32",
+        userAgent:
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+      },
       document: { dispatchEvent: (event) => events.push(event) },
       CustomEvent: class {
         constructor(type, options) {
@@ -2201,6 +2087,7 @@ test("sync attempts persist direction, device, timing, records, and result", asy
     );
 
     const pullLogId = await context._startSyncLog("pull", {
+      syncType: "full_pull",
       collections: ["items", "sales"],
     });
     await context._updateSyncLog(pullLogId, {
@@ -2212,10 +2099,16 @@ test("sync attempts persist direction, device, timing, records, and result", asy
 
     const pullLog = records.get(pullLogId);
     assert.equal(pullLog.direction, "pull", name);
+    assert.equal(pullLog.syncType, "full_pull", name);
     assert.equal(pullLog.deviceId, "device-test", name);
-    assert.equal(pullLog.deviceName, "Test platform", name);
+    assert.equal(pullLog.deviceName, "Windows_device-t_Chrome", name);
     assert.equal(pullLog.environment, "staging", name);
     assert.equal(pullLog.status, "passed", name);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(pullLog.failureDetails)),
+      [],
+      name,
+    );
     assert.deepEqual(
       JSON.parse(JSON.stringify(pullLog.collectionCounts)),
       { items: 2, sales: 1 },
@@ -2233,10 +2126,40 @@ test("sync attempts persist direction, device, timing, records, and result", asy
       (entry) => entry.direction === "push",
     );
     assert.equal(blockedLog.status, "blocked", name);
+    assert.equal(blockedLog.syncType, "upload", name);
     assert.equal(blockedLog.error, "Device offline", name);
     assert.deepEqual(
       JSON.parse(JSON.stringify(blockedLog.collectionCounts)),
       { items: 2, sales: 1 },
+      name,
+    );
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(blockedLog.failureDetails)),
+      [],
+      name,
+    );
+
+    const failedLogId = await context._startSyncLog("push", {
+      syncType: "upload",
+      collections: ["items"],
+      recordsTotal: 1,
+    });
+    const failureDetails = [
+      {
+        collection: "items",
+        operation: "upsert",
+        recordKey: "item-42",
+        error: "Permission denied",
+      },
+    ];
+    await context._finishSyncLog(failedLogId, "failed", {
+      recordsFailed: 1,
+      error: "Permission denied",
+      failureDetails,
+    });
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(records.get(failedLogId).failureDetails)),
+      failureDetails,
       name,
     );
     assert.ok(events.length >= 5, `${name}: log updates notify the settings page`);
@@ -2244,23 +2167,95 @@ test("sync attempts persist direction, device, timing, records, and result", asy
 });
 
 test("sync history is available as an accessible Settings tab in both builds", () => {
-  const builds = [
+  for (const [name, indexPath, app] of [
     ["production", path.resolve(__dirname, "..", "index.html"), appSource],
-  ];
-  if (hasStagingBuild) {
-    builds.push([
+    [
       "staging",
-      path.resolve(stagingRoot, "index.html"),
+      path.resolve(__dirname, "..", "staging", "index.html"),
       stagingAppSource,
-    ]);
-  }
-  for (const [name, indexPath, app] of builds) {
+    ],
+  ]) {
     const html = fs.readFileSync(indexPath, "utf8");
     assert.match(html, /id="settings-tab-sync-logs"[\s\S]*?role="tab"/, name);
     assert.match(html, /id="settings-panel-sync-logs"[\s\S]*?role="tabpanel"/, name);
-    assert.match(html, /Started[\s\S]*Finished[\s\S]*Device[\s\S]*Direction[\s\S]*What synced[\s\S]*Status/, name);
+    assert.match(
+      html,
+      /<th scope="col">Time<\/th>[\s\S]*?<th scope="col">Device<\/th>[\s\S]*?<th scope="col">Activity<\/th>[\s\S]*?<th scope="col">Data changed<\/th>[\s\S]*?<th scope="col">Records<\/th>[\s\S]*?<th scope="col">Result<\/th>/,
+      name,
+    );
+    assert.doesNotMatch(html, /<th scope="col">Finished<\/th>/, name);
+    assert.doesNotMatch(html, /<th scope="col">Duration<\/th>/, name);
+    assert.doesNotMatch(html, /<th scope="col">Error<\/th>/, name);
     assert.match(app, /SETTINGS_TABS = \["general", "stock", "plugins", "sync-logs"\]/, name);
     assert.match(app, /if \(_activeSettingsTab === "sync-logs"\) renderSyncHistory\(\)/, name);
+    assert.match(app, /label: "Started"[\s\S]*?label: "Finished"[\s\S]*?label: "Duration"[\s\S]*?label: "How long ago"/, name);
+    assert.match(app, /sync-history-failure/);
+    assert.match(app, /failure\.recordKey/);
+  }
+});
+
+test("sync history formats recent activity age", () => {
+  const now = Date.parse("2026-12-17T20:00:00.000Z");
+  class FixedDate extends Date {
+    static now() {
+      return now;
+    }
+  }
+  for (const source of [appSource, stagingAppSource]) {
+    const context = vm.createContext({ Date: FixedDate });
+    vm.runInContext(extractFunction(source, "_formatSyncHistoryAge"), context);
+    assert.equal(
+      context._formatSyncHistoryAge("2026-12-17T19:58:00.000Z"),
+      "2 min ago",
+    );
+    assert.equal(context._formatSyncHistoryAge("invalid"), "—");
+  }
+});
+
+test("sync history labels incremental, full, realtime, and background attempts", () => {
+  for (const [name, source] of [
+    ["production", appSource],
+    ["staging", stagingAppSource],
+  ]) {
+    const context = vm.createContext({});
+    vm.runInContext(extractFunction(source, "_formatSyncHistoryType"), context);
+    assert.equal(
+      context._formatSyncHistoryType({
+        direction: "pull",
+        syncType: "incremental_pull",
+      }),
+      "Incremental download",
+      name,
+    );
+    assert.equal(
+      context._formatSyncHistoryType({
+        direction: "pull",
+        syncType: "full_pull",
+      }),
+      "Full download",
+      name,
+    );
+    assert.equal(
+      context._formatSyncHistoryType({
+        direction: "pull",
+        syncType: "realtime",
+      }),
+      "Realtime update",
+      name,
+    );
+    assert.equal(
+      context._formatSyncHistoryType({
+        direction: "push",
+        syncType: "background_upload",
+      }),
+      "Background upload",
+      name,
+    );
+    assert.equal(
+      context._formatSyncHistoryType({ direction: "pull" }),
+      "Incremental download",
+      `${name}: legacy log`,
+    );
   }
 });
 
@@ -2333,14 +2328,9 @@ test("remote item and shoe-size updates recalculate ledger-derived quantities", 
 });
 
 test("Development disables and clears the cloud sync outbox", async () => {
-  for (const [name, source, transactionSource, saleSource] of [
-    ["production", appSource, transactionServicesSource, salesServiceSource],
-    [
-      "staging",
-      stagingAppSource,
-      stagingTransactionServicesSource,
-      stagingSalesServiceSource,
-    ],
+  for (const [name, source] of [
+    ["production", appSource],
+    ["staging", stagingAppSource],
   ]) {
     const transactions = [];
     const queuedWrites = [];
@@ -2384,7 +2374,7 @@ test("Development disables and clears the cloud sync outbox", async () => {
     vm.runInContext(
       [
         extractFunction(source, "_syncOutboxEnabled"),
-        "async " + extractFunction(transactionSource, "_writeLocal"),
+        "async " + extractFunction(source, "_writeLocal"),
       ].join("\n"),
       context,
     );
@@ -2396,21 +2386,22 @@ test("Development disables and clears the cloud sync outbox", async () => {
       "persistSaleAtomically",
       "persistQuickSaleWithoutInventory",
       "persistQuickSellAtomically",
+      "persistStockMutationAtomically",
       "persistSaleEditAtomically",
       "persistSaleVoidAtomically",
     ];
     for (const functionName of persistenceFunctions) {
+      const functionSource =
+        functionName === "persistStockMutationAtomically" &&
+        name === "production"
+          ? stockLedgerSource
+          : source;
       assert.match(
-        extractFunction(saleSource, functionName),
+        extractFunction(functionSource, functionName),
         /const syncable\s*=\s*_appDbReady\s*&&\s*_syncOutboxEnabled\(\)/,
         `${name}: ${functionName}`,
       );
     }
-    assert.match(
-      extractFunction(stockLedgerSource, "persistStockMutationAtomically"),
-      /const syncable\s*=\s*_appDbReady\s*&&\s*_syncOutboxEnabled\(\)/,
-      `${name}: persistStockMutationAtomically`,
-    );
 
     const cleared = [];
     let completed;
@@ -2476,279 +2467,260 @@ test("Development disables and clears the cloud sync outbox", async () => {
   }
 });
 
-test("quota failures receive capped, jittered cooldowns", () => {
-  const context = vm.createContext({
-    Math: {
-      floor: Math.floor,
-      max: Math.max,
-      min: Math.min,
-      pow: Math.pow,
-      random: () => 0,
-    },
-    SYNC_QUOTA_RETRY_BASE_MS: 5 * 60 * 1000,
-    SYNC_QUOTA_RETRY_MAX_MS: 60 * 60 * 1000,
-  });
-  vm.runInContext(
-    [
-      extractFunction(engineSource, "_isQuotaError"),
-      extractFunction(engineSource, "_syncRetryDelay"),
-    ].join("\n"),
-    context,
-  );
-
-  assert.equal(
-    context._isQuotaError({ code: "firestore/resource-exhausted" }),
-    true,
-  );
-  assert.equal(context._isQuotaError(new Error("Quota exceeded")), true);
-  assert.equal(
-    context._isQuotaError({ code: "permission-denied", message: "denied" }),
-    false,
-  );
-  assert.equal(
-    context._syncRetryDelay({ code: "resource-exhausted" }, 1),
-    4 * 60 * 1000,
-  );
-  context.Math.random = () => 0.999;
-  assert.ok(
-    context._syncRetryDelay({ code: "quota-exceeded" }, 50) <=
-      60 * 60 * 1000,
-  );
-  assert.equal(
-    context._syncRetryDelay({ code: "unavailable" }, 1),
-    2000,
-  );
-});
-
-test("sync status displays quota cooldown even when nothing is queued", async () => {
-  const retryAt = Date.now() + 5 * 60 * 1000;
-  const elements = {
-    "sync-bar-dot": element(),
-    "sync-bar-text": element(),
-  };
-  const context = vm.createContext({
-    Date,
-    _syncState: { phase: "error" },
-    _pushFailCount: 0,
-    db: null,
-    fbReady: true,
-    fbDb: {},
-    navigator: { onLine: true },
-    document: {
-      getElementById: (id) => elements[id] || null,
-    },
-    window: {},
-    getFirebaseEnv: () => "production",
-    _activeQuotaRetryAt: () => retryAt,
-    _readDeadLetters: async () => [],
-    _publishSyncPluginState() {},
-    _scheduleClearSyncProgress() {},
-    console,
-  });
-  vm.runInContext(
-    [
-      extractFunction(engineSource, "_quotaCooldownError"),
-      "async " + extractFunction(engineSource, "updateSyncDot"),
-    ].join("\n"),
-    context,
-  );
-
-  await context.updateSyncDot();
-  assert.equal(elements["sync-bar-dot"].dataset.state, "error");
-  assert.match(
-    elements["sync-bar-text"].textContent,
-    /Firestore quota limit reached\. Changes are saved locally and sync will retry after/,
-  );
-});
-
-test("persisted quota cooldown only moves forward across tabs", async () => {
-  const records = new Map([
-    ["quota-retry-until:production", { retryAt: 5000 }],
-  ]);
-  let tx;
-  const db = {
-    objectStoreNames: { contains: () => true },
-    transaction() {
-      tx = {
-        objectStore() {
-          return {
-            get(key) {
-              const request = {};
-              queueMicrotask(() => {
-                request.result = records.get(key);
-                request.onsuccess();
-                queueMicrotask(() => tx.oncomplete());
-              });
-              return request;
-            },
-            put(value) {
-              records.set(value.key, value);
-            },
-          };
+test("local apps can select Staging but cannot access Production", async () => {
+  for (const [name, source] of [
+    ["production", engineSource],
+    ["staging", stagingEngineSource],
+  ]) {
+    let storedEnvironment = null;
+    let reloads = 0;
+    const toasts = [];
+    const confirmations = [];
+    const elements = new Map();
+    const element = () => ({
+      style: {},
+      textContent: "",
+      classList: {
+        active: false,
+        toggle(_name, active) {
+          this.active = active;
         },
-      };
-      return tx;
-    },
-  };
-  const context = vm.createContext({
-    db,
-    getFirebaseEnv: () => "production",
-    Date,
-  });
-  vm.runInContext(
-    [
-      extractFunction(engineSource, "_quotaRetryMetaKey"),
-      "async " + extractFunction(engineSource, "_persistQuotaRetryAt"),
-    ].join("\n"),
-    context,
-  );
-
-  assert.equal(await context._persistQuotaRetryAt(7000), 7000);
-  assert.equal(await context._persistQuotaRetryAt(6000), 7000);
-  assert.equal(records.get("quota-retry-until:production").retryAt, 7000);
-});
-
-test("the foreground outbox waits during a persisted quota cooldown", async () => {
-  const retryAt = Date.now() + 5 * 60 * 1000;
-  const context = vm.createContext({
-    Date,
-    _syncQuotaRetryAt: 0,
-    db: null,
-    fbReady: true,
-    fbDb: {},
-    navigator: { onLine: true },
-    window: {},
-    getFirebaseEnv: () => "production",
-    localStorage: {
-      getItem: () => String(retryAt),
-    },
-  });
-  vm.runInContext(
-    [
-      extractFunction(engineSource, "_quotaRetryStorageKey"),
-      extractFunction(engineSource, "_activeQuotaRetryAt"),
-      "async " + extractFunction(engineSource, "_refreshQuotaRetryAt"),
-      "async " + extractFunction(engineSource, "processSyncQueue"),
-    ].join("\n"),
-    context,
-  );
-
-  const result = await context.processSyncQueue(true);
-  assert.equal(result.deferred, true);
-  assert.equal(result.retryAt, retryAt);
-  assert.equal(context.window._syncQuotaRetryAt, retryAt);
-});
-
-test("realtime listener lease prevents a second tab from becoming leader", async () => {
-  const records = new Map();
-  let tx;
-  const db = {
-    objectStoreNames: { contains: () => true },
-    transaction() {
-      tx = {
-        objectStore() {
-          return {
-            get(key) {
-              const request = {};
-              queueMicrotask(() => {
-                request.result = records.get(key);
-                if (request.onsuccess) request.onsuccess();
-                queueMicrotask(() => {
-                  if (tx.oncomplete) tx.oncomplete();
-                });
-              });
-              return request;
-            },
-            put(value) {
-              records.set(value.key, value);
-            },
-            delete(key) {
-              records.delete(key);
-            },
-          };
-        },
-      };
-      return tx;
-    },
-  };
-  const context = vm.createContext({
-    db,
-    Date,
-    SYNC_REALTIME_LEASE_MS: 60000,
-    _syncLeaseOwner: "tab-a",
-    _syncUuid: () => "generated-owner",
-  });
-  vm.runInContext(
-    [
-      extractFunction(engineSource, "_realtimeLeaseKey"),
-      "async " + extractFunction(engineSource, "_acquireRealtimeLease"),
-      "async " + extractFunction(engineSource, "_releaseRealtimeLease"),
-    ].join("\n"),
-    context,
-  );
-
-  assert.equal(await context._acquireRealtimeLease("production"), true);
-  context._syncLeaseOwner = "tab-b";
-  assert.equal(await context._acquireRealtimeLease("production"), false);
-  await context._releaseRealtimeLease("production");
-  assert.equal(
-    records.get("realtime-listener-lease:production").owner,
-    "tab-a",
-  );
-
-  records.get("realtime-listener-lease:production").until = Date.now() - 1;
-  assert.equal(await context._acquireRealtimeLease("production"), true);
-  await context._releaseRealtimeLease("production");
-  assert.equal(records.has("realtime-listener-lease:production"), false);
-});
-
-test("only the tab that acquires the realtime lease starts listeners", async () => {
-  const lease = { owner: "" };
-  const createTab = (name) => {
-    let starts = 0;
-    const context = vm.createContext({
-      _syncRealtimeLeader: false,
-      _syncRealtimeLeaderAttempt: false,
-      _syncRealtimeLeaderEnv: "production",
-      _syncRealtimeLeaderStart: async () => {
-        starts++;
       },
-      _syncRealtimeLeaderStop: async () => {},
-      _syncRealtimeLeaderRenewTimer: null,
-      _syncRealtimeLeaderStartFailed: false,
-      _syncLeaseOwner: name,
-      _syncChannel: null,
-      fbReady: true,
-      fbDb: {},
-      window: {},
-      console,
-      setInterval: () => 1,
-      clearInterval() {},
-      SYNC_REALTIME_LEASE_RENEW_MS: 20000,
-      _acquireRealtimeLease: async () => {
-        if (!lease.owner) {
-          lease.owner = name;
-          return true;
-        }
-        return lease.owner === name;
-      },
-      _stopRealtimeLeaderServices: async () => {},
-      setFbStatus() {},
     });
+    for (const id of [
+      "dev-seed-data-version",
+      "dev-seed-app-version",
+      "production-items-untracked-wrap",
+      "fb-env-name",
+      "fb-env-project",
+      "fb-env-prefix",
+      "fb-env-autosync",
+      "fb-env-prod",
+      "fb-env-stage",
+      "fb-env-dev",
+      "dev-tools-card",
+      "dev-tools-dbname",
+      "fb-sync-actions-wrap",
+      "fb-diagnostics-wrap",
+      "staging-clone-wrap",
+      "staging-seed-wrap",
+    ]) {
+      elements.set(id, element());
+    }
+
+    const context = vm.createContext({
+      APP_VERSION: "1.2",
+      DB_NAME: "InventoryApp_dev",
+      DEV_SEED_DATA_VERSION: "1",
+      FIREBASE_ENVIRONMENTS: {
+        production: { label: "Production", projectId: "mandela-generals" },
+        staging: { label: "Staging", projectId: "mandela-generals" },
+        development: { label: "Development" },
+      },
+      KEY_FIREBASE_ENV: "mg_firebase_env",
+      currentUser: null,
+      document: {
+        body: { dataset: {} },
+        getElementById: (id) => elements.get(id) || null,
+      },
+      location: {
+        hostname: "127.0.0.1",
+        pathname: "/staging/index.html",
+        reload() {
+          reloads += 1;
+        },
+      },
+      localStorage: {
+        getItem: () => storedEnvironment,
+        setItem: (_key, value) => {
+          storedEnvironment = value;
+        },
+        removeItem: () => {
+          storedEnvironment = null;
+        },
+      },
+      toast: (...args) => toasts.push(args),
+      confirm: (message) => {
+        confirmations.push(message);
+        return true;
+      },
+    });
+
     vm.runInContext(
-      "async " + extractFunction(engineSource, "_attemptRealtimeLeadership"),
+      [
+        extractFunction(source, "isLocalHost"),
+        extractFunction(source, "getFirebaseEnv"),
+        "async " + extractFunction(source, "setFirebaseEnvironment"),
+        extractFunction(source, "updateFirebaseEnvUI"),
+        "async " + extractFunction(source, "cloneProductionDataToStaging"),
+        "async " + extractFunction(source, "deployStagingDataToProduction"),
+      ].join("\n"),
       context,
     );
-    return {
-      context,
-      started: () => starts,
-    };
-  };
-  const firstTab = createTab("tab-a");
-  const secondTab = createTab("tab-b");
 
-  assert.equal(await firstTab.context._attemptRealtimeLeadership(), true);
-  assert.equal(await secondTab.context._attemptRealtimeLeadership(), false);
-  assert.equal(firstTab.started(), 1);
-  assert.equal(secondTab.started(), 0);
+    assert.equal(context.isLocalHost(), true, name);
+    assert.equal(context.getFirebaseEnv(), "development", name);
+    storedEnvironment = "production";
+    assert.equal(context.getFirebaseEnv(), "development", name);
+    assert.equal(storedEnvironment, null, name);
+
+    await context.setFirebaseEnvironment("production");
+    assert.equal(storedEnvironment, null, name);
+    assert.equal(reloads, 0, name);
+    assert.match(
+      toasts[toasts.length - 1][0],
+      /Production is unavailable locally/,
+      name,
+    );
+
+    storedEnvironment = "development";
+    await context.setFirebaseEnvironment("staging");
+    assert.equal(storedEnvironment, "staging", name);
+    assert.equal(reloads, 1, name);
+    assert.match(
+      confirmations[confirmations.length - 1],
+      /Changes sync with shared Staging data/,
+      name,
+    );
+
+    context.DB_NAME = "InventoryApp_staging";
+    context.currentUser = { role: "super" };
+    context.updateFirebaseEnvUI();
+    assert.equal(context.document.body.dataset.localHost, "true", name);
+    assert.equal(elements.get("fb-env-prod").style.display, "none", name);
+    assert.equal(elements.get("fb-env-stage").classList.active, true, name);
+    assert.equal(elements.get("fb-sync-actions-wrap").style.display, "", name);
+    assert.equal(elements.get("staging-clone-wrap").style.display, "none", name);
+    assert.equal(elements.get("staging-seed-wrap").style.display, "", name);
+
+    const promptsBeforeBlockedActions = confirmations.length;
+    await context.cloneProductionDataToStaging();
+    await context.deployStagingDataToProduction();
+    assert.equal(confirmations.length, promptsBeforeBlockedActions, name);
+    assert.match(
+      toasts[toasts.length - 1][0],
+      /cannot deploy data to Production/,
+      name,
+    );
+
+    context.location.hostname = "192.168.1.20";
+    assert.equal(context.isLocalHost(), true, `${name}: local network`);
+    context.location.hostname = "example.com";
+    assert.equal(context.isLocalHost(), false, `${name}: public host`);
+    context.updateFirebaseEnvUI();
+    assert.equal(context.document.body.dataset.firebaseEnv, "staging", name);
+    assert.equal(context.document.body.dataset.localHost, "false", name);
+    context.location.pathname = "/";
+    storedEnvironment = "production";
+    context.updateFirebaseEnvUI();
+    assert.equal(context.document.body.dataset.firebaseEnv, "production", name);
+    assert.equal(context.document.body.dataset.localHost, "false", name);
+  }
+});
+
+test("only local and Staging environments show environment banners", () => {
+  const styles = [
+    fs.readFileSync(path.resolve(__dirname, "..", "app.css"), "utf8"),
+    fs.readFileSync(path.resolve(__dirname, "..", "staging", "app.css"), "utf8"),
+  ];
+
+  for (const css of styles) {
+    assert.match(
+      css,
+      /body\[data-local-host="true"\]::before\s*\{[^}]*content:\s*"LOCALHOST"/s,
+    );
+    assert.match(
+      css,
+      /body\[data-firebase-env="staging"\]::before\s*\{[^}]*content:\s*"STAGING"/s,
+    );
+    assert.doesNotMatch(css, /body\[data-firebase-env="production"\]::before/);
+  }
+});
+
+test("Staging seed reset is restricted to the local Staging database", async () => {
+  for (const source of [appSource, stagingAppSource]) {
+    let environment = "production";
+    let promptCount = 0;
+    let clearStores = null;
+    let seedRuns = 0;
+    const deletedKeys = [];
+    const context = vm.createContext({
+      getFirebaseEnv: () => environment,
+      DB_NAME: "InventoryApp_staging",
+      currentUser: { role: "super" },
+      prompt: () => {
+        promptCount++;
+        return "SEED";
+      },
+      toast() {},
+      DB: {
+        clearAll: async (stores) => {
+          clearStores = stores;
+        },
+      },
+      STORES: {
+        ITEMS: "items",
+        SALES: "sales",
+        SIZES: "shoe_sizes",
+        FINANCES: "finances",
+        BDAYS: "business_days",
+        TYPES: "types",
+        WISHLIST: "wishlist",
+        PURCHASE_BUDGETS: "purchase_budgets",
+      },
+      _withSyncLock: async (operation) => operation(),
+      _withSyncLease: async (operation) => operation(() => {}),
+      dbAll: async (store) =>
+        store === "sync_meta" ? [{ key: "sync-log:old" }, { key: "hlc" }] : [],
+      dbDelete: async (_store, key) => deletedKeys.push(key),
+      allItems: [],
+      activeDay: null,
+      types: [],
+      _selectedWishlistIds: new Set(),
+      _activeWishlistView: "main",
+      clearAllPhotoCache() {},
+      _clearAllDayReconKeys() {},
+      async loadTypes() {},
+      async seedDevDatabase() {
+        seedRuns++;
+      },
+      async runStockLedgerMigrationCutover() {},
+      async loadActiveDay() {},
+      async enrichShoeItems() {},
+      async renderList() {},
+      async renderDashboard() {},
+      updateHeader() {},
+      async updateLowStockBadge() {},
+      async renderWishlistPage() {},
+      async renderPurchaseBudget() {},
+      async renderDaySessionsList() {},
+      renderDayState() {},
+      async renderSyncHistory() {},
+      updateSyncDot() {},
+      console: { error() {} },
+    });
+    vm.runInContext(
+      "async " + extractFunction(source, "rebuildStagingDatabaseWithSeed"),
+      context,
+    );
+
+    await context.rebuildStagingDatabaseWithSeed();
+    assert.equal(promptCount, 0);
+    assert.equal(clearStores, null);
+
+    environment = "staging";
+    context.currentUser = { role: "user" };
+    await context.rebuildStagingDatabaseWithSeed();
+    assert.equal(promptCount, 0);
+    assert.equal(clearStores, null);
+
+    context.currentUser = { role: "super" };
+    await context.rebuildStagingDatabaseWithSeed();
+    assert.ok(clearStores.includes("sales"));
+    assert.ok(clearStores.includes("business_days"));
+    assert.ok(clearStores.includes("sync_queue"));
+    assert.ok(!clearStores.includes("sync_meta"));
+    assert.deepEqual(deletedKeys, ["sync-log:old"]);
+    assert.equal(seedRuns, 1);
+  }
 });

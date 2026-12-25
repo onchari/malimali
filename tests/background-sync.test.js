@@ -9,22 +9,20 @@ const serviceWorkerSource = fs.readFileSync(
   "utf8",
 );
 const engineSource = fs.readFileSync(
-  path.resolve(__dirname, "..", "plugins", "sync-core", "src", "sync-engine.js"),
+  path.resolve(__dirname, "..", "Sync_Core_plugin", "src", "sync-engine.js"),
   "utf8",
 );
-const stagingEnginePath = path.resolve(
-  __dirname,
-  "..",
-  "staging",
-  "plugins",
-  "sync-core",
-  "src",
-  "sync-engine.js",
+const stagingEngineSource = fs.readFileSync(
+  path.resolve(
+    __dirname,
+    "..",
+    "staging",
+    "Sync_Core_plugin",
+    "src",
+    "sync-engine.js",
+  ),
+  "utf8",
 );
-const hasStagingBuild = fs.existsSync(path.resolve(__dirname, "..", "staging"));
-const stagingEngineSource = hasStagingBuild
-  ? fs.readFileSync(stagingEnginePath, "utf8")
-  : engineSource;
 
 function extractFunction(source, name) {
   const match = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`).exec(
@@ -152,32 +150,20 @@ function createOutboxContext(fetch, indexedDb) {
         collectionPrefix: "stage_",
       },
     },
-    BACKGROUND_QUOTA_RETRY_BASE_MS: 5 * 60 * 1000,
-    BACKGROUND_QUOTA_RETRY_MAX_MS: 60 * 60 * 1000,
     fetch,
     indexedDB: indexedDb.indexedDB,
-    registeredTags: [],
-    self: {
-      crypto: { randomUUID: () => "worker-id" },
-      registration: {
-        sync: {
-          register: async (tag) => context.registeredTags.push(tag),
-        },
-      },
-    },
+    self: { crypto: { randomUUID: () => "worker-id" } },
   });
   vm.runInContext(
     [
       extractFunction(serviceWorkerSource, "openBackgroundSyncDatabase"),
       extractFunction(serviceWorkerSource, "readBackgroundSyncStore"),
-      extractFunction(serviceWorkerSource, "readBackgroundSyncMeta"),
-      extractFunction(serviceWorkerSource, "isBackgroundQuotaError"),
-      extractFunction(serviceWorkerSource, "backgroundQuotaRetryDelay"),
-      extractFunction(serviceWorkerSource, "registerBackgroundSyncRetry"),
       extractFunction(serviceWorkerSource, "writeBackgroundSyncEntry"),
       extractFunction(serviceWorkerSource, "deleteBackgroundSyncEntry"),
       extractFunction(serviceWorkerSource, "completeBackgroundSyncEntry"),
       extractFunction(serviceWorkerSource, "writeBackgroundSyncMeta"),
+      extractFunction(serviceWorkerSource, "saveBackgroundSyncLog"),
+      extractFunction(serviceWorkerSource, "pruneBackgroundSyncLogs"),
       extractFunction(serviceWorkerSource, "deleteBackgroundSyncMeta"),
       extractFunction(serviceWorkerSource, "acquireBackgroundSyncLease"),
       extractFunction(serviceWorkerSource, "releaseBackgroundSyncLease"),
@@ -458,6 +444,15 @@ test("background sync drains the environment outbox and retains failed writes", 
   assert.equal(successDb.queue.size, 0);
   assert.match(requests[0], /documents\/stage_items\/itm_12_std/);
   assert.equal(successDb.metadata.has("lease"), false);
+  const backgroundLog = Array.from(successDb.metadata.values()).find((entry) =>
+    String(entry.key || "").startsWith("sync-log:"),
+  );
+  assert.equal(backgroundLog.direction, "push");
+  assert.equal(backgroundLog.syncType, "background_upload");
+  assert.equal(backgroundLog.environment, "staging");
+  assert.equal(backgroundLog.recordsTotal, 1);
+  assert.equal(backgroundLog.recordsProcessed, 1);
+  assert.equal(backgroundLog.status, "passed");
 
   const staleDb = createIndexedDb([{ ...queueEntry }]);
   const staleRequests = [];
@@ -502,59 +497,12 @@ test("background sync drains the environment outbox and retains failed writes", 
   assert.equal(failedDb.queue.get(1).status, "pending");
   assert.match(failedDb.queue.get(1).lastError, /503/);
   assert.equal(failedDb.metadata.has("lease"), false);
-});
-
-test("background quota failures persist a cooldown and stop further requests", async () => {
-  const queueEntry = {
-    id: 1,
-    collection: "items",
-    recordKey: "itm-quota",
-    operation: "upsert",
-    payload: { fbId: "itm-quota", qty: 3 },
-    createdAt: 1,
-    status: "pending",
-  };
-  const database = createIndexedDb([{ ...queueEntry }]);
-  const before = Date.now();
-  let fetchCount = 0;
-  const context = createOutboxContext(
-    async (_url, options) => {
-      fetchCount++;
-      if (options.method === "GET") {
-        return {
-          ok: false,
-          status: 404,
-          statusText: "Not Found",
-          text: async () => "Document does not exist",
-        };
-      }
-      return {
-        ok: false,
-        status: 429,
-        statusText: "Too Many Requests",
-        text: async () => "RESOURCE_EXHAUSTED: quota exceeded",
-      };
-    },
-    database,
+  const failedLog = Array.from(failedDb.metadata.values()).find((entry) =>
+    String(entry.key || "").startsWith("sync-log:"),
   );
-
-  await assert.rejects(
-    context.syncBackgroundOutbox("staging"),
-    /Firestore background upload failed \(429\)/,
-  );
-  const cooldown = database.metadata.get("quota-retry-until:staging");
-  assert.ok(cooldown.retryAt >= before + 4 * 60 * 1000);
-  assert.ok(cooldown.retryAt <= before + 60 * 60 * 1000);
-  assert.equal(database.queue.get(1).nextAttemptAt, cooldown.retryAt);
-  const requestsBeforeDeferredRun = fetchCount;
-
-  const deferred = await context.syncBackgroundOutbox("staging");
-  assert.deepEqual(JSON.parse(JSON.stringify(deferred)), {
-    deferred: true,
-    retryAt: cooldown.retryAt,
-  });
-  assert.equal(fetchCount, requestsBeforeDeferredRun);
-  assert.deepEqual(Array.from(context.registeredTags), ["firebase-sync-staging"]);
+  assert.equal(failedLog.syncType, "background_upload");
+  assert.equal(failedLog.status, "failed");
+  assert.equal(failedLog.recordsFailed, 1);
 });
 
 test("local sync signature ignores id and sync metadata only", () => {

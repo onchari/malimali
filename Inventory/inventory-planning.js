@@ -2559,6 +2559,8 @@ async function startWishlistRestock(wishId) {
 // Open a dedicated size detail sheet from the stock list
 
 /* ===== photo-import.js ===== */
+var _piExtractedRows = [];
+var _piImageDataUrl = "";
 function openPhotoImport() {
   _piExtractedRows = [];
   _piImageDataUrl = "";
@@ -3026,3 +3028,1090 @@ window.importPhotoItems = importPhotoItems;
 // ===================================================================
 
 // ── Generate next customer ID: C-0001, C-0002, … ──────────────────
+
+let _wishStockingFromId = null;
+let _activeWishlistSection = "list";
+
+async function backfillWishlistSyncOutbox() {
+  if (getFirebaseEnv() === "development") return 0;
+  if (
+    !db.objectStoreNames.contains("wishlist") ||
+    !db.objectStoreNames.contains("sync_meta")
+  )
+    return 0;
+  if (await dbGet("sync_meta", "wishlist_sync_backfill_v1")) return 0;
+
+  const wishes = await dbAll("wishlist");
+  for (const wish of wishes) await _queueSync("wishlist", wish);
+  await dbPut("sync_meta", {
+    key: "wishlist_sync_backfill_v1",
+    completedAt: new Date().toISOString(),
+    count: wishes.length,
+  });
+  return wishes.length;
+}
+
+async function _imageBlobToStorage(blob, preset) {
+  if (!blob || !blob.size) return null;
+  const type = blob.type || "image/png";
+  const rough = await compressImageFile(
+    new File([blob], "screenshot.jpg", { type }),
+    960,
+    0.82,
+  );
+  return compressImageForStorage(rough, preset);
+}
+
+async function _readImageFromClipboardItems(items, preset) {
+  for (const item of items) {
+    const types =
+      item.types && item.types.length
+        ? [...item.types]
+        : ["image/png", "image/jpeg", "image/webp"];
+    for (const type of types) {
+      if (!type.startsWith("image/")) continue;
+      try {
+        const blob = await item.getType(type);
+        const dataUrl = await _imageBlobToStorage(blob, preset);
+        if (dataUrl) return dataUrl;
+      } catch (_) {
+        /* try next type */
+      }
+    }
+  }
+  return null;
+}
+
+function _isWishlistVisible() {
+  const inv = document.getElementById("page-inventory");
+  if (
+    inv &&
+    inv.classList.contains("active") &&
+    _activeInventoryTab === "wishlist"
+  )
+    return true;
+  const wp = document.getElementById("page-wishlist");
+  return !!(wp && wp.classList.contains("active"));
+}
+
+function cancelClipboardScreenshotWait() {
+  if (!_clipboardPastePending) return;
+  document.removeEventListener(
+    "visibilitychange",
+    _clipboardPastePending.onVis,
+  );
+  window.removeEventListener("focus", _clipboardPastePending.onFocus);
+  window.removeEventListener("pageshow", _clipboardPastePending.onPageShow);
+  document.removeEventListener("paste", _clipboardPastePending.onPaste, true);
+  if (_clipboardPastePending.retryTimers) {
+    _clipboardPastePending.retryTimers.forEach((id) => clearTimeout(id));
+  }
+  if (_clipboardPastePending.timeoutId)
+    clearTimeout(_clipboardPastePending.timeoutId);
+  const el = document.getElementById("clipboard-wait-overlay");
+  if (el) el.remove();
+  _clipboardPastePending = null;
+}
+
+function _updateClipboardWaitOverlay(state) {
+  const el = document.getElementById("clipboard-wait-overlay");
+  if (!el) return;
+  const importBtn = el.querySelector("#clipboard-wait-import-btn");
+  const text = el.querySelector(".clipboard-wait-text");
+  if (state === "ready") {
+    if (importBtn) importBtn.classList.add("pulse");
+    if (text)
+      text.textContent =
+        "You're back - tap Import now to attach the screenshot.";
+  } else if (state === "waiting") {
+    if (importBtn) importBtn.classList.remove("pulse");
+    if (text)
+      text.innerHTML =
+        "Open another app, take your screenshot, tap <strong>Done</strong> or <strong>Complete</strong>, then switch back here.";
+  }
+}
+
+function _showClipboardWaitOverlay() {
+  let el = document.getElementById("clipboard-wait-overlay");
+  if (el) {
+    _updateClipboardWaitOverlay("waiting");
+    return el;
+  }
+  el = document.createElement("div");
+  el.id = "clipboard-wait-overlay";
+  el.className = "clipboard-wait-overlay";
+  el.innerHTML =
+    '<div class="clipboard-wait-card">' +
+    '<div class="clipboard-wait-icon"><i class="fa-solid fa-paste"></i></div>' +
+    '<div class="clipboard-wait-title">Waiting for screenshot</div>' +
+    '<p class="clipboard-wait-text">Open another app, take your screenshot, tap <strong>Done</strong> or <strong>Complete</strong>, then switch back here.</p>' +
+    '<button type="button" class="clipboard-wait-import" id="clipboard-wait-import-btn">Import now</button>' +
+    '<button type="button" class="clipboard-wait-gallery" id="clipboard-wait-gallery-btn">Pick from gallery instead</button>' +
+    '<button type="button" class="clipboard-wait-cancel" id="clipboard-wait-cancel-btn">Cancel</button>' +
+    "</div>";
+  el.querySelector("#clipboard-wait-cancel-btn").addEventListener(
+    "click",
+    () => {
+      cancelClipboardScreenshotWait();
+      toast("Screenshot import cancelled", "ok");
+    },
+  );
+  el.querySelector("#clipboard-wait-import-btn").addEventListener(
+    "click",
+    () => {
+      if (_clipboardPastePending && _clipboardPastePending.tryImport) {
+        _clipboardPastePending.tryImport(true);
+      }
+    },
+  );
+  el.querySelector("#clipboard-wait-gallery-btn").addEventListener(
+    "click",
+    () => {
+      const pending = _clipboardPastePending;
+      if (!pending) return;
+      const preset = pending.opts.photoPreset || "item";
+      const onPick = pending.opts.onPick;
+      cancelClipboardScreenshotWait();
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*";
+      input.onchange = async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          const rough = await compressImageFile(file, 960, 0.82);
+          const dataUrl = await compressImageForStorage(rough, preset);
+          if (onPick) await onPick(dataUrl);
+          toast("Photo attached", "ok");
+        } catch (_) {
+          toast("Could not load image", "err");
+        }
+      };
+      input.click();
+    },
+  );
+  document.body.appendChild(el);
+  return el;
+}
+
+async function _completeScreenshotImport(dataUrl) {
+  if (!dataUrl || !_clipboardPastePending) return false;
+  const onPick = _clipboardPastePending.opts.onPick;
+  cancelClipboardScreenshotWait();
+  if (onPick) await onPick(dataUrl);
+  toast("Screenshot imported", "ok");
+  return true;
+}
+
+function startClipboardScreenshotImport(opts) {
+  cancelClipboardScreenshotWait();
+  const pickOpts = {
+    photoPreset: opts.photoPreset || "item",
+    onPick: opts.onPick,
+  };
+
+  _showClipboardWaitOverlay();
+
+  let importing = false;
+  async function tryImport(fromUserTap) {
+    if (!_clipboardPastePending || importing) return false;
+    importing = true;
+    try {
+      const dataUrl = await pasteImageFromClipboard({
+        silent: !fromUserTap,
+        photoPreset: pickOpts.photoPreset,
+      });
+      if (dataUrl) {
+        await _completeScreenshotImport(dataUrl);
+        return true;
+      }
+      if (fromUserTap) {
+        toast(
+          "No screenshot in clipboard - try Gallery or take the screenshot again",
+          "err",
+        );
+      }
+      return false;
+    } finally {
+      importing = false;
+    }
+  }
+
+  async function tryImportFromPasteEvent(e) {
+    if (!_clipboardPastePending || importing) return;
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items || !items.length) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item.type || item.type.indexOf("image") === -1) continue;
+      e.preventDefault();
+      const file = item.getAsFile();
+      if (!file) continue;
+      importing = true;
+      try {
+        const dataUrl = await _imageBlobToStorage(file, pickOpts.photoPreset);
+        if (dataUrl) await _completeScreenshotImport(dataUrl);
+      } finally {
+        importing = false;
+      }
+      return;
+    }
+  }
+
+  const retryDelays = [200, 600, 1200, 2200];
+  const retryTimers = [];
+
+  const onReturn = () => {
+    if (document.visibilityState && document.visibilityState !== "visible")
+      return;
+    _updateClipboardWaitOverlay("ready");
+    retryTimers.forEach((id) => clearTimeout(id));
+    retryDelays.forEach((ms) => {
+      retryTimers.push(
+        setTimeout(() => {
+          if (_clipboardPastePending) tryImport(false);
+        }, ms),
+      );
+    });
+  };
+
+  const onPaste = (e) => {
+    tryImportFromPasteEvent(e);
+  };
+
+  _clipboardPastePending = {
+    opts: pickOpts,
+    tryImport,
+    onVis: onReturn,
+    onFocus: onReturn,
+    onPageShow: onReturn,
+    onPaste,
+    retryTimers,
+    timeoutId: setTimeout(
+      () => {
+        if (_clipboardPastePending) {
+          cancelClipboardScreenshotWait();
+          toast("Screenshot import timed out", "err");
+        }
+      },
+      10 * 60 * 1000,
+    ),
+  };
+
+  document.addEventListener("visibilitychange", onReturn);
+  window.addEventListener("focus", onReturn);
+  window.addEventListener("pageshow", onReturn);
+  document.addEventListener("paste", onPaste, true);
+
+  tryImport(false).then((imported) => {
+    if (imported || !_clipboardPastePending) return;
+    toast("Take screenshot in another app, then return here", "ok");
+  });
+}
+
+function startWishlistScreenshotImport() {
+  startClipboardScreenshotImport({
+    photoPreset: "wish",
+    onPick: async (dataUrl) => {
+      _wishFormPhotoData = dataUrl;
+      updateWishPhotoPreview();
+    },
+  });
+}
+
+function initWishlistScreenshotWatch() {
+  if (_wishlistScreenshotWatchOn) return;
+  _wishlistScreenshotWatchOn = true;
+  const delays = [300, 900, 1800];
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (!_isWishlistVisible() || _clipboardPastePending || _wishFormPhotoData)
+      return;
+    delays.forEach((ms) => {
+      setTimeout(async () => {
+        if (
+          !_isWishlistVisible() ||
+          _clipboardPastePending ||
+          _wishFormPhotoData
+        )
+          return;
+        const dataUrl = await pasteImageFromClipboard({
+          silent: true,
+          photoPreset: "wish",
+        });
+        if (!dataUrl) return;
+        _wishFormPhotoData = dataUrl;
+        updateWishPhotoPreview();
+        toast("Screenshot imported to wishlist", "ok");
+      }, ms);
+    });
+  });
+}
+
+function parseWishPhotoFileName(fileName) {
+  if (!fileName || typeof fileName !== "string") return null;
+  const base = fileName
+    .trim()
+    .replace(/\.(jpe?g|png|gif|webp|heic|heif|bmp|avif)$/i, "")
+    .trim();
+  if (!base) return null;
+
+  const itemName = base;
+  const sizeRangeRe = /\d+\s*[-–-]\s*\d+/;
+  const normCode = (s) =>
+    String(s || "")
+      .trim()
+      .toUpperCase();
+
+  // "CODE-1 36-42" or "YS5981 36-42" (space before size range)
+  const spaced = base.match(/^(.+?)\s+(\d+\s*[-–-]\s*\d+)\s*$/);
+  if (spaced && sizeRangeRe.test(spaced[2])) {
+    const shoeCode = normCode(spaced[1]);
+    if (shoeCode) return { itemName, shoeCode };
+  }
+
+  // "YS5981-1-36-42" or "YS5981-36-42" (hyphen before size range at end)
+  const hyphenated = base.match(/^(.+?)[\s\-]+(\d+\s*[-–-]\s*\d+)\s*$/);
+  if (hyphenated) {
+    const shoeCode = normCode(hyphenated[1].replace(/[\s\-]+$/, ""));
+    if (shoeCode) return { itemName, shoeCode };
+  }
+
+  // Code-only filename (allows CODE-1 suffix)
+  const codeOnly = base.match(/^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/);
+  return {
+    itemName,
+    shoeCode: codeOnly ? normCode(codeOnly[1]) : "",
+  };
+}
+
+function applyWishPhotoFileName(fileName) {
+  const parsed = parseWishPhotoFileName(fileName);
+  if (!parsed) return false;
+  const nameEl = document.getElementById("wish-name");
+  if (nameEl) nameEl.value = parsed.itemName;
+  return true;
+}
+
+function handleWishPhotoPicked(dataUrl, meta) {
+  _wishFormPhotoData = dataUrl;
+  updateWishPhotoPreview();
+  const fromFile = meta?.fileName && applyWishPhotoFileName(meta.fileName);
+  toast(fromFile ? "Photo - name from filename" : "Photo attached", "ok");
+}
+
+function updateWishPhotoPreview() {
+  const photoImg = document.getElementById("wish-photo-img");
+  const placeholder = document.getElementById("wish-photo-placeholder");
+  const removeBtn = document.getElementById("wish-photo-remove");
+  if (_wishFormPhotoData) {
+    if (photoImg) {
+      photoImg.src = _wishFormPhotoData;
+      photoImg.style.display = "block";
+    }
+    if (placeholder) placeholder.style.display = "none";
+    if (removeBtn) removeBtn.style.display = "block";
+    const pv = _photoViewerRegistry.get("wish");
+    if (pv) requestAnimationFrame(() => pv.reset());
+  } else {
+    if (photoImg) {
+      photoImg.src = "";
+      photoImg.style.display = "none";
+    }
+    if (placeholder) placeholder.style.display = "flex";
+    if (removeBtn) removeBtn.style.display = "none";
+  }
+}
+
+function triggerWishPhotoUpload() {
+  showImagePickerSheet({
+    title: "Wishlist photo",
+    photoPreset: "wish",
+    onPick: async (dataUrl, meta) => handleWishPhotoPicked(dataUrl, meta),
+  });
+}
+
+function removeWishFormPhoto(event) {
+  if (event) event.stopPropagation();
+  _wishFormPhotoData = null;
+  updateWishPhotoPreview();
+}
+
+function clearWishPhotoForm() {
+  _wishFormPhotoData = null;
+  updateWishPhotoPreview();
+}
+
+async function getActivePurchaseBudget() {
+  if (!db || !db.objectStoreNames.contains("purchase_budgets")) return null;
+  const budgets = await dbAll("purchase_budgets");
+  const selected =
+    typeof _selectedPurchaseBudgetId !== "undefined"
+      ? _selectedPurchaseBudgetId
+      : "";
+  return (
+    budgets
+      .filter((budget) => (budget.status || "active") === "active")
+      .filter((budget) => !selected || String(budget.id) === String(selected))
+      .sort(
+        (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0),
+      )[0] || null
+  );
+}
+
+async function renderPurchaseListOptions(selectId, selectedId) {
+  const select = document.getElementById(selectId);
+  if (!select || !db || !db.objectStoreNames.contains("purchase_budgets"))
+    return;
+  const budgets = (await dbAll("purchase_budgets"))
+    .filter((budget) => (budget.status || "active") === "active")
+    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  select.innerHTML =
+    '<option value="">No purchase list</option>' +
+    budgets
+      .map(
+        (budget) =>
+          '<option value="' +
+          escapeHtml(String(budget.id)) +
+          '">' +
+          escapeHtml(budget.name || "Purchase list") +
+          "</option>",
+      )
+      .join("");
+  select.value = selectedId == null ? "" : String(selectedId);
+}
+
+async function selectPurchaseBudget(id) {
+  _selectedPurchaseBudgetId = id || "";
+  await renderPurchaseBudget();
+}
+
+async function renderPurchaseListItems(budget) {
+  const list = document.getElementById("purchase-list-items");
+  const actions = document.querySelector(".purchase-list-actions");
+  const moveTarget = document.getElementById("purchase-list-move-target");
+  if (!list) return;
+  if (!budget) {
+    if (actions) actions.style.display = "none";
+    list.innerHTML =
+      '<div class="purchase-list-empty">Create a purchase list, then add Wishlist items to it.</div>';
+    return;
+  }
+  if (actions) actions.style.display = "grid";
+  const budgets = (await dbAll("purchase_budgets")).filter(
+    (entry) =>
+      (entry.status || "active") === "active" &&
+      String(entry.id) !== String(budget.id),
+  );
+  if (moveTarget) {
+    moveTarget.innerHTML =
+      '<option value="">Move all to...</option>' +
+      budgets
+        .map(
+          (entry) =>
+            '<option value="' +
+            escapeHtml(String(entry.id)) +
+            '">' +
+            escapeHtml(entry.name || "Purchase list") +
+            "</option>",
+        )
+        .join("");
+  }
+  const wishes = (await dbAll("wishlist")).filter(
+    (wish) => String(wish.purchaseBudgetId || "") === String(budget.id),
+  );
+  if (!wishes.length) {
+    list.innerHTML =
+      '<div class="purchase-list-empty">No items in this purchase list yet. Add items from Wishlist.</div>';
+    return;
+  }
+  list.innerHTML =
+    '<div class="purchase-list-items-head">Items in this list <span>' +
+    wishes.length +
+    "</span></div>" +
+    wishes
+      .map((wish) => {
+        const stocked = wishStatus(wish) === "stocked";
+        return (
+          '<div class="purchase-list-item' +
+          (stocked ? " is-stocked" : "") +
+          '">' +
+          '<div class="purchase-list-item-main"><strong>' +
+          escapeHtml(wish.name || wish.code || "Item") +
+          "</strong><span>" +
+          (wish.qty || 1) +
+          " pcs" +
+          (wish.estimatedCost
+            ? " - " + fmt((wish.estimatedCost || 0) * (wish.qty || 1))
+            : "") +
+          (stocked ? " - Stocked" : "") +
+          "</span></div>" +
+          '<div class="purchase-list-item-actions">' +
+          (stocked
+            ? '<span class="purchase-list-stocked">Stocked</span>'
+            : '<input class="purchase-list-actual-qty" id="purchase-qty-' +
+              wish.id +
+              '" type="number" min="1" max="' +
+              (wish.qty || 1) +
+              '" placeholder="Qty" aria-label="Actual quantity for ' +
+              escapeHtml(wish.name || "item") +
+              '"><input class="purchase-list-actual-price" id="purchase-price-' +
+              wish.id +
+              '" type="number" min="0" placeholder="Actual price" aria-label="Actual buying price for ' +
+              escapeHtml(wish.name || "item") +
+              '"><button type="button" onclick="beginPurchaseListPurchase(' +
+              wish.id +
+              ')">Purchase</button><button type="button" onclick="markPurchaseListItemStocked(' +
+              wish.id +
+              ')">Close as stocked</button>') +
+          '<button type="button" onclick="returnPurchaseListItem(' +
+          wish.id +
+          ')">Return to Wishlist</button>' +
+          "</div></div>"
+        );
+      })
+      .join("");
+}
+
+async function togglePurchaseWishlistChooser() {
+  const chooser = document.getElementById("purchase-wishlist-chooser");
+  if (!chooser) return;
+  chooser.hidden = !chooser.hidden;
+  if (!chooser.hidden) await renderPurchaseWishlistChooser();
+}
+
+async function renderPurchaseWishlistChooser() {
+  const list = document.getElementById("purchase-wishlist-chooser-list");
+  const budget = await getActivePurchaseBudget();
+  if (!list || !budget) return;
+  const wishes = (await dbAll("wishlist")).filter(
+    (wish) =>
+      wishStatus(wish) !== "stocked" &&
+      String(wish.purchaseBudgetId || "") !== String(budget.id),
+  );
+  list.innerHTML = wishes.length
+    ? wishes
+        .map(
+          (wish) =>
+            '<label class="purchase-wishlist-option"><input type="checkbox" value="' +
+            wish.id +
+            '"><span><strong>' +
+            escapeHtml(wish.name || wish.code || "Item") +
+            "</strong><small>" +
+            (wish.qty || 1) +
+            " pcs" +
+            (wish.estimatedCost
+              ? " - " + fmt((wish.estimatedCost || 0) * (wish.qty || 1))
+              : "") +
+            "</small></span></label>",
+        )
+        .join("")
+    : '<div class="purchase-list-empty">No unassigned Wishlist items available.</div>';
+}
+
+async function assignSelectedWishlistItems() {
+  const budget = await getActivePurchaseBudget();
+  if (!budget) return toast("Select a purchase list first", "info");
+  const selected = Array.from(
+    document.querySelectorAll("#purchase-wishlist-chooser-list input:checked"),
+  );
+  if (!selected.length)
+    return toast("Select at least one Wishlist item", "info");
+  for (const checkbox of selected)
+    await updatePurchaseListItem(Number(checkbox.value), {
+      purchaseBudgetId: budget.id,
+    });
+  const chooser = document.getElementById("purchase-wishlist-chooser");
+  if (chooser) chooser.hidden = true;
+  await renderPurchaseBudget();
+  await renderWishlistPage();
+  toast(
+    selected.length +
+      " item" +
+      (selected.length === 1 ? "" : "s") +
+      " added to purchase list",
+    "ok",
+  );
+}
+
+async function updatePurchaseListItem(wishId, changes) {
+  const wish = await dbGet("wishlist", wishId);
+  if (!wish) return null;
+  Object.assign(wish, changes);
+  await dbPut("wishlist", wish);
+  scheduleSync();
+  return wish;
+}
+
+async function beginPurchaseListPurchase(wishId) {
+  const wish = await dbGet("wishlist", wishId);
+  if (!wish) return;
+  const qty = parseInt(
+    document.getElementById("purchase-qty-" + wishId)?.value || "0",
+    10,
+  );
+  const unitBuy = parseFloat(
+    document.getElementById("purchase-price-" + wishId)?.value ||
+      wish.estimatedCost ||
+      "0",
+  );
+  const remaining = Number(wish.qty) || 0;
+  if (!Number.isInteger(qty) || qty <= 0 || qty > remaining)
+    return toast("Enter a quantity up to the remaining amount", "err");
+  if (!Number.isFinite(unitBuy) || unitBuy < 0)
+    return toast("Enter the actual buying price", "err");
+  _purchaseProcessing = {
+    wishId,
+    qty,
+    unitBuy,
+    budgetId: wish.purchaseBudgetId || "",
+  };
+  await startWishlistRestock(wishId);
+}
+
+async function markPurchaseListItemStocked(wishId) {
+  const wish = await dbGet("wishlist", wishId);
+  if (!wish) return;
+  await markWishlistStockedById(
+    wishId,
+    wish.stockedItemId || null,
+    wish.qty || 0,
+    wish.estimatedCost || 0,
+  );
+  await renderPurchaseBudget();
+  await renderWishlistPage();
+  toast("Item marked stocked", "ok");
+}
+
+async function returnPurchaseListItem(wishId) {
+  await updatePurchaseListItem(wishId, {
+    purchaseBudgetId: "",
+    purchaseStatus: "unstocked",
+    status: "prospective",
+  });
+  await renderPurchaseBudget();
+  await renderWishlistPage();
+  toast("Item returned to Wishlist", "ok");
+}
+
+async function moveAllPurchaseListItems() {
+  const budget = await getActivePurchaseBudget();
+  const targetId =
+    document.getElementById("purchase-list-move-target")?.value || "";
+  if (!budget || !targetId)
+    return toast("Choose another purchase list", "info");
+  const wishes = (await dbAll("wishlist")).filter(
+    (wish) =>
+      String(wish.purchaseBudgetId || "") === String(budget.id) &&
+      wishStatus(wish) !== "stocked",
+  );
+  for (const wish of wishes)
+    await updatePurchaseListItem(wish.id, { purchaseBudgetId: targetId });
+  await renderPurchaseBudget();
+  await renderWishlistPage();
+  toast("Items moved to the other list", "ok");
+}
+
+async function emptyPurchaseList() {
+  const budget = await getActivePurchaseBudget();
+  if (!budget) return;
+  const wishes = (await dbAll("wishlist")).filter(
+    (wish) =>
+      String(wish.purchaseBudgetId || "") === String(budget.id) &&
+      wishStatus(wish) !== "stocked",
+  );
+  for (const wish of wishes)
+    await updatePurchaseListItem(wish.id, {
+      purchaseBudgetId: "",
+      purchaseStatus: "unstocked",
+      status: "prospective",
+    });
+  await renderPurchaseBudget();
+  await renderWishlistPage();
+  toast("Unstocked items returned to Wishlist", "ok");
+}
+
+async function recyclePurchaseList() {
+  const budget = await getActivePurchaseBudget();
+  if (!budget) return;
+  const wishes = (await dbAll("wishlist")).filter(
+    (wish) =>
+      String(wish.purchaseBudgetId || "") === String(budget.id) &&
+      wishStatus(wish) !== "stocked",
+  );
+  for (const wish of wishes)
+    await updatePurchaseListItem(wish.id, {
+      purchaseBudgetId: "",
+      purchaseStatus: "unstocked",
+      status: "prospective",
+    });
+  budget.status = "recycled";
+  budget.recycledAt = new Date().toISOString();
+  await dbPut("purchase_budgets", budget);
+  scheduleSync();
+  await renderPurchaseBudget();
+  await renderWishlistPage();
+  toast("Purchase list recycled", "ok");
+}
+
+async function completePurchaseList() {
+  const budget = await getActivePurchaseBudget();
+  if (!budget) return;
+  const outstanding = (await dbAll("wishlist")).some(
+    (wish) =>
+      String(wish.purchaseBudgetId || "") === String(budget.id) &&
+      wishStatus(wish) !== "stocked",
+  );
+  if (outstanding)
+    return toast("Process or return all unstocked items first", "info");
+  budget.status = "completed";
+  budget.completedAt = new Date().toISOString();
+  await dbPut("purchase_budgets", budget);
+  _selectedPurchaseBudgetId = "";
+  scheduleSync();
+  await renderPurchaseBudget();
+  await renderWishlistPage();
+  toast("Purchase list completed", "ok");
+}
+
+async function renderPurchaseListHistory() {
+  const el = document.getElementById("purchase-list-history");
+  if (!el || !db || !db.objectStoreNames.contains("purchase_budgets")) return;
+  const history = (await dbAll("purchase_budgets"))
+    .filter((budget) => ["completed", "recycled"].includes(budget.status))
+    .sort(
+      (a, b) =>
+        new Date(b.completedAt || b.recycledAt || b.createdAt || 0) -
+        new Date(a.completedAt || a.recycledAt || a.createdAt || 0),
+    );
+  el.innerHTML = history.length
+    ? '<div class="purchase-list-history-title">Purchase history</div>' +
+      history
+        .map((budget) => {
+          const total = (budget.purchaseHistory || []).reduce(
+            (sum, row) => sum + (Number(row.total) || 0),
+            0,
+          );
+          const items = (budget.purchaseHistory || [])
+            .map(
+              (row) =>
+                escapeHtml(row.name || "Item") +
+                " x" +
+                row.qty +
+                " @ " +
+                fmt(row.actualBuyPrice || 0),
+            )
+            .join(", ");
+          return (
+            '<div class="purchase-list-history-row"><strong>' +
+            escapeHtml(budget.name || "Purchase list") +
+            "</strong><span>" +
+            (budget.status === "completed" ? "Completed" : "Recycled") +
+            " - " +
+            escapeHtml(
+              String(
+                (
+                  budget.completedAt ||
+                  budget.recycledAt ||
+                  budget.createdAt ||
+                  ""
+                ).slice(0, 10),
+              ),
+            ) +
+            "</span><span>" +
+            (items || "No purchases recorded") +
+            "</span><b>" +
+            fmt(total) +
+            "</b></div>"
+          );
+        })
+        .join("")
+    : "";
+}
+
+function budgetDateInRange(date, budget) {
+  if (!date) return true;
+  const value = String(date).slice(0, 10);
+  if (budget.startDate && value < budget.startDate) return false;
+  if (budget.endDate && value > budget.endDate) return false;
+  return true;
+}
+
+async function computePurchaseBudget() {
+  const budget = await getActivePurchaseBudget();
+  if (!budget)
+    return {
+      budget: null,
+      planned: 0,
+      purchased: 0,
+      remaining: 0,
+      unfunded: 0,
+      plannedCount: 0,
+    };
+  const wishes = db.objectStoreNames.contains("wishlist")
+    ? await dbAll("wishlist")
+    : [];
+  const plannedWishes = wishes.filter((wish) => {
+    if ((wish.status || "prospective") === "stocked") return false;
+    if (String(wish.purchaseBudgetId || "") !== String(budget.id)) return false;
+    if (
+      wish.plannedPurchaseDate &&
+      !budgetDateInRange(wish.plannedPurchaseDate, budget)
+    )
+      return false;
+    return Number(wish.estimatedCost) > 0;
+  });
+  const planned = plannedWishes.reduce(
+    (sum, wish) =>
+      sum + (Number(wish.estimatedCost) || 0) * (Number(wish.qty) || 1),
+    0,
+  );
+  const purchased = (budget.purchaseHistory || [])
+    .filter((entry) => budgetDateInRange(entry.date || entry.createdAt, budget))
+    .reduce((sum, entry) => sum + (Number(entry.total) || 0), 0);
+  const amount = Number(budget.amount) || 0;
+  return {
+    budget,
+    planned,
+    purchased,
+    remaining: amount - purchased,
+    unfunded: Math.max(0, planned - amount),
+    plannedCount: plannedWishes.length,
+  };
+}
+
+function purchaseBudgetMetricsHtml(summary) {
+  if (!summary.budget)
+    return '<div class="purchase-budget-empty">Create a budget to track planned and actual stock spending.</div>';
+  const cells = [
+    ["Budget", summary.budget.amount],
+    ["Planned", summary.planned],
+    ["Purchased", summary.purchased],
+    ["Remaining", summary.remaining],
+    ["Unfunded", summary.unfunded],
+  ];
+  return cells
+    .map(
+      ([label, value]) =>
+        '<div class="purchase-budget-metric"><span>' +
+        label +
+        "</span><strong>" +
+        fmt(value) +
+        "</strong></div>",
+    )
+    .join("");
+}
+
+async function renderPurchaseBudget() {
+  const summary = await computePurchaseBudget();
+  await renderPurchaseListOptions(
+    "purchase-budget-select",
+    summary.budget ? summary.budget.id : "",
+  );
+  const budgetSelect = document.getElementById("purchase-budget-select");
+  if (budgetSelect?.options[0])
+    budgetSelect.options[0].textContent = "Select purchase list";
+  const status = document.getElementById("purchase-budget-status");
+  const sub = document.getElementById("purchase-budget-sub");
+  const metrics = document.getElementById("purchase-budget-metrics");
+  const warning = document.getElementById("purchase-budget-warning");
+  if (status) status.textContent = summary.budget ? "Active" : "No budget";
+  if (sub)
+    sub.textContent = summary.budget
+      ? summary.budget.name || "Current budget"
+      : "Plan stock spending before you buy.";
+  if (metrics) metrics.innerHTML = purchaseBudgetMetricsHtml(summary);
+  await renderPurchaseListItems(summary.budget);
+  await renderPurchaseListHistory();
+  if (warning) {
+    const warnings = [];
+    if (summary.unfunded > 0)
+      warnings.push(
+        "Planned purchases exceed this budget by " +
+          fmt(summary.unfunded) +
+          ".",
+      );
+    if (summary.remaining < 0)
+      warnings.push(
+        "Actual spending is over budget by " +
+          fmt(Math.abs(summary.remaining)) +
+          ".",
+      );
+    warning.hidden = !warnings.length;
+    warning.textContent = warnings.join(" ");
+  }
+  const dash = document.getElementById("dash-budget-metrics");
+  if (dash) {
+    dash.innerHTML = summary.budget
+      ? "<span>" +
+        escapeHtml(summary.budget.name || "Active budget") +
+        "</span><strong>Budget " +
+        fmt(summary.budget.amount) +
+        "</strong><strong>Planned " +
+        fmt(summary.planned) +
+        "</strong><strong>Purchased " +
+        fmt(summary.purchased) +
+        '</strong><strong class="' +
+        (summary.remaining < 0 ? "is-over" : "") +
+        '">Remaining ' +
+        fmt(summary.remaining) +
+        "</strong>"
+      : "No active purchase budget";
+  }
+  return summary;
+}
+
+async function savePurchaseBudget() {
+  const name = Input.text("budget-name");
+  const amount = Input.money("budget-amount");
+  const startDate = Input.raw("budget-start-date");
+  const endDate = Input.raw("budget-end-date");
+  if (!name) return Validate.fail("Enter a budget name", "budget-name");
+  if (!Validate.moneyRequired(amount, "budget-amount", "Budget amount")) return;
+  if (startDate && endDate && endDate < startDate)
+    return Validate.fail(
+      "End date must be after start date",
+      "budget-end-date",
+    );
+  const entry = {
+    name,
+    amount,
+    startDate,
+    endDate,
+    status: "active",
+    createdAt: new Date().toISOString(),
+    createdBy: currentUser ? currentUser.username : "system",
+  };
+  entry.id = await dbAdd("purchase_budgets", entry);
+  _selectedPurchaseBudgetId = entry.id;
+  [
+    "budget-name",
+    "budget-amount",
+    "budget-start-date",
+    "budget-end-date",
+  ].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+  scheduleSync();
+  await renderPurchaseListOptions("wish-purchase-list", "");
+  await renderPurchaseListOptions("wd-purchase-list", "");
+  await renderPurchaseBudget();
+  await renderWishlistPage();
+  toast("Purchase budget set", "ok");
+}
+
+function getWishlistSuppliers() {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(KEY_WISHLIST_SUPPLIERS) || "[]",
+    );
+    return Array.isArray(saved)
+      ? saved.filter(Boolean).sort((a, b) => a.localeCompare(b))
+      : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function renderWishlistSupplierOptions() {
+  const select = document.getElementById("wish-supplier");
+  if (!select) return;
+  const current = select.value;
+  const suppliers = getWishlistSuppliers();
+  select.innerHTML =
+    '<option value="">From Where?</option>' +
+    suppliers
+      .map(
+        (supplier) =>
+          '<option value="' +
+          escapeHtml(supplier) +
+          '">' +
+          escapeHtml(supplier) +
+          "</option>",
+      )
+      .join("");
+  select.value = suppliers.includes(current) ? current : "";
+}
+
+function renderWishlistUnitOptions() {
+  const picker = document.getElementById("wish-unit-picker");
+  const valueInput = document.getElementById("wish-unit");
+  if (!picker || !valueInput) return;
+  const current = valueInput.value;
+  const units = getActiveUnits();
+  const selected = units.some((unit) => unit.abbr === current)
+    ? current
+    : units[0]?.abbr || "";
+  valueInput.value = selected;
+  picker.innerHTML = units.length
+    ? units
+        .map(
+          (unit) =>
+            '<button type="button" class="unit-chip wish-unit-chip' +
+            (unit.abbr === selected ? " unit-chip-on" : "") +
+            '" role="radio" aria-checked="' +
+            (unit.abbr === selected ? "true" : "false") +
+            '" onclick="selectWishlistUnit(&quot;' +
+            escapeHtml(unit.abbr) +
+            '&quot;)"><span class="unit-chip-abbr">' +
+            escapeHtml(unit.abbr) +
+            '</span><span class="unit-chip-name">' +
+            escapeHtml(unit.name) +
+            "</span></button>",
+        )
+        .join("")
+    : '<span class="wish-unit-empty">No active units</span>';
+}
+
+function selectWishlistUnit(abbr) {
+  const valueInput = document.getElementById("wish-unit");
+  if (!valueInput) return;
+  const activeUnits = getActiveUnits();
+  valueInput.value = activeUnits.some((unit) => unit.abbr === abbr)
+    ? abbr
+    : activeUnits[0]?.abbr || "";
+  renderWishlistUnitOptions();
+}
+
+function renderWishlistSuppliers() {
+  const list = document.getElementById("wishlist-suppliers-list");
+  if (!list) return;
+  const suppliers = getWishlistSuppliers();
+  list.innerHTML = suppliers.length
+    ? suppliers
+        .map(
+          (supplier) =>
+            '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);"><span>' +
+            escapeHtml(supplier) +
+            '</span><button type="button" class="settings-btn settings-btn--ghost" onclick="removeWishlistSupplier(' +
+            JSON.stringify(supplier).replace(/</g, "\\u003c") +
+            ')"><i class="fa-solid fa-trash"></i></button></div>',
+        )
+        .join("")
+    : '<div style="font-size:12px;color:var(--muted);">No suppliers added yet.</div>';
+  renderWishlistSupplierOptions();
+}
+
+function addWishlistSupplier() {
+  const input = document.getElementById("supplier-setting-input");
+  const name = String(input?.value || "").trim();
+  if (!name) return toast("Enter a supplier name", "err");
+  const suppliers = getWishlistSuppliers();
+  if (
+    !suppliers.some((supplier) => supplier.toLowerCase() === name.toLowerCase())
+  )
+    suppliers.push(name);
+  localStorage.setItem(KEY_WISHLIST_SUPPLIERS, JSON.stringify(suppliers));
+  if (input) input.value = "";
+  renderWishlistSuppliers();
+  toast("Supplier added", "ok");
+}
+
+function removeWishlistSupplier(name) {
+  const suppliers = getWishlistSuppliers().filter(
+    (supplier) => supplier !== name,
+  );
+  localStorage.setItem(KEY_WISHLIST_SUPPLIERS, JSON.stringify(suppliers));
+  renderWishlistSuppliers();
+}

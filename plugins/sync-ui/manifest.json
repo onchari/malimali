@@ -1,9 +1,0 @@
-{
-  "id": "sync-ui",
-  "name": "Sync & Connection UI",
-  "version": "1.0.0",
-  "description": "Connection health, synchronization progress, queue counts, and event history.",
-  "entry": "src/sync-plugin.js",
-  "styles": "src/sync-plugin.css",
-  "assets": "assets"
-}

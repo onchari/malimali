@@ -1,20 +1,14 @@
 param(
   [Parameter(Mandatory = $true)]
-  [ValidatePattern('^\d+\.\d+$')]
-  [string]$ReleaseVersion,
-
-  [Parameter(Mandatory = $true)]
   [ValidatePattern('^\d{4}\.\d{2}\.\d{2}\.\d+$')]
-  [string]$CacheVersion
+  [string]$Version
 )
 
 $root = Split-Path -Parent $PSScriptRoot
-$databasePath = Join-Path $root 'core\database.js'
-$indexPath = Join-Path $root 'index.html'
+$appPath = Join-Path $root 'app.js'
 $swPath = Join-Path $root 'sw.js'
 $versionPath = Join-Path $root 'version.json'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$assetVersion = $CacheVersion -replace '^(\d{4})\.(\d{2})\.(\d{2})\.(\d+)$', '$1$2$3.$4'
 
 function Update-TextFile([string]$Path, [string]$Pattern, [string]$Replacement) {
   $text = [IO.File]::ReadAllText($Path)
@@ -25,11 +19,9 @@ function Update-TextFile([string]$Path, [string]$Pattern, [string]$Replacement) 
   [IO.File]::WriteAllText($Path, $updated, $utf8NoBom)
 }
 
-Update-TextFile $databasePath 'const APP_VERSION = "[^"]+";' "const APP_VERSION = `"$ReleaseVersion`";"
-Update-TextFile $swPath 'const CACHE_VERSION = "[^"]+";' "const CACHE_VERSION = `"$CacheVersion`";"
-Update-TextFile $indexPath '\?v=\d{8}\.\d+' "?v=$assetVersion"
-Update-TextFile $swPath '\?v=\d{8}\.\d+' "?v=$assetVersion"
-Update-TextFile $versionPath '("version"\s*:\s*)"[^"]+"' "`$1`"$ReleaseVersion`""
+Update-TextFile $appPath 'const APP_VERSION = "[^"]+";' "const APP_VERSION = `"$Version`";"
+Update-TextFile $swPath "const APP_VERSION = '[^']+';" "const APP_VERSION = '$Version';"
+[IO.File]::WriteAllText($versionPath, "{`n  `"version`": `"$Version`"`n}`n", $utf8NoBom)
 
-Write-Host "Release version updated to $ReleaseVersion"
-Write-Host "Service-worker cache version updated to $CacheVersion"
+Write-Host "Release version updated to $Version"
+Write-Host "Review the diff, run checks, then commit and push."
