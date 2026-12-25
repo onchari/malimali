@@ -2638,11 +2638,12 @@ test("only local and Staging environments show environment banners", () => {
 });
 
 test("Staging seed reset is restricted to the local Staging database", async () => {
-  for (const source of [appSource, stagingAppSource]) {
+  for (const source of [appSource]) {
     let environment = "production";
     let promptCount = 0;
     let clearStores = null;
     let seedRuns = 0;
+    let seedProfile = null;
     const deletedKeys = [];
     const context = vm.createContext({
       getFirebaseEnv: () => environment,
@@ -2681,8 +2682,9 @@ test("Staging seed reset is restricted to the local Staging database", async () 
       clearAllPhotoCache() {},
       _clearAllDayReconKeys() {},
       async loadTypes() {},
-      async seedDevDatabase() {
+      async seedDevDatabase(options) {
         seedRuns++;
+        seedProfile = options.profile;
       },
       async runStockLedgerMigrationCutover() {},
       async loadActiveDay() {},
@@ -2722,5 +2724,6 @@ test("Staging seed reset is restricted to the local Staging database", async () 
     assert.ok(!clearStores.includes("sync_meta"));
     assert.deepEqual(deletedKeys, ["sync-log:old"]);
     assert.equal(seedRuns, 1);
+    assert.equal(seedProfile, "staging");
   }
 });

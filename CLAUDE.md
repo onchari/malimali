@@ -58,8 +58,8 @@ Development uses a separate DB: `InventoryApp_dev`. Switch via Settings → Fire
 
 ### PWA / Service Worker
 - `APP_VERSION` in `app.js` and `version.json` is the user-facing release number; keep them identical and increment each production release (currently `1.2`, then `1.3`, `1.4`, etc.).
-- `DEV_SEED_DATA_VERSION` and `version.json.seedDataVersion` version the Development sample fixtures. Development auto-rebuilds when `APP_VERSION` or `DEV_SEED_DATA_VERSION` changes; Staging can use the same fixtures through its explicit reset tool.
-- Settings offers a super-user-only reset to rebuild this device's `InventoryApp_staging` database with the same sample fixtures. It requires typing `SEED`, clears only local Staging data/outbox and history, does not delete Staging cloud data, and queues seed writes to the Staging collections only.
+- `DEV_SEED_DATA_VERSION` and `version.json.seedDataVersion` version the local Development fixtures. Development auto-rebuilds when `APP_VERSION` or `DEV_SEED_DATA_VERSION` changes.
+- Settings offers a super-user-only reset to rebuild this device's `InventoryApp_staging` database with a lean Staging-only fixture set. Staging item names use the `C-` prefix; local Development seed items use `L-`. It requires typing `SEED`, clears only local Staging data/outbox and history, preserves existing Staging cloud data, and queues new seed writes to the Staging collections only.
 - **`CACHE_NAME`** must be bumped on every deploy (currently `mandela-2026.12.17.18`); this cache version is separate from the user-facing release number.
 - App files: network-first with cache fallback.
 - Firebase CDN: separate `FIREBASE_CACHE` cache, network-first.
@@ -151,7 +151,7 @@ For footwear: delegates to `saveShoeItems(baseCode, baseName, type)` (line ~1004
 - **No build step** — edit files directly; changes are live immediately in the browser.
 - The shell loads `Inventory/inventory.html`, mounts its templates, then loads three inventory classic scripts, the sync core plugin, and `app.js` in order. The plugin owns Firebase sync orchestration; `app.js` retains schema and atomic local outbox writes.
 - **Schema changes:** increment `DB_VER` (currently `11`) and add a migration branch in `initDB()`'s `onupgradeneeded` handler.
-- **Environments:** localhost/private-network addresses default to `development` (`InventoryApp_dev`, cloud sync disabled). Settings can explicitly switch local testing to `staging` (`InventoryApp_staging`, `stage_` Firestore collections); Production selection and Production clone/deploy actions are blocked locally. Staging cloud sync is tested from the local app; there is no published `/staging/` app.
+- **Environments:** localhost/private-network addresses default to `development` (`InventoryApp_dev`, cloud sync disabled). Settings can explicitly switch local testing to `staging` (`InventoryApp_staging`, `stage_` Firestore collections); Production selection and Production clone/deploy actions are blocked locally. The `staging` branch publishes the Staging app at `/staging/`, where it uses the separate `stage_` Firestore collections.
 - **`window.xxx` exports** are at the bottom of `app.js` (~line 9165+) — required for `onclick=` handlers in `index.html`.
 
 ## Known Patterns

@@ -146,8 +146,33 @@ test("development seed items include valid item descriptions", () => {
   }
 });
 
+test("Staging seed is small, separate, and marked for cloud data", () => {
+  const standard = extractSeedArray(appSource, "STAGING_SEED_STANDARD_ITEMS");
+  const shoes = extractSeedArray(appSource, "STAGING_SEED_SHOE_ITEMS");
+  const development = extractSeedArray(appSource, "DEV_SEED_STANDARD_ITEMS");
+
+  assert.equal(standard.length, 5);
+  assert.equal(shoes.length, 1);
+  assert.ok(standard.every((item) => item.code.startsWith("STG-")));
+  assert.ok(shoes.every((item) => item.code.startsWith("STG-")));
+  assert.ok(
+    standard.every(
+      (item) => !development.some((devItem) => devItem.code === item.code),
+    ),
+  );
+  assert.match(appSource, /const seedNamePrefix = isStagingSeed \? "C-" : "L-"/);
+  assert.match(appSource, /STAGING_SEED_WISHLIST_NAMES/);
+  assert.match(appSource, /if \(!isStagingSeed\) \{\s*for \(let index = 1; index <= 300/);
+});
+
 test("development seed data is release-versioned and auto-updates", () => {
-  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.0"/);
+  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.1"/);
+  assert.equal(
+    JSON.parse(
+      fs.readFileSync(path.join(__dirname, "..", "version.json"), "utf8"),
+    ).seedDataVersion,
+    "1.1",
+  );
   assert.match(appSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
   assert.match(appSource, /async function _ensureDevSeedDataCurrent\(\)/);
   assert.match(appSource, /preservedSales/);
