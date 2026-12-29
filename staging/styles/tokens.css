@@ -1,0 +1,134 @@
+/* Every colour, size and space in the app comes from here. */
+@layer base, features, components, screens, shell;
+
+:root {
+  color-scheme: light;
+  --primary: #176b4d;
+  --on-primary: #ffffff;
+  --primary-container: #d6efe3;
+  --on-primary-container: #0b4530;
+  --secondary: #4d6357;
+  --secondary-container: #e1eae5;
+  --on-secondary-container: #24352c;
+  --tertiary: #5d4b9e;
+  --tertiary-container: #e8e3fa;
+  --on-tertiary-container: #3b2d74;
+  --success: #176b4d;
+  --success-container: #d6efe3;
+  --on-success-container: #0b4530;
+  --warning: #8a4f00;
+  --warning-container: #ffe8c6;
+  --on-warning-container: #6b3d00;
+  --error: #b3261e;
+  --error-container: #fbe1de;
+  --on-error-container: #8c1d18;
+  --on-error: #ffffff;
+  --info: #1f5fa6;
+  --info-container: #dce9fa;
+  --on-info-container: #17477c;
+  --background: #f5f7f5;
+  --surface: #ffffff;
+  --surface-container: #f0f3f1;
+  --surface-high: #e4e9e6;
+  --inverse-surface: #2b322e;
+  --inverse-on-surface: #eef2ef;
+  --on-surface: #171d1a;
+  --on-surface-variant: #4d5852;
+  --outline: #738078;
+  --outline-variant: #d8dfda;
+  --scrim: rgb(15 20 17 / 0.5);
+  --state-hover: color-mix(in srgb, var(--on-surface) 6%, transparent);
+
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.75rem;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 20px;
+  --radius-full: 999px;
+
+  --elevation-1: 0 1px 2px rgb(15 20 17 / 0.07);
+  --elevation-2: 0 2px 8px rgb(15 20 17 / 0.12);
+  --elevation-3: 0 8px 28px rgb(15 20 17 / 0.2);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--primary) 26%, transparent);
+
+  --touch: 44px;
+  --control-height: 44px;
+  --icon-sm: 16px;
+  --icon-md: 20px;
+  --header-h: 56px;
+  --nav-h: 64px;
+  --sidebar-w: 0px;
+  --page-pad: 16px;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --control-height: 40px;
+    --header-h: 64px;
+    --nav-h: 0px;
+    --sidebar-w: 76px;
+    --page-pad: 24px;
+  }
+}
+@media (min-width: 1100px) {
+  :root { --sidebar-w: 240px; }
+  :root[data-sidebar="collapsed"] { --sidebar-w: 76px; }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --primary: #7fd6ad;
+  --on-primary: #00382a;
+  --primary-container: #1c4a37;
+  --on-primary-container: #b5edd0;
+  --secondary: #b4ccbf;
+  --secondary-container: #2b3a32;
+  --on-secondary-container: #d0e8db;
+  --tertiary: #c9bcf6;
+  --tertiary-container: #3e3464;
+  --on-tertiary-container: #e6deff;
+  --success: #7fd6ad;
+  --success-container: #1c4a37;
+  --on-success-container: #b5edd0;
+  --warning: #f3bd6c;
+  --warning-container: #4d3506;
+  --on-warning-container: #ffdca6;
+  --error: #ffb4ab;
+  --on-error: #5c1510;
+  --error-container: #5c201c;
+  --on-error-container: #ffdad5;
+  --info: #a3c9f7;
+  --info-container: #1d3e62;
+  --on-info-container: #d3e5fb;
+  --background: #0f1412;
+  --surface: #181e1b;
+  --surface-container: #212824;
+  --surface-high: #2d3531;
+  --inverse-surface: #dfe5e1;
+  --inverse-on-surface: #1b211e;
+  --on-surface: #e4eae6;
+  --on-surface-variant: #b3beb7;
+  --outline: #87928b;
+  --outline-variant: #353e39;
+  --scrim: rgb(0 0 0 / 0.62);
+  --elevation-1: none;
+  --elevation-2: 0 2px 8px rgb(0 0 0 / 0.4);
+  --elevation-3: 0 8px 28px rgb(0 0 0 / 0.55);
+}

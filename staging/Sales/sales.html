@@ -1,15 +1,16 @@
 <!-- Sales-owned page and sheet markup, mounted by the shared shell. -->
 <template id="sales-page-template">
-<div class="page" id="page-sell" style="padding: 12px 12px 0">
+<div class="page" id="page-sell">
     <div id="sales-main-view">
-      <div class="stock-toolbar">
+      <header class="page-head">
         <div>
-          <div class="stock-title">Sales</div>
-          <div class="stock-sub" id="sales-sub">
-            Record sales and view history
-          </div>
+          <h1 class="page-title">Sales</h1>
+          <p class="page-desc" id="sales-sub">Record sales and view history</p>
         </div>
-      </div>
+        <button type="button" class="btn" onclick="openModule('held')">
+          <i class="fa-solid fa-pause" aria-hidden="true"></i> Held orders
+        </button>
+      </header>
 
       <div class="ops-tabs sales-tabs">
         <button
@@ -28,6 +29,7 @@
         </button>
       </div>
 
+      <button type="button" class="cart-bar" data-cart-bar onclick="openCart()" hidden></button>
       <!-- One shared stock-list search filters inventory and finds sale items. -->
       <div id="sales-slot-sell" class="ops-slot active">
         <div id="stocklist-sales-mount"></div>
@@ -101,6 +103,40 @@
         <div id="hist-records-list" style="padding: 0 0 80px"></div>
       </div>
     </div>
+    <section id="sales-cart-page" class="quick-sell-page cart-page" aria-labelledby="sales-cart-title" hidden>
+      <header class="add-hero quick-sell-page-header cart-head">
+        <button type="button" class="btn cart-back" onclick="closeCart()"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Add more</button>
+        <h1 class="add-hero-title" id="sales-cart-title">Cart</h1>
+        <button type="button" class="icon-btn" onclick="clearCart()" aria-label="Empty the cart" title="Empty the cart"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+      </header>
+      <section class="add-card add-entry-card quick-sell-card">
+        <ul id="sales-cart-lines" class="cart-lines"></ul>
+        <div id="sales-cart-form" class="cart-form" hidden>
+          <div class="cart-extras">
+            <label class="add-field"><span class="add-label">Discount</span>
+              <input class="add-input" id="sales-cart-discount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" onchange="changeCartExtra('discount', this.value)" /></label>
+            <label class="add-field"><span class="add-label">Delivery</span>
+              <input class="add-input" id="sales-cart-delivery" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" onchange="changeCartExtra('delivery', this.value)" /></label>
+          </div>
+          <div id="sales-cart-sums" class="cart-sums"></div>
+          <div class="cart-total"><span>Total</span><strong id="sales-cart-total"></strong></div>
+          <label class="add-field"><span class="add-label">Payment method</span>
+            <select class="add-select" id="sales-cart-payment" onchange="updateCartPayment()"></select></label>
+          <label class="app-check"><input id="sales-cart-split" type="checkbox" onchange="updateCartPayment()" /> Pay in two ways</label>
+          <div id="sales-cart-split-fields" class="customer-form" hidden>
+            <select class="add-select" id="sales-cart-payment-2" onchange="updateCartPayment()" aria-label="Second payment method"></select>
+            <input class="add-input" id="sales-cart-amount-2" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Amount" aria-label="Second payment amount" oninput="updateCartPayment()" />
+            <p id="sales-cart-split-hint" class="settings-hint"></p>
+          </div>
+          <div id="sales-cart-customer" class="customer-fields" hidden></div>
+          <button type="button" class="quick-sell-submit app-wide" id="sales-cart-complete" onclick="completeCart()">Complete sale</button>
+          <div class="cart-side-actions">
+            <button type="button" class="btn" onclick="holdCart()"><i class="fa-solid fa-pause" aria-hidden="true"></i> Hold</button>
+            <button type="button" class="btn" onclick="quoteCart()"><i class="fa-solid fa-file-lines" aria-hidden="true"></i> Quotation</button>
+          </div>
+        </div>
+      </section>
+    </section>
     <section id="quick-sell-page" class="quick-sell-page" aria-labelledby="quick-sell-title" hidden>
       <header class="add-hero quick-sell-page-header">
         <div class="add-hero-text">
@@ -175,18 +211,19 @@
           </label>
           <label class="add-field">
             <span class="add-label">Payment method</span>
-            <select class="add-select" id="quick-sell-payment">
+            <select class="add-select" id="quick-sell-payment" onchange="updateQuickSellPayment()">
               <option value="cash">Cash</option>
               <option value="mpesa">M-Pesa</option>
               <option value="till">Till</option>
-              <option value="credit">Credit</option>
+              <option value="credit">Credit (pay later)</option>
               <option value="customer_deposit">Customer deposit</option>
               <option value="voucher">Gift card / voucher</option>
             </select>
           </label>
+          <div id="quick-sell-customer" class="customer-fields quick-sell-field-wide" hidden></div>
           <div class="add-field">
             <label class="add-label" for="quick-sell-buy">Buy price</label>
-            <input class="add-input" id="quick-sell-buy" type="number" min="0" step="0.01" inputmode="decimal" value="0" />
+            <input class="add-input" id="quick-sell-buy" type="number" min="0" step="0.01" inputmode="decimal" placeholder="What did it cost you?" />
             <label class="add-hint" id="quick-sell-buy-unknown-label" for="quick-sell-buy-unknown">
               <input id="quick-sell-buy-unknown" type="checkbox" onchange="toggleQuickSellBuyUnknown(this.checked)" />
               Buy price is unknown
@@ -200,6 +237,9 @@
         <div id="quick-sell-error" class="quick-sell-error" role="alert" hidden></div>
         <div class="quick-sell-actions">
           <button type="button" class="quick-sell-cancel" onclick="closeQuickSell()">Cancel</button>
+          <button type="button" class="quick-sell-cart" id="quick-sell-add-cart" onclick="addQuickSellToCart()">
+            <i class="fa-solid fa-cart-plus"></i> Add to cart
+          </button>
           <button type="button" class="quick-sell-submit" id="quick-sell-submit" onclick="submitQuickSell()">
             <i class="fa-solid fa-check"></i> Sell item
           </button>
@@ -207,449 +247,6 @@
       </section>
     </section>
     </div>
-</template>
-
-<template id="sales-sheets-template">
-<div class="page app-sale-form-page" id="sell-modal">
-      <header class="add-hero app-sale-form-header">
-        <div class="add-hero-text">
-          <h1 class="add-hero-title">Sell item</h1>
-        </div>
-        <button type="button" class="add-cancel-btn" onclick="closeSellModal()">Back</button>
-      </header>
-      <div class="sheet app-sale-form-content">
-
-        <!-- Item info row -->
-        <div
-          style="
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            margin-bottom: 16px;
-          "
-        >
-          <div
-            id="sm-icon"
-            style="
-              width: 52px;
-              height: 52px;
-              border-radius: 14px;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              font-size: 28px;
-              flex-shrink: 0;
-            "
-          ></div>
-          <div style="flex: 1; min-width: 0">
-            <div
-              id="sm-name"
-              style="font-size: 17px; font-weight: 800; color: var(--text)"
-            ></div>
-            <div
-              id="sm-meta"
-              style="
-                font-size: 12px;
-                font-family: var(--mono);
-                color: var(--muted);
-                margin-top: 2px;
-              "
-            ></div>
-          </div>
-          <div style="text-align: right; flex-shrink: 0">
-            <div
-              id="sm-stock"
-              style="
-                font-size: 13px;
-                font-weight: 700;
-                font-family: var(--mono);
-              "
-            ></div>
-            <div style="font-size: 11px; color: var(--muted)">in stock</div>
-          </div>
-        </div>
-
-        <!-- Projected price + profit boxes -->
-        <div
-          style="
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-            margin-bottom: 16px;
-          "
-        >
-          <div class="detail-box">
-            <div class="detail-key">SELL PRICE ↑ MAX</div>
-            <div
-              class="detail-val"
-              id="sm-sell"
-              style="color: var(--accent2); font-size: 18px"
-            ></div>
-            <div
-              id="sm-price-range"
-              style="
-                display: none;
-                font-size: 10px;
-                font-weight: 700;
-                color: #d97706;
-                margin-top: 2px;
-                font-family: var(--mono);
-              "
-            >
-              ↓ min: <span id="sm-price-min-val"></span>
-            </div>
-          </div>
-          <div class="detail-box">
-            <div class="detail-key">PROFIT / ITEM</div>
-            <div
-              class="detail-val"
-              id="sm-profit"
-              style="color: var(--green); font-size: 18px"
-            ></div>
-            <div
-              id="sm-profit-range"
-              style="
-                display: none;
-                font-size: 10px;
-                font-weight: 700;
-                color: var(--muted);
-                margin-top: 2px;
-                font-family: var(--mono);
-              "
-            ></div>
-          </div>
-        </div>
-        <!-- Below-minimum price warning -->
-        <div
-          id="sm-min-warn"
-          style="
-            display: none;
-            background: #fee2e2;
-            color: #991b1b;
-            border-radius: 8px;
-            padding: 8px 12px;
-            font-size: 12px;
-            font-weight: 700;
-            margin-bottom: 10px;
-          "
-        >
-          <i class="fa-solid fa-triangle-exclamation"></i>
-          Price is below minimum — confirm to override
-        </div>
-
-        <!-- Quantity stepper -->
-        <div style="margin-bottom: 14px">
-          <div class="field-label" style="text-transform: uppercase">
-            QTY to sell
-          </div>
-          <div
-            style="
-              display: flex;
-              align-items: center;
-              border: 2px solid var(--border);
-              border-radius: var(--r);
-              overflow: hidden;
-              background: var(--surface);
-            "
-          >
-            <button
-              type="button"
-              class="qty-btn"
-              onclick="adjSellQty(-1)"
-              aria-label="Decrease quantity"
-              style="
-                width: 52px;
-                height: 52px;
-                border: none;
-                background: var(--surface2);
-                font-size: 24px;
-                font-weight: 700;
-                cursor: pointer;
-                color: var(--text);
-                flex-shrink: 0;
-              "
-            >
-              <i class="fa-solid fa-minus" aria-hidden="true"></i>
-            </button>
-            <input
-              id="sm-qty"
-              type="number"
-              min="1"
-              max="999999"
-              step="1"
-              value="1"
-              placeholder="Qty to sell"
-              inputmode="numeric"
-              aria-label="Quantity to sell"
-              style="
-                flex: 1;
-                border: none;
-                text-align: center;
-                font-size: 24px;
-                font-weight: 800;
-                font-family: var(--mono);
-                color: var(--text);
-                background: transparent;
-                outline: none;
-                padding: 10px;
-              "
-              oninput="updateSellModal()"
-            />
-            <button
-              type="button"
-              class="qty-btn"
-              onclick="adjSellQty(1)"
-              aria-label="Increase quantity"
-              style="
-                width: 52px;
-                height: 52px;
-                border: none;
-                background: var(--surface2);
-                font-size: 24px;
-                font-weight: 700;
-                cursor: pointer;
-                color: var(--text);
-                flex-shrink: 0;
-              "
-            >
-              <i class="fa-solid fa-plus" aria-hidden="true"></i>
-            </button>
-          </div>
-        </div>
-
-        <!-- Buy price entry - only shown when the item has no buy price on record -->
-        <div id="sm-buy-field" style="margin-bottom: 14px; display: none">
-          <div
-            style="
-              display: flex;
-              align-items: center;
-              border: 2px solid var(--border);
-              border-radius: var(--r);
-              overflow: hidden;
-              background: var(--surface);
-            "
-          >
-            <span
-              style="
-                padding: 0 12px;
-                font-size: 13px;
-                font-weight: 700;
-                font-family: var(--mono);
-                color: var(--text2);
-                background: var(--surface2);
-                border-right: 2px solid var(--border);
-                min-height: 50px;
-                display: flex;
-                align-items: center;
-              "
-            >
-              KES
-            </span>
-            <input
-              id="sm-buy"
-              type="number"
-              placeholder="Buy price (optional)"
-              aria-label="Buy price"
-              min="0"
-              step="0.01"
-              inputmode="decimal"
-              style="
-                flex: 1;
-                border: none;
-                font-size: 15px;
-                font-weight: 600;
-                font-family: var(--mono);
-                color: var(--text);
-                background: transparent;
-                outline: none;
-                padding: 13px 14px;
-              "
-              oninput="updateSellModal()"
-            />
-          </div>
-          <div
-            style="
-              font-size: 11px;
-              color: var(--muted);
-              margin-top: 4px;
-              padding: 0 2px;
-            "
-          >
-            No buy price on record - enter it to track profit accurately
-          </div>
-        </div>
-
-        <!-- Optional price override -->
-        <div style="margin-bottom: 14px">
-          <div
-            style="
-              display: flex;
-              align-items: center;
-              border: 2px solid var(--border);
-              border-radius: var(--r);
-              overflow: hidden;
-              background: var(--surface);
-            "
-          >
-            <span
-              id="sm-cur"
-              style="
-                padding: 0 12px;
-                font-size: 13px;
-                font-weight: 700;
-                font-family: var(--mono);
-                color: var(--accent);
-                background: var(--accent-light);
-                border-right: 2px solid var(--border);
-                min-height: 50px;
-                display: flex;
-                align-items: center;
-              "
-            >
-              KES
-            </span>
-            <input
-              id="sm-actual"
-              type="number"
-              placeholder="Actual price (optional)"
-              aria-label="Actual sale price"
-              min="0"
-              step="0.01"
-              inputmode="decimal"
-              style="
-                flex: 1;
-                border: none;
-                font-size: 15px;
-                font-weight: 600;
-                font-family: var(--mono);
-                color: var(--text);
-                background: transparent;
-                outline: none;
-                padding: 13px 14px;
-              "
-              oninput="updateSellModal()"
-            />
-          </div>
-        </div>
-
-        <!-- Totals summary -->
-        <div
-          style="
-            background: var(--accent-light);
-            border: 1.5px solid #a8d8b5;
-            border-radius: var(--r);
-            padding: 14px 16px;
-            margin-bottom: 16px;
-          "
-        >
-          <div
-            style="
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              margin-bottom: 6px;
-            "
-          >
-            <span style="font-size: 13px; color: var(--muted)">Price Used</span>
-            <span
-              id="sm-price-used"
-              style="
-                font-size: 13px;
-                font-weight: 700;
-                font-family: var(--mono);
-                color: var(--accent);
-              "
-            >
-            </span>
-          </div>
-          <div
-            style="
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              margin-bottom: 6px;
-            "
-          >
-            <span style="font-size: 14px; font-weight: 700; color: var(--text)"
-              >Total Revenue</span
-            >
-            <span
-              id="sm-total-rev"
-              style="
-                font-size: 20px;
-                font-weight: 800;
-                font-family: var(--mono);
-                color: var(--accent2);
-              "
-            >
-            </span>
-          </div>
-          <div
-            style="
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-            "
-          >
-            <span style="font-size: 13px; color: var(--muted)"
-              >Total Profit</span
-            >
-            <span
-              id="sm-total-profit"
-              style="
-                font-size: 16px;
-                font-weight: 700;
-                font-family: var(--mono);
-                color: var(--green);
-              "
-            >
-            </span>
-          </div>
-        </div>
-
-        <!-- Confirm Sale - large green, full width -->
-        <button
-          id="confirm-sale-btn"
-          onclick="confirmSale()"
-          style="
-            width: 100%;
-            padding: 18px;
-            background: #1e7a3e;
-            color: white;
-            border: none;
-            border-radius: var(--r);
-            font-size: 18px;
-            font-weight: 900;
-            cursor: pointer;
-            font-family: var(--sans);
-            letter-spacing: 0.5px;
-            box-shadow: 0 4px 14px rgba(30, 122, 62, 0.4);
-            margin-bottom: 8px;
-          "
-        >
-          CONFIRM SALE
-        </button>
-        <button
-          onclick="closeSellModal()"
-          style="
-            width: 100%;
-            padding: 12px;
-            background: transparent;
-            border: 1.5px solid var(--border);
-            border-radius: var(--r);
-            font-size: 14px;
-            font-weight: 600;
-            color: var(--muted);
-            cursor: pointer;
-            font-family: var(--sans);
-          "
-        >
-          Cancel
-        </button>
-      </div>
-    </div>
-    <!-- /sell-modal -->
-
 </template>
 
 <template id="sales-detail-sheet-template">
@@ -664,7 +261,7 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            margin-bottom: 14px;
+            margin-bottom: 16px;
           "
         >
           <div class="sheet-title" style="margin: 0">Sale Record</div>
@@ -675,10 +272,10 @@
               width: 32px;
               height: 32px;
               border-radius: 50%;
-              border: 1.5px solid var(--border);
-              background: var(--bg2);
-              color: var(--muted);
-              font-size: 16px;
+              border: 1px solid var(--outline-variant);
+              background: var(--surface-container);
+              color: var(--on-surface-variant);
+              font-size: var(--text-lg);
               cursor: pointer;
               display: flex;
               align-items: center;
@@ -718,6 +315,7 @@
               <div class="sds-stat-lbl">Profit</div>
             </div>
           </div>
+          <div id="sds-customer" class="sds-customer"></div>
           <div class="sds-date-row">
             <i class="fa-solid fa-calendar-days"></i>
             <span id="sds-date"></span>
@@ -732,7 +330,7 @@
               display: grid;
               grid-template-columns: 1fr 1fr;
               gap: 8px;
-              margin-bottom: 10px;
+              margin-bottom: 12px;
             "
           >
             <div>
@@ -783,6 +381,7 @@
             <label class="add-field-lbl">Payment method</label>
             <select
               id="sds-edit-payment"
+              onchange="updateSaleEditPayment()"
               class="add-select"
               style="width: 100%; margin-top: 4px"
             >
@@ -793,25 +392,26 @@
               <option value="customer_deposit">Customer deposit</option>
               <option value="voucher">Gift card / voucher</option>
             </select>
+            <div id="sds-edit-customer" class="customer-fields" hidden></div>
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
             <button
               class="btn-primary"
               onclick="saveSaleEdit()"
-              style="padding: 13px"
+              style="padding: 12px"
             >
               <i class="fa-solid fa-floppy-disk"></i> Save
             </button>
             <button
               onclick="discardSaleEdit()"
               style="
-                padding: 13px;
-                border: 1.5px solid var(--border);
-                border-radius: var(--r);
+                padding: 12px;
+                border: 1px solid var(--outline-variant);
+                border-radius: var(--radius-md);
                 background: transparent;
-                font-size: 14px;
-                font-weight: 700;
-                color: var(--muted);
+                font-size: var(--text-md);
+                font-weight: 600;
+                color: var(--on-surface-variant);
                 cursor: pointer;
               "
             >
@@ -846,6 +446,13 @@
               <i class="fa-solid fa-box-archive"></i> Add to Inventory
             </button>
           </div>
+          <button
+            type="button"
+            class="sds-btn sds-btn-edit"
+            onclick="openReceiptForSale(document.getElementById('sds-id').value)"
+          >
+            <i class="fa-solid fa-receipt"></i> Receipt
+          </button>
           <button
             id="sds-delete-btn"
             class="sds-btn sds-btn-del"

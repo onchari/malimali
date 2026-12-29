@@ -1,0 +1,191 @@
+// Sales page tabs, success message and refresh.
+
+import { fmt, todayDateStr } from "../core/format.js";
+import { toast } from "../ui/dom.js";
+import { updateHeader } from "../ui/refresh.js";
+import {
+  _activeSalesTab,
+  saveLastView,
+  setActiveSalesTab,
+  showPage,
+} from "../ui/navigation.js";
+import { showSplash } from "../ui/splash.js";
+import {
+  allItems,
+  setAllItems,
+  activeItems,
+} from "../inventory/catalog-state.js";
+import { enrichShoeItems } from "../inventory/shoe-sizes.js";
+import { renderList } from "../inventory/stock-list.js";
+import { renderStockMonitor } from "../inventory/stock-monitor.js";
+import { searchSell } from "./sell-search.js";
+import { renderHistoryPage } from "./history-page.js";
+import { renderDashboard } from "../reports/dashboard.js";
+import { activeDay } from "../day/business-day.js";
+import { updateDayLiveStats } from "../day/day-view.js";
+import { renderDaySessionsList } from "../day/past-sessions.js";
+import { scheduleSync } from "../sync/scheduler.js";
+import {
+  MOTIVATION_STATE_KEY,
+  getMotivationMessages,
+} from "../settings/motivation.js";
+
+export function showSalesTab(tab) {
+  setActiveSalesTab(tab === "history" ? "history" : "sell");
+  ["sell", "history"].forEach((name) => {
+    const btn = document.getElementById("sales-tab-" + name);
+    const slot = document.getElementById("sales-slot-" + name);
+    if (btn) btn.classList.toggle("active", name === _activeSalesTab);
+    if (slot) slot.classList.toggle("active", name === _activeSalesTab);
+  });
+  const sub = document.getElementById("sales-sub");
+  if (sub) {
+    sub.textContent =
+      _activeSalesTab === "history"
+        ? "Today and past sales records"
+        : "Search inventory to sell an item";
+  }
+  if (_activeSalesTab === "sell") {
+    renderSellPage();
+    renderList().catch((error) => {
+      console.error("[showSalesTab] stock list failed to render", error);
+      toast("Inventory list could not be loaded: " + (error.message || "Unknown error"), "err");
+    });
+    setTimeout(() => {
+      const el = document.getElementById("sell-search");
+      if (el) el.focus();
+    }, 150);
+  } else {
+    renderHistoryPage();
+  }
+  saveLastView();
+}
+
+function openSalesPage() {
+  showSalesTab("sell");
+  showPage("sell");
+}
+window.openSalesPage = openSalesPage;
+
+function getSaleMotivation() {
+  const messages = getMotivationMessages();
+  if (!messages.length) return "";
+  const today = todayDateStr();
+  const year = today.slice(0, 4);
+  let state = {};
+  try {
+    state = JSON.parse(localStorage.getItem(MOTIVATION_STATE_KEY) || "{}");
+  } catch (_) {}
+  if (state.year !== year)
+    state = { year, used: [], categoryCounts: {}, lastUsed: {} };
+  if (!Array.isArray(state.used)) state.used = [];
+  if (!state.categoryCounts || typeof state.categoryCounts !== "object")
+    state.categoryCounts = {};
+  if (!state.lastUsed || typeof state.lastUsed !== "object")
+    state.lastUsed = {};
+  const available = messages.filter((m) => !state.used.includes(m.id));
+  const pool = available.length ? available : messages;
+  if (!available.length) {
+    state.used = [];
+    state.categoryCounts = {};
+  }
+  const notToday = pool.filter((m) => state.lastUsed[m.id] !== today);
+  const candidates = notToday.length ? notToday : pool;
+  const minCount = Math.min(
+    ...candidates.map((m) => state.categoryCounts[m.category] || 0),
+  );
+  const balanced = candidates.filter(
+    (m) => (state.categoryCounts[m.category] || 0) === minCount,
+  );
+  const chosen =
+    balanced[Math.floor(Math.random() * balanced.length)] || candidates[0];
+  state.used.push(chosen.id);
+  state.categoryCounts[chosen.category] =
+    (state.categoryCounts[chosen.category] || 0) + 1;
+  state.lastUsed[chosen.id] = today;
+  localStorage.setItem(MOTIVATION_STATE_KEY, JSON.stringify(state));
+  return chosen.category + ": " + chosen.text;
+}
+
+export function showSaleSuccess(profit) {
+  const hasProfit = profit != null && Number.isFinite(Number(profit));
+  showSplash("", hasProfit ? Number(profit) : 0, hasProfit ? Number(profit) : null, true);
+  const msg = document.getElementById("splash-msg");
+  const sub = document.getElementById("splash-sub");
+  const label = document.querySelector(
+    "#splash-profit-wrap .splash-profit-lbl",
+  );
+  const motivation = document.getElementById("splash-motivation");
+  if (msg) msg.textContent = "Congratulations!";
+  if (label) label.textContent = hasProfit ? "Profit earned" : "Profit";
+  if (sub) {
+    sub.textContent = hasProfit
+      ? "You earned " + fmt(Number(profit)) + " from this sale."
+      : "Sale recorded. Profit is unavailable because the item cost is unknown.";
+  }
+  const profitWrap = document.getElementById("splash-profit-wrap");
+  if (profitWrap) profitWrap.style.display = hasProfit ? "block" : "none";
+  if (motivation) {
+    motivation.textContent = getSaleMotivation();
+    motivation.style.display = "block";
+  }
+}
+
+/**
+ * Run what follows a saved sale. If the screen fails here the sale is still
+ * safe, so nobody may be told to enter it again.
+ */
+export async function afterSaleSaved(show) {
+  try {
+    await show();
+  } catch (error) {
+    console.error("[afterSaleSaved]", error);
+    toast("The sale was saved, but the screen did not refresh. Reload the app.", "err");
+  }
+}
+
+export async function refreshSalesAfterSave(refreshDaySessions = false) {
+  try {
+    setAllItems(await activeItems());
+    await enrichShoeItems(allItems);
+    await renderList();
+    await renderDashboard();
+    await renderStockMonitor();
+    await refreshSalesViews();
+    if (refreshDaySessions) await renderDaySessionsList();
+    if (activeDay) updateDayLiveStats();
+    updateHeader();
+    scheduleSync();
+  } catch (error) {
+    console.error("[refreshSalesAfterSave] sale saved but refresh failed", error);
+    toast(
+      "Sale saved, but some views could not refresh. Reload to see the latest data.",
+      "err",
+    );
+  }
+}
+
+export async function renderSellPage() {
+  try {
+    await renderList();
+    await searchSell();
+  } catch (e) {
+    console.error("[renderSellPage]", e);
+    toast("Error: " + e.message, "err");
+  }
+}
+
+export async function refreshSalesViews() {
+  try {
+    await renderSellPage();
+  } catch (_) {
+    /* intentionally ignored */
+  }
+  try {
+    await renderHistoryPage();
+  } catch (_) {
+    /* intentionally ignored */
+  }
+}
+
+window.showSalesTab = showSalesTab;

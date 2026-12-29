@@ -1,0 +1,249 @@
+// One transaction for a change that touches several records: stock, sales,
+// money and their sync entries are saved together or not at all.
+
+import { db } from "./connection.js";
+import {
+  _nextHlc,
+  _syncClient,
+  _syncClock,
+  _syncUuid,
+  setSyncClock,
+} from "./sync-clock.js";
+import {
+  _prepareSyncRecord,
+  _queueRecord,
+  _syncIdentity,
+  _syncOutboxEnabled,
+} from "./outbox.js";
+import { noteFieldChanges } from "./shared-parts.js";
+import { _SYNCABLE_STORES } from "../core/config.js";
+import { _stockMoveItemKeys, stockFromMoves } from "../inventory/stock-ledger.js";
+import { _notifySyncLocalChange } from "../sync/notify.js";
+import { scheduleSync } from "../sync/scheduler.js";
+import { _appDbReady } from "../app/bootstrap.js";
+
+export const STOCK_STORES = ["items", "shoe_sizes", "stock_moves"];
+
+function ask(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("Database read failed"));
+  });
+}
+
+const BOOKKEEPING = /^(_|updatedAt$|updatedBy$|fieldTimes|timesFor$)/;
+const contentOf = (record) =>
+  JSON.stringify(Object.entries(record).filter(([key, value]) => value !== undefined && !BOOKKEEPING.test(key)).sort(([a], [b]) => (a < b ? -1 : 1)));
+const sameContent = (a, b) => contentOf(a) === contentOf(b);
+
+/**
+ * Run `work(t)` inside one IndexedDB transaction. Inside `work`, wait only for
+ * the helpers on `t`: waiting for anything else ends the transaction early.
+ * An error thrown by `work` cancels every write.
+ */
+export async function commit(stores, work) {
+  if (!db) throw new Error("Database not ready");
+  const syncable = _appDbReady && _syncOutboxEnabled();
+  const names = [...new Set(stores)].filter((name) => db.objectStoreNames.contains(name));
+  if (syncable) names.push("sync_queue", "sync_meta");
+  const tx = db.transaction(names, "readwrite");
+  const finished = new Promise((resolve, reject) => {
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error || new Error("The change was not saved"));
+  });
+  finished.catch(() => {});
+
+  const saved = new Map(); // "store|id" -> { store, record }
+  const removed = [];
+
+  const t = {
+    has: (store) => names.includes(store),
+    get: (store, id) => ask(tx.objectStore(store).get(id)),
+    all: (store) => ask(tx.objectStore(store).getAll()),
+    async add(store, record) {
+      if (_SYNCABLE_STORES.includes(store)) _prepareSyncRecord(store, record);
+      // The ID comes from the code, and an archived or renamed item may still have it.
+      if (
+        (store === "items" || store === "shoe_sizes") &&
+        (await ask(tx.objectStore(store).getAll())).some((other) => other.fbId === record.fbId)
+      )
+        record.fbId += "_" + _syncUuid().replace(/-/g, "").slice(0, 8);
+      const id = await ask(tx.objectStore(store).add(record));
+      if (record.id == null) record.id = id;
+      saved.set(store + "|" + record.id, { store, record });
+      return record;
+    },
+    async put(store, record) {
+      const before = record.id == null ? null : await t.get(store, record.id);
+      // Saved without a change, such as a form closed with Save: nothing to upload.
+      if (before?._syncMutationId && !saved.has(store + "|" + record.id) && sameContent(before, record)) return record;
+      noteFieldChanges(store, before, record);
+      await ask(tx.objectStore(store).put(record));
+      saved.set(store + "|" + record.id, { store, record });
+      return record;
+    },
+    /**
+     * Save a quantity on this phone only. Other phones work it out from the
+     * movements. Uploading the whole item for it would undo a price or name
+     * that someone changed elsewhere in the meantime.
+     */
+    async keepQty(store, record) {
+      if (saved.has(store + "|" + record.id)) return t.put(store, record);
+      await ask(tx.objectStore(store).put(record));
+      return record;
+    },
+    async remove(store, record) {
+      await ask(tx.objectStore(store).delete(record.id));
+      saved.delete(store + "|" + record.id);
+      removed.push({ store, record });
+    },
+    async movesFor(itemId) {
+      const index = tx.objectStore("stock_moves").index("idx_item_id");
+      const byId = new Map();
+      for (const key of _stockMoveItemKeys(itemId))
+        for (const move of await ask(index.getAll(key))) byId.set(String(move.id), move);
+      return [...byId.values()];
+    },
+
+    /**
+     * The only way stock changes. Records the movement, then works the quantity
+     * out again from the item's own history, so a stale copy of the item held by
+     * a screen or another tab can never overwrite the real count.
+     */
+    async stock({ item, size = null, delta, reason, refId = null, moveId, actor, extra = {}, allowNegative = false }) {
+      const target = size || item;
+      const store = size ? "shoe_sizes" : "items";
+      const current = target.id == null ? null : await t.get(store, target.id);
+      const moves = (await t.movesFor(item.id)).filter((move) =>
+        size ? String(move.sizeId) === String(size.id) : move.sizeId == null || move.sizeId === "",
+      );
+      const counted = !!current?.stockBase;
+      target.stockBase = current?.stockBase || {
+        qty: stockFromMoves(current || target, moves),
+        at: _nextHlc(),
+      };
+      const change = Number(delta) || 0;
+      const before = stockFromMoves(target, moves);
+      if (change < 0 && before + change < 0 && !allowNegative)
+        throw new Error("Only " + Math.max(0, before) + " in stock");
+      if (change) {
+        const now = new Date().toISOString();
+        const id = moveId || "mv_" + _syncUuid();
+        const move = {
+          id,
+          itemId: String(item.id),
+          sizeId: size ? String(size.id) : null,
+          delta: change,
+          reason: String(reason || "adjust"),
+          refId: refId == null ? null : String(refId),
+          actor: String(actor || _syncClient()),
+          source: "app",
+          createdAt: now,
+          at: _nextHlc(),
+          _hlc: _nextHlc(),
+          _serverUpdatedAt: now,
+          fbId: id,
+          ...extra,
+        };
+        await t.put("stock_moves", move);
+        const index = moves.findIndex((existing) => existing.id === id);
+        if (index >= 0) moves[index] = move;
+        else moves.push(move);
+      }
+      target.qty = target.qtyCache = stockFromMoves(target, moves);
+      await (counted ? t.keepQty : t.put)(store, target);
+      if (size) await t.sumSizes(item);
+      return { before, after: target.qty };
+    },
+
+    /** Set the counted quantity: earlier movements stop counting from here. */
+    async count({ item, size = null, qty, reason = "count", actor }) {
+      const { before } = await t.stock({ item, size, delta: 0 });
+      const target = size || item;
+      const difference = Number(qty) - before;
+      if (difference) {
+        const id = "mv_" + _syncUuid();
+        const now = new Date().toISOString();
+        await t.put("stock_moves", {
+          id, fbId: id,
+          itemId: String(item.id),
+          sizeId: size ? String(size.id) : null,
+          delta: difference,
+          reason,
+          refId: null,
+          actor: String(actor || _syncClient()),
+          source: "app",
+          createdAt: now,
+          at: _nextHlc(),
+          _hlc: _nextHlc(),
+          _serverUpdatedAt: now,
+        });
+      }
+      target.stockBase = { qty: Number(qty), at: _nextHlc() };
+      target.qty = target.qtyCache = Number(qty);
+      await t.put(size ? "shoe_sizes" : "items", target);
+      if (size) await t.sumSizes(item);
+      return { before, after: target.qty };
+    },
+
+    /** A footwear item's quantity is always the sum of its sizes. */
+    async sumSizes(item) {
+      const sizes = (await t.all("shoe_sizes")).filter(
+        (record) => String(record.itemId) === String(item.id),
+      );
+      item.qty = item.qtyCache = sizes.reduce((sum, record) => sum + Number(record.qty || 0), 0);
+      await t.keepQty("items", item);
+    },
+  };
+
+  let result;
+  try {
+    result = await work(t);
+    if (syncable && (saved.size || removed.length)) {
+      const meta = (await ask(tx.objectStore("sync_meta").get("state"))) || { key: "state", clock: 0 };
+      let clock = Math.max(Number(meta.clock) || 0, _syncClock);
+      const now = new Date().toISOString();
+      const stamp = (record) => {
+        clock += 1;
+        const timesKnown = record.fieldTimes && record.fieldTimesFor === (record._syncMutationId || "");
+        record._syncMutationId = _syncUuid();
+        if (timesKnown) record.fieldTimesFor = record._syncMutationId;
+        record._syncVersion = clock;
+        record._syncClient = _syncClient();
+        record._syncUpdatedAt = now;
+      };
+      for (const { store, record } of removed) {
+        if (!_SYNCABLE_STORES.includes(store)) continue;
+        if (!record.fbId) record.fbId = _syncIdentity(store, record);
+        if (!record.fbId) continue;
+        stamp(record);
+        tx.objectStore("sync_queue").add(_queueRecord(store, record, "delete", clock, now));
+      }
+      for (const { store, record } of saved.values()) {
+        if (!_SYNCABLE_STORES.includes(store)) continue;
+        _prepareSyncRecord(store, record);
+        stamp(record);
+        record._syncDeleted = false;
+        const entry = _queueRecord(store, record, "upsert", clock, now);
+        // The local copy needs the same time, or an older change could replace it.
+        record._hlc = entry.payload._hlc;
+        tx.objectStore(store).put(record);
+        tx.objectStore("sync_queue").add(entry);
+      }
+      tx.objectStore("sync_meta").put({ ...meta, key: "state", clock, clientId: _syncClient(), updatedAt: now });
+      setSyncClock(clock);
+    }
+  } catch (error) {
+    try {
+      tx.abort();
+    } catch (_) {
+      // Already aborted by the database.
+    }
+    throw error;
+  }
+  await finished;
+  for (const store of new Set([...saved.values(), ...removed].map((entry) => entry.store)))
+    _notifySyncLocalChange(store);
+  scheduleSync();
+  return result;
+}

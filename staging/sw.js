@@ -1,10 +1,13 @@
-// ===== MANDELA GENERALS SERVICE WORKER v14 =====
-// Strategy:
-//   App files   to  Network-first (always try fresh, fallback to cache offline)
-//   Firebase SDK  to  Cache-first (static SDK, rarely changes)
-//   Firestore API  to  Network-only (never cache live data)
+// ===== MANDELA GENERALS SERVICE WORKER =====
+//   App files      Served from this version's cache, so every module always
+//                  comes from the same release. Updates arrive as a new worker.
+//   version.json   Network first. The app uses it to announce new releases.
+//   Firebase SDK   Cache first. Each SDK version never changes.
+//   Firestore API  Network only. Live data is never cached.
+//
+// CACHE_VERSION and APP_FILES are maintained by: node scripts/release.mjs
 
-const CACHE_VERSION = "staging-39c5e7564ead";
+const CACHE_VERSION = "staging-8c6708540516";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
@@ -12,29 +15,15 @@ const FIREBASE_CACHE = "firebase-sdk-v1";
 const APP_FILES = [
   "./",
   "./index.html",
+  "./manifest.json",
+  "./icon-192.png",
+  "./icon-512.png",
   "./app.css",
-  "./app.js",
-  "./app.js?v=20261217.05",
-  "./Sync_Core_plugin/src/sync-engine.js",
-  "./Sync_Core_plugin/src/sync-engine.js?v=20261217.05",
-  "./Inventory/inventory.html",
-  "./Inventory/inventory.html?v=20261217.03",
-  "./Inventory/stocklist.html?v=20261217.03",
   "./Inventory/inventory.css",
-  "./Inventory/navigation.js",
-  "./Inventory/navigation.js?v=20261217.03",
-  "./Inventory/inventory-items.js",
-  "./Inventory/inventory-items.js?v=20261217.03",
-  "./Inventory/inventory-planning.js",
-  "./Inventory/inventory-planning.js?v=20261217.03",
-  "./Sales/sales.html",
+  "./Inventory/inventory.html",
+  "./Inventory/stocklist.html",
   "./Sales/sales.css",
-  "./Sales/sales.css?v=20261217.03",
-  "./Sales/sales.html?v=20261217.03",
-  "./Sales/sales.js",
-  "./Sales/sales.js?v=20261217.03",
-  "./Sync_UI_plugin/src/sync-plugin.js",
-  "./Sync_UI_plugin/src/sync-plugin.css",
+  "./Sales/sales.html",
   "./Sync_UI_plugin/assets/icons/authenticating.svg",
   "./Sync_UI_plugin/assets/icons/blocked.svg",
   "./Sync_UI_plugin/assets/icons/cancelled.svg",
@@ -64,29 +53,232 @@ const APP_FILES = [
   "./Sync_UI_plugin/assets/icons/validating.svg",
   "./Sync_UI_plugin/assets/icons/verified.svg",
   "./Sync_UI_plugin/assets/icons/waiting-for-network.svg",
-  "./manifest.json",
-  "./version.json",
-  "./icon-192.png",
-  "./icon-512.png",
+  "./Sync_UI_plugin/src/sync-plugin.css",
+  "./Sync_UI_plugin/src/sync-plugin.js",
+  "./fonts/fa-brands-400.woff2",
+  "./fonts/fa-regular-400.woff2",
+  "./fonts/fa-solid-900.woff2",
+  "./fonts/fonts.css",
+  "./fonts/inter-latin.woff2",
+  "./js/app/bootstrap.js",
+  "./js/app/dom-init.js",
+  "./js/app/error-handler.js",
+  "./js/app/features.js",
+  "./js/app/shell.js",
+  "./js/app/start.js",
+  "./js/app/window-exports.js",
+  "./js/auth/access.js",
+  "./js/auth/pins.js",
+  "./js/auth/session-seal.js",
+  "./js/auth/session.js",
+  "./js/auth/staff-accounts.js",
+  "./js/auth/user-menu.js",
+  "./js/auth/users.js",
+  "./js/core/config.js",
+  "./js/core/csv.js",
+  "./js/core/format.js",
+  "./js/customers/accounts.js",
+  "./js/customers/page.js",
+  "./js/day/business-day.js",
+  "./js/day/day-totals.js",
+  "./js/day/day-view.js",
+  "./js/day/past-sessions.js",
+  "./js/day/reconciliation.js",
+  "./js/db/commit.js",
+  "./js/db/connection.js",
+  "./js/db/migrations.js",
+  "./js/db/outbox.js",
+  "./js/db/schema.js",
+  "./js/db/shared-parts.js",
+  "./js/db/store.js",
+  "./js/db/sync-clock.js",
+  "./js/dev/seed-data.js",
+  "./js/dev/seed.js",
+  "./js/finance/day-cash-flow.js",
+  "./js/finance/ledger-cards.js",
+  "./js/finance/ledger-config.js",
+  "./js/finance/ledger-data.js",
+  "./js/finance/ledger-entries.js",
+  "./js/finance/ledger-form.js",
+  "./js/finance/ledger-model.js",
+  "./js/finance/ledger-page.js",
+  "./js/finance/ledger-summary.js",
+  "./js/finance/post-entry.js",
+  "./js/inventory/ai-assistant.js",
+  "./js/inventory/catalog-state.js",
+  "./js/inventory/category-picker.js",
+  "./js/inventory/category-settings.js",
+  "./js/inventory/category-store.js",
+  "./js/inventory/category-tree.js",
+  "./js/inventory/code-lookup.js",
+  "./js/inventory/form-state.js",
+  "./js/inventory/gemini.js",
+  "./js/inventory/item-detail.js",
+  "./js/inventory/item-extras.js",
+  "./js/inventory/item-form.js",
+  "./js/inventory/item-photo.js",
+  "./js/inventory/item-units.js",
+  "./js/inventory/navigation.js",
+  "./js/inventory/restock-view.js",
+  "./js/inventory/save-item.js",
+  "./js/inventory/save-shoe-items.js",
+  "./js/inventory/shoe-detail.js",
+  "./js/inventory/shoe-form.js",
+  "./js/inventory/shoe-restock.js",
+  "./js/inventory/shoe-sizes.js",
+  "./js/inventory/stock-filters.js",
+  "./js/inventory/stock-ledger-migration.js",
+  "./js/inventory/stock-ledger.js",
+  "./js/inventory/stock-levels.js",
+  "./js/inventory/stock-list.js",
+  "./js/inventory/stock-monitor.js",
+  "./js/inventory/stock-transactions.js",
+  "./js/main.js",
+  "./js/photos/photo-store.js",
+  "./js/pwa/install.js",
+  "./js/pwa/service-worker.js",
+  "./js/pwa/updates.js",
+  "./js/records/barcode.js",
+  "./js/records/expenses.js",
+  "./js/records/import-products.js",
+  "./js/records/invoices.js",
+  "./js/records/line-editor.js",
+  "./js/records/masters.js",
+  "./js/records/pages.js",
+  "./js/records/people.js",
+  "./js/records/products.js",
+  "./js/records/purchase-model.js",
+  "./js/records/purchases.js",
+  "./js/records/quotations.js",
+  "./js/records/reports.js",
+  "./js/records/settings-pages.js",
+  "./js/records/store.js",
+  "./js/records/transfers.js",
+  "./js/reports/dashboard.js",
+  "./js/sales/backfill.js",
+  "./js/sales/cart-lines.js",
+  "./js/sales/cart.js",
+  "./js/sales/history-export.js",
+  "./js/sales/history-page.js",
+  "./js/sales/history-range.js",
+  "./js/sales/history-state.js",
+  "./js/sales/history-table.js",
+  "./js/sales/payment-fields.js",
+  "./js/sales/quick-sell.js",
+  "./js/sales/receipt.js",
+  "./js/sales/sale-detail.js",
+  "./js/sales/sale-values.js",
+  "./js/sales/sell-modal.js",
+  "./js/sales/sell-page.js",
+  "./js/sales/sell-search.js",
+  "./js/sales/transactions.js",
+  "./js/sales/void-sale.js",
+  "./js/search/global-search.js",
+  "./js/settings/business.js",
+  "./js/settings/data-reset.js",
+  "./js/settings/motivation.js",
+  "./js/settings/plugin-manager.js",
+  "./js/settings/shared-settings.js",
+  "./js/settings/staff.js",
+  "./js/settings/stock-tools.js",
+  "./js/settings/sync-history.js",
+  "./js/settings/sync-overview.js",
+  "./js/settings/sync-status.js",
+  "./js/settings/tabs.js",
+  "./js/settings/units.js",
+  "./js/sync/apply-remote.js",
+  "./js/sync/cloud-account.js",
+  "./js/sync/cloud-ids.js",
+  "./js/sync/connection.js",
+  "./js/sync/dead-letters.js",
+  "./js/sync/debug.js",
+  "./js/sync/deduplicate.js",
+  "./js/sync/delete-markers.js",
+  "./js/sync/documents.js",
+  "./js/sync/environment.js",
+  "./js/sync/firebase-sdk.js",
+  "./js/sync/identity.js",
+  "./js/sync/legacy-sales.js",
+  "./js/sync/live.js",
+  "./js/sync/lock.js",
+  "./js/sync/log.js",
+  "./js/sync/meta.js",
+  "./js/sync/notify.js",
+  "./js/sync/phones.js",
+  "./js/sync/production-backup.js",
+  "./js/sync/production-tools.js",
+  "./js/sync/progress.js",
+  "./js/sync/pull-index.js",
+  "./js/sync/pull.js",
+  "./js/sync/push.js",
+  "./js/sync/queue.js",
+  "./js/sync/record-sync.js",
+  "./js/sync/recovery.js",
+  "./js/sync/refresh-views.js",
+  "./js/sync/scheduler.js",
+  "./js/sync/state.js",
+  "./js/sync/status.js",
+  "./js/sync/triggers.js",
+  "./js/sync/usage.js",
+  "./js/ui/data-table.js",
+  "./js/ui/dom.js",
+  "./js/ui/form-sheet.js",
+  "./js/ui/image-picker.js",
+  "./js/ui/navigation.js",
+  "./js/ui/notice-menu.js",
+  "./js/ui/notifications.js",
+  "./js/ui/once.js",
+  "./js/ui/photo-viewer.js",
+  "./js/ui/print.js",
+  "./js/ui/refresh.js",
+  "./js/ui/saving-overlay.js",
+  "./js/ui/sheet-backdrops.js",
+  "./js/ui/splash.js",
+  "./js/ui/theme.js",
+  "./js/ui/validation.js",
+  "./js/wishlist/detail.js",
+  "./js/wishlist/form.js",
+  "./js/wishlist/page.js",
+  "./js/wishlist/photo-import.js",
+  "./js/wishlist/photo.js",
+  "./js/wishlist/purchase-budget.js",
+  "./js/wishlist/purchase-list.js",
+  "./js/wishlist/restock.js",
+  "./js/wishlist/saved-lists-panel.js",
+  "./js/wishlist/saved-lists-share.js",
+  "./js/wishlist/saved-lists.js",
+  "./js/wishlist/screenshot-import.js",
+  "./js/wishlist/selection.js",
+  "./js/wishlist/state.js",
+  "./js/wishlist/suppliers.js",
+  "./js/wishlist/sync-backfill.js",
+  "./js/wishlist/table.js",
+  "./js/wishlist/wish-model.js",
+  "./styles/components.css",
+  "./styles/screens.css",
+  "./styles/shell.css",
+  "./styles/tokens.css",
 ];
+const APP_URLS = new Set(
+  APP_FILES.map((file) => new URL(file, self.location.href).href),
+);
 
 const FIREBASE_URLS = [
   "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js",
   "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js",
+  "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js",
 ];
 
 // ── INSTALL ─────────────────────────────────────────────────────────
 self.addEventListener("install", (e) => {
   e.waitUntil(
     Promise.all([
-      caches.open(CACHE_NAME).then(async (c) => {
-        await Promise.allSettled(
-          APP_FILES.map(async (url) => {
-            const response = await fetch(url);
-            if (response.ok) await c.put(url, response);
-          }),
-        );
-      }),
+      // All or nothing: a release with a missing file must never be activated.
+      caches
+        .open(CACHE_NAME)
+        .then((c) =>
+          c.addAll(APP_FILES.map((url) => new Request(url, { cache: "reload" }))),
+        ),
       caches.open(FIREBASE_CACHE).then((c) =>
         Promise.allSettled(
           FIREBASE_URLS.map((url) =>
@@ -153,33 +345,44 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  // 3. App files - NETWORK-FIRST
-  //    Try the network first so updates are always seen immediately.
-  //    Fall back to cache only when offline.
-  if (e.request.method === "GET") {
-    e.respondWith(
-      fetch(e.request)
-        .then((res) => {
-          // Got a fresh response - update the cache and return it
-          if (res && res.status === 200) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(e.request, clone));
-          }
-          return res;
-        })
-        .catch(() => {
-          // Network failed (offline) - serve from cache
-          return caches.match(e.request).then((cached) => {
-            if (cached) return cached;
-            // Last resort: return cached index.html for navigation
-            if (e.request.mode === "navigate") {
-              return caches.match("./index.html");
-            }
-          });
-        }),
-    );
+  if (e.request.method !== "GET") return;
+  const requested = new URL(url);
+  requested.search = "";
+  requested.hash = "";
+
+  // 3. Published version - always fresh, so new releases are noticed
+  if (requested.href === new URL("./version.json", self.location.href).href)
+    return;
+
+  // 4. App files - this release's cache, then the network
+  if (APP_URLS.has(requested.href)) {
+    e.respondWith(serveAppFile(requested.href));
+    return;
   }
+
+  // 5. Everything else (fonts, icon styles) - network first, cache as fallback
+  e.respondWith(
+    fetch(e.request)
+      .then((res) => {
+        if (res && res.status === 200) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(e.request, clone));
+        }
+        return res;
+      })
+      .catch(async () => (await caches.match(e.request)) || Response.error()),
+  );
 });
+
+async function serveAppFile(href) {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(href);
+  if (cached) return cached;
+  // Only reached after the cache was cleared from Settings.
+  const response = await fetch(href, { cache: "no-cache" });
+  if (response.ok) await cache.put(href, response.clone());
+  return response;
+}
 
 // ── BACKGROUND SYNC ───────────────────────────────────────────────────
 const BACKGROUND_FIREBASE_CONFIG = {
@@ -502,7 +705,11 @@ function compareBackgroundSyncVersion(left, right) {
   return leftClient === rightClient ? 0 : leftClient < rightClient ? -1 : 1;
 }
 
-function attachBackgroundForeignIds(collection, payload, items, shoeSizes) {
+function attachBackgroundForeignIds(collection, payload, items, shoeSizes, budgets = []) {
+  if (collection === "wishlist" && payload.purchaseBudgetId) {
+    const budget = budgets.find((record) => String(record.id) === String(payload.purchaseBudgetId));
+    if (budget?.fbId) payload.purchaseBudgetFbId = budget.fbId;
+  }
   const itemIdField =
     collection === "wishlist"
       ? "stockedItemId"
@@ -543,7 +750,38 @@ function attachBackgroundForeignIds(collection, payload, items, shoeSizes) {
   return payload;
 }
 
-async function writeBackgroundSyncDocument(collectionName, documentId, data) {
+// Another phone changed a price, name or other detail that this phone has not
+// seen yet. See js/db/shared-parts.js.
+function hasUnseenFields(data, document) {
+  const text = (name) => document.fields[name]?.stringValue || "";
+  if (!data.fieldTimes || !text("fieldTimes") || text("fieldTimesFor") !== text("_syncMutationId")) return false;
+  const mine = JSON.parse(data.fieldTimes);
+  return Object.entries(JSON.parse(text("fieldTimes"))).some(
+    ([field, time]) => compareBackgroundHlc(time, mine[field] || mine.base) > 0,
+  );
+}
+
+// A stock count or day closing made on another phone has to be merged with this
+// phone's change. Only the open app does that, so such changes wait for it.
+function needsBackgroundMerge(collectionName, data, document) {
+  const collection = collectionName.replace(/^stage_/, "");
+  if (collection === "business_days") return true;
+  if (hasUnseenFields(data, document)) return true;
+  if (collection !== "items" && collection !== "shoe_sizes") return false;
+  const at = document.fields.stockBase?.mapValue?.fields?.at?.mapValue?.fields;
+  if (document.fields.needsCount?.booleanValue && !data.needsCount) return true;
+  if (!at) return false;
+  const mine = data.stockBase?.at || {};
+  return (
+    backgroundFirestoreNumber(at, "wall") !== mine.wall ||
+    backgroundFirestoreNumber(at, "counter") !== mine.counter ||
+    backgroundFirestoreString(at, "clientId") !== mine.clientId
+  );
+}
+
+const waitsForApp = (entry) => entry.needsApp || entry.collection === "app_settings";
+
+async function writeBackgroundSyncDocument(collectionName, documentId, data, authHeaders = {}) {
   const documentPath =
     "https://firestore.googleapis.com/v1/projects/" +
     encodeURIComponent(BACKGROUND_FIREBASE_CONFIG.projectId) +
@@ -568,6 +806,7 @@ async function writeBackgroundSyncDocument(collectionName, documentId, data) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const readResponse = await fetch(documentPath + apiKey, {
       method: "GET",
+      headers: authHeaders,
     });
     let remoteDocument = null;
     if (readResponse.status !== 404) {
@@ -590,6 +829,8 @@ async function writeBackgroundSyncDocument(collectionName, documentId, data) {
       if (compareBackgroundSyncVersion(data, remoteMetadata) < 0) {
         return { uploaded: false, remoteNewer: true };
       }
+      if (!data._syncDeleted && needsBackgroundMerge(collectionName, data, remoteDocument))
+        return { uploaded: false, needsApp: true };
     }
 
     const currentDocument = remoteDocument
@@ -597,7 +838,7 @@ async function writeBackgroundSyncDocument(collectionName, documentId, data) {
       : { exists: false };
     const response = await fetch(commitUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders },
       body: JSON.stringify({
         writes: [
           {
@@ -655,6 +896,16 @@ async function syncBackgroundOutbox(environment) {
     )
       return;
 
+    // Signed in to the cloud? Then use that sign-in. A page renews it hourly, so
+    // once it has run out the queue simply waits for the app to be opened.
+    const cloudToken = await new Promise((resolve) => {
+      const request = database.transaction("sync_meta").objectStore("sync_meta").get("cloud_token");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    });
+    if (cloudToken && cloudToken.until <= Date.now()) return;
+    const authHeaders = cloudToken ? { Authorization: "Bearer " + cloudToken.token } : {};
+
     leaseOwner =
       "service-worker-" +
       (self.crypto.randomUUID
@@ -683,7 +934,9 @@ async function syncBackgroundOutbox(environment) {
     const queuedEntries = (await readBackgroundSyncStore(database, "sync_queue"))
       .filter(
         (entry) =>
-          entry.status !== "done" && entry.status !== "dead-letter",
+          entry.status !== "done" &&
+          entry.status !== "dead-letter" &&
+          !waitsForApp(entry),
       )
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     const newestByRecord = new Map();
@@ -769,6 +1022,11 @@ async function syncBackgroundOutbox(environment) {
       needsForeignKeys && database.objectStoreNames.contains("shoe_sizes")
         ? await readBackgroundSyncStore(database, "shoe_sizes")
         : [];
+    const localBudgets =
+      entries.some((entry) => entry.payload?.purchaseBudgetId) &&
+      database.objectStoreNames.contains("purchase_budgets")
+        ? await readBackgroundSyncStore(database, "purchase_budgets")
+        : [];
     const resumeStore = await readBackgroundSyncStore(database, "sync_meta");
     const existingResume = resumeStore.find(
       (record) => record.key === resumeKey,
@@ -795,6 +1053,7 @@ async function syncBackgroundOutbox(environment) {
     }
 
     let processed = 0;
+    let rejected = null;
     for (const entry of entries) {
       if (!(await acquireBackgroundSyncLease(database, leaseOwner)))
         throw new Error("Background sync lease was lost");
@@ -816,15 +1075,25 @@ async function syncBackgroundOutbox(environment) {
             { ...payload },
             localItems,
             localShoeSizes,
+            localBudgets,
           );
           entry.payload = payload;
           await writeBackgroundSyncEntry(database, entry);
         }
-        await writeBackgroundSyncDocument(
+        const written = await writeBackgroundSyncDocument(
           collectionName,
           entry.recordKey,
           payload,
+          authHeaders,
         );
+        if (written.needsApp) {
+          entry.needsApp = true;
+          entry.status = "pending";
+          entry.attempts -= 1;
+          delete entry.processingAt;
+          await writeBackgroundSyncEntry(database, entry);
+          continue;
+        }
         await completeBackgroundSyncEntry(database, entry.id, {
           key:
             "sync_resume:" +
@@ -841,9 +1110,13 @@ async function syncBackgroundOutbox(environment) {
         entry.nextAttemptAt = 0;
         delete entry.processingAt;
         await writeBackgroundSyncEntry(database, entry);
-        throw error;
+        // One rejected change must not hold back the others. No internet, or a
+        // sign-in problem, stops the run.
+        if (!/\((400|404|413)\)/.test(entry.lastError)) throw error;
+        rejected ||= error;
       }
     }
+    if (rejected) throw rejected;
     const remaining = await readBackgroundSyncStore(database, "sync_queue");
     const outstanding = remaining.some(
       (entry) =>
@@ -866,7 +1139,7 @@ async function syncBackgroundOutbox(environment) {
     if (
       remaining.some(
         (entry) =>
-          entry.status !== "done" && entry.status !== "dead-letter",
+          entry.status !== "done" && entry.status !== "dead-letter" && !waitsForApp(entry),
       ) &&
       backgroundSync &&
       typeof backgroundSync.register === "function"
