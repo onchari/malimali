@@ -2183,7 +2183,7 @@ test("local apps can select Staging but cannot access Production", async () => {
   }
 });
 
-test("localhost has no banner while remote Development and Staging remain labeled", () => {
+test("localhost and Staging have no banner while remote Development remains labeled", () => {
   const styles = [
     fs.readFileSync(path.resolve(__dirname, "..", "app.css"), "utf8"),
   ];
@@ -2193,12 +2193,9 @@ test("localhost has no banner while remote Development and Staging remain labele
       css,
       /body\[data-firebase-env="development"\]:not\(\[data-local-host="true"\]\)::before\s*\{[^}]*content:\s*"DEVELOPMENT"/s,
     );
-    assert.match(
-      css,
-      /body\[data-firebase-env="staging"\]::before\s*\{[^}]*content:\s*"STAGING"/s,
-    );
     assert.doesNotMatch(css, /body\[data-firebase-env="development"\]::before/);
     assert.doesNotMatch(css, /body\[data-local-host="true"\]::before/);
+    assert.doesNotMatch(css, /body\[data-firebase-env="staging"\]::before/);
     assert.doesNotMatch(css, /body\[data-firebase-env="production"\]::before/);
   }
 });
