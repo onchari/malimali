@@ -1,10 +1,10 @@
 // Downloads cloud changes.
 
-import { applySharedSettings } from "../settings/shared-settings.js?build=d9bfc86dade7";
-import { mergeDuplicateFootwear } from "../inventory/stock-ledger-migration.js?build=d9bfc86dade7";
-import { db } from "../db/connection.js?build=d9bfc86dade7";
-import { toast } from "../ui/dom.js?build=d9bfc86dade7";
-import { refreshUI } from "../ui/refresh.js?build=d9bfc86dade7";
+import { applySharedSettings } from "../settings/shared-settings.js?build=f2f2b6aaa7da";
+import { mergeDuplicateFootwear } from "../inventory/stock-ledger-migration.js?build=f2f2b6aaa7da";
+import { db } from "../db/connection.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { refreshUI } from "../ui/refresh.js?build=f2f2b6aaa7da";
 import {
   SYNC_CLIENT_OVERLAP_MS,
   SYNC_PULL_ORDER,
@@ -19,13 +19,13 @@ import {
   setLastSyncError,
   setPushFailCount,
   setSyncState,
-} from "./state.js?build=d9bfc86dade7";
-import { getFirebaseEnv } from "../core/app-environment.js?build=d9bfc86dade7";
-import { fbCol } from "./environment.js?build=d9bfc86dade7";
-import { noteCloudUse, pauseIfOverLimit } from "./usage.js?build=d9bfc86dade7";
-import { _remoteStockQtyReference } from "./identity.js?build=d9bfc86dade7";
-import { _indexDrop, _localDelete, _withPullIndex } from "./pull-index.js?build=d9bfc86dade7";
-import { _broadcastSyncStatus } from "./notify.js?build=d9bfc86dade7";
+} from "./state.js?build=f2f2b6aaa7da";
+import { getFirebaseEnv } from "../core/app-environment.js?build=f2f2b6aaa7da";
+import { fbCol } from "./environment.js?build=f2f2b6aaa7da";
+import { noteCloudUse, pauseIfOverLimit } from "./usage.js?build=f2f2b6aaa7da";
+import { _remoteStockQtyReference } from "./identity.js?build=f2f2b6aaa7da";
+import { _indexDrop, _localDelete, _withPullIndex } from "./pull-index.js?build=f2f2b6aaa7da";
+import { _broadcastSyncStatus } from "./notify.js?build=f2f2b6aaa7da";
 import {
   _changesQuery,
   _clearCursors,
@@ -39,29 +39,29 @@ import {
   _syncMetaGet,
   _syncMetaPut,
   _tsKey,
-} from "./meta.js?build=d9bfc86dade7";
-import { _finishSyncLog, _startSyncLog, _updateSyncLog } from "./log.js?build=d9bfc86dade7";
+} from "./meta.js?build=f2f2b6aaa7da";
+import { _finishSyncLog, _startSyncLog, _updateSyncLog } from "./log.js?build=f2f2b6aaa7da";
 import {
   _clearSyncProgress,
   _clearSyncResume,
   _scheduleClearSyncProgress,
   _setSyncProgress,
   _syncResumeKey,
-} from "./progress.js?build=d9bfc86dade7";
-import { setFbStatus, updateSyncDot } from "./status.js?build=d9bfc86dade7";
-import { _withSyncLock } from "./lock.js?build=d9bfc86dade7";
+} from "./progress.js?build=f2f2b6aaa7da";
+import { setFbStatus, updateSyncDot } from "./status.js?build=f2f2b6aaa7da";
+import { _withSyncLock } from "./lock.js?build=f2f2b6aaa7da";
 import {
   _isDeletedFinanceRemote,
   _isDeletedSaleRemote,
-} from "./delete-markers.js?build=d9bfc86dade7";
-import { _deduplicateItemsUnlocked } from "./deduplicate.js?build=d9bfc86dade7";
+} from "./delete-markers.js?build=f2f2b6aaa7da";
+import { _deduplicateItemsUnlocked } from "./deduplicate.js?build=f2f2b6aaa7da";
 import {
   _applyRemoteRecord,
   _findLocalForRemote,
   _recomputeRemoteStockMoveQty,
   _retryFailedDownloads,
   _retryUnresolvedReferences,
-} from "./apply-remote.js?build=d9bfc86dade7";
+} from "./apply-remote.js?build=f2f2b6aaa7da";
 
 const isRejection = (error) => /permission-denied|unauthenticated/.test(String(error?.code || ""));
 let _legacyPullStateCleared = false;

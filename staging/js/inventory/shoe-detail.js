@@ -1,21 +1,21 @@
 // Footwear size cards and selection on the detail sheet.
 
-import { escapeHtml, fmt } from "../core/format.js?build=d9bfc86dade7";
-import { toast } from "../ui/dom.js?build=d9bfc86dade7";
-import { LOW_STOCK_LEVEL, activeItems } from "./catalog-state.js?build=d9bfc86dade7";
+import { escapeHtml, fmt } from "../core/format.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { LOW_STOCK_LEVEL, activeItems } from "./catalog-state.js?build=f2f2b6aaa7da";
 import {
   ensureShoeSizeRecord,
   findShoeSizeRecord,
   getShoeSizes,
-} from "./shoe-sizes.js?build=d9bfc86dade7";
-import { readableStockQty } from "./stock-ledger.js?build=d9bfc86dade7";
-import { _selectedShoeSizes, setSelectedShoeSize } from "./form-state.js?build=d9bfc86dade7";
-import { closeSheet } from "./item-detail.js?build=d9bfc86dade7";
+} from "./shoe-sizes.js?build=f2f2b6aaa7da";
+import { readableStockQty } from "./stock-ledger.js?build=f2f2b6aaa7da";
+import { _selectedShoeSizes, setSelectedShoeSize } from "./form-state.js?build=f2f2b6aaa7da";
+import { closeSheet } from "./item-detail.js?build=f2f2b6aaa7da";
 import {
   closeShoeSizeActions,
   openBulkShoeRestockSheet,
   openShoeSizeRestock,
-} from "./shoe-restock.js?build=d9bfc86dade7";
+} from "./shoe-restock.js?build=f2f2b6aaa7da";
 
 // ══════════════════════════════════════════════════════════════════
 // AI ASSISTANT  —  Google Gemini

@@ -1,12 +1,12 @@
 // Suppliers and units for the wishlist.
 
-import { askYesNo } from "../ui/ask.js?build=d9bfc86dade7";
-import { publishSetting } from "../settings/shared-settings.js?build=d9bfc86dade7";
-import { KEY_WISHLIST_SUPPLIERS } from "../core/config.js?build=d9bfc86dade7";
-import { escapeHtml, jsArg } from "../core/format.js?build=d9bfc86dade7";
-import { toast } from "../ui/dom.js?build=d9bfc86dade7";
-import { getActiveUnits } from "../settings/units.js?build=d9bfc86dade7";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=d9bfc86dade7";
+import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
+import { publishSetting } from "../settings/shared-settings.js?build=f2f2b6aaa7da";
+import { KEY_WISHLIST_SUPPLIERS } from "../core/config.js?build=f2f2b6aaa7da";
+import { escapeHtml, jsArg } from "../core/format.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { getActiveUnits } from "../settings/units.js?build=f2f2b6aaa7da";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=f2f2b6aaa7da";
 
 function getWishlistSuppliers() {
   try {

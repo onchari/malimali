@@ -1,20 +1,20 @@
 // Voids sales of the open day. Older sales are refunded instead, so a closed
 // day never changes.
 
-import { fmt } from "../core/format.js?build=d9bfc86dade7";
-import { dbAll, dbGet } from "../db/store.js?build=d9bfc86dade7";
-import { toast } from "../ui/dom.js?build=d9bfc86dade7";
-import { once } from "../ui/once.js?build=d9bfc86dade7";
-import { showFormSheet } from "../ui/form-sheet.js?build=d9bfc86dade7";
-import { strandedDelivery } from "./sale-amounts.js?build=d9bfc86dade7";
-import { voidSalesRecord } from "./transactions.js?build=d9bfc86dade7";
-import { closeSaleDetailSheet } from "./sale-detail.js?build=d9bfc86dade7";
-import { openRefund } from "./return-sheet.js?build=d9bfc86dade7";
-import { refreshSalesAfterSave } from "./sell-page.js?build=d9bfc86dade7";
-import { showModule } from "../records/pages.js?build=d9bfc86dade7";
-import { activeDay } from "../day/business-day.js?build=d9bfc86dade7";
-import { _rememberDeletedSale } from "../sync/delete-markers.js?build=d9bfc86dade7";
-import { can, requirePermission } from "../auth/access.js?build=d9bfc86dade7";
+import { fmt } from "../core/format.js?build=f2f2b6aaa7da";
+import { dbAll, dbGet } from "../db/store.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { once } from "../ui/once.js?build=f2f2b6aaa7da";
+import { showFormSheet } from "../ui/form-sheet.js?build=f2f2b6aaa7da";
+import { strandedDelivery } from "./sale-amounts.js?build=f2f2b6aaa7da";
+import { voidSalesRecord } from "./transactions.js?build=f2f2b6aaa7da";
+import { closeSaleDetailSheet } from "./sale-detail.js?build=f2f2b6aaa7da";
+import { openRefund } from "./return-sheet.js?build=f2f2b6aaa7da";
+import { refreshSalesAfterSave } from "./sell-page.js?build=f2f2b6aaa7da";
+import { showModule } from "../records/pages.js?build=f2f2b6aaa7da";
+import { activeDay } from "../day/business-day.js?build=f2f2b6aaa7da";
+import { _rememberDeletedSale } from "../sync/delete-markers.js?build=f2f2b6aaa7da";
+import { can, requirePermission } from "../auth/access.js?build=f2f2b6aaa7da";
 
 /** True while the sale belongs to the business day that is still open. */
 export function isSaleFromOpenDay(sale) {

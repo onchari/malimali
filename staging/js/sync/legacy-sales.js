@@ -1,12 +1,12 @@
 // Migrates stock movements from older sales.
 
-import { db } from "../db/connection.js?build=d9bfc86dade7";
-import { dbAll, dbPut } from "../db/store.js?build=d9bfc86dade7";
-import { requestFirebaseBackgroundSync } from "./notify.js?build=d9bfc86dade7";
-import { _withSyncLock } from "./lock.js?build=d9bfc86dade7";
-import { _compareSyncVersion } from "./documents.js?build=d9bfc86dade7";
-import { _queueSyncUnlocked } from "./queue.js?build=d9bfc86dade7";
-import { scheduleSync } from "./scheduler.js?build=d9bfc86dade7";
+import { db } from "../db/connection.js?build=f2f2b6aaa7da";
+import { dbAll, dbPut } from "../db/store.js?build=f2f2b6aaa7da";
+import { requestFirebaseBackgroundSync } from "./notify.js?build=f2f2b6aaa7da";
+import { _withSyncLock } from "./lock.js?build=f2f2b6aaa7da";
+import { _compareSyncVersion } from "./documents.js?build=f2f2b6aaa7da";
+import { _queueSyncUnlocked } from "./queue.js?build=f2f2b6aaa7da";
+import { scheduleSync } from "./scheduler.js?build=f2f2b6aaa7da";
 
 function _legacySaleMoveFbId(move, previousFbId) {
   const sourceClient = String(

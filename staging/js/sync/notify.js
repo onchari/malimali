@@ -7,12 +7,12 @@ import {
   fbReady,
   setSyncChannel,
   setSyncState,
-} from "./state.js?build=d9bfc86dade7";
-import { getFirebaseEnv } from "../core/app-environment.js?build=d9bfc86dade7";
-import { updateSyncDot } from "./status.js?build=d9bfc86dade7";
-import { scheduleSync } from "./scheduler.js?build=d9bfc86dade7";
-import { phoneStorage as localStorage, storageKey } from "../core/phone-storage.js?build=d9bfc86dade7";
-import { hasCloud } from "./environment.js?build=d9bfc86dade7";
+} from "./state.js?build=f2f2b6aaa7da";
+import { getFirebaseEnv } from "../core/app-environment.js?build=f2f2b6aaa7da";
+import { updateSyncDot } from "./status.js?build=f2f2b6aaa7da";
+import { scheduleSync } from "./scheduler.js?build=f2f2b6aaa7da";
+import { phoneStorage as localStorage, storageKey } from "../core/phone-storage.js?build=f2f2b6aaa7da";
+import { hasCloud } from "./environment.js?build=f2f2b6aaa7da";
 
 let _countTimer = null;
 

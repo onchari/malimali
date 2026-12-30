@@ -1,8 +1,8 @@
 // The shop's own details: shown on receipts, quotations, lists and the top bar.
 
-import { setCurrency } from "../core/config.js?build=d9bfc86dade7";
-import { publishSetting } from "./shared-settings.js?build=d9bfc86dade7";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=d9bfc86dade7";
+import { setCurrency } from "../core/config.js?build=f2f2b6aaa7da";
+import { publishSetting } from "./shared-settings.js?build=f2f2b6aaa7da";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=f2f2b6aaa7da";
 
 export const KEY_BUSINESS = "mg_business";
 const DEFAULT_BUSINESS = Object.freeze({

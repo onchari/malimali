@@ -1,25 +1,25 @@
 // The Money check page: do the books agree, and what to do where they do not.
 
-import { askYesNo } from "../ui/ask.js?build=d9bfc86dade7";
-import { escapeHtml, fmt, fmtN, jsArg, money, todayDateStr } from "../core/format.js?build=d9bfc86dade7";
-import { commit } from "../db/commit.js?build=d9bfc86dade7";
-import { toast } from "../ui/dom.js?build=d9bfc86dade7";
-import { showFormSheet } from "../ui/form-sheet.js?build=d9bfc86dade7";
-import { refreshUI } from "../ui/refresh.js?build=d9bfc86dade7";
-import { tableDate } from "../ui/data-table.js?build=d9bfc86dade7";
-import { once } from "../ui/once.js?build=d9bfc86dade7";
-import { requirePermission } from "../auth/access.js?build=d9bfc86dade7";
-import { cancelCustomerMoney, saveCustomerMoney } from "../customers/accounts.js?build=d9bfc86dade7";
-import { enoughMoney } from "../finance/ask-money.js?build=d9bfc86dade7";
-import { entriesBetween, loadBooks, profitOf } from "../finance/books.js?build=d9bfc86dade7";
-import { BUSINESS_LEDGER_ACCOUNTS } from "../finance/ledger-config.js?build=d9bfc86dade7";
-import { CHECKED_KIND, moneyProblems } from "../finance/money-check.js?build=d9bfc86dade7";
-import { effectsOf } from "../finance/ledger-model.js?build=d9bfc86dade7";
-import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js?build=d9bfc86dade7";
-import { RECORD_STORE, newRecordId, putRecord, saveRecord } from "./store.js?build=d9bfc86dade7";
-import { loadPurchases } from "./purchase-model.js?build=d9bfc86dade7";
-import { paySupplier } from "./supplier-payments.js?build=d9bfc86dade7";
-import { openModule, showModule } from "./pages.js?build=d9bfc86dade7";
+import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
+import { escapeHtml, fmt, fmtN, jsArg, money, todayDateStr } from "../core/format.js?build=f2f2b6aaa7da";
+import { commit } from "../db/commit.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { showFormSheet } from "../ui/form-sheet.js?build=f2f2b6aaa7da";
+import { refreshUI } from "../ui/refresh.js?build=f2f2b6aaa7da";
+import { tableDate } from "../ui/data-table.js?build=f2f2b6aaa7da";
+import { once } from "../ui/once.js?build=f2f2b6aaa7da";
+import { requirePermission } from "../auth/access.js?build=f2f2b6aaa7da";
+import { cancelCustomerMoney, saveCustomerMoney } from "../customers/accounts.js?build=f2f2b6aaa7da";
+import { enoughMoney } from "../finance/ask-money.js?build=f2f2b6aaa7da";
+import { entriesBetween, loadBooks, profitOf } from "../finance/books.js?build=f2f2b6aaa7da";
+import { BUSINESS_LEDGER_ACCOUNTS } from "../finance/ledger-config.js?build=f2f2b6aaa7da";
+import { CHECKED_KIND, moneyProblems } from "../finance/money-check.js?build=f2f2b6aaa7da";
+import { effectsOf } from "../finance/ledger-model.js?build=f2f2b6aaa7da";
+import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js?build=f2f2b6aaa7da";
+import { RECORD_STORE, newRecordId, putRecord, saveRecord } from "./store.js?build=f2f2b6aaa7da";
+import { loadPurchases } from "./purchase-model.js?build=f2f2b6aaa7da";
+import { paySupplier } from "./supplier-payments.js?build=f2f2b6aaa7da";
+import { openModule, showModule } from "./pages.js?build=f2f2b6aaa7da";
 
 const line = (label, value, strong = false) => `<div class="list-row"><span class="list-main">${strong ? `<strong>${label}</strong>` : label}</span><span>${strong ? `<strong>${fmt(value)}</strong>` : fmt(value)}</span></div>`;
 const lines = (rows) => rows.filter(([, value]) => value).map(([label, value]) => line(label, value)).join("");

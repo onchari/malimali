@@ -1,17 +1,17 @@
 // The first card on the Sync page: is this phone up to date, what is waiting,
 // what went wrong, what the cloud was used for today, and the other phones.
 
-import { askYesNo } from "../ui/ask.js?build=d9bfc86dade7";
-import { APP_VERSION } from "../core/config.js?build=d9bfc86dade7";
-import { escapeHtml, fmtN, jsArg } from "../core/format.js?build=d9bfc86dade7";
-import { dbAll } from "../db/store.js?build=d9bfc86dade7";
-import { deleteRecord } from "../records/store.js?build=d9bfc86dade7";
-import { can, requirePermission } from "../auth/access.js?build=d9bfc86dade7";
-import { toast } from "../ui/dom.js?build=d9bfc86dade7";
-import { cloudLimitUntil, cloudUsageToday } from "../sync/usage.js?build=d9bfc86dade7";
-import { listPhones } from "../sync/phones.js?build=d9bfc86dade7";
-import { collectionName, plainSyncError, syncStatusNow } from "./sync-status.js?build=d9bfc86dade7";
-import { hasCloud } from "../sync/environment.js?build=d9bfc86dade7";
+import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
+import { APP_VERSION } from "../core/config.js?build=f2f2b6aaa7da";
+import { escapeHtml, fmtN, jsArg } from "../core/format.js?build=f2f2b6aaa7da";
+import { dbAll } from "../db/store.js?build=f2f2b6aaa7da";
+import { deleteRecord } from "../records/store.js?build=f2f2b6aaa7da";
+import { can, requirePermission } from "../auth/access.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { cloudLimitUntil, cloudUsageToday } from "../sync/usage.js?build=f2f2b6aaa7da";
+import { listPhones } from "../sync/phones.js?build=f2f2b6aaa7da";
+import { collectionName, plainSyncError, syncStatusNow } from "./sync-status.js?build=f2f2b6aaa7da";
+import { hasCloud } from "../sync/environment.js?build=f2f2b6aaa7da";
 
 const LATE = 24 * 60 * 60 * 1000;
 const clock = (time) =>

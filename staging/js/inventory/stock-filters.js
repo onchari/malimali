@@ -1,15 +1,15 @@
 // Category, tracking and text filters for the stock list.
 
-import { escapeHtml } from "../core/format.js?build=d9bfc86dade7";
-import { types } from "./catalog-state.js?build=d9bfc86dade7";
+import { escapeHtml } from "../core/format.js?build=f2f2b6aaa7da";
+import { types } from "./catalog-state.js?build=f2f2b6aaa7da";
 import {
   _sortTypes,
   getTypeRecord,
   isCategoryActive,
   isDescendantOfType,
-} from "./category-tree.js?build=d9bfc86dade7";
-import { renderList } from "./stock-list.js?build=d9bfc86dade7";
-import { onSellSearch } from "../sales/sell-search.js?build=d9bfc86dade7";
+} from "./category-tree.js?build=f2f2b6aaa7da";
+import { renderList } from "./stock-list.js?build=f2f2b6aaa7da";
+import { onSellSearch } from "../sales/sell-search.js?build=f2f2b6aaa7da";
 
 export function updateCategoryScrollButtons(navigation) {
   const scroller = navigation.querySelector("[data-category-filter-scroll]");

@@ -1,20 +1,20 @@
 // The bell in the top bar: things that need attention now.
 
-import { escapeHtml, fmt, fmtN } from "../core/format.js?build=d9bfc86dade7";
-import { db } from "../db/connection.js?build=d9bfc86dade7";
-import { dbAll } from "../db/store.js?build=d9bfc86dade7";
-import { salesToCheck } from "../sales/sale-amounts.js?build=d9bfc86dade7";
-import { showPage } from "./navigation.js?build=d9bfc86dade7";
-import { openModule } from "../records/pages.js?build=d9bfc86dade7";
-import { isOverdue, loadUnpaid } from "../records/sale-pages.js?build=d9bfc86dade7";
-import { loadBooks } from "../finance/books.js?build=d9bfc86dade7";
-import { moneyProblems } from "../finance/money-check.js?build=d9bfc86dade7";
-import { loadPurchases } from "../records/purchase-model.js?build=d9bfc86dade7";
-import { loadStockLevels } from "../inventory/stock-levels.js?build=d9bfc86dade7";
-import { currentUser } from "../auth/session.js?build=d9bfc86dade7";
-import { can, userCanAccessNav } from "../auth/access.js?build=d9bfc86dade7";
-import { lateSync } from "../settings/sync-overview.js?build=d9bfc86dade7";
-import { activeDay } from "../day/business-day.js?build=d9bfc86dade7";
+import { escapeHtml, fmt, fmtN } from "../core/format.js?build=f2f2b6aaa7da";
+import { db } from "../db/connection.js?build=f2f2b6aaa7da";
+import { dbAll } from "../db/store.js?build=f2f2b6aaa7da";
+import { salesToCheck } from "../sales/sale-amounts.js?build=f2f2b6aaa7da";
+import { showPage } from "./navigation.js?build=f2f2b6aaa7da";
+import { openModule } from "../records/pages.js?build=f2f2b6aaa7da";
+import { isOverdue, loadUnpaid } from "../records/sale-pages.js?build=f2f2b6aaa7da";
+import { loadBooks } from "../finance/books.js?build=f2f2b6aaa7da";
+import { moneyProblems } from "../finance/money-check.js?build=f2f2b6aaa7da";
+import { loadPurchases } from "../records/purchase-model.js?build=f2f2b6aaa7da";
+import { loadStockLevels } from "../inventory/stock-levels.js?build=f2f2b6aaa7da";
+import { currentUser } from "../auth/session.js?build=f2f2b6aaa7da";
+import { can, userCanAccessNav } from "../auth/access.js?build=f2f2b6aaa7da";
+import { lateSync } from "../settings/sync-overview.js?build=f2f2b6aaa7da";
+import { activeDay } from "../day/business-day.js?build=f2f2b6aaa7da";
 
 async function currentNotices() {
   const notices = [];

@@ -1,14 +1,14 @@
 // The sales cart: several items sold together with one payment and receipt.
 
-import { askYesNo } from "../ui/ask.js?build=d9bfc86dade7";
-import { escapeHtml, fmt, money } from "../core/format.js?build=d9bfc86dade7";
-import { db } from "../db/connection.js?build=d9bfc86dade7";
-import { dbDelete, dbGet, dbPut } from "../db/store.js?build=d9bfc86dade7";
-import { readableStockQty } from "../inventory/stock-ledger.js?build=d9bfc86dade7";
-import { toast } from "../ui/dom.js?build=d9bfc86dade7";
-import { once } from "../ui/once.js?build=d9bfc86dade7";
-import { showPage } from "../ui/navigation.js?build=d9bfc86dade7";
-import { saveCheckout } from "./transactions.js?build=d9bfc86dade7";
+import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
+import { escapeHtml, fmt, money } from "../core/format.js?build=f2f2b6aaa7da";
+import { db } from "../db/connection.js?build=f2f2b6aaa7da";
+import { dbDelete, dbGet, dbPut } from "../db/store.js?build=f2f2b6aaa7da";
+import { readableStockQty } from "../inventory/stock-ledger.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { once } from "../ui/once.js?build=f2f2b6aaa7da";
+import { showPage } from "../ui/navigation.js?build=f2f2b6aaa7da";
+import { saveCheckout } from "./transactions.js?build=f2f2b6aaa7da";
 import {
   PAYMENT_METHODS,
   checkPayments,
@@ -18,21 +18,21 @@ import {
   resetPaymentBoxes,
   showCustomerFields,
   showPaymentDetails,
-} from "./payment-fields.js?build=d9bfc86dade7";
-import { openSellModal } from "./sell-modal.js?build=d9bfc86dade7";
-import { openReceipt } from "./receipt.js?build=d9bfc86dade7";
-import { _normaliseSellName } from "./sale-values.js?build=d9bfc86dade7";
-import { afterSaleSaved, refreshSalesAfterSave } from "./sell-page.js?build=d9bfc86dade7";
-import { requireCurrentOpenDay } from "../day/business-day.js?build=d9bfc86dade7";
-import { approvalOf, approvePrice, approveSale } from "./approval.js?build=d9bfc86dade7";
-import { askText, showFormSheet } from "../ui/form-sheet.js?build=d9bfc86dade7";
-import { requirePermission } from "../auth/access.js?build=d9bfc86dade7";
-import { currentUser } from "../auth/session.js?build=d9bfc86dade7";
-import { checkoutLines, lineDiscount, linesForCart, portableLines } from "./cart-lines.js?build=d9bfc86dade7";
-import { getRecord, newReference, saveRecord } from "../records/store.js?build=d9bfc86dade7";
-import { openModule } from "../records/pages.js?build=d9bfc86dade7";
-import { quoteWasSold } from "../records/quotations.js?build=d9bfc86dade7";
-import { taxInside, businessDetails } from "../settings/business.js?build=d9bfc86dade7";
+} from "./payment-fields.js?build=f2f2b6aaa7da";
+import { openSellModal } from "./sell-modal.js?build=f2f2b6aaa7da";
+import { openReceipt } from "./receipt.js?build=f2f2b6aaa7da";
+import { _normaliseSellName } from "./sale-values.js?build=f2f2b6aaa7da";
+import { afterSaleSaved, refreshSalesAfterSave } from "./sell-page.js?build=f2f2b6aaa7da";
+import { requireCurrentOpenDay } from "../day/business-day.js?build=f2f2b6aaa7da";
+import { approvalOf, approvePrice, approveSale } from "./approval.js?build=f2f2b6aaa7da";
+import { askText, showFormSheet } from "../ui/form-sheet.js?build=f2f2b6aaa7da";
+import { requirePermission } from "../auth/access.js?build=f2f2b6aaa7da";
+import { currentUser } from "../auth/session.js?build=f2f2b6aaa7da";
+import { checkoutLines, lineDiscount, linesForCart, portableLines } from "./cart-lines.js?build=f2f2b6aaa7da";
+import { getRecord, newReference, saveRecord } from "../records/store.js?build=f2f2b6aaa7da";
+import { openModule } from "../records/pages.js?build=f2f2b6aaa7da";
+import { quoteWasSold } from "../records/quotations.js?build=f2f2b6aaa7da";
+import { taxInside, businessDetails } from "../settings/business.js?build=f2f2b6aaa7da";
 
 const OLD_DRAFT_ID = "current"; // Up to version 2.1.0, one cart for everyone.
 const draftId = () => "user:" + currentUser.username;

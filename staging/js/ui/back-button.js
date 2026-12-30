@@ -4,11 +4,11 @@
 // The browser gives one entry of its history for each step here, so both lists
 // always have the same length.
 
-import { currentUser } from "../auth/session.js?build=d9bfc86dade7";
-import { openModule } from "../records/pages.js?build=d9bfc86dade7";
-import { questionIsOpen, refuseQuestion } from "./ask.js?build=d9bfc86dade7";
-import { closeSheetElement, hasTyping, mayLeave, sheetIsOpen } from "./sheets.js?build=d9bfc86dade7";
-import { placeBefore, showPage } from "./navigation.js?build=d9bfc86dade7";
+import { currentUser } from "../auth/session.js?build=f2f2b6aaa7da";
+import { openModule } from "../records/pages.js?build=f2f2b6aaa7da";
+import { questionIsOpen, refuseQuestion } from "./ask.js?build=f2f2b6aaa7da";
+import { closeSheetElement, hasTyping, mayLeave, sheetIsOpen } from "./sheets.js?build=f2f2b6aaa7da";
+import { placeBefore, showPage } from "./navigation.js?build=f2f2b6aaa7da";
 
 const load = Date.now(); // Entries of an earlier visit are not ours.
 const trail = [{ page: "" }];

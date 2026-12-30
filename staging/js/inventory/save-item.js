@@ -1,66 +1,66 @@
 // Validates and saves the item form: new items, edits and restocks.
 
-import { askYesNo } from "../ui/ask.js?build=d9bfc86dade7";
-import { agreeToReceive, askCostChange, offerCostToSales } from "./stock-questions.js?build=d9bfc86dade7";
-import { agreeToday } from "../finance/ask-money.js?build=d9bfc86dade7";
-import { readItemExtras } from "./item-extras.js?build=d9bfc86dade7";
-import { fmt, money, sanitiseCode } from "../core/format.js?build=d9bfc86dade7";
-import { dbGet } from "../db/store.js?build=d9bfc86dade7";
-import { UI, toast } from "../ui/dom.js?build=d9bfc86dade7";
-import { Validate } from "../ui/validation.js?build=d9bfc86dade7";
-import { _overlay } from "../ui/saving-overlay.js?build=d9bfc86dade7";
-import { updateHeader } from "../ui/refresh.js?build=d9bfc86dade7";
-import { once } from "../ui/once.js?build=d9bfc86dade7";
-import { showPage } from "../ui/navigation.js?build=d9bfc86dade7";
-import { showSplash } from "../ui/splash.js?build=d9bfc86dade7";
-import { setItemPhoto } from "../photos/photo-store.js?build=d9bfc86dade7";
-import { activeItems, allItems, setAllItems, types } from "./catalog-state.js?build=d9bfc86dade7";
-import { isCategoryActive, isFootwearType } from "./category-tree.js?build=d9bfc86dade7";
-import { enrichShoeItems, ensureShoeSizeRecord } from "./shoe-sizes.js?build=d9bfc86dade7";
+import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
+import { agreeToReceive, askCostChange, offerCostToSales } from "./stock-questions.js?build=f2f2b6aaa7da";
+import { agreeToday } from "../finance/ask-money.js?build=f2f2b6aaa7da";
+import { readItemExtras } from "./item-extras.js?build=f2f2b6aaa7da";
+import { fmt, money, sanitiseCode } from "../core/format.js?build=f2f2b6aaa7da";
+import { dbGet } from "../db/store.js?build=f2f2b6aaa7da";
+import { UI, toast } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { Validate } from "../ui/validation.js?build=f2f2b6aaa7da";
+import { _overlay } from "../ui/saving-overlay.js?build=f2f2b6aaa7da";
+import { updateHeader } from "../ui/refresh.js?build=f2f2b6aaa7da";
+import { once } from "../ui/once.js?build=f2f2b6aaa7da";
+import { showPage } from "../ui/navigation.js?build=f2f2b6aaa7da";
+import { showSplash } from "../ui/splash.js?build=f2f2b6aaa7da";
+import { setItemPhoto } from "../photos/photo-store.js?build=f2f2b6aaa7da";
+import { activeItems, allItems, setAllItems, types } from "./catalog-state.js?build=f2f2b6aaa7da";
+import { isCategoryActive, isFootwearType } from "./category-tree.js?build=f2f2b6aaa7da";
+import { enrichShoeItems, ensureShoeSizeRecord } from "./shoe-sizes.js?build=f2f2b6aaa7da";
 import {
   STOCK_SOURCES,
   createItem,
   receiveStock,
   saveEditedStock,
-} from "./stock-transactions.js?build=d9bfc86dade7";
+} from "./stock-transactions.js?build=f2f2b6aaa7da";
 import {
   CODE_MAX_QTY,
   _addFormIsRecord,
   _editingItemId,
   _editShownQty,
-} from "./form-state.js?build=d9bfc86dade7";
+} from "./form-state.js?build=f2f2b6aaa7da";
 import {
   clearForm,
   parsePriceInput,
   readProductNotes,
   readStockSource,
   resetInventoryListForNewItem,
-} from "./item-form.js?build=d9bfc86dade7";
+} from "./item-form.js?build=f2f2b6aaa7da";
 import {
   exitRestockMode,
   findCodeMatchesForSave,
   showCodeDropdown,
-} from "./code-lookup.js?build=d9bfc86dade7";
-import { renderList } from "./stock-list.js?build=d9bfc86dade7";
-import { renderStockMonitorSummary } from "./stock-monitor.js?build=d9bfc86dade7";
-import { _addFormPhotoData, clearAddFormPhoto } from "./item-photo.js?build=d9bfc86dade7";
-import { saveShoeItems } from "./save-shoe-items.js?build=d9bfc86dade7";
+} from "./code-lookup.js?build=f2f2b6aaa7da";
+import { renderList } from "./stock-list.js?build=f2f2b6aaa7da";
+import { renderStockMonitorSummary } from "./stock-monitor.js?build=f2f2b6aaa7da";
+import { _addFormPhotoData, clearAddFormPhoto } from "./item-photo.js?build=f2f2b6aaa7da";
+import { saveShoeItems } from "./save-shoe-items.js?build=f2f2b6aaa7da";
 import {
   _purchaseProcessing,
   _wishStockingFromId,
   setPurchaseProcessing,
   setWishStockingFromId,
-} from "../wishlist/state.js?build=d9bfc86dade7";
-import { renderWishlistPage } from "../wishlist/page.js?build=d9bfc86dade7";
+} from "../wishlist/state.js?build=f2f2b6aaa7da";
+import { renderWishlistPage } from "../wishlist/page.js?build=f2f2b6aaa7da";
 import {
   markWishlistStockedById,
   markWishlistStockedForItem,
-} from "../wishlist/restock.js?build=d9bfc86dade7";
-import { _backfillSalesForItem } from "../sales/backfill.js?build=d9bfc86dade7";
-import { renderHistoryPage } from "../sales/history-page.js?build=d9bfc86dade7";
-import { renderDashboard } from "../reports/dashboard.js?build=d9bfc86dade7";
-import { getActiveUnits } from "../settings/units.js?build=d9bfc86dade7";
-import { requirePermission } from "../auth/access.js?build=d9bfc86dade7";
+} from "../wishlist/restock.js?build=f2f2b6aaa7da";
+import { _backfillSalesForItem } from "../sales/backfill.js?build=f2f2b6aaa7da";
+import { renderHistoryPage } from "../sales/history-page.js?build=f2f2b6aaa7da";
+import { renderDashboard } from "../reports/dashboard.js?build=f2f2b6aaa7da";
+import { getActiveUnits } from "../settings/units.js?build=f2f2b6aaa7da";
+import { requirePermission } from "../auth/access.js?build=f2f2b6aaa7da";
 
 async function refreshAfterSave() {
   setAllItems(await activeItems());

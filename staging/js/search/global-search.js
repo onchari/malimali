@@ -1,18 +1,18 @@
 // Dashboard quick search.
 
-import { escapeHtml, fmt } from "../core/format.js?build=d9bfc86dade7";
-import { dbAll } from "../db/store.js?build=d9bfc86dade7";
-import { showPage } from "../ui/navigation.js?build=d9bfc86dade7";
+import { escapeHtml, fmt } from "../core/format.js?build=f2f2b6aaa7da";
+import { dbAll } from "../db/store.js?build=f2f2b6aaa7da";
+import { showPage } from "../ui/navigation.js?build=f2f2b6aaa7da";
 import {
   LOW_STOCK_LEVEL,
   allItems,
   activeItems,
-} from "../inventory/catalog-state.js?build=d9bfc86dade7";
-import { getTypeObj } from "../inventory/category-tree.js?build=d9bfc86dade7";
-import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=d9bfc86dade7";
-import { displayStockQty } from "../inventory/stock-ledger.js?build=d9bfc86dade7";
-import { onInventorySearch } from "../inventory/stock-filters.js?build=d9bfc86dade7";
-import { openSheet } from "../inventory/item-detail.js?build=d9bfc86dade7";
+} from "../inventory/catalog-state.js?build=f2f2b6aaa7da";
+import { getTypeObj } from "../inventory/category-tree.js?build=f2f2b6aaa7da";
+import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=f2f2b6aaa7da";
+import { displayStockQty } from "../inventory/stock-ledger.js?build=f2f2b6aaa7da";
+import { onInventorySearch } from "../inventory/stock-filters.js?build=f2f2b6aaa7da";
+import { openSheet } from "../inventory/item-detail.js?build=f2f2b6aaa7da";
 
 // ══════════════════════════════════════════════════════════════════
 // GLOBAL SEARCH  (dashboard quick-find + inventory enhancement)

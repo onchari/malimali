@@ -1,10 +1,10 @@
 // Shares and exports saved lists.
 
-import { fmt } from "../core/format.js?build=d9bfc86dade7";
-import { dbAll } from "../db/store.js?build=d9bfc86dade7";
-import { toast } from "../ui/dom.js?build=d9bfc86dade7";
-import { wishStatus } from "./wish-model.js?build=d9bfc86dade7";
-import { getSavedWishlistLists } from "./saved-lists.js?build=d9bfc86dade7";
+import { fmt } from "../core/format.js?build=f2f2b6aaa7da";
+import { dbAll } from "../db/store.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { wishStatus } from "./wish-model.js?build=f2f2b6aaa7da";
+import { getSavedWishlistLists } from "./saved-lists.js?build=f2f2b6aaa7da";
 
 function chooseWishlistShareOptions() {
   const modal = document.getElementById("wish-share-modal");

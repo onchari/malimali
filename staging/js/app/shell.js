@@ -41,9 +41,9 @@ function configureSalesStocklist(stocklist) {
 
 export async function mountShell() {
   const [inventory, stocklist, sales] = await Promise.all([
-    fetchFragment("Inventory/inventory.html?build=d9bfc86dade7"),
-    fetchFragment("Inventory/stocklist.html?build=d9bfc86dade7"),
-    fetchFragment("Sales/sales.html?build=d9bfc86dade7"),
+    fetchFragment("Inventory/inventory.html?build=f2f2b6aaa7da"),
+    fetchFragment("Inventory/stocklist.html?build=f2f2b6aaa7da"),
+    fetchFragment("Sales/sales.html?build=f2f2b6aaa7da"),
   ]);
 
   mountTemplate(inventory, "inventory-pages-template", "inventory-pages-mount");

@@ -2,12 +2,12 @@
 // purchases, quotations, held orders, stores, transfers, brands, staff and so on.
 // Each is one row of `app_settings`, so it is saved offline and synced like the rest.
 
-import { db } from "../db/connection.js?build=d9bfc86dade7";
-import { commit } from "../db/commit.js?build=d9bfc86dade7";
-import { _syncUuid } from "../db/sync-clock.js?build=d9bfc86dade7";
-import { isFinalRecord, setSharedValue } from "../db/shared-parts.js?build=d9bfc86dade7";
-import { todayDateStr } from "../core/format.js?build=d9bfc86dade7";
-import { currentUser } from "../auth/session.js?build=d9bfc86dade7";
+import { db } from "../db/connection.js?build=f2f2b6aaa7da";
+import { commit } from "../db/commit.js?build=f2f2b6aaa7da";
+import { _syncUuid } from "../db/sync-clock.js?build=f2f2b6aaa7da";
+import { isFinalRecord, setSharedValue } from "../db/shared-parts.js?build=f2f2b6aaa7da";
+import { todayDateStr } from "../core/format.js?build=f2f2b6aaa7da";
+import { currentUser } from "../auth/session.js?build=f2f2b6aaa7da";
 
 const PREFIX = "rec:";
 export const RECORD_STORE = "app_settings";

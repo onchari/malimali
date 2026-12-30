@@ -1,19 +1,19 @@
 // Stock check and repair, and the list of archived items.
 
-import { askYesNo } from "../ui/ask.js?build=d9bfc86dade7";
-import { _hlcCompare } from "../db/sync-clock.js?build=d9bfc86dade7";
-import { escapeHtml, fmtN } from "../core/format.js?build=d9bfc86dade7";
-import { dbAll } from "../db/store.js?build=d9bfc86dade7";
-import { STOCK_STORES, commit } from "../db/commit.js?build=d9bfc86dade7";
-import { toast } from "../ui/dom.js?build=d9bfc86dade7";
-import { once } from "../ui/once.js?build=d9bfc86dade7";
-import { activeItems, setAllItems } from "../inventory/catalog-state.js?build=d9bfc86dade7";
-import { sizesOfItem, _moveStamp } from "../inventory/stock-ledger.js?build=d9bfc86dade7";
-import { setArchived } from "../inventory/item-detail.js?build=d9bfc86dade7";
-import { renderList } from "../inventory/stock-list.js?build=d9bfc86dade7";
-import { renderDashboard } from "../reports/dashboard.js?build=d9bfc86dade7";
-import { currentUser } from "../auth/session.js?build=d9bfc86dade7";
-import { requirePermission } from "../auth/access.js?build=d9bfc86dade7";
+import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
+import { _hlcCompare } from "../db/sync-clock.js?build=f2f2b6aaa7da";
+import { escapeHtml, fmtN } from "../core/format.js?build=f2f2b6aaa7da";
+import { dbAll } from "../db/store.js?build=f2f2b6aaa7da";
+import { STOCK_STORES, commit } from "../db/commit.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { once } from "../ui/once.js?build=f2f2b6aaa7da";
+import { activeItems, setAllItems } from "../inventory/catalog-state.js?build=f2f2b6aaa7da";
+import { sizesOfItem, _moveStamp } from "../inventory/stock-ledger.js?build=f2f2b6aaa7da";
+import { setArchived } from "../inventory/item-detail.js?build=f2f2b6aaa7da";
+import { renderList } from "../inventory/stock-list.js?build=f2f2b6aaa7da";
+import { renderDashboard } from "../reports/dashboard.js?build=f2f2b6aaa7da";
+import { currentUser } from "../auth/session.js?build=f2f2b6aaa7da";
+import { requirePermission } from "../auth/access.js?build=f2f2b6aaa7da";
 
 /** Every tracked item and size, with why its number may be wrong. */
 async function stockRows() {

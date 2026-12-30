@@ -1,37 +1,37 @@
 // Turns wishlist and monitored items into stock.
 
-import { displayStockQty } from "../inventory/stock-ledger.js?build=d9bfc86dade7";
-import { activeItems } from "../inventory/catalog-state.js?build=d9bfc86dade7";
-import { db } from "../db/connection.js?build=d9bfc86dade7";
-import { dbAll, dbGet, dbPut } from "../db/store.js?build=d9bfc86dade7";
-import { UI } from "../ui/dom.js?build=d9bfc86dade7";
-import { showPage } from "../ui/navigation.js?build=d9bfc86dade7";
-import { getWishPhoto } from "../photos/photo-store.js?build=d9bfc86dade7";
-import { setAddFormType } from "../inventory/category-picker.js?build=d9bfc86dade7";
+import { displayStockQty } from "../inventory/stock-ledger.js?build=f2f2b6aaa7da";
+import { activeItems } from "../inventory/catalog-state.js?build=f2f2b6aaa7da";
+import { db } from "../db/connection.js?build=f2f2b6aaa7da";
+import { dbAll, dbGet, dbPut } from "../db/store.js?build=f2f2b6aaa7da";
+import { UI } from "../ui/dom.js?build=f2f2b6aaa7da";
+import { showPage } from "../ui/navigation.js?build=f2f2b6aaa7da";
+import { getWishPhoto } from "../photos/photo-store.js?build=f2f2b6aaa7da";
+import { setAddFormType } from "../inventory/category-picker.js?build=f2f2b6aaa7da";
 import {
   clearForm,
   setAddFormSubtitle,
   setItemMode,
   setSaveBtnLabel,
   updateProfitPreview,
-} from "../inventory/item-form.js?build=d9bfc86dade7";
-import { closeStockMonitor } from "../inventory/stock-monitor.js?build=d9bfc86dade7";
-import { openSheet, toggleRestock } from "../inventory/item-detail.js?build=d9bfc86dade7";
+} from "../inventory/item-form.js?build=f2f2b6aaa7da";
+import { closeStockMonitor } from "../inventory/stock-monitor.js?build=f2f2b6aaa7da";
+import { openSheet, toggleRestock } from "../inventory/item-detail.js?build=f2f2b6aaa7da";
 import {
   applyAddFormPhotoPreview,
   clearAddFormPhoto,
-} from "../inventory/item-photo.js?build=d9bfc86dade7";
+} from "../inventory/item-photo.js?build=f2f2b6aaa7da";
 import {
   hideRestockBanner,
   showRestockView,
-} from "../inventory/restock-view.js?build=d9bfc86dade7";
-import { openShoeSizeRestock } from "../inventory/shoe-restock.js?build=d9bfc86dade7";
-import { _purchaseProcessing, setWishStockingFromId } from "./state.js?build=d9bfc86dade7";
-import { wishStatus } from "./wish-model.js?build=d9bfc86dade7";
-import { moveWishlistItemsToGeneralList } from "./saved-lists.js?build=d9bfc86dade7";
-import { closeWishlistDetail } from "./detail.js?build=d9bfc86dade7";
-import { scheduleSync } from "../sync/scheduler.js?build=d9bfc86dade7";
-import { currentUser } from "../auth/session.js?build=d9bfc86dade7";
+} from "../inventory/restock-view.js?build=f2f2b6aaa7da";
+import { openShoeSizeRestock } from "../inventory/shoe-restock.js?build=f2f2b6aaa7da";
+import { _purchaseProcessing, setWishStockingFromId } from "./state.js?build=f2f2b6aaa7da";
+import { wishStatus } from "./wish-model.js?build=f2f2b6aaa7da";
+import { moveWishlistItemsToGeneralList } from "./saved-lists.js?build=f2f2b6aaa7da";
+import { closeWishlistDetail } from "./detail.js?build=f2f2b6aaa7da";
+import { scheduleSync } from "../sync/scheduler.js?build=f2f2b6aaa7da";
+import { currentUser } from "../auth/session.js?build=f2f2b6aaa7da";
 
 export async function markWishlistStockedById(
   wishId,
