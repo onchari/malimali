@@ -1,7 +1,7 @@
 // Start-up migrations that normalise older records.
 
-import { db } from "./connection.js?build=f2f2b6aaa7da";
-import { dbAll, dbPut } from "./store.js?build=f2f2b6aaa7da";
+import { db } from "./connection.js?build=8a9d7e993974";
+import { dbAll, dbPut } from "./store.js?build=8a9d7e993974";
 
 function _saleNumericFigureSnapshot(sale) {
   const fields = [

@@ -1,10 +1,10 @@
 // Unfinished purchases, quotations and transfers. They stay on this phone
 // until they are saved, so opening another page does not lose them.
 
-import { KEY_DRAFT } from "../core/config.js?build=f2f2b6aaa7da";
-import { currentUser } from "../auth/session.js?build=f2f2b6aaa7da";
-import { editedLines, setEditorLines } from "./line-editor.js?build=f2f2b6aaa7da";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=f2f2b6aaa7da";
+import { KEY_DRAFT } from "../core/config.js?build=8a9d7e993974";
+import { currentUser } from "../auth/session.js?build=8a9d7e993974";
+import { editedLines, setEditorLines } from "./line-editor.js?build=8a9d7e993974";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=8a9d7e993974";
 
 const KEEP_DAYS = 7;
 let open = null;

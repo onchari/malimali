@@ -1,28 +1,28 @@
 // Every page under More, and moving between them. The sidebar, the More menu
 // and the page heading all come from this list.
 
-import { escapeHtml } from "../core/format.js?build=f2f2b6aaa7da";
-import { setPageTitle, showPage } from "../ui/navigation.js?build=f2f2b6aaa7da";
-import { notePage } from "../ui/back-button.js?build=f2f2b6aaa7da";
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { can } from "../auth/access.js?build=f2f2b6aaa7da";
-import { currentUser } from "../auth/session.js?build=f2f2b6aaa7da";
-import { addMaster, renderMaster } from "./masters.js?build=f2f2b6aaa7da";
-import { renderPurchase, renderPurchaseForm, renderPurchaseReturnForm, renderPurchaseReturns, renderPurchases } from "./purchases.js?build=f2f2b6aaa7da";
-import { renderCreditDue, renderSaleChanges, reportStaff } from "./sale-pages.js?build=f2f2b6aaa7da";
-import { renderMoneyCheck } from "./money-check-page.js?build=f2f2b6aaa7da";
-import { renderSalesCheck } from "../sales/sales-check.js?build=f2f2b6aaa7da";
-import { renderHeldOrders, renderQuotation, renderQuotationForm, renderQuotations } from "./quotations.js?build=f2f2b6aaa7da";
-import { renderInvoices, renderSalesReturns } from "./invoices.js?build=f2f2b6aaa7da";
-import { addExpense, renderExpenses } from "./expenses.js?build=f2f2b6aaa7da";
-import { renderStoreStock, renderTransferForm, renderTransfers } from "./transfers.js?build=f2f2b6aaa7da";
-import { clearDraft, continueDraft, pauseDraft } from "./drafts.js?build=f2f2b6aaa7da";
-import { renderLabels } from "./barcode.js?build=f2f2b6aaa7da";
-import { renderImport } from "./import-products.js?build=f2f2b6aaa7da";
-import { addCustomerRecord, addStaff, renderCustomerList, renderStaffList } from "./people.js?build=f2f2b6aaa7da";
-import { renderBusinessForm, renderPermissions } from "./settings-pages.js?build=f2f2b6aaa7da";
-import { renderSafetyCheck } from "../settings/safety-check.js?build=f2f2b6aaa7da";
-import { reportCalendar, reportCustomers, reportExpiry, reportInvoices, reportPurchases, reportSales, reportStock, reportSuppliers } from "./reports.js?build=f2f2b6aaa7da";
+import { escapeHtml } from "../core/format.js?build=8a9d7e993974";
+import { setPageTitle, showPage } from "../ui/navigation.js?build=8a9d7e993974";
+import { notePage } from "../ui/back-button.js?build=8a9d7e993974";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { can } from "../auth/access.js?build=8a9d7e993974";
+import { currentUser } from "../auth/session.js?build=8a9d7e993974";
+import { addMaster, renderMaster } from "./masters.js?build=8a9d7e993974";
+import { renderPurchase, renderPurchaseForm, renderPurchaseReturnForm, renderPurchaseReturns, renderPurchases } from "./purchases.js?build=8a9d7e993974";
+import { renderCreditDue, renderSaleChanges, reportStaff } from "./sale-pages.js?build=8a9d7e993974";
+import { renderMoneyCheck } from "./money-check-page.js?build=8a9d7e993974";
+import { renderSalesCheck } from "../sales/sales-check.js?build=8a9d7e993974";
+import { renderHeldOrders, renderQuotation, renderQuotationForm, renderQuotations } from "./quotations.js?build=8a9d7e993974";
+import { renderInvoices, renderSalesReturns } from "./invoices.js?build=8a9d7e993974";
+import { addExpense, renderExpenses } from "./expenses.js?build=8a9d7e993974";
+import { renderStoreStock, renderTransferForm, renderTransfers } from "./transfers.js?build=8a9d7e993974";
+import { clearDraft, continueDraft, pauseDraft } from "./drafts.js?build=8a9d7e993974";
+import { renderLabels } from "./barcode.js?build=8a9d7e993974";
+import { renderImport } from "./import-products.js?build=8a9d7e993974";
+import { addCustomerRecord, addStaff, renderCustomerList, renderStaffList } from "./people.js?build=8a9d7e993974";
+import { renderBusinessForm, renderPermissions } from "./settings-pages.js?build=8a9d7e993974";
+import { renderSafetyCheck } from "../settings/safety-check.js?build=8a9d7e993974";
+import { reportCalendar, reportCustomers, reportExpiry, reportInvoices, reportPurchases, reportSales, reportStock, reportSuppliers } from "./reports.js?build=8a9d7e993974";
 
 const go = (key, param) => () => openModule(key, param);
 

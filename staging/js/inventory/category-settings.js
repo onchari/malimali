@@ -1,27 +1,27 @@
 // Category management in Settings.
 
-import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
-import { publishSetting } from "../settings/shared-settings.js?build=f2f2b6aaa7da";
-import { escapeHtml } from "../core/format.js?build=f2f2b6aaa7da";
-import { dbAdd, dbAll, dbDelete, dbPut } from "../db/store.js?build=f2f2b6aaa7da";
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { updateHeader } from "../ui/refresh.js?build=f2f2b6aaa7da";
-import { setTypes, types, activeItems } from "./catalog-state.js?build=f2f2b6aaa7da";
+import { askYesNo } from "../ui/ask.js?build=8a9d7e993974";
+import { publishSetting } from "../settings/shared-settings.js?build=8a9d7e993974";
+import { escapeHtml } from "../core/format.js?build=8a9d7e993974";
+import { dbAdd, dbAll, dbDelete, dbPut } from "../db/store.js?build=8a9d7e993974";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { updateHeader } from "../ui/refresh.js?build=8a9d7e993974";
+import { setTypes, types, activeItems } from "./catalog-state.js?build=8a9d7e993974";
 import {
   _typeParentMatches,
   collectCategoryDescendantIds,
   getTypeById,
   isFootwearType,
   walkCategoryTree,
-} from "./category-tree.js?build=f2f2b6aaa7da";
-import { _aiUpdateKeyUI, getGeminiKey } from "./ai-assistant.js?build=f2f2b6aaa7da";
-import { loadTypes, normalizeTypeRecords } from "./category-store.js?build=f2f2b6aaa7da";
+} from "./category-tree.js?build=8a9d7e993974";
+import { _aiUpdateKeyUI, getGeminiKey } from "./ai-assistant.js?build=8a9d7e993974";
+import { loadTypes, normalizeTypeRecords } from "./category-store.js?build=8a9d7e993974";
 import {
   mountNewSubParentCascade,
   renderAllTypeDropdowns,
-} from "./category-picker.js?build=f2f2b6aaa7da";
-import { renderList } from "./stock-list.js?build=f2f2b6aaa7da";
-import { renderDashboard } from "../reports/dashboard.js?build=f2f2b6aaa7da";
+} from "./category-picker.js?build=8a9d7e993974";
+import { renderList } from "./stock-list.js?build=8a9d7e993974";
+import { renderDashboard } from "../reports/dashboard.js?build=8a9d7e993974";
 
 
 let selectedEmoji = "📦";

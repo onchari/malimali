@@ -1,10 +1,10 @@
 // The shop's Firebase account. Optional until the security rules require it:
 // see firestore.rules and SECURITY_SETUP.md.
 
-import { db } from "../db/connection.js?build=f2f2b6aaa7da";
-import { dbDelete, dbPut } from "../db/store.js?build=f2f2b6aaa7da";
-import { fbApp } from "./state.js?build=f2f2b6aaa7da";
-import { waitForFbImports } from "./connection.js?build=f2f2b6aaa7da";
+import { db } from "../db/connection.js?build=8a9d7e993974";
+import { dbDelete, dbPut } from "../db/store.js?build=8a9d7e993974";
+import { fbApp } from "./state.js?build=8a9d7e993974";
+import { waitForFbImports } from "./connection.js?build=8a9d7e993974";
 
 let watched = null;
 

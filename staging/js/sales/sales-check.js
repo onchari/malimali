@@ -1,21 +1,21 @@
 // "Sales to check": saved sales whose amounts cannot be right, such as one sale
 // refunded on two phones. The app only points them out; a person decides.
 
-import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
-import { escapeHtml, fmt } from "../core/format.js?build=f2f2b6aaa7da";
-import { dbAll, dbGet } from "../db/store.js?build=f2f2b6aaa7da";
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { once } from "../ui/once.js?build=f2f2b6aaa7da";
-import { renderDataTable, tableDate } from "../ui/data-table.js?build=f2f2b6aaa7da";
-import { requirePermission } from "../auth/access.js?build=f2f2b6aaa7da";
-import { requireCurrentOpenDay } from "../day/business-day.js?build=f2f2b6aaa7da";
-import { _rememberDeletedSale } from "../sync/delete-markers.js?build=f2f2b6aaa7da";
-import { showModule } from "../records/pages.js?build=f2f2b6aaa7da";
-import { _historySaleDate } from "./history-range.js?build=f2f2b6aaa7da";
-import { salesToCheck } from "./sale-amounts.js?build=f2f2b6aaa7da";
-import { markSaleChecked, undoRefundRecord, voidSaleRecord } from "./transactions.js?build=f2f2b6aaa7da";
-import { isSaleFromOpenDay } from "./void-sale.js?build=f2f2b6aaa7da";
-import { refreshSalesAfterSave } from "./sell-page.js?build=f2f2b6aaa7da";
+import { askYesNo } from "../ui/ask.js?build=8a9d7e993974";
+import { escapeHtml, fmt } from "../core/format.js?build=8a9d7e993974";
+import { dbAll, dbGet } from "../db/store.js?build=8a9d7e993974";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { once } from "../ui/once.js?build=8a9d7e993974";
+import { renderDataTable, tableDate } from "../ui/data-table.js?build=8a9d7e993974";
+import { requirePermission } from "../auth/access.js?build=8a9d7e993974";
+import { requireCurrentOpenDay } from "../day/business-day.js?build=8a9d7e993974";
+import { _rememberDeletedSale } from "../sync/delete-markers.js?build=8a9d7e993974";
+import { showModule } from "../records/pages.js?build=8a9d7e993974";
+import { _historySaleDate } from "./history-range.js?build=8a9d7e993974";
+import { salesToCheck } from "./sale-amounts.js?build=8a9d7e993974";
+import { markSaleChecked, undoRefundRecord, voidSaleRecord } from "./transactions.js?build=8a9d7e993974";
+import { isSaleFromOpenDay } from "./void-sale.js?build=8a9d7e993974";
+import { refreshSalesAfterSave } from "./sell-page.js?build=8a9d7e993974";
 
 const ADVICE = {
   refund: "If the customer got the money only once, undo this refund. If they were paid twice, keep it.",

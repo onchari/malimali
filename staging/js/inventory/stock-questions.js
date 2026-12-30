@@ -1,14 +1,14 @@
 // Questions about stock before it is saved: a changed buying price, stock taken
 // on credit, and earlier sales that can use a cost that is known now.
 
-import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
-import { fmt, fmtN, money } from "../core/format.js?build=f2f2b6aaa7da";
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { showFormSheet } from "../ui/form-sheet.js?build=f2f2b6aaa7da";
-import { agreeToday, enoughMoney } from "../finance/ask-money.js?build=f2f2b6aaa7da";
-import { newRecordId } from "../records/store.js?build=f2f2b6aaa7da";
-import { supplierFor } from "../records/supplier-payments.js?build=f2f2b6aaa7da";
-import { salesWithoutCost, useCostForSales } from "../sales/transactions.js?build=f2f2b6aaa7da";
+import { askYesNo } from "../ui/ask.js?build=8a9d7e993974";
+import { fmt, fmtN, money } from "../core/format.js?build=8a9d7e993974";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { showFormSheet } from "../ui/form-sheet.js?build=8a9d7e993974";
+import { agreeToday, enoughMoney } from "../finance/ask-money.js?build=8a9d7e993974";
+import { newRecordId } from "../records/store.js?build=8a9d7e993974";
+import { supplierFor } from "../records/supplier-payments.js?build=8a9d7e993974";
+import { salesWithoutCost, useCostForSales } from "../sales/transactions.js?build=8a9d7e993974";
 
 /**
  * Before stock is received: who is owed, whether the account holds enough, and

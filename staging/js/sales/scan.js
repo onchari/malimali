@@ -1,12 +1,12 @@
 // Finds a product by its exact code: typed, read by a scanner that types and
 // presses Enter, or read by the phone's camera.
 
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { once } from "../ui/once.js?build=f2f2b6aaa7da";
-import { requirePermission } from "../auth/access.js?build=f2f2b6aaa7da";
-import { openSheet } from "../inventory/item-detail.js?build=f2f2b6aaa7da";
-import { onInventorySearch } from "../inventory/stock-filters.js?build=f2f2b6aaa7da";
-import { activeItems } from "../inventory/catalog-state.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { once } from "../ui/once.js?build=8a9d7e993974";
+import { requirePermission } from "../auth/access.js?build=8a9d7e993974";
+import { openSheet } from "../inventory/item-detail.js?build=8a9d7e993974";
+import { onInventorySearch } from "../inventory/stock-filters.js?build=8a9d7e993974";
+import { activeItems } from "../inventory/catalog-state.js?build=8a9d7e993974";
 
 const plain = (code) => String(code || "").trim().toUpperCase();
 

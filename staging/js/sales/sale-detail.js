@@ -1,8 +1,8 @@
 // Sale detail sheet, editing and deletion.
 
-import { can } from "../auth/access.js?build=f2f2b6aaa7da";
-import { editedAmounts, editedPayments, refundConflict, saleRevenue } from "./sale-amounts.js?build=f2f2b6aaa7da";
-import { salePayments } from "../customers/balances.js?build=f2f2b6aaa7da";
+import { can } from "../auth/access.js?build=8a9d7e993974";
+import { editedAmounts, editedPayments, refundConflict, saleRevenue } from "./sale-amounts.js?build=8a9d7e993974";
+import { salePayments } from "../customers/balances.js?build=8a9d7e993974";
 import {
   PAYMENT_METHODS,
   checkPayments,
@@ -12,30 +12,30 @@ import {
   resetPaymentBoxes,
   showCustomerFields,
   showPaymentDetails,
-} from "./payment-fields.js?build=f2f2b6aaa7da";
-import { once } from "../ui/once.js?build=f2f2b6aaa7da";
-import { fmt, fmtN, money } from "../core/format.js?build=f2f2b6aaa7da";
-import { dbAll, dbGet } from "../db/store.js?build=f2f2b6aaa7da";
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { showPage } from "../ui/navigation.js?build=f2f2b6aaa7da";
-import { types } from "../inventory/catalog-state.js?build=f2f2b6aaa7da";
-import { isCategoryActive } from "../inventory/category-tree.js?build=f2f2b6aaa7da";
-import { setAddFormType } from "../inventory/category-picker.js?build=f2f2b6aaa7da";
-import { setItemMode, updateProfitPreview } from "../inventory/item-form.js?build=f2f2b6aaa7da";
+} from "./payment-fields.js?build=8a9d7e993974";
+import { once } from "../ui/once.js?build=8a9d7e993974";
+import { fmt, fmtN, money } from "../core/format.js?build=8a9d7e993974";
+import { dbAll, dbGet } from "../db/store.js?build=8a9d7e993974";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { showPage } from "../ui/navigation.js?build=8a9d7e993974";
+import { types } from "../inventory/catalog-state.js?build=8a9d7e993974";
+import { isCategoryActive } from "../inventory/category-tree.js?build=8a9d7e993974";
+import { setAddFormType } from "../inventory/category-picker.js?build=8a9d7e993974";
+import { setItemMode, updateProfitPreview } from "../inventory/item-form.js?build=8a9d7e993974";
 import {
   _saleBuyPrice,
   _saleQuantity,
   _saleUnitPrice,
   _saleProfit,
   countSales,
-} from "./sale-values.js?build=f2f2b6aaa7da";
-import { approveEdit } from "./approval.js?build=f2f2b6aaa7da";
-import { editSaleRecord } from "./transactions.js?build=f2f2b6aaa7da";
-import { canMutateSale, voidSale } from "./void-sale.js?build=f2f2b6aaa7da";
-import { refreshSalesAfterSave } from "./sell-page.js?build=f2f2b6aaa7da";
-import { _historySaleDate } from "./history-range.js?build=f2f2b6aaa7da";
-import { _businessDaySalesTotals } from "../day/day-totals.js?build=f2f2b6aaa7da";
-import { currentUser } from "../auth/session.js?build=f2f2b6aaa7da";
+} from "./sale-values.js?build=8a9d7e993974";
+import { approveEdit } from "./approval.js?build=8a9d7e993974";
+import { editSaleRecord } from "./transactions.js?build=8a9d7e993974";
+import { canMutateSale, voidSale } from "./void-sale.js?build=8a9d7e993974";
+import { refreshSalesAfterSave } from "./sell-page.js?build=8a9d7e993974";
+import { _historySaleDate } from "./history-range.js?build=8a9d7e993974";
+import { _businessDaySalesTotals } from "../day/day-totals.js?build=8a9d7e993974";
+import { currentUser } from "../auth/session.js?build=8a9d7e993974";
 
 // ══════════════════════════════════════════════════════════════════
 // SALE DETAIL SHEET

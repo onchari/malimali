@@ -1,7 +1,7 @@
 // Remembers deleted sales and finance entries.
 
-import { KEY_DELETED_FIN, KEY_DELETED_SALE } from "../core/config.js?build=f2f2b6aaa7da";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=f2f2b6aaa7da";
+import { KEY_DELETED_FIN, KEY_DELETED_SALE } from "../core/config.js?build=8a9d7e993974";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=8a9d7e993974";
 
 function _financeDeleteMarkers() {
   try {

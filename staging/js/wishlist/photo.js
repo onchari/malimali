@@ -1,6 +1,6 @@
 // Wishlist photo controls and file-name parsing.
 
-import { _photoViewerRegistry } from "../ui/photo-viewer.js?build=f2f2b6aaa7da";
+import { _photoViewerRegistry } from "../ui/photo-viewer.js?build=8a9d7e993974";
 
 export function updateWishPhotoPreview() {
   const photoImg = document.getElementById("wish-photo-img");

@@ -1,15 +1,15 @@
 // Settings tabs.
 
-import { APP_VERSION } from "../core/config.js?build=f2f2b6aaa7da";
-import { renderArchived } from "./stock-tools.js?build=f2f2b6aaa7da";
-import { renderStaff } from "./staff.js?build=f2f2b6aaa7da";
-import { renderErrorLog } from "../app/error-log.js?build=f2f2b6aaa7da";
-import { updateFirebaseEnvUI } from "../sync/environment.js?build=f2f2b6aaa7da";
-import { updateSyncDot } from "../sync/status.js?build=f2f2b6aaa7da";
-import { renderBundledPluginManager } from "./plugin-manager.js?build=f2f2b6aaa7da";
-import { renderSyncOverview } from "./sync-overview.js?build=f2f2b6aaa7da";
-import { renderSyncHistory } from "./sync-history.js?build=f2f2b6aaa7da";
-import { updateUpgradeStepUI } from "../pwa/updates.js?build=f2f2b6aaa7da";
+import { APP_VERSION } from "../core/config.js?build=8a9d7e993974";
+import { renderArchived } from "./stock-tools.js?build=8a9d7e993974";
+import { renderStaff } from "./staff.js?build=8a9d7e993974";
+import { renderErrorLog } from "../app/error-log.js?build=8a9d7e993974";
+import { updateFirebaseEnvUI } from "../sync/environment.js?build=8a9d7e993974";
+import { updateSyncDot } from "../sync/status.js?build=8a9d7e993974";
+import { renderBundledPluginManager } from "./plugin-manager.js?build=8a9d7e993974";
+import { renderSyncOverview } from "./sync-overview.js?build=8a9d7e993974";
+import { renderSyncHistory } from "./sync-history.js?build=8a9d7e993974";
+import { updateUpgradeStepUI } from "../pwa/updates.js?build=8a9d7e993974";
 
 export let _activeSettingsTab = "general";
 const SETTINGS_TABS = ["general", "stock", "plugins", "sync-logs"];

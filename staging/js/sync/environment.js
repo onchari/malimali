@@ -1,19 +1,19 @@
 // Firebase configuration and environment selection.
 
-import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
+import { askYesNo } from "../ui/ask.js?build=8a9d7e993974";
 import {
   APP_VERSION,
   DEV_SEED_DATA_VERSION,
   KEY_FIREBASE_ENV,
-} from "../core/config.js?build=f2f2b6aaa7da";
-import { DB_NAME } from "../db/connection.js?build=f2f2b6aaa7da";
-import { _syncUuid } from "../db/sync-clock.js?build=f2f2b6aaa7da";
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { SYNC_SERVER_FIELD, fbDb } from "./state.js?build=f2f2b6aaa7da";
-import { _hasServerCursor } from "./meta.js?build=f2f2b6aaa7da";
-import { currentUser } from "../auth/session.js?build=f2f2b6aaa7da";
-import { getFirebaseEnv, isLocalHost, isStagingSite } from "../core/app-environment.js?build=f2f2b6aaa7da";
-import { PRODUCTION_PROJECT, STAGING_PROJECT } from "../core/firebase-projects.js?build=f2f2b6aaa7da";
+} from "../core/config.js?build=8a9d7e993974";
+import { DB_NAME } from "../db/connection.js?build=8a9d7e993974";
+import { _syncUuid } from "../db/sync-clock.js?build=8a9d7e993974";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { SYNC_SERVER_FIELD, fbDb } from "./state.js?build=8a9d7e993974";
+import { _hasServerCursor } from "./meta.js?build=8a9d7e993974";
+import { currentUser } from "../auth/session.js?build=8a9d7e993974";
+import { getFirebaseEnv, isLocalHost, isStagingSite } from "../core/app-environment.js?build=8a9d7e993974";
+import { PRODUCTION_PROJECT, STAGING_PROJECT } from "../core/firebase-projects.js?build=8a9d7e993974";
 
 // ===== FIREBASE ENVIRONMENTS =====
 export const FIREBASE_ENVIRONMENTS = Object.freeze({

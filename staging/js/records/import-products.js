@@ -1,18 +1,18 @@
 // Adds many products at once from a CSV spreadsheet, after showing what each
 // row will do.
 
-import { isRealDate } from "../sales/history-range.js?build=f2f2b6aaa7da";
-import { escapeHtml, fmt, fmtN, money, sanitiseCode } from "../core/format.js?build=f2f2b6aaa7da";
-import { downloadCsv, parseCsv } from "../core/csv.js?build=f2f2b6aaa7da";
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { once } from "../ui/once.js?build=f2f2b6aaa7da";
-import { refreshUI } from "../ui/refresh.js?build=f2f2b6aaa7da";
-import { requirePermission } from "../auth/access.js?build=f2f2b6aaa7da";
-import { activeItems, types } from "../inventory/catalog-state.js?build=f2f2b6aaa7da";
-import { isCategoryActive, isFootwearType } from "../inventory/category-tree.js?build=f2f2b6aaa7da";
-import { agreeToImport } from "../inventory/stock-questions.js?build=f2f2b6aaa7da";
-import { STOCK_SOURCES, createItem } from "../inventory/stock-transactions.js?build=f2f2b6aaa7da";
-import { getActiveUnits } from "../settings/units.js?build=f2f2b6aaa7da";
+import { isRealDate } from "../sales/history-range.js?build=8a9d7e993974";
+import { escapeHtml, fmt, fmtN, money, sanitiseCode } from "../core/format.js?build=8a9d7e993974";
+import { downloadCsv, parseCsv } from "../core/csv.js?build=8a9d7e993974";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { once } from "../ui/once.js?build=8a9d7e993974";
+import { refreshUI } from "../ui/refresh.js?build=8a9d7e993974";
+import { requirePermission } from "../auth/access.js?build=8a9d7e993974";
+import { activeItems, types } from "../inventory/catalog-state.js?build=8a9d7e993974";
+import { isCategoryActive, isFootwearType } from "../inventory/category-tree.js?build=8a9d7e993974";
+import { agreeToImport } from "../inventory/stock-questions.js?build=8a9d7e993974";
+import { STOCK_SOURCES, createItem } from "../inventory/stock-transactions.js?build=8a9d7e993974";
+import { getActiveUnits } from "../settings/units.js?build=8a9d7e993974";
 
 const COLUMNS = ["Code", "Name", "Category", "Brand", "Unit", "Quantity", "Buying price", "Selling price", "Minimum quantity", "Expiry date", "Notes"];
 const MAX_ROWS = 2000;

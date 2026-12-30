@@ -1,9 +1,9 @@
 // Asks for the PIN again when nobody used the app for a while. The page stays as
 // it was behind the sign-in page, so a half-filled form is not lost.
 
-import { getRecord } from "../records/store.js?build=f2f2b6aaa7da";
-import { currentUser, lockApp } from "./session.js?build=f2f2b6aaa7da";
-import { saveSession } from "./session-seal.js?build=f2f2b6aaa7da";
+import { getRecord } from "../records/store.js?build=8a9d7e993974";
+import { currentUser, lockApp } from "./session.js?build=8a9d7e993974";
+import { saveSession } from "./session-seal.js?build=8a9d7e993974";
 
 export const LOCK_ID = "rec:limits:lock";
 const DEFAULT_MINUTES = 30;

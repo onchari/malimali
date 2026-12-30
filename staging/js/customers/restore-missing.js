@@ -2,11 +2,11 @@
 // share one cloud record, so other phones had the sales and debts of a person
 // who was not in the customer list.
 
-import { commit } from "../db/commit.js?build=f2f2b6aaa7da";
-import { dbAll } from "../db/store.js?build=f2f2b6aaa7da";
-import { _syncUuid } from "../db/sync-clock.js?build=f2f2b6aaa7da";
-import { ownCustomerFbId, stableCustomerFbId } from "../sync/identity.js?build=f2f2b6aaa7da";
-import { phoneNumber } from "../core/format.js?build=f2f2b6aaa7da";
+import { commit } from "../db/commit.js?build=8a9d7e993974";
+import { dbAll } from "../db/store.js?build=8a9d7e993974";
+import { _syncUuid } from "../db/sync-clock.js?build=8a9d7e993974";
+import { ownCustomerFbId, stableCustomerFbId } from "../sync/identity.js?build=8a9d7e993974";
+import { phoneNumber } from "../core/format.js?build=8a9d7e993974";
 
 /** Call when everything has been downloaded. Returns how many were brought back. */
 export async function restoreMissingCustomers() {

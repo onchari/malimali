@@ -1,20 +1,20 @@
 // The stock list of the Inventory page and the tiles of the Sales page.
 
-import { dbAll } from "../db/store.js?build=f2f2b6aaa7da";
-import { UI } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { updateHeader } from "../ui/refresh.js?build=f2f2b6aaa7da";
-import { allItems, setAllItems, activeItems } from "./catalog-state.js?build=f2f2b6aaa7da";
-import { loadStockQuantities } from "./stock-ledger.js?build=f2f2b6aaa7da";
+import { dbAll } from "../db/store.js?build=8a9d7e993974";
+import { UI } from "../ui/dom.js?build=8a9d7e993974";
+import { updateHeader } from "../ui/refresh.js?build=8a9d7e993974";
+import { allItems, setAllItems, activeItems } from "./catalog-state.js?build=8a9d7e993974";
+import { loadStockQuantities } from "./stock-ledger.js?build=8a9d7e993974";
 import {
   activeTrackingFilter,
   activeTypeFilter,
   itemMatchesTrackingFilter,
   itemMatchesTypeFilter,
   renderTypeChips,
-} from "./stock-filters.js?build=f2f2b6aaa7da";
-import { renderStockMonitorSummary } from "./stock-monitor.js?build=f2f2b6aaa7da";
-import { productHtml } from "./stock-rows.js?build=f2f2b6aaa7da";
-import { _gscScore } from "../search/global-search.js?build=f2f2b6aaa7da";
+} from "./stock-filters.js?build=8a9d7e993974";
+import { renderStockMonitorSummary } from "./stock-monitor.js?build=8a9d7e993974";
+import { productHtml } from "./stock-rows.js?build=8a9d7e993974";
+import { _gscScore } from "../search/global-search.js?build=8a9d7e993974";
 
 // A shop with thousands of products draws the first ones, and more while you scroll.
 const STEP = 60;

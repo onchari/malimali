@@ -1,25 +1,25 @@
 // Restores local data from the cloud and rebuilds the queue.
 
-import { askYesNo } from "../ui/ask.js?build=f2f2b6aaa7da";
-import { requirePermission } from "../auth/access.js?build=f2f2b6aaa7da";
+import { askYesNo } from "../ui/ask.js?build=8a9d7e993974";
+import { requirePermission } from "../auth/access.js?build=8a9d7e993974";
 import {
   KEY_DELETED_FIN,
   KEY_DELETED_SALE,
   _SYNCABLE_STORES,
-} from "../core/config.js?build=f2f2b6aaa7da";
-import { db } from "../db/connection.js?build=f2f2b6aaa7da";
-import { setSyncClock } from "../db/sync-clock.js?build=f2f2b6aaa7da";
-import { dbAll, dbPut } from "../db/store.js?build=f2f2b6aaa7da";
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { confirmByTyping } from "../ui/form-sheet.js?build=f2f2b6aaa7da";
-import { refreshUI } from "../ui/refresh.js?build=f2f2b6aaa7da";
-import { fbCol } from "./environment.js?build=f2f2b6aaa7da";
-import { fbDb, fbReady, setLastSyncError, setPushFailCount } from "./state.js?build=f2f2b6aaa7da";
-import { updateSyncDot } from "./status.js?build=f2f2b6aaa7da";
-import { _withSyncLease, _withSyncLock } from "./lock.js?build=f2f2b6aaa7da";
-import { _queueSync } from "./queue.js?build=f2f2b6aaa7da";
-import { pullFromFirebase } from "./pull.js?build=f2f2b6aaa7da";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=f2f2b6aaa7da";
+} from "../core/config.js?build=8a9d7e993974";
+import { db } from "../db/connection.js?build=8a9d7e993974";
+import { setSyncClock } from "../db/sync-clock.js?build=8a9d7e993974";
+import { dbAll, dbPut } from "../db/store.js?build=8a9d7e993974";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { confirmByTyping } from "../ui/form-sheet.js?build=8a9d7e993974";
+import { refreshUI } from "../ui/refresh.js?build=8a9d7e993974";
+import { fbCol } from "./environment.js?build=8a9d7e993974";
+import { fbDb, fbReady, setLastSyncError, setPushFailCount } from "./state.js?build=8a9d7e993974";
+import { updateSyncDot } from "./status.js?build=8a9d7e993974";
+import { _withSyncLease, _withSyncLock } from "./lock.js?build=8a9d7e993974";
+import { _queueSync } from "./queue.js?build=8a9d7e993974";
+import { pullFromFirebase } from "./pull.js?build=8a9d7e993974";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=8a9d7e993974";
 
 export async function _clearLocalSyncForRestore() {
   const stores = _SYNCABLE_STORES.filter((store) =>

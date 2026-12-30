@@ -1,18 +1,18 @@
 // Safety check: what still leaves the shop's money or records unprotected, with
 // a button that fixes each point. For the super user.
 
-import { escapeHtml, fmtN } from "../core/format.js?build=f2f2b6aaa7da";
-import { dbAll } from "../db/store.js?build=f2f2b6aaa7da";
-import { USERS } from "../auth/users.js?build=f2f2b6aaa7da";
-import { usesStartingPin } from "../auth/pins.js?build=f2f2b6aaa7da";
-import { getRecord } from "../records/store.js?build=f2f2b6aaa7da";
-import { discountLimits } from "../sales/approval.js?build=f2f2b6aaa7da";
-import { cloudUser } from "../sync/cloud-account.js?build=f2f2b6aaa7da";
-import { cloudProject, fbColName, hasCloud } from "../sync/environment.js?build=f2f2b6aaa7da";
-import { BACKUP_ID } from "../sync/production-backup.js?build=f2f2b6aaa7da";
-import { fbReady } from "../sync/state.js?build=f2f2b6aaa7da";
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { showModule } from "../records/pages.js?build=f2f2b6aaa7da";
+import { escapeHtml, fmtN } from "../core/format.js?build=8a9d7e993974";
+import { dbAll } from "../db/store.js?build=8a9d7e993974";
+import { USERS } from "../auth/users.js?build=8a9d7e993974";
+import { usesStartingPin } from "../auth/pins.js?build=8a9d7e993974";
+import { getRecord } from "../records/store.js?build=8a9d7e993974";
+import { discountLimits } from "../sales/approval.js?build=8a9d7e993974";
+import { cloudUser } from "../sync/cloud-account.js?build=8a9d7e993974";
+import { cloudProject, fbColName, hasCloud } from "../sync/environment.js?build=8a9d7e993974";
+import { BACKUP_ID } from "../sync/production-backup.js?build=8a9d7e993974";
+import { fbReady } from "../sync/state.js?build=8a9d7e993974";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { showModule } from "../records/pages.js?build=8a9d7e993974";
 
 const BACKUP_EVERY = 7; // days
 const people = (users) => users.map((user) => user.name).join(", ");

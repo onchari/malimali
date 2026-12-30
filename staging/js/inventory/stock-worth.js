@@ -5,9 +5,9 @@
 // is the value at the last count plus every movement after it, on any phone, and
 // the last piece always takes the remaining cents.
 
-import { money } from "../core/format.js?build=f2f2b6aaa7da";
-import { _hlcCompare } from "../db/sync-clock.js?build=f2f2b6aaa7da";
-import { _moveStamp } from "./stock-ledger.js?build=f2f2b6aaa7da";
+import { money } from "../core/format.js?build=8a9d7e993974";
+import { _hlcCompare } from "../db/sync-clock.js?build=8a9d7e993974";
+import { _moveStamp } from "./stock-ledger.js?build=8a9d7e993974";
 
 const cost = (value) => (Number(value) > 0 ? Number(value) : null);
 

@@ -1,9 +1,9 @@
 // Which pages each user may open.
 
-import { toast } from "../ui/dom.js?build=f2f2b6aaa7da";
-import { currentUser } from "./session.js?build=f2f2b6aaa7da";
-import { setActiveSalesTab } from "../ui/navigation.js?build=f2f2b6aaa7da";
-import { setActiveInventoryTab } from "../inventory/navigation.js?build=f2f2b6aaa7da";
+import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { currentUser } from "./session.js?build=8a9d7e993974";
+import { setActiveSalesTab } from "../ui/navigation.js?build=8a9d7e993974";
+import { setActiveInventoryTab } from "../inventory/navigation.js?build=8a9d7e993974";
 
 // What each role may do. Hiding a button is not enough, so the actions
 // themselves call requirePermission before changing anything. The super user
