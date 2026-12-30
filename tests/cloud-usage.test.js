@@ -123,7 +123,7 @@ test("the regular check does nothing in the cloud while live updates work", asyn
 });
 
 test("a background upload leaves a detail changed on another phone to the app", () => {
-  const source = fs.readFileSync(path.join(__dirname, "../sw.js"), "utf8");
+  const source = fs.readFileSync(path.join(__dirname, "../sw.js"), "utf8").replace(/\r\n/g, "\n");
   const context = vm.createContext({});
   for (const name of ["compareBackgroundHlc", "hasUnseenFields"])
     vm.runInContext(new RegExp("function " + name + "\\([\\s\\S]*?\\n}\\n").exec(source)[0], context);

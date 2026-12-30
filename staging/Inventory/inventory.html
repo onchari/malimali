@@ -1,0 +1,1225 @@
+<!-- Inventory-owned markup, mounted by the shared page shell. -->
+<template id="inventory-pages-template">
+<!-- ==============================================================
+     PAGE: INVENTORY
+     ============================================================== -->
+    <div role="main" class="page" id="page-inventory">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Inventory</h1>
+          <p class="page-desc" id="inventory-sub">Products, quantities and prices.</p>
+        </div>
+        <button type="button" class="btn" data-click="openPhotoImport()">
+          <i class="fa-solid fa-camera" aria-hidden="true"></i> <span>Scan to add</span>
+        </button>
+        <button type="button" class="btn btn-filled" data-click="cancelEdit(); showInventoryTab('add')">
+          <i class="fa-solid fa-plus" aria-hidden="true"></i> Add item
+        </button>
+      </div>
+      <div class="ops-tabs inventory-section-tabs" role="tablist" aria-label="Inventory sections">
+        <button
+          class="ops-tab active"
+          id="inventory-tab-stock"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          data-click="showInventoryTab('stock')"
+        >
+          <i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Stock
+        </button>
+        <button
+          class="ops-tab"
+          id="inventory-tab-stock-control"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          data-click="showInventoryTab('stock-control')"
+        >
+          <i class="fa-solid fa-display" aria-hidden="true"></i> Needs attention
+        </button>
+        <button
+          class="ops-tab"
+          id="inventory-tab-wishlist"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          data-click="showInventoryTab('wishlist')"
+        >
+          <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Wishlist
+        </button>
+      </div>
+      <div id="inventory-stock-slot" class="ops-slot active"></div>
+      <div id="inventory-stock-control-slot" class="ops-slot">
+        <div id="inventory-monitor-slot">
+          <div id="inventory-monitor-counts" class="stock-monitor-counts"></div>
+          <div id="inventory-monitor-list"></div>
+        </div>
+      </div>
+      <div id="inventory-wishlist-slot" class="ops-slot"></div>
+      <div id="inventory-add-slot" class="ops-slot"></div>
+    </div>
+
+    <!-- Stock list module mounted inside the Inventory tab. -->
+    <div class="page" id="page-list">
+      <div id="stocklist-inventory-mount"></div>
+    </div>
+    <!-- /page-list -->
+
+    <!-- Stock monitor sheet: out of stock items -->
+    <div class="sheet-overlay" id="stock-monitor-sheet">
+      <div class="sheet" style="max-height: 92vh; overflow: auto">
+        <div class="sheet-handle"></div>
+        <div
+          style="
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 12px;
+          "
+        >
+          <div>
+            <div class="sheet-title">Out of stock</div>
+            <div class="sheet-code">Items that need restocking</div>
+          </div>
+          <button
+            data-click="closeStockMonitor()"
+            class="stock-icon-btn"
+            title="Close"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <div id="stock-monitor-counts" class="stock-monitor-counts"></div>
+        <div id="stock-monitor-list"></div>
+      </div>
+    </div>
+
+    <!-- ==============================================================
+     PAGE: WISHLIST  (id="page-wishlist")
+     Prospective items the business may stock later.
+     ============================================================== -->
+    <div class="page" id="page-wishlist">
+      <div
+        id="wishlist-controls"
+        class="wish-list-controls"
+        aria-label="Wishlist"
+      ></div>
+
+      <details class="purchase-budget" id="purchase-budget-panel">
+        <summary>Purchase budget <span id="purchase-budget-status" class="purchase-budget-status"></span></summary>
+        <p id="purchase-budget-sub"></p>
+        <div class="purchase-budget-head-actions">
+          <select id="purchase-budget-select" class="wish-filter-input" aria-label="Purchase list" data-change="selectPurchaseBudget(this.value)"></select>
+        </div>
+        <div id="purchase-budget-metrics" class="purchase-budget-metrics"></div>
+        <div id="purchase-budget-warning" class="purchase-budget-warning" hidden></div>
+        <div id="purchase-list-items" class="purchase-list-items"></div>
+        <div class="purchase-list-actions">
+          <button type="button" data-click="togglePurchaseWishlistChooser()">Add wishlist items</button>
+          <button type="button" data-click="completePurchaseList()">Mark list complete</button>
+          <button type="button" data-click="emptyPurchaseList()">Return items to wishlist</button>
+          <button type="button" class="is-danger" data-click="recyclePurchaseList()">Discard list</button>
+        </div>
+        <div id="purchase-wishlist-chooser" class="purchase-list-add-wishlist" hidden>
+          <div id="purchase-wishlist-chooser-list"></div>
+          <button type="button" class="purchase-budget-save" data-click="assignSelectedWishlistItems()">Add selected</button>
+        </div>
+        <div class="purchase-budget-form">
+          <strong>New budget</strong>
+          <input id="budget-name" class="add-input" maxlength="60" placeholder="Name, e.g. January stock" aria-label="Budget name" />
+          <div class="purchase-budget-form-row">
+            <input id="budget-amount" class="add-input" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Amount" aria-label="Budget amount" />
+            <input id="budget-start-date" class="add-input" type="date" aria-label="Start date" />
+            <input id="budget-end-date" class="add-input" type="date" aria-label="End date" />
+          </div>
+          <button type="button" class="purchase-budget-save" data-click="savePurchaseBudget()">Save budget</button>
+        </div>
+        <div id="purchase-list-history" class="purchase-list-history"></div>
+      </details>
+
+      <div id="wishlist-list" class="wish-list-panel"></div>
+
+      <div id="wishlist-add-panel" class="wish-add-panel" style="display: none">
+        <div class="wish-add-card">
+          <section
+            class="wish-add-block wish-add-primary"
+            aria-label="Main wishlist details"
+          >
+            <div class="wish-add-vendor-grid wish-add-name-row">
+              <div class="wish-add-field">
+                <input
+                  class="add-input"
+                  id="wish-name"
+                  type="text"
+                  placeholder="What do you want to stock? *"
+                  required
+                  autofocus
+                />
+              </div>
+            </div>
+            <div class="wish-add-vendor-grid wish-add-supply-row">
+              <div class="wish-add-field">
+                <label class="add-label" for="wish-supplier">Supply</label>
+                <select
+                  class="add-input"
+                  id="wish-supplier"
+                  aria-label="Supply"
+                >
+                  <option value="">Where is it from?</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <div class="wish-add-vendor-grid wish-add-amount-row">
+            <div class="wish-add-field">
+              <label class="add-label" for="wish-qty">Quantity</label>
+              <input
+                class="add-input add-mono add-center"
+                id="wish-qty"
+                type="number"
+                min="1"
+                inputmode="numeric"
+                placeholder="How many? (optional)"
+              />
+            </div>
+            <div class="wish-add-field">
+              <label class="add-label" for="wish-cost">Estimated price</label>
+              <input
+                class="add-input add-mono"
+                id="wish-cost"
+                type="number"
+                min="0"
+                inputmode="decimal"
+                placeholder="Estimated price? (optional)"
+              />
+            </div>
+          </div>
+          <footer class="wish-add-footer">
+            <div class="wish-add-footer-actions">
+              <button
+                type="button"
+                class="wish-back-btn"
+                data-click="cancelWishlistEdit()"
+              >
+                <i class="fa-solid fa-arrow-left"></i> Back to list
+              </button>
+              <button
+                type="button"
+                class="wish-save-btn"
+                data-click="saveWishlistItem()"
+              >
+                <i class="fa-solid fa-floppy-disk"></i> Save to wishlist
+              </button>
+            </div>
+          </footer>
+        </div>
+      </div>
+    </div>
+
+    <div class="wish-share-modal" id="wish-share-modal" hidden>
+      <div
+        class="wish-share-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wish-share-title"
+      >
+        <button
+          type="button"
+          class="wish-share-close"
+          id="wish-share-close"
+          aria-label="Close share options"
+          title="Close"
+        >
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+        <h2 id="wish-share-title">Share wishlist</h2>
+        <p class="wish-share-subtitle">
+          Choose which items to send to WhatsApp.
+        </p>
+        <fieldset class="wish-share-scope">
+          <legend>Items</legend>
+          <label
+            ><input type="radio" name="wish-share-scope" value="all" checked />
+            All items</label
+          >
+          <label
+            ><input type="radio" name="wish-share-scope" value="stocked" />
+            Stocked items only</label
+          >
+          <label
+            ><input type="radio" name="wish-share-scope" value="not-stocked" />
+            Not yet stocked only</label
+          >
+        </fieldset>
+        <label class="wish-share-price-option"
+          ><input type="checkbox" id="wish-share-include-prices" checked />
+          Include prices and estimated total</label
+        >
+        <div class="wish-share-actions">
+          <button
+            type="button"
+            class="wish-share-cancel"
+            id="wish-share-cancel"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="wish-share-submit"
+            id="wish-share-submit"
+          >
+            <i class="fa-brands fa-whatsapp"></i> Share to WhatsApp
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sheet-overlay" id="wishlist-bulk-edit-sheet">
+      <div class="sheet wishlist-bulk-edit-sheet">
+        <div class="sheet-handle"></div>
+        <div class="wishlist-bulk-edit-head">
+          <div>
+            <div class="sheet-title">Edit selected items</div>
+            <div class="sheet-code">Update shared planning fields only</div>
+          </div>
+          <button
+            type="button"
+            class="stock-icon-btn"
+            data-click="closeWishlistBulkEdit()"
+            aria-label="Close bulk edit"
+            title="Close"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <div class="wishlist-bulk-edit-fields">
+          <label class="wishlist-bulk-edit-field"
+            ><input type="checkbox" data-bulk-edit-field="name" /><span
+              >Name</span
+            ><input
+              id="wish-bulk-name"
+              class="add-input"
+              type="text"
+              maxlength="120"
+              placeholder="Mixed values"
+          /></label>
+          <label class="wishlist-bulk-edit-field"
+            ><input type="checkbox" data-bulk-edit-field="unit" /><span
+              >Unit</span
+            ><input
+              id="wish-bulk-unit"
+              class="add-input"
+              type="text"
+              maxlength="20"
+              placeholder="Mixed values"
+          /></label>
+          <label class="wishlist-bulk-edit-field"
+            ><input type="checkbox" data-bulk-edit-field="qty" /><span
+              >Quantity</span
+            ><input
+              id="wish-bulk-qty"
+              class="add-input"
+              type="number"
+              min="0"
+              placeholder="Mixed values"
+          /></label>
+          <label class="wishlist-bulk-edit-field"
+            ><input type="checkbox" data-bulk-edit-field="estimatedCost" /><span
+              >Estimated price</span
+            ><input
+              id="wish-bulk-cost"
+              class="add-input"
+              type="number"
+              min="0"
+              placeholder="Mixed values"
+          /></label>
+          <label class="wishlist-bulk-edit-field"
+            ><input type="checkbox" data-bulk-edit-field="status" /><span
+              >Status</span
+            ><select id="wish-bulk-status" class="add-input">
+              <option value="">Mixed values</option>
+              <option value="planned">Planned</option>
+              <option value="in_progress">In progress</option>
+              <option value="stocked">Stocked</option>
+              <option value="cancelled">Cancelled</option>
+            </select></label
+          >
+          <label class="wishlist-bulk-edit-field"
+            ><input type="checkbox" data-bulk-edit-field="category" /><span
+              >Category</span
+            ><input
+              id="wish-bulk-category"
+              class="add-input"
+              type="text"
+              maxlength="80"
+              placeholder="Mixed values"
+          /></label>
+          <label class="wishlist-bulk-edit-field"
+            ><input type="checkbox" data-bulk-edit-field="supplierId" /><span
+              >Supplier</span
+            ><input
+              id="wish-bulk-supplier"
+              class="add-input"
+              type="text"
+              maxlength="80"
+              placeholder="Mixed values"
+          /></label>
+          <label class="wishlist-bulk-edit-field"
+            ><input type="checkbox" data-bulk-edit-field="note" /><span
+              >Note</span
+            ><textarea
+              id="wish-bulk-note"
+              class="add-input"
+              rows="3"
+              maxlength="160"
+              placeholder="Mixed values"
+            ></textarea>
+          </label>
+        </div>
+        <div class="wishlist-bulk-edit-actions">
+          <button
+            type="button"
+            class="wish-detail-btn"
+            data-click="closeWishlistBulkEdit()"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="wish-detail-btn save"
+            data-click="saveWishlistBulkEdit()"
+          >
+            <i class="fa-solid fa-floppy-disk"></i> Apply changes
+          </button>
+        </div>
+      </div>
+    </div>
+</template>
+
+<template id="inventory-add-template">
+<!-- ==============================================================
+     PAGE: ADD / EDIT ITEM  (id="page-add")
+     Dual-mode: "New Item" or "Edit Item" (controlled by #edit-id).
+     saveItem() handles validation + IndexedDB write.
+     editItem() pre-fills all fields and loads existing photo.
+     ============================================================== -->
+    <div class="page page-add" id="page-add">
+      <div class="add-flow">
+        <section class="add-card add-entry-card" aria-label="Item details">
+           <input type="hidden" id="edit-id" />
+
+           <header class="add-hero">
+             <div class="add-hero-text">
+               <h1 class="add-hero-title" id="form-mode-label" hidden></h1>
+               <p class="add-hero-sub" id="add-form-sub" hidden></p>
+             </div>
+           </header>
+
+          <div id="restock-view" class="restock-view" hidden>
+            <table
+              class="restock-summary-table"
+              aria-label="Item being restocked"
+            >
+              <tbody>
+                <tr>
+                  <th scope="row">Code</th>
+                  <td id="rs-code">-</td>
+                </tr>
+                <tr>
+                  <th scope="row">Name</th>
+                  <td id="rs-name">-</td>
+                </tr>
+                <tr>
+                  <th scope="row">Category</th>
+                  <td id="rs-category">-</td>
+                </tr>
+                <tr id="rs-size-row">
+                  <th scope="row">Size</th>
+                  <td id="rs-size">-</td>
+                </tr>
+                <tr>
+                  <th scope="row">In stock</th>
+                  <td id="rs-stock">-</td>
+                </tr>
+                <tr>
+                  <th scope="row">Buy</th>
+                  <td id="rs-buy">-</td>
+                </tr>
+                <tr>
+                  <th scope="row">Sell</th>
+                  <td id="rs-sell">-</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="add-entry-toolbar">
+            <div class="add-photo-box add-photo-control" id="add-photo-preview">
+              <img
+                id="add-photo-img"
+                src=""
+                alt="Item photo"
+                class="add-photo-img"
+                style="display: none"
+              />
+              <button
+                type="button"
+                id="add-photo-placeholder"
+                class="add-photo-ph"
+                data-click="triggerAddPhotoUpload()"
+                aria-label="Add item photo"
+                title="Add item photo"
+              >
+                <i
+                  class="fa-solid fa-camera add-photo-ph-icon"
+                  aria-hidden="true"
+                ></i>
+              </button>
+              <button
+                type="button"
+                id="add-photo-remove"
+                data-click="removeAddPhoto(event)"
+                class="add-photo-remove"
+                style="display: none"
+                aria-label="Remove item photo"
+                title="Remove item photo"
+              >
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+              </button>
+            </div>
+            <div class="add-entry-mode">
+              <div class="add-mode-row">
+                <div id="item-mode-toggle" class="add-mode-bar record-mode">
+                  <div class="mode-opt mode-opt-active" id="mode-opt-record">
+                    <i class="fa-solid fa-file-lines"></i> Record only
+                  </div>
+                  <label
+                    class="ios-toggle"
+                    for="mode-toggle-input"
+                    title="Record Only / Track Stock"
+                  >
+                    <input
+                      type="checkbox"
+                      id="mode-toggle-input"
+                      data-change="setItemMode(!this.checked)"
+                    />
+                    <span class="ios-toggle-track"
+                      ><span class="ios-toggle-on-label">ON</span></span
+                    >
+                    <span class="ios-toggle-thumb"></span>
+                  </label>
+                  <div class="mode-opt" id="mode-opt-track">
+                    <i class="fa-solid fa-boxes-stacked"></i> Track stock
+                  </div>
+                </div>
+                <div
+                  id="record-mode-note"
+                  class="record-mode-note"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+                  <span id="record-mode-message"
+                    >Qty not tracked - item always shows as available for
+                    sale.</span
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="add-entry-fields">
+            <div class="add-name-code-row">
+              <div class="add-field">
+                <label class="add-label" for="f-name">Item name <span class="add-required">*</span></label>
+                <input
+                  class="add-input"
+                  id="f-name"
+                  type="text"
+                  placeholder="For example Ledger book A4"
+                  aria-label="Item name"
+                  autocomplete="off"
+                  spellcheck="false"
+                  required
+                />
+              </div>
+
+              <div class="add-field">
+                <label class="add-label" for="f-code">Code <span class="add-required">*</span></label>
+                <input
+                  class="add-input add-mono"
+                  id="f-code"
+                  type="text"
+                  placeholder="For example LG1"
+                  aria-label="Item code"
+                  autocomplete="off"
+                  spellcheck="false"
+                  style="text-transform: none"
+                  data-input="onCodeInput()"
+                  required
+                />
+                <div class="add-field" id="code-match-field">
+                  <select
+                    class="add-select add-mono"
+                    id="code-match-select"
+                    disabled
+                    aria-label="Existing code match"
+                  >
+                    <option value="">Match code...</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <input type="hidden" id="f-size" value="" />
+            <input type="hidden" id="f-type" value="" />
+            <div class="add-field"><span class="add-label">Category <span class="add-required">*</span></span>
+            <div id="f-type-cascade" class="add-cascade"></div></div>
+            <div class="add-field">
+              <label class="add-field-lbl" for="f-notes">Product notes</label>
+              <textarea
+                class="add-input add-notes-input"
+                id="f-notes"
+                rows="3"
+                maxlength="150"
+                aria-describedby="f-notes-hint"
+                placeholder="Describe this product (optional)"
+              ></textarea>
+              <span class="add-notes-hint" id="f-notes-hint"
+                >Maximum 20 words and 150 characters.</span
+              >
+            </div>
+          </div>
+
+          <details class="add-more" id="add-more-details">
+            <summary>Brand, minimum quantity and expiry</summary>
+            <div class="form-grid">
+              <div class="add-field">
+                <label class="add-label" for="f-brand">Brand</label>
+                <select class="add-select" id="f-brand"><option value="">No brand</option></select>
+              </div>
+              <div class="add-field">
+                <label class="add-label" for="f-min-qty">Warn me when this many are left</label>
+                <input class="add-input" id="f-min-qty" type="number" min="0" step="1" inputmode="numeric" placeholder="1" />
+              </div>
+              <div class="add-field">
+                <label class="add-label" for="f-expiry">Expiry date</label>
+                <input class="add-input" id="f-expiry" type="date" />
+              </div>
+            </div>
+          </details>
+
+          <!-- Step 2b: Item mode toggle -->
+          <!-- Shoe sizes (footwear categories) -->
+          <div id="shoe-size-panel" class="add-card-shoe">
+            <h2 class="add-card-title">
+              <span class="add-step-badge">3</span> Sizes
+            </h2>
+            <p class="shoe-size-fixed-hint">
+              Select one or more footwear sizes from 18 to 45.
+            </p>
+            <div
+              class="shoe-size-picker-row shoe-size-picker-row-full"
+              id="shoe-size-picker"
+            >
+              <div
+                class="shoe-size-picker-buttons"
+                id="shoe-size-picker-buttons"
+                aria-label="Choose footwear sizes"
+              ></div>
+            </div>
+
+            <div id="shoe-rows-wrap">
+              <div class="shoe-pricing-panel">
+                <div
+                  class="shoe-mode-switch"
+                  role="group"
+                  aria-label="Pricing entry mode"
+                >
+                  <span
+                    class="shoe-mode-switch-label active"
+                    id="shoe-mode-shared-label"
+                  >All sizes</span>
+                  <label
+                    class="shoe-mode-switch-control"
+                    for="shoe-mode-toggle"
+                  >
+                    <input
+                      type="checkbox"
+                      id="shoe-mode-toggle"
+                      aria-label="Use per-size entry"
+                      data-change="setShoeSizePrices(this.checked)"
+                    />
+                    <span class="shoe-mode-switch-track" aria-hidden="true">
+                      <span></span>
+                    </span>
+                  </label>
+                  <span
+                    class="shoe-mode-switch-label"
+                    id="shoe-mode-persize-label"
+                  >Per size</span>
+                </div>
+
+                <form
+                  id="shoe-stock-form"
+                  class="shoe-stock-form"
+                  data-submit=""
+                >
+                  <div id="shoe-shared-wrap">
+                    <div class="shoe-form-grid">
+                      <div class="shoe-form-field">
+                        <label for="shoe-shared-qty">Quantity</label>
+                        <input
+                          class="add-input add-center"
+                          id="shoe-shared-qty"
+                          type="number"
+                          min="0"
+                          inputmode="numeric"
+                          placeholder="0"
+                        />
+                      </div>
+                      <div class="shoe-form-field">
+                        <label for="shoe-shared-buy">Buying price</label>
+                        <input
+                          class="add-input add-center"
+                          id="shoe-shared-buy"
+                          type="number"
+                          min="0"
+                          step="any"
+                          inputmode="decimal"
+                          placeholder="0"
+                        />
+                      </div>
+                      <div class="shoe-form-field">
+                        <label for="shoe-shared-sell">Selling price</label>
+                        <input
+                          class="add-input add-center"
+                          id="shoe-shared-sell"
+                          type="number"
+                          min="0"
+                          step="any"
+                          inputmode="decimal"
+                          placeholder="0"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </form>
+
+                <!-- ── Per-size mode ────────────────────────────────── -->
+                <div id="shoe-per-size-wrap" style="display: none">
+                  <div class="shoe-row-hdr" id="shoe-row-hdr">
+                    <span>Size</span><span>Quantity</span><span>Buying</span><span>Selling</span>
+                  </div>
+                  <div id="shoe-rows"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ── Variant type selector (non-footwear) ─────────────────── -->
+          <!-- Step 3: Stock & pricing (standard items) -->
+          <div id="std-pricing-section" class="add-entry-pricing">
+            <div class="add-entry-stock-row" id="f-stock-row">
+              <div class="add-field" id="f-qty-field">
+                <label class="add-label" for="f-qty">Quantity <span class="add-required">*</span></label>
+                <input
+                  class="add-input add-mono"
+                  id="f-qty"
+                  type="number"
+                  placeholder="0"
+                  min="0"
+                  inputmode="numeric"
+                  aria-label="Quantity in stock"
+                  data-input="updateProfitPreview()"
+                  required
+                />
+              </div>
+              <div class="add-field">
+                <input id="f-unit" type="hidden" value="" />
+                <div
+                  class="item-unit-picker"
+                  id="f-unit-picker"
+                  role="radiogroup"
+                  aria-label="Select an item unit"
+                ></div>
+              </div>
+            </div>
+
+            <div class="add-price-grid">
+              <div class="add-field">
+                <label class="add-label" for="f-buy">Buying price (each)</label>
+                <input
+                  class="add-input"
+                  id="f-buy"
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder="0"
+                  inputmode="decimal"
+                  aria-label="Buy price"
+                  data-input="updateProfitPreview()"
+                />
+                <span id="bp-cur" style="display: none">KES</span>
+              </div>
+              <div class="add-field">
+                <label class="add-label" for="f-sell">Selling price (highest)</label>
+                <input
+                  class="add-input"
+                  id="f-sell"
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder="0"
+                  inputmode="decimal"
+                  aria-label="Maximum sell price"
+                  data-input="updateProfitPreview()"
+                />
+                <span id="sp-cur" style="display: none">KES</span>
+              </div>
+              <div class="add-field" id="f-sell-min-row">
+                <label class="add-label" for="f-sell-min">Lowest selling price</label>
+                <input
+                  class="add-input"
+                  id="f-sell-min"
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder="Optional"
+                  inputmode="decimal"
+                  aria-label="Minimum sell price"
+                  data-input="updateProfitPreview()"
+                />
+              </div>
+            </div>
+
+            <!-- Profit preview pill -->
+            <div
+              class="add-profit-pill"
+              id="profit-preview"
+              style="display: none"
+            >
+              <div class="app-pill-row">
+                <span class="app-pill-label">Profit</span>
+                <span class="app-pill-val" id="pp-profit"></span>
+              </div>
+              <div class="app-pill-row">
+                <span class="app-pill-label">Margin</span>
+                <span class="app-pill-val" id="pp-margin"></span>
+              </div>
+              <div class="app-pill-row" id="pp-total-row" style="display: none">
+                <span class="app-pill-label">Total</span>
+                <span class="app-pill-val" id="pp-total"></span>
+              </div>
+              <span id="pp-buy" style="display: none"></span>
+              <span id="pp-sell" style="display: none"></span>
+              <span id="pp-qty-lbl" style="display: none"></span>
+            </div>
+          </div>
+
+          <div class="add-field stock-source-field" id="f-stock-source-field" hidden>
+            <label class="add-label" for="f-stock-source" id="f-stock-source-label">How did you get this stock?</label>
+            <select class="add-select" id="f-stock-source"></select>
+          </div>
+
+          <footer class="add-footer" id="add-footer">
+            <button
+              type="button"
+              class="add-save-btn"
+              id="save-btn"
+              data-click="saveItem(true)"
+            >
+              <i class="fa-solid fa-check"></i> Save &amp; add new
+            </button>
+            <button
+              type="button"
+              class="btn"
+              id="save-only-btn"
+              data-click="saveItem(false)"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              class="btn btn-text"
+              id="add-cancel-btn"
+              data-click="cancelEdit()"
+            >
+              Cancel
+            </button>
+          </footer>
+        </section>
+      </div>
+      <!-- /add-flow -->
+    </div>
+    <!-- /page-add -->
+</template>
+
+<template id="inventory-detail-sheets-template">
+<!-- ==============================================================
+     SHEET: WISHLIST ITEM DETAIL
+     ============================================================== -->
+    <div class="sheet-overlay" id="wishlist-detail-sheet">
+      <div class="sheet wish-detail-sheet">
+        <div class="wish-detail-header">
+          <div class="wish-detail-header-title">
+            <i class="fa-regular fa-file-lines"></i><span>Item details</span>
+          </div>
+          <button
+            type="button"
+            class="wish-detail-close"
+            data-click="closeWishlistDetail()"
+            aria-label="Close"
+            title="Close"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <div class="wish-detail-overview">
+          <div id="wd-photo-wrap" class="wish-detail-photo-wrap">
+            <img
+              id="wd-photo-img"
+              class="wish-detail-photo"
+              src=""
+              alt=""
+              style="display: none"
+            />
+            <div id="wd-photo-empty" class="wish-detail-photo-empty">
+              <i class="fa-solid fa-camera"></i>
+            </div>
+            <div id="wd-shoe-overlay" class="wd-shoe-overlay" hidden></div>
+          </div>
+
+          <div class="wish-detail-identity">
+            <h2 id="wd-name" class="wish-detail-name"></h2>
+          </div>
+        </div>
+
+        <div class="wish-detail-body">
+          <section class="wish-detail-block" aria-labelledby="wd-hd-item">
+            <h3 class="wish-detail-section-label" id="wd-hd-item">
+              Item details
+            </h3>
+            <dl id="wd-item-details" class="wish-detail-dl"></dl>
+          </section>
+        </div>
+
+        <footer class="wish-detail-footer">
+          <div class="wish-detail-footer-row">
+            <button
+              type="button"
+              class="wish-detail-btn edit-action"
+              data-click="wishlistDetailEdit()"
+            >
+              <i class="fa-solid fa-pen"></i> Edit
+            </button>
+            <button
+              type="button"
+              class="wish-detail-btn close-action"
+              data-click="closeWishlistDetail()"
+            >
+              <i class="fa-solid fa-xmark"></i> Close
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ==============================================================
+     PAGE: ITEM DETAIL  (id="detail-sheet")
+     Opens when a stock card is tapped.
+     openSheet(id) in app.js populates all *id* elements.
+     Top: 400px photo area (pannable with touch, pinch-to-zoom).
+     Bottom: prices, stock counts, restock, edit, delete, and return.
+     ============================================================== -->
+    <div role="main" class="page app-detail-page" id="detail-sheet">
+      <div class="page-head">
+        <button type="button" class="icon-btn" data-click="closeSheet()" aria-label="Back"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>
+        <div>
+          <h1 class="page-title" id="sh-title"></h1>
+          <p class="page-desc"><span id="sh-code-large"></span> · <span id="sh-type"></span> <span id="sh-incomplete-badge" class="tag tag-amber" style="display: none">Incomplete</span></p>
+        </div>
+        <button type="button" class="btn btn-edit" data-click="editItem()"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
+      </div>
+      <div class="detail-layout">
+        <div class="card detail-photo">
+          <div id="sh-photo-area-inner" class="detail-photo-hero">
+            <div id="sh-photo-pan" class="photo-viewport" style="display: none">
+              <img id="sh-photo-img" src="" alt="" class="photo-pan-img" style="user-select: none; -webkit-user-drag: none" />
+            </div>
+            <p class="photo-pan-hint" id="sh-photo-pan-hint" style="display: none">Tap to enlarge</p>
+            <div id="sh-photo-fallback" class="detail-photo-none"><span id="sh-icon"></span></div>
+          </div>
+          <button type="button" id="sh-photo-btn" class="btn btn-block" data-click="triggerSheetPhotoUpload(event)">Add photo</button>
+        </div>
+        <div class="detail-info">
+          <div id="sh-out-badge" class="detail-out" style="display: none"><i class="fa-solid fa-box-open" aria-hidden="true"></i> Out of stock. Restock it to sell again.</div>
+          <div id="sh-shoe-sizes" class="card" style="display: none"></div>
+          <div id="sh-selected-size-bar" class="detail-size-bar" style="display: none"></div>
+          <div id="sh-price-cols" class="stat-grid detail-stats">
+            <div class="stat cost-only"><span class="stat-label">Buying</span><span class="stat-value" id="sh-buy"></span></div>
+            <div class="stat"><span class="stat-label">Selling</span><span class="stat-value" id="sh-sell"></span></div>
+            <div class="stat"><span class="stat-label">Stock</span><span class="stat-value" id="sh-qty"></span></div>
+            <div class="stat"><span class="stat-label">Sold</span><span class="stat-value" id="sh-sold">0</span></div>
+          </div>
+          <dl id="sh-more" class="card detail-more" hidden></dl>
+          <button type="button" id="sh-sell-btn" class="detail-sell-btn btn-block" data-click="openSellFromSheet()">Sell</button>
+          <div id="sh-action-row" class="detail-action-row">
+            <button type="button" class="detail-action-btn detail-action-restock" data-click="toggleRestock()"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Restock</button>
+            <button type="button" id="sh-count-btn" class="detail-action-btn detail-action-count" data-click="countItemStock()"><i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Count</button>
+            <button type="button" class="btn-del detail-action-btn" data-click="deleteItem()"><i class="fa-solid fa-trash" aria-hidden="true"></i> Remove</button>
+          </div>
+          <!-- Inline restock panel -->
+          <div
+            id="restock-panel"
+            class="detail-restock-panel"
+            style="display: none"
+          >
+            <div class="detail-restock-grid">
+              <input
+                id="restock-buy"
+                type="number"
+                min="0"
+                step="any"
+                inputmode="decimal"
+                placeholder="Buy price"
+                aria-label="Buy price"
+                class="detail-restock-field"
+              />
+              <input
+                id="restock-sell"
+                type="number"
+                min="0"
+                step="any"
+                inputmode="decimal"
+                placeholder="Sell price"
+                aria-label="Sell price"
+                class="detail-restock-field"
+              />
+              <input
+                id="restock-qty"
+                type="number"
+                min="1"
+                placeholder="Qty to add"
+                inputmode="numeric"
+                aria-label="Restock quantity"
+                class="detail-restock-field"
+              />
+            </div>
+            <label class="add-label" for="restock-source">Paid with</label>
+            <select class="add-select" id="restock-source"></select>
+            <div class="detail-restock-actions">
+              <button
+                type="button"
+                id="detail-restock-btn"
+                class="btn btn-filled"
+                data-click="confirmRestock()"
+              >
+                Restock
+              </button>
+              <button
+                type="button"
+                class="btn"
+                data-click="toggleRestock()"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+
+          <!-- Read by the restock and photo code -->
+          <span id="sh-size" hidden></span><span id="sh-name" hidden></span><span id="sh-code" hidden></span><span id="sh-type-badge" hidden></span>
+          <span id="sh-total" hidden></span><span id="sh-revenue" hidden></span><span id="sh-profit-made" hidden></span><span id="sh-profit" hidden></span>
+        </div>
+      </div>
+    </div>
+    </div>
+    <!-- /detail-sheet -->
+</template>
+
+<template id="inventory-photo-import-template">
+<!-- ============================================================
+     PHOTO IMPORT SHEET
+     4-step flow: capture → loading → preview → importing
+     ============================================================ -->
+    <div class="sheet-overlay" id="photo-import-sheet">
+      <div
+        class="sheet"
+        style="max-height: 96vh; display: flex; flex-direction: column"
+      >
+        <div class="sheet-handle"></div>
+
+        <!-- STEP 1: Capture — single button, auto-extracts on pick -->
+        <div id="pi-step-capture">
+          <div
+            style="
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              padding: 16px 16px 0;
+            "
+          >
+            <div class="sheet-title" style="margin: 0">
+              Scan to add
+            </div>
+            <button
+              data-click="closePhotoImport()"
+              style="
+                width: 30px;
+                height: 30px;
+                border-radius: 50%;
+                border: 1px solid var(--outline-variant);
+                background: var(--surface-container);
+                color: var(--on-surface-variant);
+                font-size: var(--text-md);
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+              "
+            >
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+          <div class="pi-capture-area">
+            <div class="pi-capture-hint">
+              <i class="fa-solid fa-lightbulb" style="color: var(--warning)"></i>
+              Take a photo of your handwritten stock list — AI reads it
+              automatically
+            </div>
+            <!-- Single file input — OS shows camera/gallery choice -->
+            <input
+              type="file"
+              id="pi-file-input"
+              accept="image/*"
+              style="display: none"
+              data-change="onPhotoImportFileSelected(this)"
+            />
+            <label for="pi-file-input" class="pi-pick-btn">
+              <i class="fa-solid fa-camera"></i> Take or choose photo
+            </label>
+            <img
+              id="pi-image-preview"
+              class="pi-image-preview"
+              alt="Stock list"
+              style="display: none"
+            />
+          </div>
+        </div>
+
+        <!-- STEP 2: Loading (auto-triggered, no extra tap needed) -->
+        <div id="pi-step-loading" style="display: none">
+          <div class="pi-loading-area">
+            <img
+              id="pi-loading-thumb"
+              style="
+                width: 80px;
+                height: 80px;
+                object-fit: cover;
+                border-radius: var(--radius-md);
+                opacity: 0.6;
+                margin-bottom: 4px;
+              "
+            />
+            <div class="pi-spinner"></div>
+            <div class="pi-loading-title">Reading your list…</div>
+            <div class="pi-loading-sub">AI is identifying the items</div>
+          </div>
+        </div>
+
+        <!-- STEP 3: Preview / edit extracted rows -->
+        <div
+          id="pi-step-preview"
+          style="
+            display: none;
+            flex: 1;
+            overflow: hidden;
+            display: none;
+            flex-direction: column;
+          "
+        >
+          <div class="pi-preview-header">
+            <div>
+              <div style="display: flex; align-items: center; gap: 8px">
+                <div class="sheet-title" style="margin: 0">Check & import</div>
+                <span class="pi-count-badge" id="pi-count-badge">0 items</span>
+              </div>
+              <div
+                style="font-size: var(--text-xs); color: var(--on-surface-variant); margin-top: 2px"
+              >
+                Fix any errors, then tap Import
+              </div>
+            </div>
+            <button
+              data-click="closePhotoImport()"
+              style="
+                width: 30px;
+                height: 30px;
+                border-radius: 50%;
+                border: 1px solid var(--outline-variant);
+                background: var(--surface-container);
+                color: var(--on-surface-variant);
+                font-size: var(--text-md);
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+              "
+            >
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+          <div class="pi-table-wrap">
+            <table class="pi-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Code</th>
+                  <th>Category</th>
+                  <th class="pi-num">Qty</th>
+                  <th class="pi-num">Buy</th>
+                  <th class="pi-num">Sell</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="pi-preview-tbody"></tbody>
+            </table>
+          </div>
+          <div class="pi-preview-footer">
+            <button class="pi-add-row-btn" data-click="piAddRow()">
+              <i class="fa-solid fa-plus"></i> Add row
+            </button>
+            <button class="pi-cancel-btn" data-click="closePhotoImport()">
+              Cancel
+            </button>
+            <button class="pi-import-btn" data-click="importPhotoItems()">
+              <i class="fa-solid fa-file-import"></i> Import all
+            </button>
+          </div>
+        </div>
+
+        <!-- STEP 4: Importing progress -->
+        <div id="pi-step-importing" style="display: none">
+          <div class="pi-importing-area">
+            <div style="font-size: var(--text-md); font-weight: 600; margin-bottom: 16px">
+              Importing items…
+            </div>
+            <div class="pi-progress-track">
+              <div
+                class="pi-progress-fill"
+                id="pi-progress-fill"
+                style="width: 0%"
+              ></div>
+            </div>
+            <div class="pi-progress-label" id="pi-progress-label">
+              Preparing…
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+</template>

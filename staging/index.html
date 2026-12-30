@@ -1,0 +1,3243 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- ============================================================
+       MANDELA GENERAL STORES - Inventory PWA
+       index.html  |  Structure only - styles in app.css and feature folders
+       ============================================================ -->
+
+    <!-- ── Meta & PWA ──────────────────────────────────────────── -->
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="mgs-staging-build" content="3d98d81207b7" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Mandela General Stores" />
+    <meta
+      name="description"
+      content="Mandela General Stores - Inventory Management System"
+    />
+    <meta
+      http-equiv="Permissions-Policy"
+      content="clipboard-read=(self), clipboard-write=(self)"
+    />
+    <!-- What this page may load and contact. Everything else is refused, so code
+         that gets in somehow cannot send the shop's data elsewhere. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'self'"
+    />
+    <title>Mandela General Stores</title>
+    <link rel="icon" href="data:," />
+
+    <!-- PWA manifest & touch icon -->
+    <link rel="manifest" href="manifest.json" />
+    <link
+      rel="apple-touch-icon"
+      href="icon-192.png"
+    />
+
+    <!-- ── External CSS ─────────────────────────────────────────── -->
+    <!-- Icons, stored with the app -->
+    <!-- Set the theme before the first paint -->
+    <script src="boot.js?build=3d98d81207b7"></script>
+    <link rel="stylesheet" href="styles/tokens.css?build=3d98d81207b7" />
+    <link rel="stylesheet" href="fonts/fonts.css?build=3d98d81207b7" />
+    <!-- App styles: shared building blocks, then one file per area -->
+    <link rel="stylesheet" href="styles/components.css?build=3d98d81207b7" />
+    <link rel="stylesheet" href="styles/screens.css?build=3d98d81207b7" />
+    <link rel="stylesheet" href="styles/shell.css?build=3d98d81207b7" />
+    <link rel="stylesheet" href="app.css?build=3d98d81207b7" />
+    <link rel="stylesheet" href="Sync_UI_plugin/src/sync-plugin.css?build=3d98d81207b7" />
+    <link rel="stylesheet" href="Inventory/inventory.css?build=3d98d81207b7" />
+    <link rel="stylesheet" href="Sales/sales.css?build=3d98d81207b7" />
+
+    <!-- ── Firebase SDK ── -->
+    <!-- Separate from the app so a CDN failure cannot stop it from starting. -->
+    <script type="module" src="js/sync/firebase-sdk.js?build=3d98d81207b7"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#content" data-click="skipToContent(event)">Skip to the content</a>
+    <div
+      id="app-boot-error"
+      role="alert"
+      hidden
+      style="padding: 12px; color: var(--error); background: var(--error-container)"
+    ></div>
+    <div
+      id="app-update-center-bar"
+      class="app-update-center-bar"
+      role="status"
+      aria-live="polite"
+      hidden
+    >
+      <span><i class="fa-solid fa-rotate"></i> New app version available</span>
+      <button type="button" data-click="applyAppUpdate()">Update now</button>
+      <button
+        type="button"
+        class="app-update-dismiss"
+        data-click="dismissAppUpdate()"
+      >
+        Later
+      </button>
+    </div>
+
+    <!-- ==============================================================
+     UPDATE BANNER  (id="app-update-banner")
+     Shown when a new service worker is waiting.
+     Full-screen takeover - user must accept before continuing.
+     ============================================================== -->
+    <div
+      id="app-update-banner"
+      style="
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        background: var(--background);
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      "
+    >
+      <!-- Logo / icon -->
+      <div
+        style="
+          width: 80px;
+          height: 80px;
+          border-radius: 50%;
+          background: var(--primary-container);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          margin-bottom: 24px;
+          box-shadow: var(--elevation-3);
+        "
+      >
+        <span style="font-size: 40px"><i class="fa-solid fa-rotate"></i></span>
+      </div>
+
+      <!-- Title -->
+      <div
+        style="
+          font-size: var(--text-2xl);
+          font-weight: 600;
+          color: var(--on-surface);
+          text-align: center;
+          margin-bottom: 8px;
+          letter-spacing: normal;
+        "
+      >
+        Update available
+      </div>
+      <div
+        style="
+          font-size: var(--text-md);
+          color: var(--on-surface);
+          text-align: center;
+          margin-bottom: 4px;
+          font-weight: 600;
+        "
+      >
+        Mandela General Stores
+      </div>
+      <div
+        id="upd-version-line"
+        style="
+          font-size: var(--text-xs);
+          color: var(--on-surface);
+          text-align: center;
+          font-family: var(--font);
+          margin-bottom: 32px;
+        "
+      >
+        A new version is ready to install
+      </div>
+
+      <!-- What's new box -->
+      <div
+        style="
+          width: 100%;
+          max-width: 380px;
+          background: color-mix(in srgb, currentColor 8%, transparent);
+          border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+          border-radius: var(--radius-lg);
+          padding: 16px 16px;
+          margin-bottom: 32px;
+        "
+      >
+        <div
+          style="
+            font-size: var(--text-xs);
+            font-weight: 600;
+            color: var(--on-surface);
+            text-transform: none;
+            letter-spacing: normal;
+            margin-bottom: 12px;
+          "
+        >
+          What's new
+        </div>
+        <div
+          id="upd-changelog"
+          style="
+            font-size: var(--text-sm);
+            color: var(--on-surface);
+            line-height: 1.7;
+            font-weight: 500;
+          "
+        >
+          • Bug fixes and performance improvements<br />
+          • Stability updates
+        </div>
+      </div>
+
+      <!-- Progress bar (hidden until install starts) -->
+      <div
+        id="upd-progress-wrap"
+        style="
+          width: 100%;
+          max-width: 380px;
+          display: none;
+          margin-bottom: 24px;
+        "
+      >
+        <div
+          style="
+            display: flex;
+            justify-content: space-between;
+            font-size: var(--text-xs);
+            color: var(--on-surface);
+            font-family: var(--font);
+            margin-bottom: 8px;
+          "
+        >
+          <span id="upd-progress-label">Downloading...</span>
+          <span id="upd-progress-pct">0%</span>
+        </div>
+        <div
+          style="
+            background: color-mix(in srgb, currentColor 12%, transparent);
+            border-radius: var(--radius-full);
+            height: 10px;
+            overflow: hidden;
+          "
+        >
+          <div
+            id="upd-progress-bar"
+            style="
+              height: 100%;
+              background: var(--primary);
+              border-radius: var(--radius-full);
+              width: 0%;
+              transition: width 0.35s ease;
+            "
+          ></div>
+        </div>
+      </div>
+
+      <!-- Success state (hidden until complete) -->
+      <div
+        id="upd-success"
+        style="display: none; text-align: center; margin-bottom: 24px"
+      >
+        <div style="font-size: 48px; margin-bottom: 8px">
+          <i class="fa-solid fa-circle-check" style="color: var(--primary)"></i>
+        </div>
+        <div style="font-size: var(--text-lg); font-weight: 600; color: var(--on-surface)">
+          Update installed!
+        </div>
+        <div
+          style="
+            font-size: var(--text-sm);
+            color: var(--on-surface);
+            margin-top: 4px;
+          "
+        >
+          App is reloading...
+        </div>
+      </div>
+
+      <!-- Buttons -->
+      <div
+        id="upd-btn-area"
+        style="
+          width: 100%;
+          max-width: 380px;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        "
+      >
+        <button id="upd-install-btn" class="btn btn-filled btn-block" data-click="applyAppUpdate()"
+        >
+          Install update now
+        </button>
+        <button id="upd-later-btn" class="btn btn-block" data-click="dismissAppUpdate()"
+        >
+          Remind me later
+        </button>
+      </div>
+
+      <!-- Fine print -->
+      <div
+        style="
+          font-size: var(--text-xs);
+          color: var(--on-surface);
+          text-align: center;
+          margin-top: 16px;
+        "
+      >
+        Installing will briefly reload the app. Your data is safe.
+      </div>
+    </div>
+
+    <!-- ==============================================================
+     HEADER
+     Always visible once logged in.
+     Left:  MGS logo + app name
+     Right: User pill button to dropdown (Profile / Sign Out)
+     ============================================================== -->
+    <header class="header">
+      <button
+        type="button"
+        id="sidebar-toggle"
+        class="icon-btn sidebar-toggle"
+        data-click="toggleSidebar()"
+        aria-label="Show or hide menu names"
+        title="Show or hide menu names"
+      >
+        <i class="fa-solid fa-bars" aria-hidden="true"></i>
+      </button>
+      <div class="header-brand">
+        <img src="icon-192.png" alt="" />
+        <span class="header-brand-name">Mandela General Stores</span>
+      </div>
+      <div class="gsc-wrap" id="gsc-wrap" role="search">
+        <div class="gsc-bar">
+          <i class="fa-solid fa-magnifying-glass gsc-icon" aria-hidden="true"></i>
+          <input
+            type="search"
+            id="gsc-input"
+            class="gsc-input"
+            placeholder="Search items by name, code or type"
+            aria-label="Search items"
+            autocomplete="off"
+            spellcheck="false"
+            data-input="gscOnInput(this.value)"
+            data-keydown="gscOnKey(event)"
+          />
+          <button
+            id="gsc-clear"
+            class="gsc-clear"
+            data-click="gscClear()"
+            style="display: none"
+            aria-label="Clear search"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <button type="button" class="icon-btn search-close" data-click="gscClear()" aria-label="Close search">
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+        </button>
+        <div id="gsc-results" class="gsc-results" style="display: none"></div>
+      </div>
+      <button type="button" class="icon-btn search-toggle" data-click="openSearch()" aria-label="Search items">
+        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+      </button>
+    <button
+      type="button"
+      id="sync-status-bar"
+      class="global-sync-status-bar"
+      data-network="online"
+      data-connection="connecting"
+      data-operation="idle"
+      data-click="openSyncPage()"
+      aria-label="Checking sync status. Open the Sync page."
+    >
+      <span class="global-sync-network">
+        <span class="global-sync-network-dot" aria-hidden="true"></span>
+        <span id="sync-status-network">Online</span>
+      </span>
+      <i
+        id="sync-status-icon"
+        class="fa-solid fa-circle-check global-sync-icon"
+        aria-hidden="true"
+      ></i>
+      <span class="global-sync-summary">
+        <strong id="sync-status-title">Checking connection…</strong>
+        <span id="sync-status-detail"></span>
+      </span>
+      <span id="sync-status-progress" class="global-sync-progress" hidden>
+        <span id="sync-status-operation"></span>
+        <strong id="sync-status-percent"></strong>
+      </span>
+      <span
+        id="sync-status-progress-track"
+        class="global-sync-progress-track"
+        role="progressbar"
+        aria-label="Synchronization progress"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+        hidden
+      >
+        <span
+          id="sync-status-progress-fill"
+          class="global-sync-progress-fill"
+        ></span>
+      </span>
+      <span id="sync-status-pending" class="global-sync-pending" hidden></span>
+      <span id="sync-status-last" class="global-sync-last" hidden></span>
+      <i class="fa-solid fa-chevron-right global-sync-chevron" aria-hidden="true"></i>
+    </button>
+      <button
+        type="button"
+        class="icon-btn theme-btn"
+        data-click="toggleTheme()"
+        aria-label="Switch between light and dark"
+        title="Light or dark"
+      >
+        <i class="fa-solid fa-moon" data-theme-icon aria-hidden="true"></i>
+      </button>
+      <div id="notice-wrap">
+        <button
+          type="button"
+          id="bell-btn"
+          class="icon-btn"
+          data-click="toggleNotices()"
+          aria-label="Notifications"
+          aria-expanded="false"
+        >
+          <i class="fa-regular fa-bell" aria-hidden="true"></i>
+          <span id="bell-count" class="bell-count" hidden></span>
+        </button>
+        <div id="notice-menu" class="menu notice-menu" hidden></div>
+      </div>
+      <div id="user-menu-wrap" style="position: relative; flex-shrink: 0; display: none">
+        <button
+          type="button"
+          class="user-pill"
+          id="user-pill"
+          data-click="toggleUserMenu()"
+          aria-haspopup="true"
+          aria-label="Your account"
+          style="display: none"
+        ></button>
+        <div id="user-dropdown" class="menu" style="display: none">
+          <button type="button" class="menu-item" data-click="showUserProfile(); closeUserMenu();">
+            <i class="fa-solid fa-circle-user" aria-hidden="true"></i> Profile
+          </button>
+          <button type="button" class="menu-item" data-click="openPinForm()">
+            <i class="fa-solid fa-key" aria-hidden="true"></i> Change PIN
+          </button>
+          <button type="button" class="menu-item theme-menu-item" data-click="toggleTheme()">
+            <i class="fa-solid fa-moon" data-theme-icon aria-hidden="true"></i> Light or dark
+          </button>
+          <button type="button" class="menu-item is-danger" data-click="closeUserMenu(); confirmLogout();">
+            <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i> Sign out
+          </button>
+        </div>
+      </div>
+    </header>
+    <div id="gsc-backdrop" class="gsc-backdrop" data-click="gscClear()" style="display: none"></div>
+    <!-- /header -->
+
+
+    <!-- Sync plugin panel -->
+    <div
+      id="notif-backdrop"
+      data-click="toggleNotifPanel()"
+      style="
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 998;
+        background: var(--scrim);
+      "
+    ></div>
+
+    <div
+      id="notif-panel"
+      style="
+        display: none;
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        width: min(920px, calc(100vw - 24px));
+        max-height: 92vh;
+        margin: 0 auto;
+        z-index: 999;
+        overflow-y: auto;
+      "
+    >
+      <div id="sync-plugin-root" hidden></div>
+      <section id="sync-plugin-disabled" class="sync-plugin-disabled" hidden>
+        <h2>Sync panel unavailable</h2>
+        <p id="sync-plugin-disabled-message">
+          The Sync UI plugin is not installed.
+        </p>
+        <p class="settings-hint">
+          Seed data version: <strong id="dev-seed-data-version">1.0</strong>
+          · App: <strong id="dev-seed-app-version">1.3</strong>
+        </p>
+        <button type="button" data-click="openPluginManager()">
+          Open plugin manager
+        </button>
+      </div>
+    </div>
+
+    <!-- ==============================================================
+     BOTTOM NAVIGATION BAR
+     Nav: Dashboard - Inventory - Sales - Finances - Settings
+     Role-gated: js/auth/session.js hides tabs based on currentUser.tabs[]
+     Day reconciliation does not lock or gray out the other tabs
+     ============================================================== -->
+    <nav class="nav" aria-label="Main">
+      <div class="nav-brand"><img src="icon-192.png" alt="" /><span>Mandela General Stores</span></div>
+      <button class="nav-btn active" data-click="showPage('dash')" id="tab-dash" title="Dashboard">
+        <span class="icon"><i class="fa-solid fa-house"></i></span>Dashboard
+      </button>
+      <button
+        class="nav-btn"
+        data-click="showPage('inventory')"
+        id="tab-inventory" title="Inventory"
+      >
+        <span class="icon"><i class="fa-solid fa-boxes-stacked"></i></span
+        >Inventory
+      </button>
+      <button class="nav-btn" data-click="showPage('sell')" id="tab-sell" title="Sales">
+        <span class="icon"><i class="fa-solid fa-cash-register"></i></span>Sales
+      </button>
+      <button
+        class="nav-btn"
+        data-click="showPage('operations')"
+        id="tab-operations" title="Finances"
+      >
+        <span class="icon"><i class="fa-solid fa-briefcase"></i></span
+        >Finances
+      </button>
+      <div id="nav-extra" class="nav-extra"></div>
+      <button class="nav-btn" data-click="openModule()" id="tab-more" title="More">
+        <span class="icon"><i class="fa-solid fa-grip"></i></span>More
+      </button>
+      <button class="nav-btn" data-click="showPage('settings')" id="tab-settings" title="Settings">
+        <span class="icon"><i class="fa-solid fa-gear"></i></span>Settings
+      </button>
+    </nav>
+
+    <!-- ==============================================================
+     LOGIN SCREEN
+     Shown on app load if no session in localStorage (key: mg_session).
+     attemptLogin() in js/auth/session.js validates username + PIN.
+     ============================================================== -->
+    <div id="login-screen" style="display: none">
+      <img src="icon-192.png" alt="" class="login-logo" />
+      <h1 class="login-name">Mandela General Stores</h1>
+      <p class="login-sub">Sales, stock and money in one place</p>
+
+      <div class="login-card">
+        <h2 class="login-card-title">Sign in</h2>
+        <!-- Error shown on bad credentials -->
+        <div class="login-error" id="login-error" role="alert">
+          Incorrect username or PIN
+        </div>
+
+        <div class="login-field">
+          <label for="login-user">Username</label>
+          <input
+            class="login-input"
+            id="login-user"
+            type="text"
+            placeholder="Enter username"
+            autocomplete="off"
+            spellcheck="false"
+            autocapitalize="none"
+          />
+        </div>
+
+        <div class="login-field">
+          <label for="login-pin">PIN</label>
+          <input
+            class="login-input"
+            id="login-pin"
+            type="password"
+            placeholder="Enter PIN"
+            inputmode="numeric"
+            maxlength="12"
+            autocomplete="current-password"
+            data-enter="attemptLogin()"
+          />
+        </div>
+
+        <div
+          id="login-debug"
+          style="
+            display: none;
+            background: var(--surface-container);
+            color: var(--error);
+            padding: 8px;
+            border-radius: var(--radius-sm);
+            font-size: var(--text-xs);
+            margin-bottom: 12px;
+            word-break: break-all;
+          "
+        ></div>
+        <button type="button" class="login-btn" data-click="attemptLogin()" data-loading-label="Sign in" disabled>Loading app...</button>
+        <details class="login-setup" id="login-setup">
+          <summary>New phone? Connect it to the shop</summary>
+          <p>Enter the shop's cloud account once. Ask the owner for it.</p>
+          <input id="setup-email" class="login-input" type="email" autocomplete="off" placeholder="Email" aria-label="Cloud email" />
+          <input id="setup-password" class="login-input" type="password" autocomplete="off" placeholder="Password" aria-label="Cloud password" />
+          <button type="button" class="btn app-wide" data-click="connectNewPhone()">Connect</button>
+        </details>
+      </div>
+
+    </div>
+    <!-- /login-screen -->
+
+    <!-- ==============================================================
+     PAGE: DASHBOARD  (id="page-dash")
+     Shows high-level KPIs, stock values, sales totals, insights.
+     renderDashboard() in Reports/dashboard.js populates all the *id* elements.
+     ============================================================== -->
+    <div role="main" class="page active" id="page-dash">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Dashboard</h1>
+          <p class="page-desc">Money, sales and stock at a glance.</p>
+        </div>
+        <button type="button" class="btn btn-filled" data-click="showPage('sell')">
+          <i class="fa-solid fa-plus" aria-hidden="true"></i> New sale
+        </button>
+      </div>
+      <div class="chips dash-period" role="group" aria-label="Period">
+        <button type="button" data-click="dashSetPeriod('today')" id="dash-period-today" class="chip active">Today</button>
+        <button type="button" data-click="dashSetPeriod('week')" id="dash-period-week" class="chip">This week</button>
+        <button type="button" data-click="dashSetPeriod('month')" id="dash-period-month" class="chip">This month</button>
+        <button type="button" data-click="dashSetPeriod('all')" id="dash-period-all" class="chip">All time</button>
+      </div>
+
+      <h2 class="sec-label">Money</h2>
+      <div class="stat-grid money-grid" id="dash-money"><div class="skeleton stat"></div><div class="skeleton stat"></div></div>
+      <h2 class="sec-label">Sales</h2>
+      <div class="stat-grid" id="dash-sales"><div class="skeleton stat"></div><div class="skeleton stat"></div></div>
+      <h2 class="sec-label">Stock and business day</h2>
+      <div class="stat-grid" id="dash-stock"><div class="skeleton stat"></div><div class="skeleton stat"></div></div>
+
+      <div class="dash-panels">
+        <section class="card dash-panel is-wide" aria-labelledby="dash-chart-title">
+          <div class="panel-head"><h2 id="dash-chart-title">Sales</h2><strong id="dash-chart-total"></strong></div>
+          <div id="dash-chart"></div>
+        </section>
+        <section class="card dash-panel" aria-labelledby="dash-top-title">
+          <div class="panel-head"><h2 id="dash-top-title">Best sellers</h2></div>
+          <div id="dash-top"></div>
+        </section>
+        <section class="card dash-panel" aria-labelledby="dash-recent-sales-title">
+          <div class="panel-head"><h2 id="dash-recent-sales-title">Recent sales</h2>
+            <button type="button" class="btn-link" data-click="goDashNav('itemsSold')">See all</button></div>
+          <div id="dash-recent-sales"></div>
+        </section>
+        <section class="card dash-panel" aria-labelledby="dash-moves-title">
+          <div class="panel-head"><h2 id="dash-moves-title">Recent transactions</h2>
+            <button type="button" class="btn-link" data-click="goDashNav('finances')">Finances</button></div>
+          <div id="dash-recent-moves"></div>
+        </section>
+      <section class="card dash-panel" aria-labelledby="dash-budget-title">
+        <div class="panel-head">
+          <h2 id="dash-budget-title">Purchase budget</h2>
+          <button
+            type="button"
+            class="btn-link"
+            data-click="
+              showPage('inventory');
+              showInventoryTab('wishlist');
+              openPurchaseBudget();
+            "
+          >
+            Manage
+          </button>
+        </div>
+        <div id="dash-budget-metrics" class="dash-budget-metrics">
+          No active purchase budget
+        </div>
+      </section>
+      </div>
+    </div>
+    <!-- /page-dash -->
+
+    <div id="inventory-pages-mount"></div>
+
+    <!-- ==============================================================
+     PAGE: FINANCES  (id="page-operations")
+     Combines Day Activities and the Business Ledger.
+     ============================================================== -->
+    <div role="main" class="page" id="page-operations">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Finances</h1>
+          <p class="page-desc">Balances and the business day.</p>
+        </div>
+        <button type="button" class="btn btn-filled" data-click="openBusinessLedgerForm()">
+          <i class="fa-solid fa-plus" aria-hidden="true"></i> Record cash flow
+        </button>
+      </div>
+      <div id="ops-finances-slot"></div>
+    </div>
+
+    <!-- ==============================================================
+     PAGE: MORE  (id="page-more")
+     Purchases, quotations, people, reports and the rest. The pages are
+     listed in js/records/pages.js, which also draws them here.
+     ============================================================== -->
+    <div role="main" class="page" id="page-more">
+      <nav id="module-crumb" class="page-crumb" aria-label="You are here"></nav>
+      <div class="page-head">
+        <button type="button" id="module-back" class="icon-btn" aria-label="Back" hidden>
+          <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+        </button>
+        <div>
+          <h1 class="page-title" id="module-title">More</h1>
+          <p class="page-desc" id="module-note"></p>
+        </div>
+        <button type="button" id="module-action" class="btn btn-filled" hidden>
+          <i class="fa-solid fa-plus" aria-hidden="true"></i> <span></span>
+        </button>
+      </div>
+      <nav id="module-tabs" class="chips module-tabs" aria-label="Reports"></nav>
+      <div id="module-body"></div>
+    </div>
+
+    <div class="sheet-overlay" id="form-sheet">
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="form-sheet-title">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">
+          <h2 class="sheet-title" id="form-sheet-title"></h2>
+          <button type="button" class="icon-btn" data-click="closeFormSheet()" aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </div>
+        <div id="form-sheet-body"></div>
+      </div>
+    </div>
+
+    <div id="inventory-add-mount"></div>
+
+    <div class="page" id="page-business-ledger">
+      <h2 class="sec-label">Balances</h2>
+      <div class="ledger-top-filters" role="group" aria-label="Business Ledger filters">
+        <div class="ledger-history-controls">
+          <label for="ledger-period-filter">Balance period</label>
+          <select
+            id="ledger-period-filter"
+            class="add-select"
+            data-change="changeBusinessLedgerPeriod(this.value)"
+          >
+            <option value="today" selected>Today</option>
+            <option value="yesterday">Yesterday</option>
+            <option value="week">This week</option>
+            <option value="prev_week">Last week</option>
+            <option value="month">This month</option>
+            <option value="prev_month">Last month</option>
+            <option value="custom">Custom range</option>
+            <option value="all">All</option>
+          </select>
+        </div>
+        <div id="ledger-custom-range" class="ledger-custom-range" hidden>
+          <label>
+            From
+            <input
+              id="ledger-custom-from"
+              class="add-input"
+              type="date"
+              data-change="changeBusinessLedgerCustomRange()"
+            />
+          </label>
+          <label>
+            To
+            <input
+              id="ledger-custom-to"
+              class="add-input"
+              type="date"
+              data-change="changeBusinessLedgerCustomRange()"
+            />
+          </label>
+        </div>
+      </div>
+      <div class="ledger-filter-note">
+        Balances are as they were at the end of this period.
+      </div>
+      <div class="ledger-summary-table-wrap">
+        <table id="ledger-summary-grid" class="ledger-summary-table" aria-label="Business balances">
+          <thead>
+            <tr><th scope="col">Measure</th><th scope="col">Amount</th></tr>
+          </thead>
+          <tbody>
+            <tr class="ledger-summary-row" data-ledger-card="startBalance">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Money at the start</button><button type="button" class="ledger-info-button" aria-label="Information about Money at the start" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('startBalance')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-start">0</td>
+            </tr>
+            <tr class="ledger-summary-row" data-ledger-card="moneyIn">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">+ Money in</button><button type="button" class="ledger-info-button" aria-label="Information about + Money In" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('moneyIn')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-money-in">0</td>
+            </tr>
+            <tr class="ledger-summary-row" data-ledger-card="moneyOut">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">− Money out</button><button type="button" class="ledger-info-button" aria-label="Information about − Money Out" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('moneyOut')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-money-out">0</td>
+            </tr>
+            <tr class="ledger-summary-row" data-ledger-card="countDifference">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Short or over at counts</button><button type="button" class="ledger-info-button" aria-label="Information about Short or over at counts" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('countDifference')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-count-difference">0</td>
+            </tr>
+            <tr class="ledger-summary-row" id="ledger-net-kpi" data-ledger-card="availableFunds">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Available funds</button><button type="button" class="ledger-info-button" aria-label="Information about Available Funds" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('availableFunds')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-net">0</td>
+            </tr>
+            <tr class="ledger-summary-row"><th scope="row">Bank</th><td class="ledger-summary-value" id="ledger-bank">0</td></tr>
+            <tr class="ledger-summary-row is-positive" data-ledger-card="trackedStock">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Stock cost</button><button type="button" class="ledger-info-button" aria-label="Information about Stock Cost" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('trackedStock')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-stock-value">0</td>
+            </tr>
+            <tr class="ledger-summary-row" id="ledger-receivables-kpi" data-ledger-card="customerCredit">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button"><span id="ledger-receivables-label">Customers owe the shop</span></button><button type="button" class="ledger-info-button" aria-label="Information about Customer Credit (Deni Letu)" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('customerCredit')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-receivables">0</td>
+            </tr>
+            <tr class="ledger-summary-row" data-ledger-card="customerDeposits">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Customer deposits</button><button type="button" class="ledger-info-button" aria-label="Information about Customer deposits" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('customerDeposits')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-customer-deposits">0</td>
+            </tr>
+            <tr class="ledger-summary-row" data-ledger-card="supplierPayables">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Owed to suppliers</button><button type="button" class="ledger-info-button" aria-label="Information about Owed to suppliers" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('supplierPayables')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-supplier-payables">0</td>
+            </tr>
+            <tr class="ledger-summary-row" id="ledger-net-position-kpi" data-ledger-card="netPosition">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Net business position</button><button type="button" class="ledger-info-button" aria-label="Information about Net Business Position" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('netPosition')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-net-position">0</td>
+            </tr>
+            <tr class="ledger-summary-row"><th scope="row">Profit on sales</th><td class="ledger-summary-value" id="ledger-profit-sales">0</td></tr>
+            <tr class="ledger-summary-row"><th scope="row">Profit after costs</th><td class="ledger-summary-value" id="ledger-profit-net">0</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="ledger-notes"></div>
+      <dialog id="business-ledger-info-dialog" class="ledger-info-dialog" aria-labelledby="business-ledger-info-title" aria-describedby="business-ledger-info-calculation business-ledger-info-description">
+        <div class="ledger-info-header">
+          <h2 id="business-ledger-info-title"></h2>
+          <form method="dialog">
+            <button type="submit" class="ledger-info-close" aria-label="Close information">×</button>
+          </form>
+        </div>
+        <p id="business-ledger-info-calculation" class="ledger-info-calculation"></p>
+        <p id="business-ledger-info-description"></p>
+        <div id="business-ledger-info-entries" class="ledger-card-detail-entries" hidden></div>
+        <form method="dialog" class="ledger-info-footer">
+          <button type="submit" class="ledger-info-done">Done</button>
+        </form>
+      </dialog>
+      <div
+        id="ledger-entry-panel"
+        class="ledger-entry-panel day-ledger-entry-panel"
+        hidden
+      >
+        <div class="day-ledger-entry-grid">
+          <label class="is-wide">
+            Notes
+            <textarea
+              id="ledger-desc"
+              class="add-input"
+              rows="2"
+              maxlength="200"
+              placeholder="Add a note about this transaction"
+              style="resize: vertical; min-height: 52px"
+            ></textarea>
+          </label>
+          <label>
+            Cash flow type *
+            <select
+              id="ledger-type"
+              class="add-select"
+              data-change="updateBusinessLedgerForm()"
+            >
+              <option value="">Choose cash flow *</option>
+              <optgroup label="Money in">
+                <option value="injection">+ Cash Injection</option>
+                <option value="other_income">+ Other</option>
+                <option value="customer_payment">+ Customer Debt Payment (no name)</option>
+                <option value="voucher_sale">+ Gift card / voucher sold</option>
+                <option value="loan_received">+ Loan received</option>
+              </optgroup>
+              <optgroup label="Money out">
+                <option value="stock_purchase">− Bought goods that are not counted</option>
+                <option value="supplier_payment">− Pay a supplier</option>
+                <option value="wages">− Daily Wage</option>
+                <option value="rent">− Rent</option>
+                <option value="expense">− Shop Expenses</option>
+                <option value="damages">− Paid for damage</option>
+                <option value="withdrawal">− Personal withdrawal</option>
+                <option value="personal_usage">− Personal Usage</option>
+                <option value="loan_repayment">− Loan repaid</option>
+              </optgroup>
+              <optgroup label="Move money">
+                <option value="account_transfer">Between cash, M-Pesa, till and bank</option>
+              </optgroup>
+              <optgroup label="Stock that was not sold">
+                <option value="stock_writeoff">Damaged / lost stock</option>
+                <option value="owner_stock_withdrawal">Owner took stock</option>
+                <option value="stock_business_use">Stock used by the shop</option>
+                <option value="supplier_return_refund">Returned to supplier for a refund</option>
+              </optgroup>
+            </select>
+            <small id="ledger-type-hint" class="add-hint" aria-live="polite"></small>
+          </label>
+          <label>
+            Amount *
+            <input
+              id="ledger-amount"
+              class="add-input add-mono"
+              type="number"
+              min="0.01"
+              step="0.01"
+              inputmode="decimal"
+              placeholder="Amount *"
+            />
+          </label>
+          <label id="ledger-interest-field" hidden>
+            Of which interest
+            <input id="ledger-interest" class="add-input add-mono" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" />
+          </label>
+          <label>
+            Date
+            <input id="ledger-date" class="add-input" type="date" />
+          </label>
+          <label>
+            Payment account
+            <select id="ledger-account" class="add-select">
+              <option value="cash">Cash</option>
+              <option value="mpesa">M-Pesa</option>
+              <option value="till">Till</option>
+              <option value="bank">Bank</option>
+            </select>
+          </label>
+          <div id="ledger-stock-fields" hidden style="grid-column: 1 / -1">
+            <label>
+              Tracked item / shoe size
+              <select
+                id="ledger-stock-item"
+                class="add-select"
+                data-change="previewBusinessLedgerStockValue()"
+              ></select>
+            </label>
+            <label>
+              Quantity
+              <input
+                id="ledger-stock-qty"
+                class="add-input"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                placeholder="Quantity *"
+                data-input="previewBusinessLedgerStockValue()"
+              />
+            </label>
+          </div>
+          <label id="ledger-adjustment-field" hidden>
+            Adjustment direction
+            <select
+              id="ledger-adjustment-direction"
+              class="add-select"
+              data-change="updateBusinessLedgerForm()"
+            >
+              <option value="in">Cash received / stock increase</option>
+              <option value="out">Cash paid / stock decrease</option>
+            </select>
+          </label>
+          <div id="ledger-transfer-fields" hidden style="grid-column: 1 / -1">
+            <label>
+              Transfer from
+              <select id="ledger-transfer-from" class="add-select">
+                <option value="cash">Cash</option>
+                <option value="mpesa">M-Pesa</option>
+                <option value="till">Till</option>
+                <option value="bank">Bank</option>
+              </select>
+            </label>
+            <label>
+              Transfer to
+              <select id="ledger-transfer-to" class="add-select">
+                <option value="mpesa">M-Pesa</option>
+                <option value="cash">Cash</option>
+                <option value="till">Till</option>
+                <option value="bank">Bank</option>
+              </select>
+            </label>
+          </div>
+          <div id="ledger-location-fields" hidden style="grid-column: 1 / -1">
+            <div style="font-size: var(--text-xs); color: var(--on-surface-variant); margin: 4px 0">
+              This records a transfer note only; stock quantities are not separated by location.
+            </div>
+            <label>
+              From location
+              <input id="ledger-location-from" class="add-input" type="text" maxlength="80" />
+            </label>
+            <label>
+              To location
+              <input id="ledger-location-to" class="add-input" type="text" maxlength="80" />
+            </label>
+          </div>
+        </div>
+        <button class="btn btn-filled btn-block"
+          type="button"
+          data-click="saveBusinessLedgerEntry()"
+        >
+          Save ledger entry
+        </button>
+      </div>
+    </div>
+
+    <!-- ==============================================================
+     PAGE: SETTINGS  (id="page-settings")
+     Super-user only tab.
+     Sections: General - Stock - Sync & Plugins
+     ============================================================== -->
+    <div role="main" class="page" id="page-settings">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Settings</h1>
+          <p class="page-desc">Staff, appearance, stock rules, sync and updates.</p>
+        </div>
+      </div>
+      <div
+        class="settings-tabs settings-tab-nav"
+        role="tablist"
+        aria-label="Settings sections"
+        data-keydown="handleSettingsTabKey(event)"
+      >
+        <button
+          type="button"
+          id="settings-tab-general"
+          role="tab"
+          aria-selected="true"
+          aria-controls="settings-panel-general"
+          data-click="showSettingsTab('general')"
+        >
+          General
+        </button>
+        <button
+          type="button"
+          id="settings-tab-stock"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-stock"
+          tabindex="-1"
+          data-click="showSettingsTab('stock')"
+        >
+          Stock
+        </button>
+        <button
+          type="button"
+          id="settings-tab-plugins"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-plugins"
+          tabindex="-1"
+          data-click="showSettingsTab('plugins')"
+        >
+          Sync &amp; plugins
+        </button>
+        <button
+          type="button"
+          id="settings-tab-sync-logs"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-sync-logs"
+          tabindex="-1"
+          data-click="showSettingsTab('sync-logs')"
+        >
+          Sync logs
+        </button>
+      </div>
+      <div
+        id="settings-panel-general"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-general"
+      >
+      <div class="sec-label">Appearance</div>
+      <div class="card settings-card">
+        <div class="chips" role="group" aria-label="Colours">
+          <button type="button" class="chip" data-theme-choice="system" data-click="setTheme('system')">Same as phone</button>
+          <button type="button" class="chip" data-theme-choice="light" data-click="setTheme('light')">Light</button>
+          <button type="button" class="chip" data-theme-choice="dark" data-click="setTheme('dark')">Dark</button>
+        </div>
+      </div>
+      <div class="sec-label">Staff PINs</div>
+      <div class="card settings-card"><div id="staff-list"></div></div>
+      <div class="sec-label">Cloud account</div>
+      <div class="card settings-card">
+        <p class="settings-hint">
+          Signing in keeps your shop's cloud data private. Ask the person who set up the app to finish this step with you.
+        </p>
+        <p id="cloud-account-status"></p>
+        <div id="cloud-account-form">
+          <input id="cloud-email" class="add-input" type="email" autocomplete="username" placeholder="Email" aria-label="Cloud email" />
+          <input id="cloud-password" class="add-input" type="password" autocomplete="current-password" placeholder="Password" aria-label="Cloud password" />
+          <button type="button" class="settings-btn settings-btn--primary" data-click="cloudSignIn()">Sign in</button>
+        </div>
+        <button type="button" id="cloud-account-out" class="settings-btn settings-btn--ghost" data-click="cloudSignOut()" hidden>Sign this phone out</button>
+      </div>
+      <!-- ── AI Assistant ───────────────────────────────────────── -->
+      <div class="sec-label">AI assistant</div>
+      <div class="card settings-card ai-settings-card">
+        <!-- Header -->
+        <div class="ai-set-header">
+          <div class="ai-set-icon">✦</div>
+          <div class="ai-set-info">
+            <div class="ai-set-title">Google Gemini</div>
+            <div class="ai-set-sub">
+              Fast AI for stock, sales and business insights
+            </div>
+          </div>
+          <div id="gemini-key-dot" class="ai-set-dot ai-set-dot-off"></div>
+        </div>
+
+        <!-- Key input -->
+        <div class="ai-set-field">
+          <label class="add-field-lbl"
+            >API key
+            <span style="font-weight: 400; color: var(--on-surface-variant)"
+              >(starts with AIza…)</span
+            ></label
+          >
+          <input
+            type="password"
+            id="gemini-api-key-input"
+            class="add-input ai-set-input"
+            placeholder="Paste your Gemini API key here"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <div class="ai-set-help">
+            For production, use a protected server or Firebase Function instead
+            of exposing an API key in the browser.
+          </div>
+        </div>
+
+        <!-- Status -->
+        <div id="gemini-key-status" class="ai-set-status"></div>
+
+        <!-- Buttons -->
+        <div class="ai-set-btns">
+          <button data-click="saveGeminiKey()" class="ai-set-save">
+            <i class="fa-solid fa-floppy-disk"></i> Save key
+          </button>
+          <button data-click="clearGeminiKey()" class="ai-set-clear">
+            <i class="fa-solid fa-trash"></i> Remove
+          </button>
+        </div>
+
+        <!-- Help link -->
+        <div class="ai-set-help">
+          <i class="fa-solid fa-circle-info"></i>
+          Key stored on this device only — never shared.
+          <a href="https://aistudio.google.com/app/apikey" target="_blank"
+            >Get free key →</a
+          >
+        </div>
+      </div>
+
+      <!-- ── Sale motivation messages ─────────────────────────────── -->
+      <div class="sec-label">Sale motivation</div>
+      <div class="card settings-card motivation-settings-card">
+        <div class="motivation-heading">
+          <div>
+            <div class="motivation-title">Messages</div>
+            <div class="motivation-sub">Shown after each sale</div>
+          </div>
+          <span id="motivation-message-count" class="motivation-count"></span>
+        </div>
+        <div class="motivation-add-row">
+          <select
+            id="motivation-category"
+            class="add-select"
+            aria-label="Message category"
+          >
+            <option value="Keep Going">Keep Going</option>
+            <option value="Customer Relationships">
+              Customer Relationships
+            </option>
+            <option value="Save Money">Save Money</option>
+            <option value="Stock Well">Stock Well</option>
+            <option value="Stay Safe">Stay Safe</option>
+          </select>
+          <textarea
+            id="motivation-message"
+            class="add-input motivation-message-input"
+            rows="3"
+            maxlength="500"
+            placeholder="Add a motivational message..."
+            aria-label="Motivational message"
+          ></textarea>
+          <button
+            type="button"
+            class="settings-btn settings-btn--primary"
+            data-click="addMotivationMessage()"
+          >
+            <i class="fa-solid fa-plus"></i> Add message
+          </button>
+        </div>
+        <div class="motivation-list-heading">Your message library</div>
+        <div id="motivation-message-list" class="motivation-message-list"></div>
+      </div>
+
+      <!-- ── System & updates ───────────────────────────────────── -->
+      <div class="sec-label">System &amp; updates</div>
+      <p class="settings-hint">
+        Follow the steps in order. Updates change app code only - your items,
+        sales, and finances are kept.
+      </p>
+
+      <div class="card settings-card" id="upgrade-guide-card">
+        <div class="settings-steps-section">
+          <div class="settings-steps-section-title">Normal upgrade</div>
+          <ol class="settings-step-list" start="1">
+            <li class="settings-step" id="upgrade-step-1">
+              <div class="settings-step-marker" aria-hidden="true">1</div>
+              <div class="settings-step-content">
+                <div class="settings-step-title">Check for an update</div>
+                <p class="settings-step-desc">
+                  Open Settings or wait for the update banner. Status below
+                  shows whether a new version is ready.
+                </p>
+                <div class="settings-step-panel" id="update-card">
+                  <div id="update-state-current" class="settings-update-row">
+                    <div class="settings-update-icon settings-update-icon--ok">
+                      <i class="fa-solid fa-circle-check"></i>
+                    </div>
+                    <div>
+                      <div class="settings-update-title">App is up to date</div>
+                      <div class="settings-update-sub" id="update-last-check">
+                        Checking...
+                      </div>
+                    </div>
+                  </div>
+                  <div id="update-state-available" style="display: none">
+                    <div class="settings-update-row">
+                      <div
+                        class="settings-update-icon settings-update-icon--warn"
+                      >
+                        <i class="fa-solid fa-arrow-up-from-bracket"></i>
+                      </div>
+                      <div>
+                        <div class="settings-update-title">
+                          Update available
+                        </div>
+                        <div class="settings-update-sub">
+                          Continue to step 2
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div id="update-state-installing" style="display: none">
+                    <div
+                      class="settings-update-row"
+                      style="margin-bottom: 12px"
+                    >
+                      <div
+                        class="settings-update-icon settings-update-icon--busy"
+                      >
+                        <i class="fa-solid fa-spinner fa-spin"></i>
+                      </div>
+                      <div>
+                        <div class="settings-update-title">Installing...</div>
+                        <div
+                          class="settings-update-sub"
+                          id="update-progress-label"
+                        >
+                          Starting...
+                        </div>
+                      </div>
+                    </div>
+                    <div class="settings-progress-track">
+                      <div
+                        id="update-progress-bar"
+                        class="settings-progress-fill"
+                      ></div>
+                    </div>
+                    <div class="settings-progress-meta">
+                      <span id="update-progress-pct">0%</span><span>100%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </li>
+
+            <li class="settings-step" id="upgrade-step-2">
+              <div class="settings-step-marker" aria-hidden="true">2</div>
+              <div class="settings-step-content">
+                <div class="settings-step-title">Install the update</div>
+                <p class="settings-step-desc">
+                  Tap install when step 1 shows
+                  <strong>Update available</strong>. Skip this step if you are
+                  already up to date.
+                </p>
+                <div id="upgrade-step-2-idle" class="settings-step-note">
+                  Nothing to install right now.
+                </div>
+                <button
+                  type="button"
+                  class="settings-btn settings-btn--ghost settings-step-action"
+                  data-click="checkForAppUpdate()"
+                >
+                  <i class="fa-solid fa-rotate"></i> Check for updates
+                </button>
+                <button
+                  type="button"
+                  id="update-install-btn"
+                  class="settings-btn settings-btn--primary settings-step-action"
+                  style="display: none"
+                  data-click="installAppUpdate()"
+                >
+                  <i class="fa-solid fa-download"></i> Install update (step 2)
+                </button>
+              </div>
+            </li>
+
+            <li class="settings-step" id="upgrade-step-3">
+              <div class="settings-step-marker" aria-hidden="true">3</div>
+              <div class="settings-step-content">
+                <div class="settings-step-title">Wait for reload</div>
+                <p class="settings-step-desc">
+                  The app reloads automatically. Log in again if asked - your
+                  data stays on this device and in Firebase.
+                </p>
+                <div class="settings-step-note">
+                  Optional: Cloud sync - <em>Pull cloud to local</em> to refresh
+                  from Firebase after a major update.
+                </div>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <div class="settings-steps-divider"></div>
+
+        <div class="settings-steps-section">
+          <div
+            class="settings-steps-section-title settings-steps-section-title--warn"
+          >
+            If something looks wrong - try in order
+          </div>
+          <ol class="settings-step-list" start="4">
+            <li class="settings-step" id="upgrade-step-4">
+              <div
+                class="settings-step-marker settings-step-marker--soft"
+                aria-hidden="true"
+              >
+                4
+              </div>
+              <div class="settings-step-content">
+                <div class="settings-step-title">Clear app cache</div>
+                <p class="settings-step-desc">
+                  Fixes stale screens after an update. Does not delete shop
+                  data.
+                </p>
+                <button
+                  type="button"
+                  class="settings-btn settings-btn--ghost settings-step-action"
+                  data-click="clearAppCacheAndReload()"
+                >
+                  Clear cache &amp; reload (step 4)
+                </button>
+              </div>
+            </li>
+
+            <li class="settings-step" id="upgrade-step-5">
+              <div
+                class="settings-step-marker settings-step-marker--soft"
+                aria-hidden="true"
+              >
+                5
+              </div>
+              <div class="settings-step-content">
+                <div class="settings-step-title">Pull cloud to local</div>
+                <p class="settings-step-desc">
+                  Use when this device is missing data that exists in Firebase.
+                </p>
+                <div class="settings-step-note">
+                  Use Cloud sync below: <strong>Pull cloud to local</strong>
+                </div>
+              </div>
+            </li>
+
+            <li class="settings-step" id="upgrade-step-6">
+              <div
+                class="settings-step-marker settings-step-marker--soft"
+                aria-hidden="true"
+              >
+                6
+              </div>
+              <div class="settings-step-content">
+                <div class="settings-step-title">Push local to cloud</div>
+                <p class="settings-step-desc">
+                  Use when Firebase is missing data that exists on this device.
+                </p>
+                <div class="settings-step-note">
+                  Use Cloud sync below: <strong>Push local to cloud</strong>
+                </div>
+              </div>
+            </li>
+
+            <li class="settings-step" id="upgrade-step-7">
+              <div
+                class="settings-step-marker settings-step-marker--soft"
+                aria-hidden="true"
+              >
+                7
+              </div>
+              <div class="settings-step-content">
+                <div class="settings-step-title">
+                  Clear local data, then Pull
+                </div>
+                <p class="settings-step-desc">
+                  Local data is corrupt but cloud is correct. Clear local first,
+                  then pull.
+                </p>
+                <div class="settings-step-note">
+                  <strong>Clear local data</strong>, then
+                  <strong>Pull cloud to local</strong>
+                </div>
+              </div>
+            </li>
+
+            <li class="settings-step" id="upgrade-step-8">
+              <div
+                class="settings-step-marker settings-step-marker--soft"
+                aria-hidden="true"
+              >
+                8
+              </div>
+              <div class="settings-step-content">
+                <div class="settings-step-title">
+                  Clear cloud data, then Push
+                </div>
+                <p class="settings-step-desc">
+                  Cloud is wrong but this device is correct. Clear cloud first,
+                  then push.
+                </p>
+                <div class="settings-step-note">
+                  <strong>Clear cloud data</strong>, then
+                  <strong>Push local to cloud</strong>
+                </div>
+              </div>
+            </li>
+
+            <li class="settings-step settings-step--danger" id="upgrade-step-9">
+              <div
+                class="settings-step-marker settings-step-marker--danger"
+                aria-hidden="true"
+              >
+                9
+              </div>
+              <div class="settings-step-content">
+                <div class="settings-step-title">Last resort - Danger zone</div>
+                <p class="settings-step-desc">
+                  Clear both sides or rebuild database only if steps 4-8 failed.
+                  Test in <strong>Development</strong> first.
+                </p>
+                <div class="settings-step-note">
+                  Scroll to <strong>Danger zone</strong> at the bottom of
+                  Settings.
+                </div>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+
+      <!-- ── Cloud sync ─────────────────────────────────────────── -->
+      <div class="sec-label" style="margin-top: 16px">Cloud sync</div>
+      <p class="settings-hint">
+        Production is the live shop. Staging is for testing: it has its own
+        database and its own Firebase project, and never reads or changes the
+        live shop. Development stays on this device.
+      </p>
+
+      <div class="card settings-card" id="firebase-setup-card">
+        <div class="fb-env-switch" id="fb-env-switch">
+          <span class="fb-env-label">Environment</span>
+          <div class="fb-env-toggle">
+            <button
+              type="button"
+              id="fb-env-prod"
+              class="fb-env-btn"
+              data-click="setFirebaseEnvironment('production')"
+            >
+              Production
+            </button>
+            <button
+              type="button"
+              id="fb-env-stage"
+              class="fb-env-btn"
+              data-click="setFirebaseEnvironment('staging')"
+            >
+              Staging
+            </button>
+            <button
+              type="button"
+              id="fb-env-dev"
+              class="fb-env-btn"
+              data-click="setFirebaseEnvironment('development')"
+            >
+              Development
+            </button>
+          </div>
+        </div>
+
+        <div id="fb-env-info" class="fb-env-info">
+          <div>
+            <strong>Environment:</strong> <span id="fb-env-name">-</span>
+          </div>
+          <div>
+            <strong>Project:</strong>
+            <span id="fb-env-project">mandela-generals</span>
+          </div>
+          <div id="fb-env-prefix">
+            <strong>Collections:</strong> items, sales,...
+          </div>
+          <div>
+            <strong>Auto-sync:</strong>
+            <span id="fb-env-autosync">On every change (when online)</span>
+          </div>
+        </div>
+
+        <div id="staging-seed-wrap" style="display: none; margin-top: 12px">
+          <p class="settings-hint">
+            Replace this device’s local Staging database with the Development
+            sample dataset. Sample changes may sync to Staging; this does not
+            delete Staging cloud data or touch Production.
+          </p>
+          <button
+            type="button"
+            class="settings-btn settings-btn--purple"
+            data-click="rebuildStagingDatabaseWithSeed()"
+          >
+            Reset Staging database &amp; load sample data
+          </button>
+        </div>
+
+        <input type="hidden" id="fb-config-input" />
+
+        <!-- Sync actions - meaningless in Development (cloud sync is off), so hidden there -->
+        <div id="fb-sync-actions-wrap">
+          <div class="sync-actions-group">
+            <div class="sync-actions-label">Sync changes</div>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                class="sync-action-btn sync-action-pull"
+                data-click="pullFromFirebase()"
+              >
+                Download changes
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-push"
+                data-click="forcePushToFirebase()"
+              >
+                Upload changes
+              </button>
+            </div>
+          </div>
+
+          <div class="sync-actions-group">
+            <div class="sync-actions-label sync-actions-label--warn">
+              Clear - one side only
+            </div>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                class="sync-action-btn sync-action-danger"
+                data-click="clearLocalData()"
+              >
+                Clear local data
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-danger"
+                data-click="clearCloudData()"
+              >
+                Clear cloud data
+              </button>
+            </div>
+          </div>
+
+          <div class="sync-actions-group">
+            <div class="sync-actions-label">Recovery</div>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                class="sync-action-btn sync-action-pull"
+                data-click="restoreLocalFromCloud()"
+              >
+                Restore local from cloud
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-push"
+                data-click="syncRebuildOutbox()"
+              >
+                Retry all local changes
+              </button>
+            </div>
+          </div>
+
+          <div class="sync-actions-group">
+            <div class="sync-actions-label">Production JSON backup</div>
+            <p class="settings-hint">
+              Export the current Production Firebase collections. Restoring a
+              file replaces those collections exactly, including deleting cloud
+              records that are not in the file. Categories, units and item photos
+              are included once they have synced.
+            </p>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                class="sync-action-btn sync-action-pull"
+                data-click="downloadProductionJsonBackup()"
+              >
+                Download production JSON
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-danger"
+                data-click="chooseBackupFile()"
+              >
+                Restore from JSON
+              </button>
+            </div>
+            <input
+              id="production-json-restore-file"
+              type="file"
+              accept=".json,application/json"
+              hidden
+              data-change="restoreProductionJsonBackup(this)"
+            />
+          </div>
+
+          <div class="settings-btn-row">
+            <button
+              type="button"
+              id="fb-connection-toggle"
+              class="settings-btn settings-btn--primary"
+              data-click="toggleFirebaseConnection()"
+            >
+              Reconnect
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Developer tools - only shown while in the Development environment ── -->
+      <div id="dev-tools-card" class="card settings-card" style="display: none">
+        <div class="upgrade-recovery-heading">Developer tools</div>
+        <p class="settings-hint">
+          Running on the local development database (<code id="dev-tools-dbname"
+            >InventoryApp_dev</code
+          >). Cloud sync is off here, so nothing below can ever affect
+          production.
+        </p>
+        <button
+          type="button"
+          class="settings-btn settings-btn--purple"
+          data-click="rebuildDevDatabaseWithSeed()"
+        >
+          Rebuild with sample data
+        </button>
+      </div>
+
+      <!-- ── Sync diagnostics - only meaningful in Production ─────── -->
+      <div id="fb-diagnostics-wrap">
+        <div class="sec-label" style="margin-top: 16px">Sync diagnostics</div>
+        <div
+          class="card settings-card settings-card--compact"
+          id="sync-debug-card"
+        >
+          <div class="sync-debug-counts">
+            <div class="sync-debug-stat">
+              <div class="sync-debug-stat-label">Local items</div>
+              <div class="sync-debug-stat-val" id="debug-local-items">-</div>
+            </div>
+            <div class="sync-debug-stat">
+              <div class="sync-debug-stat-label">Cloud items</div>
+              <div
+                class="sync-debug-stat-val sync-debug-stat-val--green"
+                id="debug-fb-items"
+              >
+                -
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="settings-btn settings-btn--primary"
+            data-click="runSyncDebug()"
+          >
+            Check &amp; sync now
+          </button>
+          <div id="debug-log" class="sync-debug-log"></div>
+        </div>
+      </div>
+
+      <!-- ── Danger zone ────────────────────────────────────────── -->
+      <div class="sec-label settings-sec-danger" style="margin-top: 16px">
+        Danger zone
+      </div>
+      <div
+        class="card settings-card settings-card--danger"
+        id="danger-zone-card"
+      >
+        <p class="settings-hint settings-hint--danger">
+          Permanently deletes business records. Use sync buttons and recovery
+          steps above first. Login is kept.
+        </p>
+        <button
+          type="button"
+          class="settings-btn settings-btn--danger"
+          data-click="clearBothLocalAndCloud()"
+        >
+          Clear both local &amp; cloud data
+        </button>
+        <div class="settings-danger-divider">
+          <div class="upgrade-recovery-heading">Full schema rebuild</div>
+          <p class="upgrade-recovery-note">
+            Recreates empty local database. Pull from cloud afterward if data
+            exists there.
+          </p>
+          <button
+            type="button"
+            class="settings-btn settings-btn--purple"
+            data-click="resetAndRebuildDB()"
+          >
+            Rebuild database
+          </button>
+        </div>
+      </div>
+
+      <div class="sec-label">Errors</div>
+      <div class="card" id="error-log"></div>
+
+      <!-- ── About ──────────────────────────────────────────────── -->
+      <div class="sec-label" style="margin-top: 4px">About</div>
+      <div class="card" style="text-align: center; padding: 24px">
+        <div style="font-size: var(--text-3xl); margin-bottom: 8px">
+          <i class="fa-solid fa-box"></i>
+        </div>
+        <div style="font-size: var(--text-lg); font-weight: 600; color: var(--on-surface)">
+          Mandela General Stores
+        </div>
+        <div
+          style="
+            font-size: var(--text-xs);
+            color: var(--on-surface-variant);
+            margin-top: 4px;
+            font-family: var(--font);
+          "
+        >
+          Inventory management system
+        </div>
+        <div style="font-size: var(--text-xs); color: var(--on-surface-variant); margin-top: 8px">
+          Works offline - Syncs with Firebase - Free
+        </div>
+        <div style="font-size: var(--text-xs); color: var(--on-surface-variant); margin-top: 8px">
+          Version <strong id="app-version"></strong>
+        </div>
+      </div>
+      </div>
+      <div
+        id="settings-panel-stock"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-stock"
+        hidden
+      >
+        <div class="sec-label">Stock check</div>
+        <div class="card settings-card">
+          <p class="settings-hint">Count what is on the shelves and correct every figure in one go. Doubtful items are listed first.</p>
+          <button type="button" class="settings-btn settings-btn--primary" data-click="openStockCheck()">Start a stock check</button>
+        </div>
+        <div class="sec-label">Archived items</div>
+        <div class="card settings-card"><div id="archived-list"></div></div>
+        <div class="sec-label">Units of measurement</div>
+        <div class="card settings-card" style="padding: 16px">
+          <div class="units-header">
+            <div>
+              <div style="font-size: var(--text-md); font-weight: 600">Stock units</div>
+              <div style="font-size: var(--text-xs); color: var(--on-surface-variant); margin-top: 2px">
+                Tap to toggle ·
+                <span
+                  id="units-active-count"
+                  style="color: var(--primary); font-weight: 600"
+                ></span>
+              </div>
+            </div>
+            <button
+              data-click="resetUnitsToDefault()"
+              class="units-reset-btn"
+              title="Reset to defaults"
+            >
+              <i class="fa-solid fa-rotate-left"></i>
+            </button>
+          </div>
+          <div id="units-chip-list" class="units-chip-list"></div>
+          <div class="units-add-row">
+            <input
+              type="text"
+              id="unit-add-abbr"
+              class="add-input units-add-abbr"
+              placeholder="Abbr"
+              maxlength="6"
+              autocomplete="off"
+              spellcheck="false"
+              data-enter="focusUnitName()"
+            />
+            <input
+              type="text"
+              id="unit-add-name"
+              class="add-input units-add-name"
+              placeholder="Full name"
+              maxlength="20"
+              autocomplete="off"
+              spellcheck="false"
+              data-enter="addCustomUnit()"
+            />
+            <button
+              data-click="addCustomUnit()"
+              class="units-add-btn"
+              title="Add unit"
+            >
+              <i class="fa-solid fa-plus"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="sec-label">Wishlist suppliers</div>
+        <div class="card settings-card" style="padding: 16px">
+          <div style="font-size: var(--text-md); font-weight: 600; margin-bottom: 4px">
+            Suppliers
+          </div>
+          <div
+            style="font-size: var(--text-xs); color: var(--on-surface-variant); margin-bottom: 12px"
+          >
+            Add the shops or suppliers used in your wishlist.
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <input
+              class="add-input"
+              id="supplier-setting-input"
+              type="text"
+              maxlength="80"
+              placeholder="Supplier name"
+            />
+            <button
+              type="button"
+              class="settings-btn settings-btn--primary"
+              data-click="addWishlistSupplier()"
+            >
+              <i class="fa-solid fa-plus"></i> Add
+            </button>
+          </div>
+          <div id="wishlist-suppliers-list" style="margin-top: 12px"></div>
+        </div>
+
+        <div class="sec-label" style="margin-top: 16px">Shop setup</div>
+        <p class="settings-hint">
+          Categories for inventory. Toggle size-grid mode (shoes). Nest
+          sub-categories to any depth.
+        </p>
+        <div class="card" style="margin-bottom: 8px">
+          <div style="font-size: var(--text-xs); font-weight: 600; margin-bottom: 8px">
+            Add category
+          </div>
+          <div class="cat-cascade-field">
+            <div id="new-sub-parent-cascade" class="add-cascade"></div>
+            <select
+              class="cat-pick-hidden-select form-select form-select-bold"
+              id="new-sub-parent"
+              style="margin-bottom: 8px"
+              aria-label="Parent category (optional)"
+            ></select>
+            <div
+              id="new-sub-parent-breadcrumb"
+              class="add-type-breadcrumb"
+              hidden
+            ></div>
+          </div>
+          <div class="emoji-pick" id="emoji-pick" style="margin-bottom: 12px">
+            <div class="ep sel" data-e="📦" data-click="pickEmoji(this)">📦</div>
+            <div class="ep" data-e="👟" data-click="pickEmoji(this)">👟</div>
+            <div class="ep" data-e="👕" data-click="pickEmoji(this)">👕</div>
+            <div class="ep" data-e="🪣" data-click="pickEmoji(this)">🪣</div>
+            <div class="ep" data-e="📱" data-click="pickEmoji(this)">📱</div>
+            <div class="ep" data-e="🍱" data-click="pickEmoji(this)">🍱</div>
+            <div class="ep" data-e="💄" data-click="pickEmoji(this)">💄</div>
+            <div class="ep" data-e="⛽" data-click="pickEmoji(this)">⛽</div>
+            <div class="ep" data-e="🧴" data-click="pickEmoji(this)">🧴</div>
+            <div class="ep" data-e="🧦" data-click="pickEmoji(this)">🧦</div>
+            <div class="ep" data-e="👜" data-click="pickEmoji(this)">👜</div>
+            <div class="ep" data-e="⌚" data-click="pickEmoji(this)">⌚</div>
+            <div class="ep" data-e="🏠" data-click="pickEmoji(this)">🏠</div>
+            <div class="ep" data-e="🔧" data-click="pickEmoji(this)">🔧</div>
+          </div>
+          <div class="type-add-row" style="margin-top: 0">
+            <input
+              class="type-input"
+              id="new-type-name"
+              placeholder="Category name e.g. Footwear"
+            />
+            <button class="type-add-btn" data-click="addCategoryOrSub()">
+              Add
+            </button>
+          </div>
+          <label
+            style="
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              margin-top: 12px;
+              font-size: var(--text-xs);
+              color: var(--on-surface-variant);
+              cursor: pointer;
+            "
+          >
+            <input
+              type="checkbox"
+              id="new-type-footwear"
+              style="width: 16px; height: 16px"
+            />
+            Use size-grid mode (multi-size stock like shoes) - top-level
+            categories only
+          </label>
+        </div>
+        <div class="card" style="margin-bottom: 4px">
+          <div style="font-size: var(--text-xs); font-weight: 600; margin-bottom: 8px">
+            All categories
+          </div>
+          <div id="categories-list"></div>
+        </div>
+
+        <div class="sec-label" style="margin-top: 16px">Footwear sizes</div>
+        <div class="card" style="margin-bottom: 4px">
+          <div
+            style="
+              font-size: var(--text-xs);
+              color: var(--on-surface-variant);
+              margin-bottom: 12px;
+              line-height: 1.4;
+            "
+          >
+            Footwear sizes are fixed from 18 to 45.
+          </div>
+        </div>
+
+        <div
+          id="production-items-untracked-wrap"
+          class="sync-actions-group"
+          style="display: none"
+        >
+          <div class="sync-actions-label sync-actions-label--warn">
+            Production inventory tracking
+          </div>
+          <p class="settings-hint">
+            New items already start as Record Only. This one-time action
+            switches every existing Production item to Record Only while
+            preserving stored quantities and footwear sizes. Record Only
+            items remain available for sales but are excluded from tracked
+            stock valuation and stock-based business position; sales do not
+            deduct their quantities. Historical sale tracking modes are
+            saved so past Ledger costs remain unchanged. Back up Production
+            data first. To include an item in tracked stock and its financials
+            later, edit it and select Track Stock.
+          </p>
+          <div class="sync-actions-grid">
+            <button
+              type="button"
+              class="sync-action-btn sync-action-danger"
+              data-click="setAllProductionItemsUntracked()"
+            >
+              Set all Production items to record only
+            </button>
+          </div>
+        </div>
+      </div>
+      <div
+        id="settings-panel-plugins"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-plugins"
+        hidden
+      >
+        <div class="sec-label">Sync</div>
+        <div id="sync-overview"></div>
+        <div class="sec-label">Plugins</div>
+        <p class="settings-hint">
+          Monitor synchronization and manage trusted plugins bundled with this
+          app. Plugins are installed on this device only; remote code and
+          uploaded plugin files are not allowed.
+        </p>
+        <div id="plugin-manager-card" class="card settings-card">
+          <div class="sec-label">Installed plugins</div>
+          <div
+            id="plugin-manager-list"
+            class="plugin-manager-list"
+            aria-live="polite"
+          ></div>
+        </div>
+        <div class="sec-label">Sync activity</div>
+        <div id="sync-page-plugin-root" hidden></div>
+        <section
+          id="sync-page-plugin-disabled"
+          class="sync-plugin-disabled"
+          hidden
+        >
+          <h2>Sync panel unavailable</h2>
+          <p id="sync-page-plugin-disabled-message">
+            Install the Sync &amp; Connection plugin above to manage sync
+            activity here.
+          </p>
+        </section>
+      </div>
+      <div
+        id="settings-panel-sync-logs"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-sync-logs"
+        hidden
+      >
+        <div class="sync-history-header">
+          <div class="sync-history-heading">
+            <p class="sync-history-eyebrow">SYNC ACTIVITY</p>
+            <h2>Sync history</h2>
+            <p class="settings-hint">
+              Review downloads, uploads, realtime updates, and sync results.
+              History is stored on this device.
+            </p>
+          </div>
+          <div class="sync-history-actions">
+            <button
+              type="button"
+              class="settings-btn settings-btn--ghost"
+              data-click="renderSyncHistory()"
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              class="settings-btn settings-btn--danger-text"
+              data-click="clearSyncHistory()"
+            >
+              Clear history
+            </button>
+          </div>
+        </div>
+        <div
+          id="sync-history-summary"
+          class="sync-history-overview"
+          role="group"
+          aria-label="Sync summary"
+          aria-live="polite"
+        >
+          <div class="sync-history-stat">
+            <span class="sync-history-stat-label">Attempts</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">recent on this device</small>
+          </div>
+          <div class="sync-history-stat">
+            <span class="sync-history-stat-label">Successful</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">completed syncs</small>
+          </div>
+          <div class="sync-history-stat" data-tone="attention">
+            <span class="sync-history-stat-label">Needs attention</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">issues to review</small>
+          </div>
+          <div class="sync-history-stat">
+            <span class="sync-history-stat-label">Records processed</span>
+            <strong class="sync-history-stat-value">—</strong>
+            <small class="sync-history-stat-note">across these attempts</small>
+          </div>
+        </div>
+        <div class="sync-history-table-wrap">
+          <table class="sync-history-table">
+            <thead>
+              <tr>
+                <th scope="col">Time</th>
+                <th scope="col">Device</th>
+                <th scope="col">Activity</th>
+                <th scope="col">Data changed</th>
+                <th scope="col">Records</th>
+                <th scope="col">Result</th>
+              </tr>
+            </thead>
+            <tbody id="sync-history-rows">
+              <tr><td colspan="6">Loading sync history…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <!-- /page-settings -->
+
+    <div id="sales-page-mount"></div>
+
+
+    <div id="inventory-detail-sheets-mount"></div>
+
+    <!-- ==============================================================
+     SHEET: PAST SESSION VIEW  (id="past-session-sheet")
+     Opens when a past session card is tapped in page-day.
+     Content injected dynamically by openPastSessionSheet().
+     ============================================================== -->
+    <div class="sheet-overlay" id="past-session-sheet">
+      <div class="sheet" style="max-height: 92vh">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">
+          <h2 class="sheet-title" id="past-session-title"></h2>
+          <button type="button" class="icon-btn" data-click="closePastSessionSheet()" aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </div>
+        <!-- Dynamic content injected here -->
+        <div id="past-session-content"></div>
+        <div
+          style="
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-top: 16px;
+          "
+        >
+          <button class="btn btn-tonal"
+            id="export-day-btn"
+          >
+            Export CSV
+          </button>
+          <button class="btn"
+            data-click="closePastSessionSheet()"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- /past-session-sheet -->
+
+    <!-- ==============================================================
+     SHEET: USER PROFILE  (id="profile-sheet")
+     Shows current user's name, role, username, tab permissions.
+     Opened by showUserProfile() from the header dropdown.
+     ============================================================== -->
+    <div class="sheet-overlay" id="profile-sheet">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+
+        <!-- Avatar + name -->
+        <div style="text-align: center; padding: 12px 0 24px">
+          <div
+            style="
+              width: 72px;
+              height: 72px;
+              border-radius: 50%;
+              background: var(--primary);
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              font-size: var(--text-3xl);
+              color: var(--on-primary);
+              margin: 0 auto 12px;
+            "
+          >
+            <i class="fa-solid fa-user"></i>
+          </div>
+          <div
+            style="font-size: var(--text-xl); font-weight: 600; color: var(--on-surface)"
+            id="profile-name"
+          ></div>
+          <div
+            style="font-size: var(--text-sm); font-family: var(--font); margin-top: 4px"
+            id="profile-role"
+          ></div>
+        </div>
+
+        <!-- Details rows -->
+        <div
+          style="
+            background: var(--surface-container);
+            border-radius: var(--radius-md);
+            overflow: hidden;
+            margin-bottom: 16px;
+          "
+        >
+          <div
+            style="
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              padding: 12px 16px;
+              border-bottom: 1px solid var(--outline-variant);
+            "
+          >
+            <span style="font-size: var(--text-sm); color: var(--on-surface-variant); font-weight: 600"
+              >Username</span
+            >
+            <span
+              style="
+                font-size: var(--text-md);
+                font-weight: 600;
+                font-family: var(--font);
+                color: var(--on-surface);
+              "
+              id="profile-username"
+            ></span>
+          </div>
+          <div
+            style="
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              padding: 12px 16px;
+              border-bottom: 1px solid var(--outline-variant);
+            "
+          >
+            <span style="font-size: var(--text-sm); color: var(--on-surface-variant); font-weight: 600"
+              >Access level</span
+            >
+            <span
+              style="font-size: var(--text-sm); font-weight: 600"
+              id="profile-access"
+            ></span>
+          </div>
+          <div
+            style="
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              padding: 12px 16px;
+            "
+          >
+            <span style="font-size: var(--text-sm); color: var(--on-surface-variant); font-weight: 600"
+              >Permissions</span
+            >
+            <span
+              style="font-size: var(--text-sm); font-weight: 600; color: var(--primary); margin-left: 16px; text-align: right"
+              id="profile-tabs"
+            ></span>
+          </div>
+        </div>
+
+        <!-- Sign out -->
+        <button class="btn btn-danger btn-block"
+          data-click="
+            closeProfileSheet();
+            confirmLogout();
+          "
+        >
+          <i class="fa-solid fa-right-from-bracket"></i> Sign out
+        </button>
+        <button class="btn btn-block" style="margin-top: 8px"
+          data-click="closeProfileSheet()"
+        >
+          Close
+        </button>
+        <button type="button" class="link-btn" style="margin: 16px auto 0; display: block" data-click="removeShopFromPhone()">Remove the shop from this phone</button>
+      </div>
+    </div>
+    <!-- /profile-sheet -->
+
+    <!-- ==============================================================
+     UTILITY: SUCCESS SPLASH
+     Item confirmations auto-close; sale congratulations stays until dismissed.
+     showSplash(name, sell, profit) in js/ui/splash.js animates this.
+     ============================================================== -->
+    <div class="splash" id="splash">
+      <div class="splash-card">
+        <button
+          type="button"
+          class="splash-close"
+          data-click="closeSuccessSplash()"
+          aria-label="Close success message"
+          title="Close"
+        >
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+        <div class="splash-circle" id="splash-circle">
+          <svg viewBox="0 0 60 60" width="70" height="70">
+            <!-- Animated tick drawn via stroke-dashoffset -->
+            <polyline
+              id="splash-tick"
+              points="10,32 24,46 50,18"
+              fill="none"
+              stroke="#1e7a3e"
+              stroke-width="5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-dasharray="65"
+              stroke-dashoffset="65"
+              style="transition: stroke-dashoffset 0.4s ease 0.3s"
+            />
+          </svg>
+        </div>
+        <div class="splash-msg" id="splash-msg">Item saved!</div>
+        <div class="splash-sub" id="splash-sub"></div>
+        <div class="splash-profit-wrap" id="splash-profit-wrap">
+          <div class="splash-profit-lbl">Selling price</div>
+          <div>
+            <span class="splash-profit-unit" id="splash-cur">KES</span>
+            <span class="splash-profit-val" id="splash-val"></span>
+          </div>
+          <div
+            id="splash-profit-insight"
+            style="
+              font-size: var(--text-md);
+              font-family: var(--font);
+              margin-top: 8px;
+              font-weight: 600;
+            "
+          ></div>
+        </div>
+        <div
+          id="splash-motivation"
+          class="splash-motivation"
+          aria-live="polite"
+        ></div>
+        <div id="splash-sale-actions" class="splash-sale-actions" hidden>
+          <button
+            id="splash-ok-btn"
+            type="button"
+            class="btn-primary"
+            data-click="closeSuccessSplash()"
+          >
+            OK
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- /splash -->
+
+    <!-- ==============================================================
+     UTILITY: TOAST NOTIFICATION
+     Brief pop-up message at bottom of screen.
+     toast(msg, type) in js/ui/dom.js drives this - type: 'ok' | 'err' | ''
+     ============================================================== -->
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <!-- ── FLOATING AI BUTTON ─────────────────────────────────────── -->
+    <button
+      id="ai-fab"
+      class="ai-fab"
+      data-click="openAIPanel()"
+      title="AI Assistant"
+      style="display: none"
+    >
+      <svg
+        width="24"
+        height="24"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M12 2L2 7l10 5 10-5-10-5z" />
+        <path d="M2 17l10 5 10-5" />
+        <path d="M2 12l10 5 10-5" />
+      </svg>
+    </button>
+
+    <!-- ── AI ASSISTANT PANEL ─────────────────────────────────────── -->
+    <div
+      class="ai-panel-overlay"
+      id="ai-panel-overlay"
+      style="display: none"
+      data-click="closeAIPanel()"
+    ></div>
+    <div class="ai-panel" id="ai-panel" style="display: none">
+      <div class="ai-panel-header">
+        <div class="ai-panel-title">
+          <span class="ai-panel-icon">✦</span> AI assistant
+          <span class="ai-powered-by">Google Gemini</span>
+        </div>
+        <button class="ai-panel-close" data-click="closeAIPanel()">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- No key warning -->
+      <div id="ai-no-key" class="ai-no-key" style="display: none">
+        <i class="fa-solid fa-key"></i>
+        <div>
+          Add your free Gemini API key in <strong>Settings → AI</strong> to
+          enable this feature.
+        </div>
+        <button
+          data-click="
+            closeAIPanel();
+            showPage('settings');
+          "
+          class="ai-setup-btn"
+        >
+          Open settings
+        </button>
+      </div>
+
+      <!-- Quick actions -->
+      <div id="ai-actions" class="ai-actions">
+        <button class="ai-action-card" data-click="aiRestockScan()">
+          <div
+            class="ai-action-icon"
+            style="background: var(--primary-container); color: var(--primary)"
+          >
+            <i class="fa-solid fa-boxes-stacked"></i>
+          </div>
+          <div class="ai-action-body">
+            <div class="ai-action-title">Restock scanner</div>
+            <div class="ai-action-sub">
+              Find all sold items missing from inventory
+            </div>
+          </div>
+          <i
+            class="fa-solid fa-chevron-right"
+            style="color: var(--on-surface-variant); font-size: var(--text-xs)"
+          ></i>
+        </button>
+        <button class="ai-action-card" data-click="aiInsights()">
+          <div
+            class="ai-action-icon"
+            style="background: var(--warning-container); color: var(--warning)"
+          >
+            <i class="fa-solid fa-chart-line"></i>
+          </div>
+          <div class="ai-action-body">
+            <div class="ai-action-title">Business insights</div>
+            <div class="ai-action-sub">
+              Analyse sales patterns &amp; performance
+            </div>
+          </div>
+          <i
+            class="fa-solid fa-chevron-right"
+            style="color: var(--on-surface-variant); font-size: var(--text-xs)"
+          ></i>
+        </button>
+        <button class="ai-action-card" data-click="aiAskMode()">
+          <div
+            class="ai-action-icon"
+            style="background: var(--info-container); color: var(--info)"
+          >
+            <i class="fa-solid fa-comments"></i>
+          </div>
+          <div class="ai-action-body">
+            <div class="ai-action-title">Ask anything</div>
+            <div class="ai-action-sub">
+              Free-form questions about your business
+            </div>
+          </div>
+          <i
+            class="fa-solid fa-chevron-right"
+            style="color: var(--on-surface-variant); font-size: var(--text-xs)"
+          ></i>
+        </button>
+      </div>
+
+      <!-- Chat / result area -->
+      <div id="ai-chat" class="ai-chat" style="display: none">
+        <button class="ai-back-btn" data-click="aiBack()">
+          <i class="fa-solid fa-arrow-left"></i> Back
+        </button>
+        <div id="ai-chat-title" class="ai-chat-title"></div>
+        <div id="ai-chat-body" class="ai-chat-body"></div>
+        <div id="ai-ask-input-row" class="ai-ask-row" style="display: none">
+          <input
+            type="text"
+            id="ai-ask-input"
+            class="ai-ask-input"
+            placeholder="Ask about your inventory or sales…"
+            data-enter="aiSendQuestion()"
+          />
+          <button data-click="aiSendQuestion()" class="ai-send-btn">
+            <i class="fa-solid fa-paper-plane"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==============================================================
+     UTILITY: INSTALL BANNER
+     Shown to encourage PWA installation.
+     Detects browser and shows appropriate instructions.
+     dismissInstall(permanent) hides and optionally suppresses forever.
+     ============================================================== -->
+    <div
+      id="install-banner"
+      style="
+        display: none;
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        max-width: 520px;
+        margin: 0 auto;
+        z-index: 997;
+        background: var(--surface);
+        border-top: 3px solid var(--primary);
+        box-shadow: var(--elevation-3);
+        padding: 16px 16px 24px;
+      "
+    >
+      <!-- Title row -->
+      <div
+        style="
+          display: flex;
+          align-items: center;
+          gap: 16px;
+          margin-bottom: 16px;
+        "
+      >
+        <div
+          style="
+            width: 50px;
+            height: 50px;
+            border-radius: var(--radius-md);
+            background: var(--primary);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: var(--text-2xl);
+            flex-shrink: 0;
+          "
+        >
+          <i class="fa-solid fa-box"></i>
+        </div>
+        <div style="flex: 1">
+          <div style="font-size: var(--text-lg); font-weight: 600; color: var(--on-surface)">
+            Install Mandela General Stores
+          </div>
+          <div style="font-size: var(--text-xs); color: var(--on-surface-variant); margin-top: 2px">
+            Add to home screen - Works offline
+          </div>
+        </div>
+        <button class="icon-btn"
+          data-click="dismissInstall(true)"
+        >
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- Native install button (Chrome/Edge only - shown by JS) -->
+      <div id="install-native" style="display: none; margin-bottom: 12px">
+        <button class="btn btn-filled btn-block"
+          data-click="triggerInstall()"
+        >
+          Tap to install (1 tap)
+        </button>
+      </div>
+
+      <!-- Manual steps for other browsers -->
+      <div
+        id="install-steps"
+        style="
+          background: var(--surface-container);
+          border-radius: var(--radius-md);
+          padding: 16px;
+          font-size: var(--text-sm);
+          line-height: 2.2;
+        "
+      >
+        <div id="install-steps-content" style="color: var(--on-surface-variant)"></div>
+      </div>
+
+      <!-- Later / Don't show again -->
+      <div
+        style="
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 12px;
+          margin-top: 12px;
+        "
+      >
+        <button class="btn"
+          data-click="dismissInstall(false)"
+        >
+          Later
+        </button>
+        <button
+          data-click="dismissInstall(true)"
+          style="
+            padding: 12px;
+            background: var(--surface-container);
+            color: var(--on-surface-variant);
+            border: 1px solid var(--outline-variant);
+            border-radius: var(--radius-md);
+            font-size: var(--text-md);
+            font-weight: 600;
+            cursor: pointer;
+            font-family: var(--font);
+          "
+        >
+          Don't show again
+        </button>
+      </div>
+    </div>
+    <!-- /install-banner -->
+
+    <!-- ==============================================================
+     PAGE: DAY CASH FLOW  (id="page-day")
+     ============================================================== -->
+    <div class="page" id="page-day">
+      <details id="day-financial-summary" class="day-card day-overview-card">
+        <summary>Today's financial summary</summary>
+        <table
+          id="day-sales-details"
+          class="finance-summary-table day-summary-table"
+          aria-label="Today's financial summary"
+        >
+          <tbody id="day-opening-locked" style="display: none">
+            <tr class="day-overview-section">
+              <th colspan="2" scope="rowgroup">
+                <div class="day-opening-section-heading">
+                  <span class="day-opening-section-title">Opening balances</span>
+                  <button
+                    id="day-opening-unlock-btn"
+                    type="button"
+                    class="day-opening-unlock-btn"
+                    data-click="unlockOpeningBalances()"
+                    aria-label="Change opening balances"
+                  >Change</button>
+                  <button
+                    id="day-opening-lock-btn"
+                    type="button"
+                    class="day-opening-unlock-btn"
+                    data-click="lockOpeningBalances()"
+                    aria-label="Save and lock opening balances"
+                    style="display: none"
+                  >Save</button>
+                </div>
+              </th>
+            </tr>
+            <tr>
+              <th scope="row">Cash</th>
+              <td>
+                <div class="day-opening-value-cell">
+                  <span class="day-opening-currency">KES</span>
+                  <input id="day-opening-cash" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input day-opening-summary-input" aria-label="Opening cash" disabled />
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Till</th>
+              <td>
+                <div class="day-opening-value-cell">
+                  <span class="day-opening-currency">KES</span>
+                  <input id="day-opening-till" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input day-opening-summary-input" aria-label="Opening till" disabled />
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">M-Pesa</th>
+              <td>
+                <div class="day-opening-value-cell">
+                  <span class="day-opening-currency">KES</span>
+                  <input id="day-opening-mpesa" type="number" min="0" inputmode="decimal" value="0" class="day-recon-input day-summary-input day-opening-summary-input" aria-label="Opening M-Pesa" disabled />
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Opening total</th>
+              <td id="day-opening-total" class="day-kpi-val">—</td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr>
+              <th scope="row">Sales revenue</th>
+              <td>
+                <span id="day-revenue" class="day-kpi-val">0</span>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Money in</th>
+              <td>
+                <span id="day-money-in" class="day-kpi-val day-kpi-in">0</span>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Money out</th>
+              <td>
+                <span id="day-money-out" class="day-kpi-val day-kpi-out">0</span>
+              </td>
+            </tr>
+            <tr class="day-summary-record-row">
+              <td colspan="2">
+                <button type="button" class="day-summary-action" data-click="openBusinessLedgerForm()" aria-label="Record cash flow">Record cash flow <span class="day-summary-action-arrow" aria-hidden="true">↓</span></button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div id="day-cash-flow-form-slot"></div>
+        <table
+          id="day-closing-summary"
+          class="finance-summary-table day-summary-table"
+          aria-label="Closing balance reconciliation"
+        >
+          <tbody id="day-reconcile-fields" style="display: none">
+            <tr class="day-overview-section">
+              <th colspan="2" scope="rowgroup">Closing balances</th>
+            </tr>
+            <tr>
+              <th scope="row">Cash at hand</th>
+              <td><input id="cl-cash" type="number" min="0" inputmode="decimal" placeholder="Count" class="day-recon-input day-summary-input" aria-label="Cash at hand" /></td>
+            </tr>
+            <tr>
+              <th scope="row">Till</th>
+              <td><input id="cl-till" type="number" min="0" inputmode="decimal" placeholder="Count" class="day-recon-input day-summary-input" aria-label="Amount in till" /></td>
+            </tr>
+            <tr>
+              <th scope="row">M-Pesa</th>
+              <td><input id="cl-mpesa" type="number" min="0" inputmode="decimal" placeholder="Count" class="day-recon-input day-summary-input" aria-label="M-Pesa balance" /></td>
+            </tr>
+            <tr>
+              <td colspan="2"><button data-click="reconcileDay()" class="day-recon-btn">Check the money</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </details>
+
+      <!-- ══════════════════════════════════════════════════════
+       STEP 1 - OPEN DAY + RECORD OPENING BALANCES
+       Shown when no opening recorded yet for today
+       ═════════════════════════════════════════════════════= -->
+
+      <div id="day-step-open" style="display: none">
+        <button
+          data-click="openDay()"
+          class="day-recon-btn"
+        >
+          Open day
+        </button>
+      </div>
+
+      <div id="day-step-opening-form" style="display: none">
+        <div class="day-section-label">Opening balances</div>
+        <div class="day-card">
+          <div class="day-recon-header">
+            <div class="day-recon-header-title">
+              Record what you have at the start of today
+            </div>
+            <div class="day-recon-header-sub">
+              <span id="day-opening-hint">This will be locked once saved</span>
+            </div>
+          </div>
+          <div class="day-recon-fields">
+            <div class="day-recon-row">
+              <div class="day-recon-info">
+                <div class="day-recon-field-label">Cash</div>
+                <div class="day-recon-field-sub">Loose float at hand</div>
+              </div>
+              <input
+                id="op-cash"
+                type="number"
+                min="0"
+                inputmode="decimal"
+                placeholder="Count"
+                class="day-recon-input"
+                aria-label="Cash at hand"
+              />
+            </div>
+            <div class="day-recon-row">
+              <div class="day-recon-info">
+                <div class="day-recon-field-label">Till</div>
+                <div class="day-recon-field-sub">Register cash</div>
+              </div>
+              <input
+                id="op-till"
+                type="number"
+                min="0"
+                inputmode="decimal"
+                placeholder="Count"
+                class="day-recon-input"
+                aria-label="Amount in till"
+              />
+            </div>
+            <div class="day-recon-row" style="border-bottom: none">
+              <div class="day-recon-info">
+                <div class="day-recon-field-label">M-Pesa</div>
+                <div class="day-recon-field-sub">Till balance</div>
+              </div>
+              <input
+                id="op-mpesa"
+                type="number"
+                min="0"
+                inputmode="decimal"
+                placeholder="Count"
+                class="day-recon-input"
+                aria-label="M-Pesa float"
+              />
+            </div>
+            <button
+              data-click="lockOpeningBalances()"
+              class="day-recon-btn"
+            >
+              Save and lock opening
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══════════════════════════════════════════════════════
+       STEP 4 - RECONCILED (business day remains open)
+       ═════════════════════════════════════════════════════= -->
+      <div id="day-step-reconciled" style="display: none">
+        <div id="day-reconcile-insights"></div>
+        <button
+          type="button"
+          id="day-close-btn"
+          class="day-recon-btn"
+          data-click="closeDay()"
+        >
+          Close day
+        </button>
+        <button class="btn btn-block"
+          data-click="dayStartOver()"
+        >
+          Count again
+        </button>
+      </div>
+
+      <details class="day-history" id="customers-section">
+        <summary>Customers</summary>
+        <div class="day-extra">
+          <div class="customers-bar">
+            <input id="customers-search" class="add-input" type="search" placeholder="Search customers" aria-label="Search customers" data-input="renderCustomers()" />
+            <button type="button" class="day-summary-action" data-click="addCustomer()">Add</button>
+          </div>
+          <div id="customers-total" class="customers-total"></div>
+          <div id="customers-list"></div>
+        </div>
+      </details>
+
+      <details class="day-history">
+        <summary>All transactions</summary>
+        <div class="day-extra">
+          <div class="ledger-filter-chips" role="group" aria-label="Filter transactions">
+            <button type="button" id="ledger-filter-all" class="active" data-click="filterBusinessLedger('all')">All</button>
+            <button type="button" id="ledger-filter-in" data-click="filterBusinessLedger('in')">Money in</button>
+            <button type="button" id="ledger-filter-out" data-click="filterBusinessLedger('out')">Money out</button>
+            <button type="button" id="ledger-filter-memo" data-click="filterBusinessLedger('memo')">No cash</button>
+          </div>
+          <div id="business-ledger-list"></div>
+        </div>
+      </details>
+
+      <!-- ── Past Sessions ──────────────────────────────────── -->
+      <details class="day-history">
+        <summary>Past sessions</summary>
+        <div
+          id="day-sessions-list"
+          class="day-extra"
+          style="margin-bottom: 8px"
+        >
+          <div class="day-empty">No past sessions yet</div>
+        </div>
+      </details>
+
+      <!-- hidden compat IDs -->
+      <div id="day-compat-data" hidden>
+      <span id="day-banner-title" style="display: none"></span>
+      <span id="day-purchases" style="display: none"></span>
+      <span id="day-live" style="display: none"></span>
+      <span id="day-banner" style="display: none"></span>
+      <span id="day-status-badge" style="display: none"></span>
+      <span id="day-action-area" style="display: none"></span>
+      <span id="day-cash-sales" style="display: none"></span>
+      <span id="day-cash-sales-count" style="display: none"></span>
+      <span id="day-mpesa-sales" style="display: none"></span>
+      <span id="day-mpesa-sales-count" style="display: none"></span>
+      <span id="day-till-sales" style="display: none"></span>
+      <span id="day-till-sales-count" style="display: none"></span>
+      <span id="day-total-in" style="display: none"></span>
+      <span id="day-injected" style="display: none"></span>
+      <span id="day-injected-desc" style="display: none"></span>
+      <span id="day-stock-purchased" style="display: none"></span>
+      <span id="day-stock-purchased-desc" style="display: none"></span>
+      <span id="day-expenses" style="display: none"></span>
+      <span id="day-expenses-desc" style="display: none"></span>
+      <span id="day-withdrawn" style="display: none"></span>
+      <span id="day-withdrawn-desc" style="display: none"></span>
+      <span id="day-total-out" style="display: none"></span>
+      <span id="day-cash-at-hand" style="display: none"></span>
+      <span id="day-mpesa-balance" style="display: none"></span>
+      <span id="day-net-flow" style="display: none"></span>
+      <span id="day-net-flow-row" style="display: none"></span>
+      <span id="day-sales-list" style="display: none"></span>
+      <span id="rc-results" style="display: none"></span>
+      <span id="rc-injected" style="display: none"></span>
+      <span id="rc-cash" style="display: none"></span>
+      <span id="rc-till" style="display: none"></span>
+      <span id="rc-mpesa" style="display: none"></span>
+      <span id="rc-expenses" style="display: none"></span>
+      <span id="rc-withdrawn" style="display: none"></span>
+      <!-- compat: these IDs exist in old state machine -->
+      <span id="day-state-opening" style="display: none"></span>
+      <span id="day-state-closing" style="display: none"></span>
+      <span id="day-state-reconciled" style="display: none"></span>
+      </div>
+    </div>
+    <!-- /page-day -->
+
+    <!-- ==============================================================
+     SHEET: DAY CLOSE SUMMARY  (id="day-summary-sheet")
+     ============================================================== -->
+    <div class="sheet-overlay" id="day-summary-sheet">
+      <div class="sheet" style="max-height: 90vh; overflow-y: auto">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">
+          <h2 class="sheet-title">Close day summary</h2>
+          <button type="button" class="icon-btn" data-click="cancelCloseDay()" aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </div>
+
+        <div
+          id="ds-verdict"
+          style="
+            border-radius: var(--radius-md);
+            padding: 16px 16px;
+            margin-bottom: 16px;
+            text-align: center;
+          "
+        ></div>
+
+        <div
+          style="
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            margin-bottom: 12px;
+          "
+        >
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Date</div>
+            <div class="sh-stat-val" id="ds-date" style="font-size: var(--text-xs)"></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Hours</div>
+            <div
+              class="sh-stat-val"
+              id="ds-time-range"
+              style="font-size: var(--text-xs)"
+            ></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Revenue</div>
+            <div class="sh-stat-val accent2" id="ds-revenue"></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Profit on sales</div>
+            <div class="sh-stat-val green" id="ds-profit"></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Profit after costs</div>
+            <div class="sh-stat-val" id="ds-profit-net"></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Margin</div>
+            <div class="sh-stat-val" id="ds-margin"></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Avg sale</div>
+            <div class="sh-stat-val" id="ds-avg-sale"></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Sales</div>
+            <div class="sh-stat-val" id="ds-sales"></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Items sold</div>
+            <div class="sh-stat-val" id="ds-items-sold"></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Custom price</div>
+            <div class="sh-stat-val" id="ds-custom-price"></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Purchases</div>
+            <div class="sh-stat-val" id="ds-purchases"></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Purchases value</div>
+            <div
+              class="sh-stat-val"
+              id="ds-purchases-val"
+              style="font-size: var(--text-xs)"
+            ></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Opening stock</div>
+            <div
+              class="sh-stat-val"
+              id="ds-opening-stock"
+              style="font-size: var(--text-xs)"
+            ></div>
+          </div>
+          <div class="sh-stat-box">
+            <div class="sh-stat-lbl">Closing stock</div>
+            <div
+              class="sh-stat-val"
+              id="ds-closing-stock"
+              style="font-size: var(--text-xs)"
+            ></div>
+          </div>
+        </div>
+
+        <!-- Stock movement bar -->
+        <div style="margin-bottom: 12px">
+          <div
+            style="
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              margin-bottom: 4px;
+            "
+          >
+            <span style="font-size: var(--text-xs); font-weight: 600; color: var(--on-surface-variant)"
+              >Stock moved</span
+            >
+            <span
+              id="ds-stock-pct-label"
+              style="font-size: var(--text-xs); font-weight: 600; color: var(--primary)"
+              >0%</span
+            >
+          </div>
+          <div
+            style="
+              height: 8px;
+              background: var(--surface-container);
+              border-radius: var(--radius-xs);
+              overflow: hidden;
+            "
+          >
+            <div
+              id="ds-stock-bar"
+              style="
+                height: 100%;
+                width: 0%;
+                background: var(--primary);
+                border-radius: var(--radius-xs);
+                transition: width 0.5s ease;
+              "
+            ></div>
+          </div>
+        </div>
+
+        <div id="ds-uncounted" class="card" role="status" hidden>
+          <h3 class="card-title" id="ds-uncounted-text"></h3>
+          <div class="form-field">
+            <label class="form-label" for="ds-uncounted-reason">Why close without counting now?</label>
+            <input id="ds-uncounted-reason" maxlength="120" autocomplete="off" />
+          </div>
+          <button type="button" class="btn" data-click="countBeforeClosing()">Count the money first</button>
+        </div>
+        <div id="ds-unfinished"></div>
+
+        <!-- Notes -->
+        <div style="margin-bottom: 16px">
+          <textarea
+            id="ds-notes"
+            rows="2"
+            placeholder="Notes for today (optional)..."
+            aria-label="Session notes"
+            style="
+              width: 100%;
+              padding: 12px 12px;
+              border: 1px solid var(--outline-variant);
+              border-radius: var(--radius-md);
+              font-size: var(--text-md);
+              font-family: var(--font);
+              background: var(--surface-container);
+              outline: none;
+              resize: none;
+              box-sizing: border-box;
+            "
+          ></textarea>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <button class="btn btn-danger-filled btn-block"
+            id="ds-confirm-btn"
+            data-click="confirmCloseDay()"
+          >
+            Confirm close day
+          </button>
+          <button type="button" class="btn btn-block" data-click="shareDaySummary()">
+            <i class="fa-brands fa-whatsapp" aria-hidden="true"></i> Send the summary on WhatsApp
+          </button>
+          <button class="btn btn-text btn-block"
+            id="ds-pause-btn"
+            data-click="cancelCloseDay()" style="display: none"
+          >
+            Cancel
+          </button>
+          <button
+            data-click="cancelCloseDay()"
+            style="
+              width: 100%;
+              padding: 12px;
+              background: transparent;
+              color: var(--on-surface-variant);
+              border: none;
+              font-size: var(--text-md);
+              cursor: pointer;
+              font-family: var(--font);
+            "
+          >
+            Cancel - keep day open
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- /day-summary-sheet -->
+
+    <div class="sheet-overlay" id="customer-sheet">
+      <div class="sheet app-form-sheet" role="dialog" aria-modal="true" aria-label="Customer">
+        <div class="sheet-handle"></div>
+        <button type="button" class="app-sheet-close" data-click="closeCustomer()" aria-label="Close">×</button>
+        <div id="customer-body"></div>
+      </div>
+    </div>
+    <div class="sheet-overlay" id="receipt-sheet">
+      <div class="sheet app-form-sheet" role="dialog" aria-modal="true" aria-label="Receipt">
+        <div class="sheet-handle"></div>
+        <button type="button" class="app-sheet-close" data-click="closeReceipt()" aria-label="Close">×</button>
+        <div id="receipt-body" class="receipt"></div>
+        <div class="app-sheet-actions no-print">
+          <button type="button" class="quick-sell-cancel" data-click="printReceipt()">Print</button>
+          <button type="button" class="quick-sell-submit" data-click="shareReceipt()">Send on WhatsApp</button>
+        </div>
+      </div>
+    </div>
+    <div class="sheet-overlay" id="refund-sheet">
+      <div class="sheet app-form-sheet" role="dialog" aria-modal="true" aria-label="Return">
+        <div class="sheet-handle"></div>
+        <button type="button" class="app-sheet-close" data-click="closeRefund()" aria-label="Close">×</button>
+        <h2>Return</h2>
+        <div id="refund-body"></div>
+      </div>
+    </div>
+    <div class="sheet-overlay" id="scan-sheet">
+      <div class="sheet app-form-sheet" role="dialog" aria-modal="true" aria-label="Scan a barcode">
+        <div class="sheet-handle"></div>
+        <button type="button" class="app-sheet-close" data-click="stopScan()" aria-label="Close">×</button>
+        <h2>Scan a barcode</h2>
+        <p class="settings-hint">Hold the code in front of the camera. The product goes into the cart.</p>
+        <video id="scan-video" playsinline muted></video>
+      </div>
+    </div>
+    <div class="sheet-overlay" id="pin-sheet">
+      <div class="sheet app-form-sheet" role="dialog" aria-modal="true" aria-label="Change PIN">
+        <div class="sheet-handle"></div>
+        <button type="button" class="app-sheet-close" data-click="closePinForm()" aria-label="Close">×</button>
+        <h2 id="pin-title">Change your PIN</h2>
+        <p class="settings-hint" id="pin-note" hidden></p>
+        <p class="settings-hint">Use 6 to 12 digits. Avoid birthdays and 123456.</p>
+        <label class="add-field" id="pin-current-field"><span class="add-label" id="pin-current-label">Your PIN now</span>
+          <input id="pin-current" class="add-input" type="password" inputmode="numeric" autocomplete="current-password" /></label>
+        <label class="add-field"><span class="add-label">New PIN</span>
+          <input id="pin-new" class="add-input" type="password" inputmode="numeric" autocomplete="new-password" /></label>
+        <label class="add-field"><span class="add-label">New PIN again</span>
+          <input id="pin-again" class="add-input" type="password" inputmode="numeric" autocomplete="new-password" /></label>
+        <p id="pin-error" class="quick-sell-error" role="alert"></p>
+        <button type="button" class="quick-sell-submit app-wide" data-click="savePinForm()">Save PIN</button>
+      </div>
+    </div>
+    <div class="sheet-overlay" id="stock-check-sheet">
+      <div class="sheet app-form-sheet" role="dialog" aria-modal="true" aria-label="Stock check">
+        <div class="sheet-handle"></div>
+        <button type="button" class="app-sheet-close" data-click="closeStockCheck()" aria-label="Close">×</button>
+        <h2>Stock check</h2>
+        <p id="stock-check-summary" class="settings-hint"></p>
+        <div id="stock-check-list"></div>
+        <button type="button" class="quick-sell-submit app-wide" data-click="saveStockCheck()">Save counts</button>
+      </div>
+    </div>
+
+
+    <!-- ── Saving overlay - circular progress ──────────────────────── -->
+    <div
+      id="saving-overlay"
+      style="
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        background: var(--scrim);
+        backdrop-filter: blur(3px);
+        align-items: center;
+        justify-content: center;
+      "
+    >
+      <div
+        style="
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 16px;
+        "
+      >
+        <svg id="saving-svg" width="80" height="80" viewBox="0 0 80 80">
+          <circle
+            cx="40"
+            cy="40"
+            r="34"
+            fill="none"
+            stroke="rgba(255,255,255,0.2)"
+            stroke-width="7"
+          />
+          <circle
+            id="saving-arc"
+            cx="40"
+            cy="40"
+            r="34"
+            fill="none"
+            stroke="#ffffff"
+            stroke-width="7"
+            stroke-linecap="round"
+            stroke-dasharray="213.6"
+            stroke-dashoffset="213.6"
+            transform="rotate(-90 40 40)"
+            style="transition: stroke-dashoffset 0.15s linear"
+          />
+        </svg>
+        <div
+          id="saving-label"
+          style="
+            color: var(--on-primary);
+            font-size: var(--text-md);
+            font-weight: 600;
+            font-family: var(--font);
+            letter-spacing: normal;
+          "
+        >
+          Saving...
+        </div>
+      </div>
+    </div>
+
+    <div id="sales-detail-sheet-mount"></div>
+
+    <div id="inventory-photo-import-mount"></div>
+
+    <script type="module" src="js/main.js?build=3d98d81207b7"></script>
+  </body>
+</html>
