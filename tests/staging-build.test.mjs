@@ -22,6 +22,10 @@ test("staging build gives app assets build-specific URLs", () => {
 
     const index = readFileSync(path.join(output, "index.html"), "utf8");
     const main = readFileSync(path.join(output, "js/main.js"), "utf8");
+    const shell = readFileSync(
+      path.join(output, "js/app/shell.js"),
+      "utf8",
+    );
     const features = readFileSync(
       path.join(output, "js/app/features.js"),
       "utf8",
@@ -38,6 +42,10 @@ test("staging build gives app assets build-specific URLs", () => {
     assert.match(
       features,
       new RegExp(`import "\\.\\./core/firebase-projects\\.js\\?build=${buildId}"`),
+    );
+    assert.match(
+      shell,
+      new RegExp(`fetchFragment\\("Inventory/stocklist\\.html\\?build=${buildId}"\\)`),
     );
   } finally {
     rmSync(output, { recursive: true, force: true });

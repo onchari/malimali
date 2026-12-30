@@ -67,6 +67,10 @@ for (const file of readdirSync(target, { recursive: true })) {
       /((?:\bfrom\s*|\bimport\s*(?:\(\s*)?)["'])(\.{1,2}\/[^"']+\.js)(["'])/g,
       (_match, before, specifier, after) =>
         before + addBuildQuery(specifier) + after,
+    ).replace(
+      /(\bfetchFragment\(\s*["'])([^"']+\.html)(["'])/g,
+      (_match, before, fragment, after) =>
+        before + addBuildQuery(fragment) + after,
     );
     if (stamped !== source) writeFileSync(fullPath, stamped);
   } else if (relative.endsWith(".html")) {
