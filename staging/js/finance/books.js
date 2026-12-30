@@ -1,14 +1,14 @@
 // Loads the books: every record that moves money or stock, as one list of
 // entries. Pages use this and never add up sales or money records themselves.
 
-import { money, todayDateStr } from "../core/format.js?build=01bb3a137a77";
-import { booksVersion, db } from "../db/connection.js?build=01bb3a137a77";
-import { commit } from "../db/commit.js?build=01bb3a137a77";
-import { dbAll } from "../db/store.js?build=01bb3a137a77";
-import { RECORD_STORE, getRecord, listRecords, putRecord } from "../records/store.js?build=01bb3a137a77";
-import { stockElsewhere } from "../records/transfers.js?build=01bb3a137a77";
-import { buildBusinessLedgerData } from "./ledger-data.js?build=01bb3a137a77";
-import { EXPENSE_TYPES } from "./ledger-config.js?build=01bb3a137a77";
+import { money, todayDateStr } from "../core/format.js?build=bd037c5a621a";
+import { booksVersion, db } from "../db/connection.js?build=bd037c5a621a";
+import { commit } from "../db/commit.js?build=bd037c5a621a";
+import { dbAll } from "../db/store.js?build=bd037c5a621a";
+import { RECORD_STORE, getRecord, listRecords, putRecord } from "../records/store.js?build=bd037c5a621a";
+import { stockElsewhere } from "../records/transfers.js?build=bd037c5a621a";
+import { buildBusinessLedgerData } from "./ledger-data.js?build=bd037c5a621a";
+import { EXPENSE_TYPES } from "./ledger-config.js?build=bd037c5a621a";
 
 export const START_ID = "rec:bookstart:stock";
 

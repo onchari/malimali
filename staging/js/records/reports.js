@@ -1,19 +1,19 @@
 // Reports. Each one adds up existing records for the chosen dates; nothing here
 // is stored.
 
-import { escapeHtml, fmt, fmtN, money, todayDateStr } from "../core/format.js?build=01bb3a137a77";
-import { dbAll } from "../db/store.js?build=01bb3a137a77";
-import { renderDataTable, tableDate, tablePeriod } from "../ui/data-table.js?build=01bb3a137a77";
-import { LOW_STOCK_LEVEL } from "../inventory/catalog-state.js?build=01bb3a137a77";
-import { _historySaleDate } from "../sales/history-range.js?build=01bb3a137a77";
-import { _saleProfit, _saleQuantity, countSales } from "../sales/sale-values.js?build=01bb3a137a77";
-import { loadCustomers } from "../customers/accounts.js?build=01bb3a137a77";
-import { loadInvoices, renderInvoices } from "./invoices.js?build=01bb3a137a77";
-import { loadProducts } from "./products.js?build=01bb3a137a77";
-import { listRecords } from "./store.js?build=01bb3a137a77";
-import { landedLines, loadPurchases } from "./purchase-model.js?build=01bb3a137a77";
-import { statusBadge } from "./purchases.js?build=01bb3a137a77";
-import { showModule } from "./pages.js?build=01bb3a137a77";
+import { escapeHtml, fmt, fmtN, money, todayDateStr } from "../core/format.js?build=bd037c5a621a";
+import { dbAll } from "../db/store.js?build=bd037c5a621a";
+import { renderDataTable, tableDate, tablePeriod } from "../ui/data-table.js?build=bd037c5a621a";
+import { LOW_STOCK_LEVEL } from "../inventory/catalog-state.js?build=bd037c5a621a";
+import { _historySaleDate } from "../sales/history-range.js?build=bd037c5a621a";
+import { _saleProfit, _saleQuantity, countSales } from "../sales/sale-values.js?build=bd037c5a621a";
+import { loadCustomers } from "../customers/accounts.js?build=bd037c5a621a";
+import { loadInvoices, renderInvoices } from "./invoices.js?build=bd037c5a621a";
+import { loadProducts } from "./products.js?build=bd037c5a621a";
+import { listRecords } from "./store.js?build=bd037c5a621a";
+import { landedLines, loadPurchases } from "./purchase-model.js?build=bd037c5a621a";
+import { statusBadge } from "./purchases.js?build=bd037c5a621a";
+import { showModule } from "./pages.js?build=bd037c5a621a";
 
 const inPeriod = (date, { from, to }) => date >= from && date <= to;
 const nameCell = (row) => `<strong>${escapeHtml(row.name)}</strong>`;

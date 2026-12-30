@@ -1,15 +1,15 @@
 // Reads and saves the footwear part of the add-item form.
 
-import { readItemExtras } from "./item-extras.js?build=01bb3a137a77";
-import { money } from "../core/format.js?build=01bb3a137a77";
-import { UI, toast } from "../ui/dom.js?build=01bb3a137a77";
-import { Validate } from "../ui/validation.js?build=01bb3a137a77";
-import { setItemPhoto } from "../photos/photo-store.js?build=01bb3a137a77";
-import { agreeToReceive } from "./stock-questions.js?build=01bb3a137a77";
-import { saveFootwear } from "./stock-transactions.js?build=01bb3a137a77";
-import { readProductNotes, readStockSource } from "./item-form.js?build=01bb3a137a77";
-import { _addFormPhotoData } from "./item-photo.js?build=01bb3a137a77";
-import { _shoeState, getShoeSizeRange } from "./shoe-form.js?build=01bb3a137a77";
+import { readItemExtras } from "./item-extras.js?build=bd037c5a621a";
+import { money } from "../core/format.js?build=bd037c5a621a";
+import { UI, toast } from "../ui/dom.js?build=bd037c5a621a";
+import { Validate } from "../ui/validation.js?build=bd037c5a621a";
+import { setItemPhoto } from "../photos/photo-store.js?build=bd037c5a621a";
+import { agreeToReceive } from "./stock-questions.js?build=bd037c5a621a";
+import { saveFootwear } from "./stock-transactions.js?build=bd037c5a621a";
+import { readProductNotes, readStockSource } from "./item-form.js?build=bd037c5a621a";
+import { _addFormPhotoData } from "./item-photo.js?build=bd037c5a621a";
+import { _shoeState, getShoeSizeRange } from "./shoe-form.js?build=bd037c5a621a";
 
 export async function saveShoeItems(baseCode, baseName, type) {
   const productNotes = readProductNotes();

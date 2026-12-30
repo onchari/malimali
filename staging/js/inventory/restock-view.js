@@ -1,21 +1,21 @@
 // Restock mode of the item form.
 
-import { fmt } from "../core/format.js?build=01bb3a137a77";
-import { UI } from "../ui/dom.js?build=01bb3a137a77";
-import { getTypeObj } from "./category-tree.js?build=01bb3a137a77";
+import { fmt } from "../core/format.js?build=bd037c5a621a";
+import { UI } from "../ui/dom.js?build=bd037c5a621a";
+import { getTypeObj } from "./category-tree.js?build=bd037c5a621a";
 import {
   onTypeChange,
   setAddFormSubtitle,
   setSaveBtnLabel,
   renderStockSource,
-} from "./item-form.js?build=01bb3a137a77";
+} from "./item-form.js?build=bd037c5a621a";
 import {
   _isFootwearAddFormActive,
   _shoeState,
   renderShoeSizeButtons,
   setShoeMode,
   showShoePricingPanel,
-} from "./shoe-form.js?build=01bb3a137a77";
+} from "./shoe-form.js?build=bd037c5a621a";
 
 export function hideRestockBanner() {
   const banner = document.getElementById("restock-mode-banner");

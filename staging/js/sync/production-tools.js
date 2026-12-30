@@ -1,26 +1,26 @@
 // A one-time change to all items of the live shop. No tool copies data between
 // Production and Staging.
 
-import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
-import { _syncUuid } from "../db/sync-clock.js?build=01bb3a137a77";
-import { dbAll, dbPut } from "../db/store.js?build=01bb3a137a77";
-import { toast } from "../ui/dom.js?build=01bb3a137a77";
-import { _overlay } from "../ui/saving-overlay.js?build=01bb3a137a77";
-import { updateHeader } from "../ui/refresh.js?build=01bb3a137a77";
+import { askYesNo } from "../ui/ask.js?build=bd037c5a621a";
+import { _syncUuid } from "../db/sync-clock.js?build=bd037c5a621a";
+import { dbAll, dbPut } from "../db/store.js?build=bd037c5a621a";
+import { toast } from "../ui/dom.js?build=bd037c5a621a";
+import { _overlay } from "../ui/saving-overlay.js?build=bd037c5a621a";
+import { updateHeader } from "../ui/refresh.js?build=bd037c5a621a";
 import {
   allItems,
   setAllItems,
   activeItems,
-} from "../inventory/catalog-state.js?build=01bb3a137a77";
-import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=01bb3a137a77";
-import { renderList } from "../inventory/stock-list.js?build=01bb3a137a77";
-import { renderDashboard } from "../reports/dashboard.js?build=01bb3a137a77";
-import { fbDb, fbReady } from "./state.js?build=01bb3a137a77";
-import { getFirebaseEnv } from "../core/app-environment.js?build=01bb3a137a77";
-import { _authoritativeCopy, _tombstoneFor } from "./environment.js?build=01bb3a137a77";
-import { forcePushToFirebase } from "./push.js?build=01bb3a137a77";
-import { pullFromFirebase } from "./pull.js?build=01bb3a137a77";
-import { currentUser } from "../auth/session.js?build=01bb3a137a77";
+} from "../inventory/catalog-state.js?build=bd037c5a621a";
+import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=bd037c5a621a";
+import { renderList } from "../inventory/stock-list.js?build=bd037c5a621a";
+import { renderDashboard } from "../reports/dashboard.js?build=bd037c5a621a";
+import { fbDb, fbReady } from "./state.js?build=bd037c5a621a";
+import { getFirebaseEnv } from "../core/app-environment.js?build=bd037c5a621a";
+import { _authoritativeCopy, _tombstoneFor } from "./environment.js?build=bd037c5a621a";
+import { forcePushToFirebase } from "./push.js?build=bd037c5a621a";
+import { pullFromFirebase } from "./pull.js?build=bd037c5a621a";
+import { currentUser } from "../auth/session.js?build=bd037c5a621a";
 
 export async function setAllProductionItemsUntracked() {
   if (!currentUser || currentUser.role !== "super") {

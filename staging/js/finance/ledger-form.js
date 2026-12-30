@@ -1,11 +1,11 @@
 // Ledger entry form.
 
-import { activeItems } from "../inventory/catalog-state.js?build=01bb3a137a77";
-import { escapeHtml, todayDateStr } from "../core/format.js?build=01bb3a137a77";
-import { dbAll, dbGet } from "../db/store.js?build=01bb3a137a77";
-import { toast } from "../ui/dom.js?build=01bb3a137a77";
-import { BUSINESS_LEDGER_STOCK_TYPES } from "./ledger-config.js?build=01bb3a137a77";
-import { paySupplier } from "../records/supplier-payments.js?build=01bb3a137a77";
+import { activeItems } from "../inventory/catalog-state.js?build=bd037c5a621a";
+import { escapeHtml, todayDateStr } from "../core/format.js?build=bd037c5a621a";
+import { dbAll, dbGet } from "../db/store.js?build=bd037c5a621a";
+import { toast } from "../ui/dom.js?build=bd037c5a621a";
+import { BUSINESS_LEDGER_STOCK_TYPES } from "./ledger-config.js?build=bd037c5a621a";
+import { paySupplier } from "../records/supplier-payments.js?build=bd037c5a621a";
 
 const TYPE_HINTS = {
   stock_purchase: "Only for goods you do not count. For counted stock use More, New purchase, or Restock on the item, so the pieces are added too.",

@@ -1,12 +1,12 @@
 // Low-stock and out-of-stock monitor.
 
-import { activeItems } from "./catalog-state.js?build=01bb3a137a77";
-import { escapeHtml, fmt } from "../core/format.js?build=01bb3a137a77";
-import { can } from "../auth/access.js?build=01bb3a137a77";
-import { db } from "../db/connection.js?build=01bb3a137a77";
-import { dbAll } from "../db/store.js?build=01bb3a137a77";
-import { enrichShoeItems } from "./shoe-sizes.js?build=01bb3a137a77";
-import { loadStockQuantities, sizesOfItem } from "./stock-ledger.js?build=01bb3a137a77";
+import { activeItems } from "./catalog-state.js?build=bd037c5a621a";
+import { escapeHtml, fmt } from "../core/format.js?build=bd037c5a621a";
+import { can } from "../auth/access.js?build=bd037c5a621a";
+import { db } from "../db/connection.js?build=bd037c5a621a";
+import { dbAll } from "../db/store.js?build=bd037c5a621a";
+import { enrichShoeItems } from "./shoe-sizes.js?build=bd037c5a621a";
+import { loadStockQuantities, sizesOfItem } from "./stock-ledger.js?build=bd037c5a621a";
 
 async function getStockMonitorRows() {
   const items = await activeItems();

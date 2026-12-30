@@ -1,23 +1,23 @@
 // Restocks and edits footwear sizes.
 
-import { requirePermission } from "../auth/access.js?build=01bb3a137a77";
-import { once } from "../ui/once.js?build=01bb3a137a77";
-import { sizesOfItem } from "./stock-ledger.js?build=01bb3a137a77";
-import { dbAll, dbGet } from "../db/store.js?build=01bb3a137a77";
-import { UI, toast } from "../ui/dom.js?build=01bb3a137a77";
-import { Validate } from "../ui/validation.js?build=01bb3a137a77";
-import { updateHeader } from "../ui/refresh.js?build=01bb3a137a77";
-import { showPage } from "../ui/navigation.js?build=01bb3a137a77";
-import { allItems, setAllItems, activeItems } from "./catalog-state.js?build=01bb3a137a77";
+import { requirePermission } from "../auth/access.js?build=bd037c5a621a";
+import { once } from "../ui/once.js?build=bd037c5a621a";
+import { sizesOfItem } from "./stock-ledger.js?build=bd037c5a621a";
+import { dbAll, dbGet } from "../db/store.js?build=bd037c5a621a";
+import { UI, toast } from "../ui/dom.js?build=bd037c5a621a";
+import { Validate } from "../ui/validation.js?build=bd037c5a621a";
+import { updateHeader } from "../ui/refresh.js?build=bd037c5a621a";
+import { showPage } from "../ui/navigation.js?build=bd037c5a621a";
+import { allItems, setAllItems, activeItems } from "./catalog-state.js?build=bd037c5a621a";
 import {
   enrichShoeItems,
   ensureShoeSizeRecord,
   findShoeSizeRecord,
   getShoeSizes,
-} from "./shoe-sizes.js?build=01bb3a137a77";
-import { agreeToReceive } from "./stock-questions.js?build=01bb3a137a77";
-import { receiveStock, STOCK_SOURCES } from "./stock-transactions.js?build=01bb3a137a77";
-import { setAddFormType, setAddTypeLocked } from "./category-picker.js?build=01bb3a137a77";
+} from "./shoe-sizes.js?build=bd037c5a621a";
+import { agreeToReceive } from "./stock-questions.js?build=bd037c5a621a";
+import { receiveStock, STOCK_SOURCES } from "./stock-transactions.js?build=bd037c5a621a";
+import { setAddFormType, setAddTypeLocked } from "./category-picker.js?build=bd037c5a621a";
 import {
   _bulkShoeRestock,
   _preloadShoeCode,
@@ -25,16 +25,16 @@ import {
   setPreloadShoeCode,
   setShoeCollectionRestockItemId,
   setEditShownQty,
-} from "./form-state.js?build=01bb3a137a77";
+} from "./form-state.js?build=bd037c5a621a";
 import {
   onTypeChange,
   setSaveBtnLabel,
   updateProfitPreview,
   renderStockSource,
-} from "./item-form.js?build=01bb3a137a77";
-import { renderList } from "./stock-list.js?build=01bb3a137a77";
-import { closeSheet, openSheet } from "./item-detail.js?build=01bb3a137a77";
-import { showRestockView } from "./restock-view.js?build=01bb3a137a77";
+} from "./item-form.js?build=bd037c5a621a";
+import { renderList } from "./stock-list.js?build=bd037c5a621a";
+import { closeSheet, openSheet } from "./item-detail.js?build=bd037c5a621a";
+import { showRestockView } from "./restock-view.js?build=bd037c5a621a";
 import {
   _shoeState,
   getShoeSizeRange,
@@ -44,8 +44,8 @@ import {
   renderShoeSummary,
   showShoePricingPanel,
   updateShoeCollectiveSummary,
-} from "./shoe-form.js?build=01bb3a137a77";
-import { renderDashboard } from "../reports/dashboard.js?build=01bb3a137a77";
+} from "./shoe-form.js?build=bd037c5a621a";
+import { renderDashboard } from "../reports/dashboard.js?build=bd037c5a621a";
 
 export async function preloadShoeSizesForAdd(code) {
   if (!code || !isAddFormFootwearContext()) return;

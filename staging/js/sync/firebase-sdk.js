@@ -1,6 +1,6 @@
 // Loads the Firebase SDK from its CDN. It is a separate entry point so the app
 // still starts offline when the CDN cannot be reached.
-import { countCloudUse } from "./usage.js?build=01bb3a137a77";
+import { countCloudUse } from "./usage.js?build=bd037c5a621a";
 import {
   initializeApp,
   getApp,

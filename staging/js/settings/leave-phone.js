@@ -1,19 +1,19 @@
 // Takes the shop off a phone that is sold, given back or used by someone who
 // left. Signing out alone keeps the records on the phone for the next person.
 
-import { KEY_LEFT } from "../core/config.js?build=01bb3a137a77";
-import { currentUser } from "../auth/session.js?build=01bb3a137a77";
-import { closeProfileSheet } from "../auth/user-menu.js?build=01bb3a137a77";
-import { DB_NAME, db } from "../db/connection.js?build=01bb3a137a77";
-import { askManager } from "../sales/approval.js?build=01bb3a137a77";
-import { cloudUser, signOutOfCloud } from "../sync/cloud-account.js?build=01bb3a137a77";
-import { stopLive } from "../sync/live.js?build=01bb3a137a77";
-import { stopSyncTimers } from "../sync/triggers.js?build=01bb3a137a77";
-import { confirmByTyping } from "../ui/form-sheet.js?build=01bb3a137a77";
-import { once } from "../ui/once.js?build=01bb3a137a77";
-import { toast } from "../ui/dom.js?build=01bb3a137a77";
-import { mayEmptyPhone } from "./data-reset.js?build=01bb3a137a77";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=01bb3a137a77";
+import { KEY_LEFT } from "../core/config.js?build=bd037c5a621a";
+import { currentUser } from "../auth/session.js?build=bd037c5a621a";
+import { closeProfileSheet } from "../auth/user-menu.js?build=bd037c5a621a";
+import { DB_NAME, db } from "../db/connection.js?build=bd037c5a621a";
+import { askManager } from "../sales/approval.js?build=bd037c5a621a";
+import { cloudUser, signOutOfCloud } from "../sync/cloud-account.js?build=bd037c5a621a";
+import { stopLive } from "../sync/live.js?build=bd037c5a621a";
+import { stopSyncTimers } from "../sync/triggers.js?build=bd037c5a621a";
+import { confirmByTyping } from "../ui/form-sheet.js?build=bd037c5a621a";
+import { once } from "../ui/once.js?build=bd037c5a621a";
+import { toast } from "../ui/dom.js?build=bd037c5a621a";
+import { mayEmptyPhone } from "./data-reset.js?build=bd037c5a621a";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=bd037c5a621a";
 
 const deleteDatabase = (name) =>
   new Promise((resolve, reject) => {

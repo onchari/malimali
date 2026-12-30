@@ -1,15 +1,15 @@
 // Sales grouped by receipt, with what was paid and what is still owed, and the
 // list of refunds.
 
-import { escapeHtml, fmtTime, money } from "../core/format.js?build=01bb3a137a77";
-import { dbAll } from "../db/store.js?build=01bb3a137a77";
-import { can } from "../auth/access.js?build=01bb3a137a77";
-import { renderDataTable, tableDate } from "../ui/data-table.js?build=01bb3a137a77";
-import { allBalances, salePayments } from "../customers/balances.js?build=01bb3a137a77";
-import { PAYMENT_METHODS } from "../sales/payment-fields.js?build=01bb3a137a77";
-import { _historySaleDate } from "../sales/history-range.js?build=01bb3a137a77";
-import { _saleQuantity, receiptNumber } from "../sales/sale-values.js?build=01bb3a137a77";
-import { statusBadge } from "./purchases.js?build=01bb3a137a77";
+import { escapeHtml, fmtTime, money } from "../core/format.js?build=bd037c5a621a";
+import { dbAll } from "../db/store.js?build=bd037c5a621a";
+import { can } from "../auth/access.js?build=bd037c5a621a";
+import { renderDataTable, tableDate } from "../ui/data-table.js?build=bd037c5a621a";
+import { allBalances, salePayments } from "../customers/balances.js?build=bd037c5a621a";
+import { PAYMENT_METHODS } from "../sales/payment-fields.js?build=bd037c5a621a";
+import { _historySaleDate } from "../sales/history-range.js?build=bd037c5a621a";
+import { _saleQuantity, receiptNumber } from "../sales/sale-values.js?build=bd037c5a621a";
+import { statusBadge } from "./purchases.js?build=bd037c5a621a";
 
 /**
  * One row per receipt. Customers pay their account, not one receipt, so their

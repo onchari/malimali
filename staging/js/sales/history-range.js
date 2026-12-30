@@ -1,6 +1,6 @@
 // Date ranges and labels for sales history.
 
-import { fmtN, kenyaDate } from "../core/format.js?build=01bb3a137a77";
+import { fmtN, kenyaDate } from "../core/format.js?build=bd037c5a621a";
 
 export function _historyDateOffset(today, offsetDays) {
   const [year, month, day] = today.split("-").map(Number);

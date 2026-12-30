@@ -1,11 +1,11 @@
 // One product of the stock list: its table row on the Inventory page and its
 // tile on the Sales page.
 
-import { amountText, escapeHtml, fmtN, jsArg } from "../core/format.js?build=01bb3a137a77";
-import { getItemPhoto } from "../photos/photo-store.js?build=01bb3a137a77";
-import { LOW_STOCK_LEVEL } from "./catalog-state.js?build=01bb3a137a77";
-import { getTypeObj } from "./category-tree.js?build=01bb3a137a77";
-import { sizesOfItem } from "./stock-ledger.js?build=01bb3a137a77";
+import { amountText, escapeHtml, fmtN, jsArg } from "../core/format.js?build=bd037c5a621a";
+import { getItemPhoto } from "../photos/photo-store.js?build=bd037c5a621a";
+import { LOW_STOCK_LEVEL } from "./catalog-state.js?build=bd037c5a621a";
+import { getTypeObj } from "./category-tree.js?build=bd037c5a621a";
+import { sizesOfItem } from "./stock-ledger.js?build=bd037c5a621a";
 
 const getStockState = (quantity, isRecord, item) => {
   if (isRecord) return { label: "Record", className: "record" };

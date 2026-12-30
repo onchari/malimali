@@ -1,23 +1,23 @@
 // The add and edit item form.
 
-import { showItemExtras } from "./item-extras.js?build=01bb3a137a77";
-import { CHANGE_REASONS, STOCK_SOURCES } from "./stock-transactions.js?build=01bb3a137a77";
-import { readableStockQty } from "./stock-ledger.js?build=01bb3a137a77";
-import { escapeHtml, fmt } from "../core/format.js?build=01bb3a137a77";
-import { dbGet } from "../db/store.js?build=01bb3a137a77";
-import { UI, toast } from "../ui/dom.js?build=01bb3a137a77";
-import { Validate } from "../ui/validation.js?build=01bb3a137a77";
-import { showPage } from "../ui/navigation.js?build=01bb3a137a77";
-import { getItemPhoto } from "../photos/photo-store.js?build=01bb3a137a77";
-import { types } from "./catalog-state.js?build=01bb3a137a77";
-import { isCategoryActive } from "./category-tree.js?build=01bb3a137a77";
+import { showItemExtras } from "./item-extras.js?build=bd037c5a621a";
+import { CHANGE_REASONS, STOCK_SOURCES } from "./stock-transactions.js?build=bd037c5a621a";
+import { readableStockQty } from "./stock-ledger.js?build=bd037c5a621a";
+import { escapeHtml, fmt } from "../core/format.js?build=bd037c5a621a";
+import { dbGet } from "../db/store.js?build=bd037c5a621a";
+import { UI, toast } from "../ui/dom.js?build=bd037c5a621a";
+import { Validate } from "../ui/validation.js?build=bd037c5a621a";
+import { showPage } from "../ui/navigation.js?build=bd037c5a621a";
+import { getItemPhoto } from "../photos/photo-store.js?build=bd037c5a621a";
+import { types } from "./catalog-state.js?build=bd037c5a621a";
+import { isCategoryActive } from "./category-tree.js?build=bd037c5a621a";
 import {
   ensureShoeSizeRecord,
   findShoeSizeRecord,
   getShoeSizes,
-} from "./shoe-sizes.js?build=01bb3a137a77";
-import { setAddFormType, setAddTypeLocked } from "./category-picker.js?build=01bb3a137a77";
-import { showInventoryTab } from "./navigation.js?build=01bb3a137a77";
+} from "./shoe-sizes.js?build=bd037c5a621a";
+import { setAddFormType, setAddTypeLocked } from "./category-picker.js?build=bd037c5a621a";
+import { showInventoryTab } from "./navigation.js?build=bd037c5a621a";
 import {
   _addFormIsRecord,
   _addFormWasFootwear,
@@ -28,26 +28,26 @@ import {
   setPreloadShoeCode,
   setShoeCollectionRestockItemId,
   setEditShownQty,
-} from "./form-state.js?build=01bb3a137a77";
-import { clearCodeMatchSelect, hideCodeDropdown } from "./code-lookup.js?build=01bb3a137a77";
+} from "./form-state.js?build=bd037c5a621a";
+import { clearCodeMatchSelect, hideCodeDropdown } from "./code-lookup.js?build=bd037c5a621a";
 import {
   setActiveTrackingFilter,
   setActiveTypeFilter,
-} from "./stock-filters.js?build=01bb3a137a77";
-import { closeSheet, currentDetailId, openSheet } from "./item-detail.js?build=01bb3a137a77";
-import { applyAddFormPhotoPreview, clearAddFormPhoto } from "./item-photo.js?build=01bb3a137a77";
-import { renderItemUnitOptions } from "./item-units.js?build=01bb3a137a77";
+} from "./stock-filters.js?build=bd037c5a621a";
+import { closeSheet, currentDetailId, openSheet } from "./item-detail.js?build=bd037c5a621a";
+import { applyAddFormPhotoPreview, clearAddFormPhoto } from "./item-photo.js?build=bd037c5a621a";
+import { renderItemUnitOptions } from "./item-units.js?build=bd037c5a621a";
 import {
   hideRestockView,
   resetShoeUiPanels,
   hideRestockBanner,
-} from "./restock-view.js?build=01bb3a137a77";
+} from "./restock-view.js?build=bd037c5a621a";
 import {
   _shoeState,
   applyAddFormFootwearUI,
   isAddFormFootwearContext,
-} from "./shoe-form.js?build=01bb3a137a77";
-import { setWishStockingFromId } from "../wishlist/state.js?build=01bb3a137a77";
+} from "./shoe-form.js?build=bd037c5a621a";
+import { setWishStockingFromId } from "../wishlist/state.js?build=bd037c5a621a";
 
 export function parsePriceInput(value) {
   const raw = String(value ?? "").trim();

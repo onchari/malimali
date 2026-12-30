@@ -1,25 +1,25 @@
 // Pages about sales that already happened: credit still to be paid, the history
 // of voids, edits and approvals, and what each person sold and took in cash.
 
-import { escapeHtml, fmt, fmtTime, kenyaDate, money, todayDateStr, jsArg } from "../core/format.js?build=01bb3a137a77";
-import { commit } from "../db/commit.js?build=01bb3a137a77";
-import { dbAll } from "../db/store.js?build=01bb3a137a77";
-import { toast } from "../ui/dom.js?build=01bb3a137a77";
-import { showFormSheet } from "../ui/form-sheet.js?build=01bb3a137a77";
-import { renderDataTable, tableDate, tablePeriod } from "../ui/data-table.js?build=01bb3a137a77";
-import { requirePermission } from "../auth/access.js?build=01bb3a137a77";
-import { USERS } from "../auth/users.js?build=01bb3a137a77";
-import { salePayments, txnAmount } from "../customers/balances.js?build=01bb3a137a77";
-import { businessDetails } from "../settings/business.js?build=01bb3a137a77";
-import { PAYMENT_METHODS } from "../sales/payment-fields.js?build=01bb3a137a77";
-import { payHereLine } from "../sales/receipt.js?build=01bb3a137a77";
-import { _historySaleDate } from "../sales/history-range.js?build=01bb3a137a77";
-import { entryDate } from "../finance/ledger-model.js?build=01bb3a137a77";
-import { setDueDate } from "../sales/transactions.js?build=01bb3a137a77";
-import { debtWithoutInvoice, loadInvoices } from "./invoices.js?build=01bb3a137a77";
-import { statusBadge } from "./purchases.js?build=01bb3a137a77";
-import { RECORD_STORE, listRecords, putRecord } from "./store.js?build=01bb3a137a77";
-import { showModule } from "./pages.js?build=01bb3a137a77";
+import { escapeHtml, fmt, fmtTime, kenyaDate, money, todayDateStr, jsArg } from "../core/format.js?build=bd037c5a621a";
+import { commit } from "../db/commit.js?build=bd037c5a621a";
+import { dbAll } from "../db/store.js?build=bd037c5a621a";
+import { toast } from "../ui/dom.js?build=bd037c5a621a";
+import { showFormSheet } from "../ui/form-sheet.js?build=bd037c5a621a";
+import { renderDataTable, tableDate, tablePeriod } from "../ui/data-table.js?build=bd037c5a621a";
+import { requirePermission } from "../auth/access.js?build=bd037c5a621a";
+import { USERS } from "../auth/users.js?build=bd037c5a621a";
+import { salePayments, txnAmount } from "../customers/balances.js?build=bd037c5a621a";
+import { businessDetails } from "../settings/business.js?build=bd037c5a621a";
+import { PAYMENT_METHODS } from "../sales/payment-fields.js?build=bd037c5a621a";
+import { payHereLine } from "../sales/receipt.js?build=bd037c5a621a";
+import { _historySaleDate } from "../sales/history-range.js?build=bd037c5a621a";
+import { entryDate } from "../finance/ledger-model.js?build=bd037c5a621a";
+import { setDueDate } from "../sales/transactions.js?build=bd037c5a621a";
+import { debtWithoutInvoice, loadInvoices } from "./invoices.js?build=bd037c5a621a";
+import { statusBadge } from "./purchases.js?build=bd037c5a621a";
+import { RECORD_STORE, listRecords, putRecord } from "./store.js?build=bd037c5a621a";
+import { showModule } from "./pages.js?build=bd037c5a621a";
 
 export const personName = (username) => USERS.find((user) => user.username === username)?.name || username || "";
 const sinceDue = (date) => Math.round((Date.parse(todayDateStr()) - Date.parse(date)) / 86400000);
