@@ -106,6 +106,36 @@ const steps = {
     await pause();
     assert.equal(await isOpen("receipt-sheet"), false);
   },
+  async "Inventory and Sales can choose list or card views independently"() {
+    await inApp(() => {
+      showPage("inventory");
+      showInventoryTab("stock");
+    });
+    const inventory = page.locator("#inventory-stock-slot [data-stocklist]");
+    await inventory.locator('[data-stocklist-view="list"][aria-pressed="true"]').waitFor();
+    await inventory.locator('[data-stocklist-view="cards"]').click();
+    await inventory.locator(".inventory-stock-table-wrap.is-cards").waitFor();
+
+    await inApp(() => {
+      showPage("sell");
+      showSalesTab("sell");
+    });
+    const sales = page.locator("[data-stocklist-sales]");
+    await sales.locator('[data-stocklist-view="cards"][aria-pressed="true"]').waitFor();
+    await sales.locator('[data-stocklist-view="list"]').click();
+    await sales.locator(".pos-grid.is-list").waitFor();
+
+    await inApp(() => {
+      showPage("inventory");
+      showInventoryTab("stock");
+    });
+    await inventory.locator('[data-stocklist-view="cards"][aria-pressed="true"]').waitFor();
+    await inApp(() => {
+      showPage("sell");
+      showSalesTab("sell");
+    });
+    await sales.locator('[data-stocklist-view="list"][aria-pressed="true"]').waitFor();
+  },
   async "Back closes a sheet first, then goes to the page before"() {
     await inApp(() => showPage("inventory"));
     await pause();
