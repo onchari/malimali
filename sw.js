@@ -7,7 +7,7 @@
 //
 // CACHE_VERSION and APP_FILES are maintained by: node scripts/release.mjs
 
-const CACHE_VERSION = "2026.12.30.02";
+const CACHE_VERSION = "2026.12.30.03";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
@@ -63,6 +63,7 @@ const APP_FILES = [
   "./fonts/inter-latin.woff2",
   "./js/app/bootstrap.js",
   "./js/app/dom-init.js",
+  "./js/app/error-handler.js",
   "./js/app/error-log.js",
   "./js/app/features.js",
   "./js/app/shell.js",
@@ -103,6 +104,7 @@ const APP_FILES = [
   "./js/db/sync-clock.js",
   "./js/finance/ask-money.js",
   "./js/finance/books.js",
+  "./js/finance/day-cash-flow.js",
   "./js/finance/ledger-cards.js",
   "./js/finance/ledger-config.js",
   "./js/finance/ledger-data.js",
@@ -261,6 +263,7 @@ const APP_FILES = [
   "./js/ui/refresh.js",
   "./js/ui/saving-overlay.js",
   "./js/ui/screenshot-import.js",
+  "./js/ui/sheet-backdrops.js",
   "./js/ui/sheets.js",
   "./js/ui/splash.js",
   "./js/ui/theme.js",
@@ -269,12 +272,14 @@ const APP_FILES = [
   "./js/wishlist/form.js",
   "./js/wishlist/page.js",
   "./js/wishlist/photo-import.js",
+  "./js/wishlist/photo.js",
   "./js/wishlist/purchase-budget.js",
   "./js/wishlist/purchase-list.js",
   "./js/wishlist/restock.js",
   "./js/wishlist/saved-lists-panel.js",
   "./js/wishlist/saved-lists-share.js",
   "./js/wishlist/saved-lists.js",
+  "./js/wishlist/screenshot-import.js",
   "./js/wishlist/selection.js",
   "./js/wishlist/state.js",
   "./js/wishlist/suppliers.js",

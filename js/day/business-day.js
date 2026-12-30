@@ -400,10 +400,11 @@ window.countBeforeClosing = () => {
 };
 
 /** Leave the summary without closing the day. */
-window.cancelCloseDay = () => {
+export function cancelCloseDay() {
   document.getElementById("day-summary-sheet").classList.remove("open");
   renderDayState();
-};
+}
+window.cancelCloseDay = cancelCloseDay;
 
 // ── CONFIRM CLOSE ────────────────────────────────────────────────────
 export const confirmCloseDay = once(async function () {

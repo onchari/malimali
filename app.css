@@ -3418,9 +3418,8 @@ body:is([data-firebase-env="development"], [data-firebase-env="staging"], [data-
     flex-shrink: 1;
   }
 }
-body[data-firebase-env="development"]::before,
-body[data-firebase-env="staging"]::before,
-body[data-local-host="true"]::before {
+body[data-firebase-env="development"]:not([data-local-host="true"])::before,
+body[data-firebase-env="staging"]::before {
   position: fixed;
   top: 0;
   left: 0;
@@ -3433,7 +3432,7 @@ body[data-local-host="true"]::before {
   letter-spacing: normal;
   padding: 4px 0;
 }
-body[data-firebase-env="development"]::before {
+body[data-firebase-env="development"]:not([data-local-host="true"])::before {
   content: "DEVELOPMENT";
   background: var(--warning);
   color: var(--surface);
@@ -3442,33 +3441,6 @@ body[data-firebase-env="staging"]::before {
   content: "STAGING";
   background: var(--info);
   color: var(--on-primary);
-}
-body[data-local-host="true"]::before {
-  content: "LOCALHOST";
-  background: var(--warning);
-  color: var(--surface);
-}
-body[data-firebase-env="development"] #dev-regression-link {
-  display: block;
-}
-#dev-regression-link {
-  display: none;
-  position: fixed;
-  top: 0;
-  right: 8px;
-  z-index: 10000;
-  padding: 4px 8px;
-  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-  background: var(--warning);
-  color: var(--on-primary);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  line-height: 1.2;
-  text-decoration: none;
-}
-#dev-regression-link:focus-visible {
-  outline: 2px solid var(--outline-variant);
-  outline-offset: -3px;
 }
 .upgrade-recovery-heading {
   font-size: var(--text-xs);

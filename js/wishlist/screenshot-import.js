@@ -13,7 +13,7 @@ import {
   updateWishPhotoPreview,
 } from "./photo.js";
 
-async function _imageBlobToStorage(blob, preset) {
+async function _wishImageBlobToStorage(blob, preset) {
   if (!blob || !blob.size) return null;
   const type = blob.type || "image/png";
   const rough = await compressImageFile(
@@ -24,7 +24,7 @@ async function _imageBlobToStorage(blob, preset) {
   return compressImageForStorage(rough, preset);
 }
 
-export async function _readImageFromClipboardItems(items, preset) {
+export async function _readWishImageFromClipboardItems(items, preset) {
   for (const item of items) {
     const types =
       item.types && item.types.length
@@ -34,7 +34,7 @@ export async function _readImageFromClipboardItems(items, preset) {
       if (!type.startsWith("image/")) continue;
       try {
         const blob = await item.getType(type);
-        const dataUrl = await _imageBlobToStorage(blob, preset);
+        const dataUrl = await _wishImageBlobToStorage(blob, preset);
         if (dataUrl) return dataUrl;
       } catch (_) {
         /* try next type */
@@ -56,26 +56,26 @@ function _isWishlistVisible() {
   return !!(wp && wp.classList.contains("active"));
 }
 
-function cancelClipboardScreenshotWait() {
-  if (!_clipboardPastePending) return;
+function cancelWishClipboardScreenshotWait() {
+  if (!_wishClipboardPastePending) return;
   document.removeEventListener(
     "visibilitychange",
-    _clipboardPastePending.onVis,
+    _wishClipboardPastePending.onVis,
   );
-  window.removeEventListener("focus", _clipboardPastePending.onFocus);
-  window.removeEventListener("pageshow", _clipboardPastePending.onPageShow);
-  document.removeEventListener("paste", _clipboardPastePending.onPaste, true);
-  if (_clipboardPastePending.retryTimers) {
-    _clipboardPastePending.retryTimers.forEach((id) => clearTimeout(id));
+  window.removeEventListener("focus", _wishClipboardPastePending.onFocus);
+  window.removeEventListener("pageshow", _wishClipboardPastePending.onPageShow);
+  document.removeEventListener("paste", _wishClipboardPastePending.onPaste, true);
+  if (_wishClipboardPastePending.retryTimers) {
+    _wishClipboardPastePending.retryTimers.forEach((id) => clearTimeout(id));
   }
-  if (_clipboardPastePending.timeoutId)
-    clearTimeout(_clipboardPastePending.timeoutId);
+  if (_wishClipboardPastePending.timeoutId)
+    clearTimeout(_wishClipboardPastePending.timeoutId);
   const el = document.getElementById("clipboard-wait-overlay");
   if (el) el.remove();
-  _clipboardPastePending = null;
+  _wishClipboardPastePending = null;
 }
 
-function _updateClipboardWaitOverlay(state) {
+function _updateWishClipboardWaitOverlay(state) {
   const el = document.getElementById("clipboard-wait-overlay");
   if (!el) return;
   const importBtn = el.querySelector("#clipboard-wait-import-btn");
@@ -93,10 +93,10 @@ function _updateClipboardWaitOverlay(state) {
   }
 }
 
-function _showClipboardWaitOverlay() {
+function _showWishClipboardWaitOverlay() {
   let el = document.getElementById("clipboard-wait-overlay");
   if (el) {
-    _updateClipboardWaitOverlay("waiting");
+    _updateWishClipboardWaitOverlay("waiting");
     return el;
   }
   el = document.createElement("div");
@@ -114,26 +114,26 @@ function _showClipboardWaitOverlay() {
   el.querySelector("#clipboard-wait-cancel-btn").addEventListener(
     "click",
     () => {
-      cancelClipboardScreenshotWait();
+      cancelWishClipboardScreenshotWait();
       toast("Screenshot import cancelled", "ok");
     },
   );
   el.querySelector("#clipboard-wait-import-btn").addEventListener(
     "click",
     () => {
-      if (_clipboardPastePending && _clipboardPastePending.tryImport) {
-        _clipboardPastePending.tryImport(true);
+      if (_wishClipboardPastePending && _wishClipboardPastePending.tryImport) {
+        _wishClipboardPastePending.tryImport(true);
       }
     },
   );
   el.querySelector("#clipboard-wait-gallery-btn").addEventListener(
     "click",
     () => {
-      const pending = _clipboardPastePending;
+      const pending = _wishClipboardPastePending;
       if (!pending) return;
       const preset = pending.opts.photoPreset || "item";
       const onPick = pending.opts.onPick;
-      cancelClipboardScreenshotWait();
+      cancelWishClipboardScreenshotWait();
       const input = document.createElement("input");
       input.type = "file";
       input.accept = "image/*";
@@ -156,27 +156,27 @@ function _showClipboardWaitOverlay() {
   return el;
 }
 
-async function _completeScreenshotImport(dataUrl) {
-  if (!dataUrl || !_clipboardPastePending) return false;
-  const onPick = _clipboardPastePending.opts.onPick;
-  cancelClipboardScreenshotWait();
+async function _completeWishScreenshotImport(dataUrl) {
+  if (!dataUrl || !_wishClipboardPastePending) return false;
+  const onPick = _wishClipboardPastePending.opts.onPick;
+  cancelWishClipboardScreenshotWait();
   if (onPick) await onPick(dataUrl);
   toast("Screenshot imported", "ok");
   return true;
 }
 
-export function startClipboardScreenshotImport(opts) {
-  cancelClipboardScreenshotWait();
+export function startWishlistClipboardScreenshotImport(opts) {
+  cancelWishClipboardScreenshotWait();
   const pickOpts = {
     photoPreset: opts.photoPreset || "item",
     onPick: opts.onPick,
   };
 
-  _showClipboardWaitOverlay();
+  _showWishClipboardWaitOverlay();
 
   let importing = false;
   async function tryImport(fromUserTap) {
-    if (!_clipboardPastePending || importing) return false;
+    if (!_wishClipboardPastePending || importing) return false;
     importing = true;
     try {
       const dataUrl = await pasteImageFromClipboard({
@@ -184,7 +184,7 @@ export function startClipboardScreenshotImport(opts) {
         photoPreset: pickOpts.photoPreset,
       });
       if (dataUrl) {
-        await _completeScreenshotImport(dataUrl);
+        await _completeWishScreenshotImport(dataUrl);
         return true;
       }
       if (fromUserTap) {
@@ -200,7 +200,7 @@ export function startClipboardScreenshotImport(opts) {
   }
 
   async function tryImportFromPasteEvent(e) {
-    if (!_clipboardPastePending || importing) return;
+    if (!_wishClipboardPastePending || importing) return;
     const items = e.clipboardData && e.clipboardData.items;
     if (!items || !items.length) return;
     for (let i = 0; i < items.length; i++) {
@@ -211,8 +211,8 @@ export function startClipboardScreenshotImport(opts) {
       if (!file) continue;
       importing = true;
       try {
-        const dataUrl = await _imageBlobToStorage(file, pickOpts.photoPreset);
-        if (dataUrl) await _completeScreenshotImport(dataUrl);
+        const dataUrl = await _wishImageBlobToStorage(file, pickOpts.photoPreset);
+        if (dataUrl) await _completeWishScreenshotImport(dataUrl);
       } finally {
         importing = false;
       }
@@ -226,12 +226,12 @@ export function startClipboardScreenshotImport(opts) {
   const onReturn = () => {
     if (document.visibilityState && document.visibilityState !== "visible")
       return;
-    _updateClipboardWaitOverlay("ready");
+    _updateWishClipboardWaitOverlay("ready");
     retryTimers.forEach((id) => clearTimeout(id));
     retryDelays.forEach((ms) => {
       retryTimers.push(
         setTimeout(() => {
-          if (_clipboardPastePending) tryImport(false);
+          if (_wishClipboardPastePending) tryImport(false);
         }, ms),
       );
     });
@@ -241,7 +241,7 @@ export function startClipboardScreenshotImport(opts) {
     tryImportFromPasteEvent(e);
   };
 
-  _clipboardPastePending = {
+  _wishClipboardPastePending = {
     opts: pickOpts,
     tryImport,
     onVis: onReturn,
@@ -251,8 +251,8 @@ export function startClipboardScreenshotImport(opts) {
     retryTimers,
     timeoutId: setTimeout(
       () => {
-        if (_clipboardPastePending) {
-          cancelClipboardScreenshotWait();
+        if (_wishClipboardPastePending) {
+          cancelWishClipboardScreenshotWait();
           toast("Screenshot import timed out", "err");
         }
       },
@@ -266,7 +266,7 @@ export function startClipboardScreenshotImport(opts) {
   document.addEventListener("paste", onPaste, true);
 
   tryImport(false).then((imported) => {
-    if (imported || !_clipboardPastePending) return;
+    if (imported || !_wishClipboardPastePending) return;
     toast("Take screenshot in another app, then return here", "ok");
   });
 }
@@ -277,13 +277,13 @@ export function initWishlistScreenshotWatch() {
   const delays = [300, 900, 1800];
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
-    if (!_isWishlistVisible() || _clipboardPastePending || _wishFormPhotoData)
+    if (!_isWishlistVisible() || _wishClipboardPastePending || _wishFormPhotoData)
       return;
     delays.forEach((ms) => {
       setTimeout(async () => {
         if (
           !_isWishlistVisible() ||
-          _clipboardPastePending ||
+          _wishClipboardPastePending ||
           _wishFormPhotoData
         )
           return;
@@ -300,5 +300,5 @@ export function initWishlistScreenshotWatch() {
   });
 }
 
-let _clipboardPastePending = null;
+let _wishClipboardPastePending = null;
 let _wishlistScreenshotWatchOn = false;
