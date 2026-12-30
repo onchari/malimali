@@ -1,40 +1,40 @@
 // Clears or rebuilds local and cloud data.
 
-import { askYesNo } from "../ui/ask.js?build=b260b2199a62";
-import { requirePermission } from "../auth/access.js?build=b260b2199a62";
+import { askYesNo } from "../ui/ask.js?build=d9bfc86dade7";
+import { requirePermission } from "../auth/access.js?build=d9bfc86dade7";
 import {
   KEY_SESSION,
   KEY_SHOE_GROUPS,
   _DATA_STORES,
   _FB_COLLECTIONS,
-} from "../core/config.js?build=b260b2199a62";
-import { db } from "../db/connection.js?build=b260b2199a62";
-import { dbAll, dbGet } from "../db/store.js?build=b260b2199a62";
-import { toast } from "../ui/dom.js?build=b260b2199a62";
-import { confirmByTyping } from "../ui/form-sheet.js?build=b260b2199a62";
-import { updateHeader } from "../ui/refresh.js?build=b260b2199a62";
-import { clearAllPhotoCache } from "../photos/photo-store.js?build=b260b2199a62";
+} from "../core/config.js?build=d9bfc86dade7";
+import { db } from "../db/connection.js?build=d9bfc86dade7";
+import { dbAll, dbGet } from "../db/store.js?build=d9bfc86dade7";
+import { toast } from "../ui/dom.js?build=d9bfc86dade7";
+import { confirmByTyping } from "../ui/form-sheet.js?build=d9bfc86dade7";
+import { updateHeader } from "../ui/refresh.js?build=d9bfc86dade7";
+import { clearAllPhotoCache } from "../photos/photo-store.js?build=d9bfc86dade7";
 import {
   allItems,
   setAllItems,
   setTypes,
   activeItems,
-} from "../inventory/catalog-state.js?build=b260b2199a62";
-import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=b260b2199a62";
-import { loadTypes } from "../inventory/category-store.js?build=b260b2199a62";
-import { renderList } from "../inventory/stock-list.js?build=b260b2199a62";
-import { renderSellPage } from "../sales/sell-page.js?build=b260b2199a62";
-import { renderDashboard } from "../reports/dashboard.js?build=b260b2199a62";
-import { setActiveDay } from "../day/business-day.js?build=b260b2199a62";
-import { renderDayState } from "../day/reconciliation.js?build=b260b2199a62";
-import { fbDb, fbReady } from "../sync/state.js?build=b260b2199a62";
-import { getFirebaseEnv } from "../core/app-environment.js?build=b260b2199a62";
-import { fbCol, fbDoc, hasCloud } from "../sync/environment.js?build=b260b2199a62";
-import { updateSyncDot } from "../sync/status.js?build=b260b2199a62";
-import { _withSyncLease, _withSyncLock } from "../sync/lock.js?build=b260b2199a62";
-import { waitForFbImports } from "../sync/connection.js?build=b260b2199a62";
-import { swRegistration } from "../pwa/service-worker.js?build=b260b2199a62";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=b260b2199a62";
+} from "../inventory/catalog-state.js?build=d9bfc86dade7";
+import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=d9bfc86dade7";
+import { loadTypes } from "../inventory/category-store.js?build=d9bfc86dade7";
+import { renderList } from "../inventory/stock-list.js?build=d9bfc86dade7";
+import { renderSellPage } from "../sales/sell-page.js?build=d9bfc86dade7";
+import { renderDashboard } from "../reports/dashboard.js?build=d9bfc86dade7";
+import { setActiveDay } from "../day/business-day.js?build=d9bfc86dade7";
+import { renderDayState } from "../day/reconciliation.js?build=d9bfc86dade7";
+import { fbDb, fbReady } from "../sync/state.js?build=d9bfc86dade7";
+import { getFirebaseEnv } from "../core/app-environment.js?build=d9bfc86dade7";
+import { fbCol, fbDoc, hasCloud } from "../sync/environment.js?build=d9bfc86dade7";
+import { updateSyncDot } from "../sync/status.js?build=d9bfc86dade7";
+import { _withSyncLease, _withSyncLock } from "../sync/lock.js?build=d9bfc86dade7";
+import { waitForFbImports } from "../sync/connection.js?build=d9bfc86dade7";
+import { swRegistration } from "../pwa/service-worker.js?build=d9bfc86dade7";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=d9bfc86dade7";
 
 // ═══════════════════════════════════════════════════════════════
 // FULL SCHEMA REBUILD - clears the LOCAL database only and recreates

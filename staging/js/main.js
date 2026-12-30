@@ -1,12 +1,12 @@
 // Entry point: mounts the page fragments, then loads the features that use them.
-import "./ui/actions.js?build=b260b2199a62"; // First, so a tap runs its action before anything else sees it.
-import { mountShell } from "./app/shell.js?build=b260b2199a62";
+import "./ui/actions.js?build=d9bfc86dade7"; // First, so a tap runs its action before anything else sees it.
+import { mountShell } from "./app/shell.js?build=d9bfc86dade7";
 
 try {
   await mountShell();
-  await import("./app/features.js?build=b260b2199a62");
+  await import("./app/features.js?build=d9bfc86dade7");
   const { initializeBundledPlugins } = await import(
-    "./settings/plugin-manager.js?build=b260b2199a62"
+    "./settings/plugin-manager.js?build=d9bfc86dade7"
   );
   await initializeBundledPlugins();
 } catch (error) {

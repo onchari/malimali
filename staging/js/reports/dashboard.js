@@ -1,30 +1,30 @@
 // Dashboard: money, sales and stock at a glance.
 
-import { escapeHtml, fmt, fmtN, fmtTime, todayDateStr } from "../core/format.js?build=b260b2199a62";
-import { dbAll } from "../db/store.js?build=b260b2199a62";
-import { showPage } from "../ui/navigation.js?build=b260b2199a62";
-import { refreshNotices } from "../ui/notice-menu.js?build=b260b2199a62";
-import { stockElsewhere } from "../records/transfers.js?build=b260b2199a62";
-import { loadStockLevels } from "../inventory/stock-levels.js?build=b260b2199a62";
-import { showInventoryTab } from "../inventory/navigation.js?build=b260b2199a62";
-import { showWishlistSection } from "../wishlist/page.js?build=b260b2199a62";
-import { renderPurchaseBudget } from "../wishlist/purchase-budget.js?build=b260b2199a62";
-import { activeDay } from "../day/business-day.js?build=b260b2199a62";
-import { showSalesTab } from "../sales/sell-page.js?build=b260b2199a62";
+import { escapeHtml, fmt, fmtN, fmtTime, todayDateStr } from "../core/format.js?build=d9bfc86dade7";
+import { dbAll } from "../db/store.js?build=d9bfc86dade7";
+import { showPage } from "../ui/navigation.js?build=d9bfc86dade7";
+import { refreshNotices } from "../ui/notice-menu.js?build=d9bfc86dade7";
+import { stockElsewhere } from "../records/transfers.js?build=d9bfc86dade7";
+import { loadStockLevels } from "../inventory/stock-levels.js?build=d9bfc86dade7";
+import { showInventoryTab } from "../inventory/navigation.js?build=d9bfc86dade7";
+import { showWishlistSection } from "../wishlist/page.js?build=d9bfc86dade7";
+import { renderPurchaseBudget } from "../wishlist/purchase-budget.js?build=d9bfc86dade7";
+import { activeDay } from "../day/business-day.js?build=d9bfc86dade7";
+import { showSalesTab } from "../sales/sell-page.js?build=d9bfc86dade7";
 import {
   _historyDateOffset,
   _historyFilterRange,
   _historySaleDate,
-} from "../sales/history-range.js?build=b260b2199a62";
-import { setHistFocusedDate } from "../sales/history-state.js?build=b260b2199a62";
-import { _saleQuantity, countSales } from "../sales/sale-values.js?build=b260b2199a62";
-import { entriesBetween, loadBooks, profitOf } from "../finance/books.js?build=b260b2199a62";
-import { BUSINESS_LEDGER_ACCOUNTS } from "../finance/ledger-config.js?build=b260b2199a62";
+} from "../sales/history-range.js?build=d9bfc86dade7";
+import { setHistFocusedDate } from "../sales/history-state.js?build=d9bfc86dade7";
+import { _saleQuantity, countSales } from "../sales/sale-values.js?build=d9bfc86dade7";
+import { entriesBetween, loadBooks, profitOf } from "../finance/books.js?build=d9bfc86dade7";
+import { BUSINESS_LEDGER_ACCOUNTS } from "../finance/ledger-config.js?build=d9bfc86dade7";
 import {
   _businessDaySalesTotals,
   _unknownSalesLabel,
   _profitLabel,
-} from "../day/day-totals.js?build=b260b2199a62";
+} from "../day/day-totals.js?build=d9bfc86dade7";
 
 // ── Dashboard period state ──────────────────────────────────
 let _dashPeriod = "today";

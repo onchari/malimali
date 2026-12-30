@@ -3418,8 +3418,7 @@ body:is([data-firebase-env="development"], [data-firebase-env="staging"], [data-
     flex-shrink: 1;
   }
 }
-body[data-firebase-env="development"]:not([data-local-host="true"])::before,
-body[data-firebase-env="staging"]::before {
+body[data-firebase-env="development"]:not([data-local-host="true"])::before {
   position: fixed;
   top: 0;
   left: 0;
@@ -3436,11 +3435,6 @@ body[data-firebase-env="development"]:not([data-local-host="true"])::before {
   content: "DEVELOPMENT";
   background: var(--warning);
   color: var(--surface);
-}
-body[data-firebase-env="staging"]::before {
-  content: "STAGING";
-  background: var(--info);
-  color: var(--on-primary);
 }
 .upgrade-recovery-heading {
   font-size: var(--text-xs);

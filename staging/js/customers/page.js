@@ -1,17 +1,17 @@
 // The Customers list, their statements, payments and deposits.
 
-import { escapeHtml, fmt, fmtTime, jsArg } from "../core/format.js?build=b260b2199a62";
-import { dbAll } from "../db/store.js?build=b260b2199a62";
-import { _saleQuantity } from "../sales/sale-values.js?build=b260b2199a62";
-import { toast } from "../ui/dom.js?build=b260b2199a62";
-import { tableDate } from "../ui/data-table.js?build=b260b2199a62";
-import { once } from "../ui/once.js?build=b260b2199a62";
-import { CANCELLABLE, cancelCustomerMoney, loadCustomers, saveCustomerMoney } from "./accounts.js?build=b260b2199a62";
-import { agreeToday, enoughMoney } from "../finance/ask-money.js?build=b260b2199a62";
-import { askText } from "../ui/form-sheet.js?build=b260b2199a62";
-import { renderBusinessLedger } from "../finance/ledger-page.js?build=b260b2199a62";
-import { updateDayLiveStats } from "../day/day-view.js?build=b260b2199a62";
-import { requirePermission } from "../auth/access.js?build=b260b2199a62";
+import { escapeHtml, fmt, fmtTime, jsArg } from "../core/format.js?build=d9bfc86dade7";
+import { dbAll } from "../db/store.js?build=d9bfc86dade7";
+import { _saleQuantity } from "../sales/sale-values.js?build=d9bfc86dade7";
+import { toast } from "../ui/dom.js?build=d9bfc86dade7";
+import { tableDate } from "../ui/data-table.js?build=d9bfc86dade7";
+import { once } from "../ui/once.js?build=d9bfc86dade7";
+import { CANCELLABLE, cancelCustomerMoney, loadCustomers, saveCustomerMoney } from "./accounts.js?build=d9bfc86dade7";
+import { agreeToday, enoughMoney } from "../finance/ask-money.js?build=d9bfc86dade7";
+import { askText } from "../ui/form-sheet.js?build=d9bfc86dade7";
+import { renderBusinessLedger } from "../finance/ledger-page.js?build=d9bfc86dade7";
+import { updateDayLiveStats } from "../day/day-view.js?build=d9bfc86dade7";
+import { requirePermission } from "../auth/access.js?build=d9bfc86dade7";
 
 const day = (date) => (date ? tableDate(date) : "");
 

@@ -5,9 +5,9 @@
 // after it, on any phone. Movements before the count stay as history only.
 // Change stock through commit() in db/commit.js, never by writing `qty`.
 
-import { db } from "../db/connection.js?build=b260b2199a62";
-import { _hlcCompare } from "../db/sync-clock.js?build=b260b2199a62";
-import { dbAdd, dbAll, dbGet, dbPut } from "../db/store.js?build=b260b2199a62";
+import { db } from "../db/connection.js?build=d9bfc86dade7";
+import { _hlcCompare } from "../db/sync-clock.js?build=d9bfc86dade7";
+import { dbAdd, dbAll, dbGet, dbPut } from "../db/store.js?build=d9bfc86dade7";
 
 /** When a movement happened. Movements from older app versions have no `at`. */
 export function _moveStamp(move) {

@@ -1,6 +1,6 @@
 // Reports unhandled promise failures.
 
-import { toast } from "../ui/dom.js?build=b260b2199a62";
+import { toast } from "../ui/dom.js?build=d9bfc86dade7";
 
 // ===== JQUERY ENHANCEMENTS =====
 

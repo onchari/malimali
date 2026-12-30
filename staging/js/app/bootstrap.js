@@ -1,11 +1,11 @@
 // Tracks database readiness and loads the first screens.
 
-import { db } from "../db/connection.js?build=b260b2199a62";
-import { renderList } from "../inventory/stock-list.js?build=b260b2199a62";
-import { renderSellPage } from "../sales/sell-page.js?build=b260b2199a62";
-import { startBooks } from "../finance/books.js?build=b260b2199a62";
-import { renderDashboard, renderSummary } from "../reports/dashboard.js?build=b260b2199a62";
-import { loadActiveDay } from "../day/business-day.js?build=b260b2199a62";
+import { db } from "../db/connection.js?build=d9bfc86dade7";
+import { renderList } from "../inventory/stock-list.js?build=d9bfc86dade7";
+import { renderSellPage } from "../sales/sell-page.js?build=d9bfc86dade7";
+import { startBooks } from "../finance/books.js?build=d9bfc86dade7";
+import { renderDashboard, renderSummary } from "../reports/dashboard.js?build=d9bfc86dade7";
+import { loadActiveDay } from "../day/business-day.js?build=d9bfc86dade7";
 
 export let _appDbReady = false;
 let _appDataBootstrapped = false;

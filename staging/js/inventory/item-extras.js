@@ -1,8 +1,8 @@
 // Brand, minimum quantity and expiry date on the item form.
 
-import { escapeHtml } from "../core/format.js?build=b260b2199a62";
-import { db } from "../db/connection.js?build=b260b2199a62";
-import { listRecords } from "../records/store.js?build=b260b2199a62";
+import { escapeHtml } from "../core/format.js?build=d9bfc86dade7";
+import { db } from "../db/connection.js?build=d9bfc86dade7";
+import { listRecords } from "../records/store.js?build=d9bfc86dade7";
 
 /** Fill the fields for an item, or empty them for a new one. */
 export function showItemExtras(item = {}) {

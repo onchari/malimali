@@ -1,9 +1,9 @@
 // What a changed or refunded sale is worth. Only calculations: nothing is read
 // or saved here, so the form and the save step always reach the same amounts.
 
-import { fmt, money } from "../core/format.js?build=b260b2199a62";
-import { salePayments } from "../customers/balances.js?build=b260b2199a62";
-import { _saleQuantity, _saleUnitPrice } from "./sale-values.js?build=b260b2199a62";
+import { fmt, money } from "../core/format.js?build=d9bfc86dade7";
+import { salePayments } from "../customers/balances.js?build=d9bfc86dade7";
+import { _saleQuantity, _saleUnitPrice } from "./sale-values.js?build=d9bfc86dade7";
 
 /** What the customer paid for a sale, also for old records without a total. */
 export const saleRevenue = (sale) =>

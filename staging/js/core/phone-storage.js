@@ -5,8 +5,8 @@
 // Use it like localStorage. Only the theme and the chosen environment are the
 // same everywhere, and are read from localStorage itself.
 
-import { getFirebaseEnv } from "./app-environment.js?build=b260b2199a62";
-import { KEY_FIREBASE_ENV } from "./config.js?build=b260b2199a62";
+import { getFirebaseEnv } from "./app-environment.js?build=d9bfc86dade7";
+import { KEY_FIREBASE_ENV } from "./config.js?build=d9bfc86dade7";
 
 const PREFIXES = { production: "", staging: "staging:", development: "development:" };
 const OTHERS = Object.values(PREFIXES).filter(Boolean);
