@@ -1,9 +1,9 @@
 // Uploads queued changes.
 
-import { db } from "../db/connection.js";
-import { _hlcCompare } from "../db/sync-clock.js";
-import { dbAll, dbDelete, dbPut } from "../db/store.js";
-import { toast } from "../ui/dom.js";
+import { db } from "../db/connection.js?build=01bb3a137a77";
+import { _hlcCompare } from "../db/sync-clock.js?build=01bb3a137a77";
+import { dbAll, dbDelete, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
 import {
   SYNC_PUSH_CHUNK,
   _isNetworkError,
@@ -21,32 +21,32 @@ import {
   setSyncRetryAt,
   setSyncRetryTimer,
   setSyncState,
-} from "./state.js";
-import { getFirebaseEnv } from "../core/app-environment.js";
-import { fbDoc } from "./environment.js";
-import { _broadcastSyncStatus } from "./notify.js";
-import { _syncHlcOf, _syncMetaGet, _syncMetaPut } from "./meta.js";
+} from "./state.js?build=01bb3a137a77";
+import { getFirebaseEnv } from "../core/app-environment.js?build=01bb3a137a77";
+import { fbDoc } from "./environment.js?build=01bb3a137a77";
+import { _broadcastSyncStatus } from "./notify.js?build=01bb3a137a77";
+import { _syncHlcOf, _syncMetaGet, _syncMetaPut } from "./meta.js?build=01bb3a137a77";
 import {
   _finishSyncLog,
   _logBlockedSync,
   _startSyncLog,
   _updateSyncLog,
-} from "./log.js";
+} from "./log.js?build=01bb3a137a77";
 import {
   _clearSyncResume,
   _completeSyncQueueEntry,
   _scheduleClearSyncProgress,
   _setSyncProgress,
   _syncResumeKey,
-} from "./progress.js";
-import { _moveQueueEntryToDeadLetter } from "./dead-letters.js";
-import { setFbStatus, updateSyncDot } from "./status.js";
-import { _acquireSyncLease, _releaseSyncLease, _withSyncLock } from "./lock.js";
-import { _uploadPayloadFor, _writeSyncDocumentsIfNewer } from "./documents.js";
-import { _applyRemoteRecord } from "./apply-remote.js";
-import { waitForFbImports } from "./connection.js";
-import { scheduleSync } from "./scheduler.js";
-import { noteCloudUse, pauseIfOverLimit } from "./usage.js";
+} from "./progress.js?build=01bb3a137a77";
+import { _moveQueueEntryToDeadLetter } from "./dead-letters.js?build=01bb3a137a77";
+import { setFbStatus, updateSyncDot } from "./status.js?build=01bb3a137a77";
+import { _acquireSyncLease, _releaseSyncLease, _withSyncLock } from "./lock.js?build=01bb3a137a77";
+import { _uploadPayloadFor, _writeSyncDocumentsIfNewer } from "./documents.js?build=01bb3a137a77";
+import { _applyRemoteRecord } from "./apply-remote.js?build=01bb3a137a77";
+import { waitForFbImports } from "./connection.js?build=01bb3a137a77";
+import { scheduleSync } from "./scheduler.js?build=01bb3a137a77";
+import { noteCloudUse, pauseIfOverLimit } from "./usage.js?build=01bb3a137a77";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** Wait longer after each failure, and not all phones at the same moment. */

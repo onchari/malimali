@@ -1,20 +1,20 @@
 // The bell in the top bar: things that need attention now.
 
-import { escapeHtml, fmt, fmtN } from "../core/format.js";
-import { db } from "../db/connection.js";
-import { dbAll } from "../db/store.js";
-import { salesToCheck } from "../sales/sale-amounts.js";
-import { showPage } from "./navigation.js";
-import { openModule } from "../records/pages.js";
-import { isOverdue, loadUnpaid } from "../records/sale-pages.js";
-import { loadBooks } from "../finance/books.js";
-import { moneyProblems } from "../finance/money-check.js";
-import { loadPurchases } from "../records/purchase-model.js";
-import { loadStockLevels } from "../inventory/stock-levels.js";
-import { currentUser } from "../auth/session.js";
-import { can, userCanAccessNav } from "../auth/access.js";
-import { lateSync } from "../settings/sync-overview.js";
-import { activeDay } from "../day/business-day.js";
+import { escapeHtml, fmt, fmtN } from "../core/format.js?build=01bb3a137a77";
+import { db } from "../db/connection.js?build=01bb3a137a77";
+import { dbAll } from "../db/store.js?build=01bb3a137a77";
+import { salesToCheck } from "../sales/sale-amounts.js?build=01bb3a137a77";
+import { showPage } from "./navigation.js?build=01bb3a137a77";
+import { openModule } from "../records/pages.js?build=01bb3a137a77";
+import { isOverdue, loadUnpaid } from "../records/sale-pages.js?build=01bb3a137a77";
+import { loadBooks } from "../finance/books.js?build=01bb3a137a77";
+import { moneyProblems } from "../finance/money-check.js?build=01bb3a137a77";
+import { loadPurchases } from "../records/purchase-model.js?build=01bb3a137a77";
+import { loadStockLevels } from "../inventory/stock-levels.js?build=01bb3a137a77";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
+import { can, userCanAccessNav } from "../auth/access.js?build=01bb3a137a77";
+import { lateSync } from "../settings/sync-overview.js?build=01bb3a137a77";
+import { activeDay } from "../day/business-day.js?build=01bb3a137a77";
 
 async function currentNotices() {
   const notices = [];

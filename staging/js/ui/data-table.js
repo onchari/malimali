@@ -1,10 +1,10 @@
 // The one table used by every list and report: search, filters, dates, sorting,
 // pages, totals, CSV and printing. On phones each row becomes a card.
 
-import { escapeHtml, fmt, fmtN, todayDateStr, jsArg } from "../core/format.js";
-import { downloadCsv } from "../core/csv.js";
-import { _historyFilterRange } from "../sales/history-range.js";
-import { printDocument } from "./print.js";
+import { escapeHtml, fmt, fmtN, todayDateStr, jsArg } from "../core/format.js?build=01bb3a137a77";
+import { downloadCsv } from "../core/csv.js?build=01bb3a137a77";
+import { _historyFilterRange } from "../sales/history-range.js?build=01bb3a137a77";
+import { printDocument } from "./print.js?build=01bb3a137a77";
 
 const PAGE_SIZE = 20;
 const tableStates = new Map(); // key -> what the user searched, sorted and filtered

@@ -1,7 +1,7 @@
 // Prints one document (list, quotation, labels) without the app around it.
 
-import { escapeHtml } from "../core/format.js";
-import { businessDetails } from "../settings/business.js";
+import { escapeHtml } from "../core/format.js?build=01bb3a137a77";
+import { businessDetails } from "../settings/business.js?build=01bb3a137a77";
 
 export function printDocument(html, { heading = true } = {}) {
   let area = document.getElementById("print-area");

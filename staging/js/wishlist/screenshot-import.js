@@ -1,17 +1,17 @@
 // Imports screenshots from the clipboard into the wishlist.
 
-import { toast } from "../ui/dom.js";
-import { pasteImageFromClipboard } from "../ui/image-picker.js";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { pasteImageFromClipboard } from "../ui/image-picker.js?build=01bb3a137a77";
 import {
   compressImageFile,
   compressImageForStorage,
-} from "../photos/photo-store.js";
-import { _activeInventoryTab } from "../inventory/navigation.js";
+} from "../photos/photo-store.js?build=01bb3a137a77";
+import { _activeInventoryTab } from "../inventory/navigation.js?build=01bb3a137a77";
 import {
   _wishFormPhotoData,
   setWishFormPhotoData,
   updateWishPhotoPreview,
-} from "./photo.js";
+} from "./photo.js?build=01bb3a137a77";
 
 async function _wishImageBlobToStorage(blob, preset) {
   if (!blob || !blob.size) return null;

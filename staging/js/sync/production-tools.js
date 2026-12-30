@@ -1,26 +1,26 @@
 // A one-time change to all items of the live shop. No tool copies data between
 // Production and Staging.
 
-import { askYesNo } from "../ui/ask.js";
-import { _syncUuid } from "../db/sync-clock.js";
-import { dbAll, dbPut } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { _overlay } from "../ui/saving-overlay.js";
-import { updateHeader } from "../ui/refresh.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { _syncUuid } from "../db/sync-clock.js?build=01bb3a137a77";
+import { dbAll, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { _overlay } from "../ui/saving-overlay.js?build=01bb3a137a77";
+import { updateHeader } from "../ui/refresh.js?build=01bb3a137a77";
 import {
   allItems,
   setAllItems,
   activeItems,
-} from "../inventory/catalog-state.js";
-import { enrichShoeItems } from "../inventory/shoe-sizes.js";
-import { renderList } from "../inventory/stock-list.js";
-import { renderDashboard } from "../reports/dashboard.js";
-import { fbDb, fbReady } from "./state.js";
-import { getFirebaseEnv } from "../core/app-environment.js";
-import { _authoritativeCopy, _tombstoneFor } from "./environment.js";
-import { forcePushToFirebase } from "./push.js";
-import { pullFromFirebase } from "./pull.js";
-import { currentUser } from "../auth/session.js";
+} from "../inventory/catalog-state.js?build=01bb3a137a77";
+import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=01bb3a137a77";
+import { renderList } from "../inventory/stock-list.js?build=01bb3a137a77";
+import { renderDashboard } from "../reports/dashboard.js?build=01bb3a137a77";
+import { fbDb, fbReady } from "./state.js?build=01bb3a137a77";
+import { getFirebaseEnv } from "../core/app-environment.js?build=01bb3a137a77";
+import { _authoritativeCopy, _tombstoneFor } from "./environment.js?build=01bb3a137a77";
+import { forcePushToFirebase } from "./push.js?build=01bb3a137a77";
+import { pullFromFirebase } from "./pull.js?build=01bb3a137a77";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
 
 export async function setAllProductionItemsUntracked() {
   if (!currentUser || currentUser.role !== "super") {

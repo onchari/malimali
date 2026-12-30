@@ -2,23 +2,23 @@
 // Modules do not create globals, so a new action must be added here
 // (or assigned to window in its own module). Must load last.
 
-import { showPage } from "../ui/navigation.js";
-import { toggleNotifPanel } from "../ui/notifications.js";
-import { deleteType, pickEmoji } from "../inventory/category-settings.js";
-import { showInventoryTab } from "../inventory/navigation.js";
+import { showPage } from "../ui/navigation.js?build=01bb3a137a77";
+import { toggleNotifPanel } from "../ui/notifications.js?build=01bb3a137a77";
+import { deleteType, pickEmoji } from "../inventory/category-settings.js?build=01bb3a137a77";
+import { showInventoryTab } from "../inventory/navigation.js?build=01bb3a137a77";
 import {
   cancelEdit,
   editItem,
   setItemMode,
   updateProfitPreview,
-} from "../inventory/item-form.js";
-import { saveItem } from "../inventory/save-item.js";
-import { onCodeInput, selectExistingItem } from "../inventory/code-lookup.js";
+} from "../inventory/item-form.js?build=01bb3a137a77";
+import { saveItem } from "../inventory/save-item.js?build=01bb3a137a77";
+import { onCodeInput, selectExistingItem } from "../inventory/code-lookup.js?build=01bb3a137a77";
 import {
   clearInventorySearch,
   onInventorySearch,
-} from "../inventory/stock-filters.js";
-import { closeStockMonitor } from "../inventory/stock-monitor.js";
+} from "../inventory/stock-filters.js?build=01bb3a137a77";
+import { closeStockMonitor } from "../inventory/stock-monitor.js?build=01bb3a137a77";
 import {
   closeSheet,
   confirmRestock,
@@ -28,68 +28,68 @@ import {
   openSheet,
   toggleRestock,
   triggerSheetPhotoUpload,
-} from "../inventory/item-detail.js";
+} from "../inventory/item-detail.js?build=01bb3a137a77";
 import {
   removeAddPhoto,
   triggerAddPhotoUpload,
-} from "../inventory/item-photo.js";
+} from "../inventory/item-photo.js?build=01bb3a137a77";
 import {
   toggleAllWishlistSelection,
   updateWishlistSelection,
-} from "../wishlist/selection.js";
-import { deleteWishlistItem, saveWishlistItem } from "../wishlist/form.js";
-import { restockFromMonitor } from "../wishlist/restock.js";
+} from "../wishlist/selection.js?build=01bb3a137a77";
+import { deleteWishlistItem, saveWishlistItem } from "../wishlist/form.js?build=01bb3a137a77";
+import { restockFromMonitor } from "../wishlist/restock.js?build=01bb3a137a77";
 import {
   beginPurchaseListPurchase,
   markPurchaseListItemStocked,
   returnPurchaseListItem,
-} from "../wishlist/purchase-list.js";
+} from "../wishlist/purchase-list.js?build=01bb3a137a77";
 import {
   addWishlistSupplier,
   removeWishlistSupplier,
   selectWishlistUnit,
-} from "../wishlist/suppliers.js";
-import { voidSale } from "../sales/void-sale.js";
-import { openSellModal } from "../sales/sell-modal.js";
-import { showBusinessLedgerCardInfo } from "../finance/ledger-cards.js";
+} from "../wishlist/suppliers.js?build=01bb3a137a77";
+import { voidSale } from "../sales/void-sale.js?build=01bb3a137a77";
+import { openSellModal } from "../sales/sell-modal.js?build=01bb3a137a77";
+import { showBusinessLedgerCardInfo } from "../finance/ledger-cards.js?build=01bb3a137a77";
 import {
   changeBusinessLedgerCustomRange,
   changeBusinessLedgerPeriod,
   getBusinessLedgerSnapshot,
-} from "../finance/ledger-page.js";
+} from "../finance/ledger-page.js?build=01bb3a137a77";
 import {
   openBusinessLedgerForm,
   previewBusinessLedgerStockValue,
   updateBusinessLedgerForm,
-} from "../finance/ledger-form.js";
+} from "../finance/ledger-form.js?build=01bb3a137a77";
 import {
   reverseBusinessLedgerEntry,
   saveBusinessLedgerEntry,
-} from "../finance/ledger-entries.js";
-import { dashSetPeriod } from "../reports/dashboard.js";
-import { confirmCloseDay } from "../day/business-day.js";
-import { closePastSessionSheet } from "../day/past-sessions.js";
-import { setFirebaseEnvironment } from "../sync/environment.js";
-import { forcePushToFirebase } from "../sync/push.js";
-import { pullFromFirebase } from "../sync/pull.js";
+} from "../finance/ledger-entries.js?build=01bb3a137a77";
+import { dashSetPeriod } from "../reports/dashboard.js?build=01bb3a137a77";
+import { confirmCloseDay } from "../day/business-day.js?build=01bb3a137a77";
+import { closePastSessionSheet } from "../day/past-sessions.js?build=01bb3a137a77";
+import { setFirebaseEnvironment } from "../sync/environment.js?build=01bb3a137a77";
+import { forcePushToFirebase } from "../sync/push.js?build=01bb3a137a77";
+import { pullFromFirebase } from "../sync/pull.js?build=01bb3a137a77";
 import {
   setAllProductionItemsUntracked,
-} from "../sync/production-tools.js";
-import { runSyncDebug } from "../sync/debug.js";
-import { attemptLogin, confirmLogout } from "../auth/session.js";
+} from "../sync/production-tools.js?build=01bb3a137a77";
+import { runSyncDebug } from "../sync/debug.js?build=01bb3a137a77";
+import { attemptLogin, confirmLogout } from "../auth/session.js?build=01bb3a137a77";
 import {
   closeProfileSheet,
   closeUserMenu,
   showUserProfile,
   toggleUserMenu,
-} from "../auth/user-menu.js";
-import { dismissInstall, triggerInstall } from "../pwa/install.js";
+} from "../auth/user-menu.js?build=01bb3a137a77";
+import { dismissInstall, triggerInstall } from "../pwa/install.js?build=01bb3a137a77";
 import {
   applyAppUpdate,
   checkForAppUpdate,
   dismissAppUpdate,
   installAppUpdate,
-} from "../pwa/updates.js";
+} from "../pwa/updates.js?build=01bb3a137a77";
 
 Object.assign(window, {
   addWishlistSupplier,

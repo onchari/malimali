@@ -1,10 +1,10 @@
 // Keeps the latest errors on this phone, so the owner can send them to whoever
 // looks after the app. Only the message and place: no PINs, keys, names or phones.
 
-import { APP_VERSION } from "../core/config.js";
-import { escapeHtml, fmtN } from "../core/format.js";
-import { toast } from "../ui/dom.js";
-import { phoneStorage as localStorage } from "../core/phone-storage.js";
+import { APP_VERSION } from "../core/config.js?build=01bb3a137a77";
+import { escapeHtml, fmtN } from "../core/format.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=01bb3a137a77";
 
 const KEY = "mg_errors";
 const MOST = 50;

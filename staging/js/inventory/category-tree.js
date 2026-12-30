@@ -1,6 +1,6 @@
 // Finds categories and walks the parent and sub-category tree.
 
-import { types } from "./catalog-state.js";
+import { types } from "./catalog-state.js?build=01bb3a137a77";
 
 export function _legacyFootwearName(typeName) {
   if (!typeName) return false;

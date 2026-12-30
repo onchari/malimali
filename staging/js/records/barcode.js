@@ -1,11 +1,11 @@
 // Draws Code 128 barcodes and prints label sheets.
 
-import { escapeHtml, fmt } from "../core/format.js";
-import { toast } from "../ui/dom.js";
-import { printDocument } from "../ui/print.js";
-import { businessDetails } from "../settings/business.js";
-import { editedLines, startLineEditor } from "./line-editor.js";
-import { findProduct, loadProducts } from "./products.js";
+import { escapeHtml, fmt } from "../core/format.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { printDocument } from "../ui/print.js?build=01bb3a137a77";
+import { businessDetails } from "../settings/business.js?build=01bb3a137a77";
+import { editedLines, startLineEditor } from "./line-editor.js?build=01bb3a137a77";
+import { findProduct, loadProducts } from "./products.js?build=01bb3a137a77";
 
 // Bar and space widths of the 107 Code 128 symbols, from the ISO/IEC 15417 table.
 const CODE128 =

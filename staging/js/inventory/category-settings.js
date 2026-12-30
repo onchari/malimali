@@ -1,27 +1,27 @@
 // Category management in Settings.
 
-import { askYesNo } from "../ui/ask.js";
-import { publishSetting } from "../settings/shared-settings.js";
-import { escapeHtml } from "../core/format.js";
-import { dbAdd, dbAll, dbDelete, dbPut } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { updateHeader } from "../ui/refresh.js";
-import { setTypes, types, activeItems } from "./catalog-state.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { publishSetting } from "../settings/shared-settings.js?build=01bb3a137a77";
+import { escapeHtml } from "../core/format.js?build=01bb3a137a77";
+import { dbAdd, dbAll, dbDelete, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { updateHeader } from "../ui/refresh.js?build=01bb3a137a77";
+import { setTypes, types, activeItems } from "./catalog-state.js?build=01bb3a137a77";
 import {
   _typeParentMatches,
   collectCategoryDescendantIds,
   getTypeById,
   isFootwearType,
   walkCategoryTree,
-} from "./category-tree.js";
-import { _aiUpdateKeyUI, getGeminiKey } from "./ai-assistant.js";
-import { loadTypes, normalizeTypeRecords } from "./category-store.js";
+} from "./category-tree.js?build=01bb3a137a77";
+import { _aiUpdateKeyUI, getGeminiKey } from "./ai-assistant.js?build=01bb3a137a77";
+import { loadTypes, normalizeTypeRecords } from "./category-store.js?build=01bb3a137a77";
 import {
   mountNewSubParentCascade,
   renderAllTypeDropdowns,
-} from "./category-picker.js";
-import { renderList } from "./stock-list.js";
-import { renderDashboard } from "../reports/dashboard.js";
+} from "./category-picker.js?build=01bb3a137a77";
+import { renderList } from "./stock-list.js?build=01bb3a137a77";
+import { renderDashboard } from "../reports/dashboard.js?build=01bb3a137a77";
 
 
 let selectedEmoji = "📦";

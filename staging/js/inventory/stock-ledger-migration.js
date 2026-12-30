@@ -1,11 +1,11 @@
 // One-time upgrade to counted stock (stockBase), and repair of older records.
 
-import { db } from "../db/connection.js";
-import { _nextHlc } from "../db/sync-clock.js";
-import { dbAll, dbGet, dbPut, quietPut } from "../db/store.js";
-import { commit } from "../db/commit.js";
-import { legacyStockBase, recordStockAudit } from "./stock-ledger.js";
-import { _itemNaturalKey } from "../sync/identity.js";
+import { db } from "../db/connection.js?build=01bb3a137a77";
+import { _nextHlc } from "../db/sync-clock.js?build=01bb3a137a77";
+import { dbAll, dbGet, dbPut, quietPut } from "../db/store.js?build=01bb3a137a77";
+import { commit } from "../db/commit.js?build=01bb3a137a77";
+import { legacyStockBase, recordStockAudit } from "./stock-ledger.js?build=01bb3a137a77";
+import { _itemNaturalKey } from "../sync/identity.js?build=01bb3a137a77";
 
 const DONE_KEY = "stock_base_v2";
 

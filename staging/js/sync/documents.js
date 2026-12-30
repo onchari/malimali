@@ -1,11 +1,11 @@
 // Compares versions and writes cloud documents.
 
-import { _hlcCompare } from "../db/sync-clock.js";
-import { SYNC_SERVER_FIELD, fbDb } from "./state.js";
-import { _attachStableForeignIds } from "./identity.js";
-import { _hasServerCursor, _syncHlcOf } from "./meta.js";
-import { sanitiseForFirestore } from "./record-sync.js";
-import { _restoreUnresolvedRefs, _mergeSharedParts } from "./apply-remote.js";
+import { _hlcCompare } from "../db/sync-clock.js?build=01bb3a137a77";
+import { SYNC_SERVER_FIELD, fbDb } from "./state.js?build=01bb3a137a77";
+import { _attachStableForeignIds } from "./identity.js?build=01bb3a137a77";
+import { _hasServerCursor, _syncHlcOf } from "./meta.js?build=01bb3a137a77";
+import { sanitiseForFirestore } from "./record-sync.js?build=01bb3a137a77";
+import { _restoreUnresolvedRefs, _mergeSharedParts } from "./apply-remote.js?build=01bb3a137a77";
 
 export function _remoteTimestamp(record) {
   const v =

@@ -1,44 +1,44 @@
 // Item detail sheet and its restock, sell and delete actions.
 
-import { askYesNo } from "../ui/ask.js";
-import { markWishlistStockedForItem } from "../wishlist/restock.js";
-import { can, requirePermission } from "../auth/access.js";
-import { once } from "../ui/once.js";
-import { commit, STOCK_STORES } from "../db/commit.js";
-import { escapeHtml, fmt, money } from "../core/format.js";
-import { dbAll, dbGet } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { showFormSheet } from "../ui/form-sheet.js";
-import { Input, Validate } from "../ui/validation.js";
-import { updateHeader } from "../ui/refresh.js";
-import { showPage } from "../ui/navigation.js";
-import { showImagePickerSheet } from "../ui/image-picker.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { markWishlistStockedForItem } from "../wishlist/restock.js?build=01bb3a137a77";
+import { can, requirePermission } from "../auth/access.js?build=01bb3a137a77";
+import { once } from "../ui/once.js?build=01bb3a137a77";
+import { commit, STOCK_STORES } from "../db/commit.js?build=01bb3a137a77";
+import { escapeHtml, fmt, money } from "../core/format.js?build=01bb3a137a77";
+import { dbAll, dbGet } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { showFormSheet } from "../ui/form-sheet.js?build=01bb3a137a77";
+import { Input, Validate } from "../ui/validation.js?build=01bb3a137a77";
+import { updateHeader } from "../ui/refresh.js?build=01bb3a137a77";
+import { showPage } from "../ui/navigation.js?build=01bb3a137a77";
+import { showImagePickerSheet } from "../ui/image-picker.js?build=01bb3a137a77";
 import {
   getItemPhoto,
   removeItemPhoto,
   setItemPhoto,
-} from "../photos/photo-store.js";
-import { allItems, setAllItems, activeItems } from "./catalog-state.js";
-import { getTypeObj } from "./category-tree.js";
-import { enrichShoeItems, getShoeSizes } from "./shoe-sizes.js";
-import { agreeToReceive } from "./stock-questions.js";
-import { CHANGE_REASONS, receiveStock, STOCK_SOURCES } from "./stock-transactions.js";
+} from "../photos/photo-store.js?build=01bb3a137a77";
+import { allItems, setAllItems, activeItems } from "./catalog-state.js?build=01bb3a137a77";
+import { getTypeObj } from "./category-tree.js?build=01bb3a137a77";
+import { enrichShoeItems, getShoeSizes } from "./shoe-sizes.js?build=01bb3a137a77";
+import { agreeToReceive } from "./stock-questions.js?build=01bb3a137a77";
+import { CHANGE_REASONS, receiveStock, STOCK_SOURCES } from "./stock-transactions.js?build=01bb3a137a77";
 import {
   _stockMovesForItem,
   readableStockQty,
   displayStockQty,
   sizesOfItem,
-} from "./stock-ledger.js";
+} from "./stock-ledger.js?build=01bb3a137a77";
 import {
   _selectedShoeSize,
   setSelectedShoeSize,
   setSelectedShoeSizes,
-} from "./form-state.js";
-import { renderList } from "./stock-list.js";
-import { renderShoeDetailGrid } from "./shoe-detail.js";
-import { openSellModal, openSellShoeModal } from "../sales/sell-modal.js";
-import { renderDashboard, renderSummary } from "../reports/dashboard.js";
-import { currentUser } from "../auth/session.js";
+} from "./form-state.js?build=01bb3a137a77";
+import { renderList } from "./stock-list.js?build=01bb3a137a77";
+import { renderShoeDetailGrid } from "./shoe-detail.js?build=01bb3a137a77";
+import { openSellModal, openSellShoeModal } from "../sales/sell-modal.js?build=01bb3a137a77";
+import { renderDashboard, renderSummary } from "../reports/dashboard.js?build=01bb3a137a77";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
 
 export function openSellFromSheet() {
   const id = currentDetailId;

@@ -1,20 +1,20 @@
 // The stock list of the Inventory page and the tiles of the Sales page.
 
-import { dbAll } from "../db/store.js";
-import { UI } from "../ui/dom.js";
-import { updateHeader } from "../ui/refresh.js";
-import { allItems, setAllItems, activeItems } from "./catalog-state.js";
-import { loadStockQuantities } from "./stock-ledger.js";
+import { dbAll } from "../db/store.js?build=01bb3a137a77";
+import { UI } from "../ui/dom.js?build=01bb3a137a77";
+import { updateHeader } from "../ui/refresh.js?build=01bb3a137a77";
+import { allItems, setAllItems, activeItems } from "./catalog-state.js?build=01bb3a137a77";
+import { loadStockQuantities } from "./stock-ledger.js?build=01bb3a137a77";
 import {
   activeTrackingFilter,
   activeTypeFilter,
   itemMatchesTrackingFilter,
   itemMatchesTypeFilter,
   renderTypeChips,
-} from "./stock-filters.js";
-import { renderStockMonitorSummary } from "./stock-monitor.js";
-import { productHtml } from "./stock-rows.js";
-import { _gscScore } from "../search/global-search.js";
+} from "./stock-filters.js?build=01bb3a137a77";
+import { renderStockMonitorSummary } from "./stock-monitor.js?build=01bb3a137a77";
+import { productHtml } from "./stock-rows.js?build=01bb3a137a77";
+import { _gscScore } from "../search/global-search.js?build=01bb3a137a77";
 
 // A shop with thousands of products draws the first ones, and more while you scroll.
 const STEP = 60;

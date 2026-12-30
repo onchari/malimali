@@ -1,13 +1,13 @@
 // Refreshes the shared screens after data changes.
 
-import { currentUser } from "../auth/session.js";
-import { currency } from "../core/config.js";
-import { DB } from "../db/store.js";
-import { setAllItems } from "../inventory/catalog-state.js";
-import { renderList } from "../inventory/stock-list.js";
-import { renderDashboard } from "../reports/dashboard.js";
-import { refreshNotices } from "./notice-menu.js";
-import { scheduleSync } from "../sync/scheduler.js";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
+import { currency } from "../core/config.js?build=01bb3a137a77";
+import { DB } from "../db/store.js?build=01bb3a137a77";
+import { setAllItems } from "../inventory/catalog-state.js?build=01bb3a137a77";
+import { renderList } from "../inventory/stock-list.js?build=01bb3a137a77";
+import { renderDashboard } from "../reports/dashboard.js?build=01bb3a137a77";
+import { refreshNotices } from "./notice-menu.js?build=01bb3a137a77";
+import { scheduleSync } from "../sync/scheduler.js?build=01bb3a137a77";
 
 // ── Standard 5: DRY - single UI refresh chain ──────────────────────
 // Replaces 15+ repeated blocks of:

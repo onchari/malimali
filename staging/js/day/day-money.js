@@ -1,9 +1,9 @@
 // One day's money: what was there, what moved, what was counted. Only
 // calculations, from the entries in the books.
 
-import { money } from "../core/format.js";
-import { COUNTED_ACCOUNTS } from "../finance/ledger-data.js";
-import { businessLedgerAccountEffect } from "../finance/ledger-model.js";
+import { money } from "../core/format.js?build=01bb3a137a77";
+import { COUNTED_ACCOUNTS } from "../finance/ledger-data.js?build=01bb3a137a77";
+import { businessLedgerAccountEffect } from "../finance/ledger-model.js?build=01bb3a137a77";
 
 export const DAY_ACCOUNTS = ["cash", "mpesa", "till", "bank"];
 const LINES = [

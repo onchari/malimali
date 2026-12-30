@@ -1,9 +1,9 @@
 // The one pop-up form used to add or change a record.
 
-import { askYesNo } from "./ask.js";
-import { escapeHtml } from "../core/format.js";
-import { toast } from "./dom.js";
-import { once } from "./once.js";
+import { askYesNo } from "./ask.js?build=01bb3a137a77";
+import { escapeHtml } from "../core/format.js?build=01bb3a137a77";
+import { toast } from "./dom.js?build=01bb3a137a77";
+import { once } from "./once.js?build=01bb3a137a77";
 
 let openForm = null;
 

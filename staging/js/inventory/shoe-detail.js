@@ -1,21 +1,21 @@
 // Footwear size cards and selection on the detail sheet.
 
-import { escapeHtml, fmt } from "../core/format.js";
-import { toast } from "../ui/dom.js";
-import { LOW_STOCK_LEVEL, activeItems } from "./catalog-state.js";
+import { escapeHtml, fmt } from "../core/format.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { LOW_STOCK_LEVEL, activeItems } from "./catalog-state.js?build=01bb3a137a77";
 import {
   ensureShoeSizeRecord,
   findShoeSizeRecord,
   getShoeSizes,
-} from "./shoe-sizes.js";
-import { readableStockQty } from "./stock-ledger.js";
-import { _selectedShoeSizes, setSelectedShoeSize } from "./form-state.js";
-import { closeSheet } from "./item-detail.js";
+} from "./shoe-sizes.js?build=01bb3a137a77";
+import { readableStockQty } from "./stock-ledger.js?build=01bb3a137a77";
+import { _selectedShoeSizes, setSelectedShoeSize } from "./form-state.js?build=01bb3a137a77";
+import { closeSheet } from "./item-detail.js?build=01bb3a137a77";
 import {
   closeShoeSizeActions,
   openBulkShoeRestockSheet,
   openShoeSizeRestock,
-} from "./shoe-restock.js";
+} from "./shoe-restock.js?build=01bb3a137a77";
 
 // ══════════════════════════════════════════════════════════════════
 // AI ASSISTANT  —  Google Gemini

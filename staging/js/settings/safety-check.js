@@ -1,18 +1,18 @@
 // Safety check: what still leaves the shop's money or records unprotected, with
 // a button that fixes each point. For the super user.
 
-import { escapeHtml, fmtN } from "../core/format.js";
-import { dbAll } from "../db/store.js";
-import { USERS } from "../auth/users.js";
-import { usesStartingPin } from "../auth/pins.js";
-import { getRecord } from "../records/store.js";
-import { discountLimits } from "../sales/approval.js";
-import { cloudUser } from "../sync/cloud-account.js";
-import { cloudProject, fbColName, hasCloud } from "../sync/environment.js";
-import { BACKUP_ID } from "../sync/production-backup.js";
-import { fbReady } from "../sync/state.js";
-import { toast } from "../ui/dom.js";
-import { showModule } from "../records/pages.js";
+import { escapeHtml, fmtN } from "../core/format.js?build=01bb3a137a77";
+import { dbAll } from "../db/store.js?build=01bb3a137a77";
+import { USERS } from "../auth/users.js?build=01bb3a137a77";
+import { usesStartingPin } from "../auth/pins.js?build=01bb3a137a77";
+import { getRecord } from "../records/store.js?build=01bb3a137a77";
+import { discountLimits } from "../sales/approval.js?build=01bb3a137a77";
+import { cloudUser } from "../sync/cloud-account.js?build=01bb3a137a77";
+import { cloudProject, fbColName, hasCloud } from "../sync/environment.js?build=01bb3a137a77";
+import { BACKUP_ID } from "../sync/production-backup.js?build=01bb3a137a77";
+import { fbReady } from "../sync/state.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { showModule } from "../records/pages.js?build=01bb3a137a77";
 
 const BACKUP_EVERY = 7; // days
 const people = (users) => users.map((user) => user.name).join(", ");

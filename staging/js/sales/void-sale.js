@@ -1,20 +1,20 @@
 // Voids sales of the open day. Older sales are refunded instead, so a closed
 // day never changes.
 
-import { fmt } from "../core/format.js";
-import { dbAll, dbGet } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { once } from "../ui/once.js";
-import { showFormSheet } from "../ui/form-sheet.js";
-import { strandedDelivery } from "./sale-amounts.js";
-import { voidSalesRecord } from "./transactions.js";
-import { closeSaleDetailSheet } from "./sale-detail.js";
-import { openRefund } from "./return-sheet.js";
-import { refreshSalesAfterSave } from "./sell-page.js";
-import { showModule } from "../records/pages.js";
-import { activeDay } from "../day/business-day.js";
-import { _rememberDeletedSale } from "../sync/delete-markers.js";
-import { can, requirePermission } from "../auth/access.js";
+import { fmt } from "../core/format.js?build=01bb3a137a77";
+import { dbAll, dbGet } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { once } from "../ui/once.js?build=01bb3a137a77";
+import { showFormSheet } from "../ui/form-sheet.js?build=01bb3a137a77";
+import { strandedDelivery } from "./sale-amounts.js?build=01bb3a137a77";
+import { voidSalesRecord } from "./transactions.js?build=01bb3a137a77";
+import { closeSaleDetailSheet } from "./sale-detail.js?build=01bb3a137a77";
+import { openRefund } from "./return-sheet.js?build=01bb3a137a77";
+import { refreshSalesAfterSave } from "./sell-page.js?build=01bb3a137a77";
+import { showModule } from "../records/pages.js?build=01bb3a137a77";
+import { activeDay } from "../day/business-day.js?build=01bb3a137a77";
+import { _rememberDeletedSale } from "../sync/delete-markers.js?build=01bb3a137a77";
+import { can, requirePermission } from "../auth/access.js?build=01bb3a137a77";
 
 /** True while the sale belongs to the business day that is still open. */
 export function isSaleFromOpenDay(sale) {

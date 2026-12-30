@@ -1,33 +1,33 @@
 // Connects to Firebase and listens for remote changes.
 
-import { KEY_LEFT } from "../core/config.js";
-import { separateSharedCloudIds } from "./cloud-ids.js";
-import { prepareCloudAuth } from "./cloud-account.js";
-import { shareLocalSettingsOnce } from "../settings/shared-settings.js";
-import { dbDelete, dbPut } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { fbApp, fbReady, setFbApp, setFbDb, setFbReady, setLastSyncError } from "./state.js";
-import { getFirebaseEnv } from "../core/app-environment.js";
-import { cloudProject, getFirebaseEnvConfig, updateFirebaseEnvUI } from "./environment.js";
-import { normalizeSyncIds } from "./identity.js";
-import { _notifySyncLocalChange } from "./notify.js";
-import { _reconcileInterruptedSync } from "./progress.js";
+import { KEY_LEFT } from "../core/config.js?build=01bb3a137a77";
+import { separateSharedCloudIds } from "./cloud-ids.js?build=01bb3a137a77";
+import { prepareCloudAuth } from "./cloud-account.js?build=01bb3a137a77";
+import { shareLocalSettingsOnce } from "../settings/shared-settings.js?build=01bb3a137a77";
+import { dbDelete, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { fbApp, fbReady, setFbApp, setFbDb, setFbReady, setLastSyncError } from "./state.js?build=01bb3a137a77";
+import { getFirebaseEnv } from "../core/app-environment.js?build=01bb3a137a77";
+import { cloudProject, getFirebaseEnvConfig, updateFirebaseEnvUI } from "./environment.js?build=01bb3a137a77";
+import { normalizeSyncIds } from "./identity.js?build=01bb3a137a77";
+import { _notifySyncLocalChange } from "./notify.js?build=01bb3a137a77";
+import { _reconcileInterruptedSync } from "./progress.js?build=01bb3a137a77";
 import {
   _clearDevelopmentSyncOutbox,
   _retryDeadLettersOncePerDay,
-} from "./dead-letters.js";
-import { setFbStatus, updateSyncDot } from "./status.js";
-import { _onVisibilityChange, startSyncTimers, stopSyncTimers } from "./triggers.js";
-import { _withSyncLock } from "./lock.js";
-import { _migrateLegacySaleStockMoves } from "./legacy-sales.js";
-import { restoreMissingCustomers } from "../customers/restore-missing.js";
-import { _backfillStableForeignIds } from "./apply-remote.js";
-import { forcePushToFirebase } from "./push.js";
-import { queueUnsentRecords } from "./queue.js";
-import { catchUp, stopLive } from "./live.js";
-import { cloudLimitUntil } from "./usage.js";
-import { waitForAppDb } from "../app/bootstrap.js";
-import { phoneStorage as localStorage } from "../core/phone-storage.js";
+} from "./dead-letters.js?build=01bb3a137a77";
+import { setFbStatus, updateSyncDot } from "./status.js?build=01bb3a137a77";
+import { _onVisibilityChange, startSyncTimers, stopSyncTimers } from "./triggers.js?build=01bb3a137a77";
+import { _withSyncLock } from "./lock.js?build=01bb3a137a77";
+import { _migrateLegacySaleStockMoves } from "./legacy-sales.js?build=01bb3a137a77";
+import { restoreMissingCustomers } from "../customers/restore-missing.js?build=01bb3a137a77";
+import { _backfillStableForeignIds } from "./apply-remote.js?build=01bb3a137a77";
+import { forcePushToFirebase } from "./push.js?build=01bb3a137a77";
+import { queueUnsentRecords } from "./queue.js?build=01bb3a137a77";
+import { catchUp, stopLive } from "./live.js?build=01bb3a137a77";
+import { cloudLimitUntil } from "./usage.js?build=01bb3a137a77";
+import { waitForAppDb } from "../app/bootstrap.js?build=01bb3a137a77";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=01bb3a137a77";
 
 export async function initFirebase() {
   try {

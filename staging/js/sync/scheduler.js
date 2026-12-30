@@ -6,10 +6,10 @@ import {
   fbReady,
   setSyncRetryAt,
   setSyncRetryTimer,
-} from "./state.js";
-import { updateSyncDot } from "./status.js";
-import { processSyncQueue } from "./push.js";
-import { cloudLimitUntil } from "./usage.js";
+} from "./state.js?build=01bb3a137a77";
+import { updateSyncDot } from "./status.js?build=01bb3a137a77";
+import { processSyncQueue } from "./push.js?build=01bb3a137a77";
+import { cloudLimitUntil } from "./usage.js?build=01bb3a137a77";
 
 // ── Lightweight sync scheduler ───────────────────────────────────
 // Local writes are queued persistently. Firebase snapshots handle remote

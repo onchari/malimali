@@ -1,9 +1,9 @@
 // Global sync status bar and the state passed to the Sync UI plugin.
 
-import { KEY_SYNC_LAST_SUCCESS } from "../core/config.js";
-import { _lastSyncError, _syncState } from "../sync/state.js";
-import { cloudLimitUntil } from "../sync/usage.js";
-import { phoneStorage as localStorage } from "../core/phone-storage.js";
+import { KEY_SYNC_LAST_SUCCESS } from "../core/config.js?build=01bb3a137a77";
+import { _lastSyncError, _syncState } from "../sync/state.js?build=01bb3a137a77";
+import { cloudLimitUntil } from "../sync/usage.js?build=01bb3a137a77";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=01bb3a137a77";
 
 export let _lastPluginFirebaseStatus = null;
 let _lastSuccessfulSyncAt = 0;

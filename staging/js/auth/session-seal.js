@@ -1,10 +1,10 @@
 // Seals the saved sign-in, so editing browser storage cannot change the user.
 // The key lives in the database and the browser never reveals it.
 
-import { dbGet, dbPut } from "../db/store.js";
-import { KEY_SESSION } from "../core/config.js";
-import { pinSetAt } from "./pins.js";
-import { phoneStorage as localStorage } from "../core/phone-storage.js";
+import { dbGet, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { KEY_SESSION } from "../core/config.js?build=01bb3a137a77";
+import { pinSetAt } from "./pins.js?build=01bb3a137a77";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=01bb3a137a77";
 
 /** Sign in again after this long without using the app. */
 const MAX_IDLE = 12 * 60 * 60 * 1000;

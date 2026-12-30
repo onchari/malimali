@@ -1,25 +1,25 @@
 // The Money check page: do the books agree, and what to do where they do not.
 
-import { askYesNo } from "../ui/ask.js";
-import { escapeHtml, fmt, fmtN, jsArg, money, todayDateStr } from "../core/format.js";
-import { commit } from "../db/commit.js";
-import { toast } from "../ui/dom.js";
-import { showFormSheet } from "../ui/form-sheet.js";
-import { refreshUI } from "../ui/refresh.js";
-import { tableDate } from "../ui/data-table.js";
-import { once } from "../ui/once.js";
-import { requirePermission } from "../auth/access.js";
-import { cancelCustomerMoney, saveCustomerMoney } from "../customers/accounts.js";
-import { enoughMoney } from "../finance/ask-money.js";
-import { entriesBetween, loadBooks, profitOf } from "../finance/books.js";
-import { BUSINESS_LEDGER_ACCOUNTS } from "../finance/ledger-config.js";
-import { CHECKED_KIND, moneyProblems } from "../finance/money-check.js";
-import { effectsOf } from "../finance/ledger-model.js";
-import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js";
-import { RECORD_STORE, newRecordId, putRecord, saveRecord } from "./store.js";
-import { loadPurchases } from "./purchase-model.js";
-import { paySupplier } from "./supplier-payments.js";
-import { openModule, showModule } from "./pages.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { escapeHtml, fmt, fmtN, jsArg, money, todayDateStr } from "../core/format.js?build=01bb3a137a77";
+import { commit } from "../db/commit.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { showFormSheet } from "../ui/form-sheet.js?build=01bb3a137a77";
+import { refreshUI } from "../ui/refresh.js?build=01bb3a137a77";
+import { tableDate } from "../ui/data-table.js?build=01bb3a137a77";
+import { once } from "../ui/once.js?build=01bb3a137a77";
+import { requirePermission } from "../auth/access.js?build=01bb3a137a77";
+import { cancelCustomerMoney, saveCustomerMoney } from "../customers/accounts.js?build=01bb3a137a77";
+import { enoughMoney } from "../finance/ask-money.js?build=01bb3a137a77";
+import { entriesBetween, loadBooks, profitOf } from "../finance/books.js?build=01bb3a137a77";
+import { BUSINESS_LEDGER_ACCOUNTS } from "../finance/ledger-config.js?build=01bb3a137a77";
+import { CHECKED_KIND, moneyProblems } from "../finance/money-check.js?build=01bb3a137a77";
+import { effectsOf } from "../finance/ledger-model.js?build=01bb3a137a77";
+import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js?build=01bb3a137a77";
+import { RECORD_STORE, newRecordId, putRecord, saveRecord } from "./store.js?build=01bb3a137a77";
+import { loadPurchases } from "./purchase-model.js?build=01bb3a137a77";
+import { paySupplier } from "./supplier-payments.js?build=01bb3a137a77";
+import { openModule, showModule } from "./pages.js?build=01bb3a137a77";
 
 const line = (label, value, strong = false) => `<div class="list-row"><span class="list-main">${strong ? `<strong>${label}</strong>` : label}</span><span>${strong ? `<strong>${fmt(value)}</strong>` : fmt(value)}</span></div>`;
 const lines = (rows) => rows.filter(([, value]) => value).map(([label, value]) => line(label, value)).join("");

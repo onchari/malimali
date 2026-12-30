@@ -1,11 +1,11 @@
 // Which phones use this shop's data, with their last sync and app version. Each
 // phone saves one small shared record about itself, at most once an hour.
 
-import { APP_VERSION } from "../core/config.js";
-import { commit } from "../db/commit.js";
-import { _syncClient } from "../db/sync-clock.js";
-import { currentUser } from "../auth/session.js";
-import { RECORD_STORE, listRecords, putRecord } from "../records/store.js";
+import { APP_VERSION } from "../core/config.js?build=01bb3a137a77";
+import { commit } from "../db/commit.js?build=01bb3a137a77";
+import { _syncClient } from "../db/sync-clock.js?build=01bb3a137a77";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
+import { RECORD_STORE, listRecords, putRecord } from "../records/store.js?build=01bb3a137a77";
 
 const EVERY = 60 * 60 * 1000;
 const ownId = () => "rec:phone:" + String(_syncClient()).replace(/[^a-z0-9-]/gi, "");

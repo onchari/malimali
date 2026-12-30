@@ -1,13 +1,13 @@
 // Stable cloud IDs for every record type.
 
-import { db } from "../db/connection.js";
+import { db } from "../db/connection.js?build=01bb3a137a77";
 import {
   _syncUuid,
-} from "../db/sync-clock.js";
-import { _syncIdentity } from "../db/outbox.js";
-import { dbAll, dbGet, dbPut, quietPut } from "../db/store.js";
-import { repairShoeSizeRecords } from "../inventory/shoe-sizes.js";
-import { _queueSync } from "./queue.js";
+} from "../db/sync-clock.js?build=01bb3a137a77";
+import { _syncIdentity } from "../db/outbox.js?build=01bb3a137a77";
+import { dbAll, dbGet, dbPut, quietPut } from "../db/store.js?build=01bb3a137a77";
+import { repairShoeSizeRecords } from "../inventory/shoe-sizes.js?build=01bb3a137a77";
+import { _queueSync } from "./queue.js?build=01bb3a137a77";
 
 export function _fbSlug(s, fallback) {
   const out = String(s || fallback || "x")

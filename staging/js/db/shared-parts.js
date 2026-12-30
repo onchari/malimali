@@ -6,7 +6,7 @@
 // removed ones. `row.timesFor` says which save the times belong to: a phone with
 // an older version changes `json` alone, and its old times must not be trusted.
 
-import { _hlcCompare, _nextHlc } from "./sync-clock.js";
+import { _hlcCompare, _nextHlc } from "./sync-clock.js?build=01bb3a137a77";
 
 /** The purchase or quotation can no longer change once it has this status. */
 const FINAL_STATUS = { purchase: "received", quotation: "sold" };

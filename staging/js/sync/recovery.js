@@ -1,25 +1,25 @@
 // Restores local data from the cloud and rebuilds the queue.
 
-import { askYesNo } from "../ui/ask.js";
-import { requirePermission } from "../auth/access.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { requirePermission } from "../auth/access.js?build=01bb3a137a77";
 import {
   KEY_DELETED_FIN,
   KEY_DELETED_SALE,
   _SYNCABLE_STORES,
-} from "../core/config.js";
-import { db } from "../db/connection.js";
-import { setSyncClock } from "../db/sync-clock.js";
-import { dbAll, dbPut } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { confirmByTyping } from "../ui/form-sheet.js";
-import { refreshUI } from "../ui/refresh.js";
-import { fbCol } from "./environment.js";
-import { fbDb, fbReady, setLastSyncError, setPushFailCount } from "./state.js";
-import { updateSyncDot } from "./status.js";
-import { _withSyncLease, _withSyncLock } from "./lock.js";
-import { _queueSync } from "./queue.js";
-import { pullFromFirebase } from "./pull.js";
-import { phoneStorage as localStorage } from "../core/phone-storage.js";
+} from "../core/config.js?build=01bb3a137a77";
+import { db } from "../db/connection.js?build=01bb3a137a77";
+import { setSyncClock } from "../db/sync-clock.js?build=01bb3a137a77";
+import { dbAll, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { confirmByTyping } from "../ui/form-sheet.js?build=01bb3a137a77";
+import { refreshUI } from "../ui/refresh.js?build=01bb3a137a77";
+import { fbCol } from "./environment.js?build=01bb3a137a77";
+import { fbDb, fbReady, setLastSyncError, setPushFailCount } from "./state.js?build=01bb3a137a77";
+import { updateSyncDot } from "./status.js?build=01bb3a137a77";
+import { _withSyncLease, _withSyncLock } from "./lock.js?build=01bb3a137a77";
+import { _queueSync } from "./queue.js?build=01bb3a137a77";
+import { pullFromFirebase } from "./pull.js?build=01bb3a137a77";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=01bb3a137a77";
 
 export async function _clearLocalSyncForRestore() {
   const stores = _SYNCABLE_STORES.filter((store) =>

@@ -1,28 +1,28 @@
 // Every page under More, and moving between them. The sidebar, the More menu
 // and the page heading all come from this list.
 
-import { escapeHtml } from "../core/format.js";
-import { setPageTitle, showPage } from "../ui/navigation.js";
-import { notePage } from "../ui/back-button.js";
-import { toast } from "../ui/dom.js";
-import { can } from "../auth/access.js";
-import { currentUser } from "../auth/session.js";
-import { addMaster, renderMaster } from "./masters.js";
-import { renderPurchase, renderPurchaseForm, renderPurchaseReturnForm, renderPurchaseReturns, renderPurchases } from "./purchases.js";
-import { renderCreditDue, renderSaleChanges, reportStaff } from "./sale-pages.js";
-import { renderMoneyCheck } from "./money-check-page.js";
-import { renderSalesCheck } from "../sales/sales-check.js";
-import { renderHeldOrders, renderQuotation, renderQuotationForm, renderQuotations } from "./quotations.js";
-import { renderInvoices, renderSalesReturns } from "./invoices.js";
-import { addExpense, renderExpenses } from "./expenses.js";
-import { renderStoreStock, renderTransferForm, renderTransfers } from "./transfers.js";
-import { clearDraft, continueDraft, pauseDraft } from "./drafts.js";
-import { renderLabels } from "./barcode.js";
-import { renderImport } from "./import-products.js";
-import { addCustomerRecord, addStaff, renderCustomerList, renderStaffList } from "./people.js";
-import { renderBusinessForm, renderPermissions } from "./settings-pages.js";
-import { renderSafetyCheck } from "../settings/safety-check.js";
-import { reportCalendar, reportCustomers, reportExpiry, reportInvoices, reportPurchases, reportSales, reportStock, reportSuppliers } from "./reports.js";
+import { escapeHtml } from "../core/format.js?build=01bb3a137a77";
+import { setPageTitle, showPage } from "../ui/navigation.js?build=01bb3a137a77";
+import { notePage } from "../ui/back-button.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { can } from "../auth/access.js?build=01bb3a137a77";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
+import { addMaster, renderMaster } from "./masters.js?build=01bb3a137a77";
+import { renderPurchase, renderPurchaseForm, renderPurchaseReturnForm, renderPurchaseReturns, renderPurchases } from "./purchases.js?build=01bb3a137a77";
+import { renderCreditDue, renderSaleChanges, reportStaff } from "./sale-pages.js?build=01bb3a137a77";
+import { renderMoneyCheck } from "./money-check-page.js?build=01bb3a137a77";
+import { renderSalesCheck } from "../sales/sales-check.js?build=01bb3a137a77";
+import { renderHeldOrders, renderQuotation, renderQuotationForm, renderQuotations } from "./quotations.js?build=01bb3a137a77";
+import { renderInvoices, renderSalesReturns } from "./invoices.js?build=01bb3a137a77";
+import { addExpense, renderExpenses } from "./expenses.js?build=01bb3a137a77";
+import { renderStoreStock, renderTransferForm, renderTransfers } from "./transfers.js?build=01bb3a137a77";
+import { clearDraft, continueDraft, pauseDraft } from "./drafts.js?build=01bb3a137a77";
+import { renderLabels } from "./barcode.js?build=01bb3a137a77";
+import { renderImport } from "./import-products.js?build=01bb3a137a77";
+import { addCustomerRecord, addStaff, renderCustomerList, renderStaffList } from "./people.js?build=01bb3a137a77";
+import { renderBusinessForm, renderPermissions } from "./settings-pages.js?build=01bb3a137a77";
+import { renderSafetyCheck } from "../settings/safety-check.js?build=01bb3a137a77";
+import { reportCalendar, reportCustomers, reportExpiry, reportInvoices, reportPurchases, reportSales, reportStock, reportSuppliers } from "./reports.js?build=01bb3a137a77";
 
 const go = (key, param) => () => openModule(key, param);
 

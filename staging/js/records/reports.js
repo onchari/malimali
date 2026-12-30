@@ -1,19 +1,19 @@
 // Reports. Each one adds up existing records for the chosen dates; nothing here
 // is stored.
 
-import { escapeHtml, fmt, fmtN, money, todayDateStr } from "../core/format.js";
-import { dbAll } from "../db/store.js";
-import { renderDataTable, tableDate, tablePeriod } from "../ui/data-table.js";
-import { LOW_STOCK_LEVEL } from "../inventory/catalog-state.js";
-import { _historySaleDate } from "../sales/history-range.js";
-import { _saleProfit, _saleQuantity, countSales } from "../sales/sale-values.js";
-import { loadCustomers } from "../customers/accounts.js";
-import { loadInvoices, renderInvoices } from "./invoices.js";
-import { loadProducts } from "./products.js";
-import { listRecords } from "./store.js";
-import { landedLines, loadPurchases } from "./purchase-model.js";
-import { statusBadge } from "./purchases.js";
-import { showModule } from "./pages.js";
+import { escapeHtml, fmt, fmtN, money, todayDateStr } from "../core/format.js?build=01bb3a137a77";
+import { dbAll } from "../db/store.js?build=01bb3a137a77";
+import { renderDataTable, tableDate, tablePeriod } from "../ui/data-table.js?build=01bb3a137a77";
+import { LOW_STOCK_LEVEL } from "../inventory/catalog-state.js?build=01bb3a137a77";
+import { _historySaleDate } from "../sales/history-range.js?build=01bb3a137a77";
+import { _saleProfit, _saleQuantity, countSales } from "../sales/sale-values.js?build=01bb3a137a77";
+import { loadCustomers } from "../customers/accounts.js?build=01bb3a137a77";
+import { loadInvoices, renderInvoices } from "./invoices.js?build=01bb3a137a77";
+import { loadProducts } from "./products.js?build=01bb3a137a77";
+import { listRecords } from "./store.js?build=01bb3a137a77";
+import { landedLines, loadPurchases } from "./purchase-model.js?build=01bb3a137a77";
+import { statusBadge } from "./purchases.js?build=01bb3a137a77";
+import { showModule } from "./pages.js?build=01bb3a137a77";
 
 const inPeriod = (date, { from, to }) => date >= from && date <= to;
 const nameCell = (row) => `<strong>${escapeHtml(row.name)}</strong>`;

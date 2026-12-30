@@ -1,40 +1,40 @@
 // Wishlist page.
 
-import { askYesNo } from "../ui/ask.js";
-import { fmt, fmtN } from "../core/format.js";
-import { db } from "../db/connection.js";
-import { dbAll, dbGet, dbPut } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { saveLastView } from "../ui/navigation.js";
-import { mountWishTypeCascade } from "../inventory/category-picker.js";
-import { renderStockMonitorSummary } from "../inventory/stock-monitor.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { fmt, fmtN } from "../core/format.js?build=01bb3a137a77";
+import { db } from "../db/connection.js?build=01bb3a137a77";
+import { dbAll, dbGet, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { saveLastView } from "../ui/navigation.js?build=01bb3a137a77";
+import { mountWishTypeCascade } from "../inventory/category-picker.js?build=01bb3a137a77";
+import { renderStockMonitorSummary } from "../inventory/stock-monitor.js?build=01bb3a137a77";
 import {
   _activeWishlistSavedList,
   _activeWishlistSection,
   _activeWishlistView,
   setActiveWishlistSection,
   setWishlistAddToSavedListId,
-} from "./state.js";
+} from "./state.js?build=01bb3a137a77";
 import {
   isWishlistSaleMonitorEntry,
   wantAgain,
   wishStatus,
-} from "./wish-model.js";
+} from "./wish-model.js?build=01bb3a137a77";
 import {
   getSavedWishlistListForAdd,
   getSavedWishlistLists,
   getWishlistListMembership,
   runAtomicWishlistOperation,
-} from "./saved-lists.js";
-import { renderSavedWishlistListsPanel } from "./saved-lists-panel.js";
-import { updateWishlistSelection } from "./selection.js";
-import { buildWishTableHtml } from "./table.js";
-import { deleteWishlistItem, toggleWishAddMore } from "./form.js";
+} from "./saved-lists.js?build=01bb3a137a77";
+import { renderSavedWishlistListsPanel } from "./saved-lists-panel.js?build=01bb3a137a77";
+import { updateWishlistSelection } from "./selection.js?build=01bb3a137a77";
+import { buildWishTableHtml } from "./table.js?build=01bb3a137a77";
+import { deleteWishlistItem, toggleWishAddMore } from "./form.js?build=01bb3a137a77";
 import {
   renderWishlistSupplierOptions,
   renderWishlistUnitOptions,
-} from "./suppliers.js";
-import { scheduleSync } from "../sync/scheduler.js";
+} from "./suppliers.js?build=01bb3a137a77";
+import { scheduleSync } from "../sync/scheduler.js?build=01bb3a137a77";
 
 export function showWishlistSection(section) {
   const listPanel = document.getElementById("wishlist-list");

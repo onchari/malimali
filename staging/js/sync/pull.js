@@ -1,10 +1,10 @@
 // Downloads cloud changes.
 
-import { applySharedSettings } from "../settings/shared-settings.js";
-import { mergeDuplicateFootwear } from "../inventory/stock-ledger-migration.js";
-import { db } from "../db/connection.js";
-import { toast } from "../ui/dom.js";
-import { refreshUI } from "../ui/refresh.js";
+import { applySharedSettings } from "../settings/shared-settings.js?build=01bb3a137a77";
+import { mergeDuplicateFootwear } from "../inventory/stock-ledger-migration.js?build=01bb3a137a77";
+import { db } from "../db/connection.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { refreshUI } from "../ui/refresh.js?build=01bb3a137a77";
 import {
   SYNC_CLIENT_OVERLAP_MS,
   SYNC_PULL_ORDER,
@@ -19,13 +19,13 @@ import {
   setLastSyncError,
   setPushFailCount,
   setSyncState,
-} from "./state.js";
-import { getFirebaseEnv } from "../core/app-environment.js";
-import { fbCol } from "./environment.js";
-import { noteCloudUse, pauseIfOverLimit } from "./usage.js";
-import { _remoteStockQtyReference } from "./identity.js";
-import { _indexDrop, _localDelete, _withPullIndex } from "./pull-index.js";
-import { _broadcastSyncStatus } from "./notify.js";
+} from "./state.js?build=01bb3a137a77";
+import { getFirebaseEnv } from "../core/app-environment.js?build=01bb3a137a77";
+import { fbCol } from "./environment.js?build=01bb3a137a77";
+import { noteCloudUse, pauseIfOverLimit } from "./usage.js?build=01bb3a137a77";
+import { _remoteStockQtyReference } from "./identity.js?build=01bb3a137a77";
+import { _indexDrop, _localDelete, _withPullIndex } from "./pull-index.js?build=01bb3a137a77";
+import { _broadcastSyncStatus } from "./notify.js?build=01bb3a137a77";
 import {
   _changesQuery,
   _clearCursors,
@@ -39,29 +39,29 @@ import {
   _syncMetaGet,
   _syncMetaPut,
   _tsKey,
-} from "./meta.js";
-import { _finishSyncLog, _startSyncLog, _updateSyncLog } from "./log.js";
+} from "./meta.js?build=01bb3a137a77";
+import { _finishSyncLog, _startSyncLog, _updateSyncLog } from "./log.js?build=01bb3a137a77";
 import {
   _clearSyncProgress,
   _clearSyncResume,
   _scheduleClearSyncProgress,
   _setSyncProgress,
   _syncResumeKey,
-} from "./progress.js";
-import { setFbStatus, updateSyncDot } from "./status.js";
-import { _withSyncLock } from "./lock.js";
+} from "./progress.js?build=01bb3a137a77";
+import { setFbStatus, updateSyncDot } from "./status.js?build=01bb3a137a77";
+import { _withSyncLock } from "./lock.js?build=01bb3a137a77";
 import {
   _isDeletedFinanceRemote,
   _isDeletedSaleRemote,
-} from "./delete-markers.js";
-import { _deduplicateItemsUnlocked } from "./deduplicate.js";
+} from "./delete-markers.js?build=01bb3a137a77";
+import { _deduplicateItemsUnlocked } from "./deduplicate.js?build=01bb3a137a77";
 import {
   _applyRemoteRecord,
   _findLocalForRemote,
   _recomputeRemoteStockMoveQty,
   _retryFailedDownloads,
   _retryUnresolvedReferences,
-} from "./apply-remote.js";
+} from "./apply-remote.js?build=01bb3a137a77";
 
 const isRejection = (error) => /permission-denied|unauthenticated/.test(String(error?.code || ""));
 let _legacyPullStateCleared = false;

@@ -1,9 +1,9 @@
 // Wishlist table markup.
 
-import { escapeHtml, fmt, fmtN } from "../core/format.js";
-import { _activeWishlistView, _selectedWishlistIds } from "./state.js";
-import { labelWishlistStatus, wishStatus } from "./wish-model.js";
-import { getSavedWishlistLists } from "./saved-lists.js";
+import { escapeHtml, fmt, fmtN } from "../core/format.js?build=01bb3a137a77";
+import { _activeWishlistView, _selectedWishlistIds } from "./state.js?build=01bb3a137a77";
+import { labelWishlistStatus, wishStatus } from "./wish-model.js?build=01bb3a137a77";
+import { getSavedWishlistLists } from "./saved-lists.js?build=01bb3a137a77";
 
 export function buildWishTableHtml(rows, wishById) {
   const activeRows = rows.filter(

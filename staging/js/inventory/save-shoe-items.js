@@ -1,15 +1,15 @@
 // Reads and saves the footwear part of the add-item form.
 
-import { readItemExtras } from "./item-extras.js";
-import { money } from "../core/format.js";
-import { UI, toast } from "../ui/dom.js";
-import { Validate } from "../ui/validation.js";
-import { setItemPhoto } from "../photos/photo-store.js";
-import { agreeToReceive } from "./stock-questions.js";
-import { saveFootwear } from "./stock-transactions.js";
-import { readProductNotes, readStockSource } from "./item-form.js";
-import { _addFormPhotoData } from "./item-photo.js";
-import { _shoeState, getShoeSizeRange } from "./shoe-form.js";
+import { readItemExtras } from "./item-extras.js?build=01bb3a137a77";
+import { money } from "../core/format.js?build=01bb3a137a77";
+import { UI, toast } from "../ui/dom.js?build=01bb3a137a77";
+import { Validate } from "../ui/validation.js?build=01bb3a137a77";
+import { setItemPhoto } from "../photos/photo-store.js?build=01bb3a137a77";
+import { agreeToReceive } from "./stock-questions.js?build=01bb3a137a77";
+import { saveFootwear } from "./stock-transactions.js?build=01bb3a137a77";
+import { readProductNotes, readStockSource } from "./item-form.js?build=01bb3a137a77";
+import { _addFormPhotoData } from "./item-photo.js?build=01bb3a137a77";
+import { _shoeState, getShoeSizeRange } from "./shoe-form.js?build=01bb3a137a77";
 
 export async function saveShoeItems(baseCode, baseName, type) {
   const productNotes = readProductNotes();

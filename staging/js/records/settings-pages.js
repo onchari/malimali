@@ -1,17 +1,17 @@
 // Business details and what each role may do.
 
-import { escapeHtml } from "../core/format.js";
-import { toast } from "../ui/dom.js";
-import { once } from "../ui/once.js";
-import { refreshUI } from "../ui/refresh.js";
-import { PERMISSION_NAMES, permissionsOf, requirePermission } from "../auth/access.js";
-import { ROLE_NAMES, savePermissions } from "../auth/staff-accounts.js";
-import { LOCK_ID, lockMinutes } from "../auth/idle-lock.js";
-import { MONEY_LIMITS_ID, moneyLimits } from "../finance/ask-money.js";
-import { LIMITS_ID, discountLimits, limitFields } from "../sales/approval.js";
-import { commit } from "../db/commit.js";
-import { RECORD_STORE, putRecord } from "./store.js";
-import { businessDetails, saveBusinessDetails } from "../settings/business.js";
+import { escapeHtml } from "../core/format.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { once } from "../ui/once.js?build=01bb3a137a77";
+import { refreshUI } from "../ui/refresh.js?build=01bb3a137a77";
+import { PERMISSION_NAMES, permissionsOf, requirePermission } from "../auth/access.js?build=01bb3a137a77";
+import { ROLE_NAMES, savePermissions } from "../auth/staff-accounts.js?build=01bb3a137a77";
+import { LOCK_ID, lockMinutes } from "../auth/idle-lock.js?build=01bb3a137a77";
+import { MONEY_LIMITS_ID, moneyLimits } from "../finance/ask-money.js?build=01bb3a137a77";
+import { LIMITS_ID, discountLimits, limitFields } from "../sales/approval.js?build=01bb3a137a77";
+import { commit } from "../db/commit.js?build=01bb3a137a77";
+import { RECORD_STORE, putRecord } from "./store.js?build=01bb3a137a77";
+import { businessDetails, saveBusinessDetails } from "../settings/business.js?build=01bb3a137a77";
 
 const GROUPS = [
   ["Shop", [["name", "Shop name"], ["phone", "Phone", "tel"], ["email", "Email", "email"], ["address", "Address or town"], ["taxPin", "KRA PIN"], ["receiptNote", "Words at the end of a receipt"]]],

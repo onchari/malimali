@@ -5,13 +5,13 @@ import {
   fbDb,
   fbReady,
   setLastSyncError,
-} from "../sync/state.js";
-import { requestFirebaseBackgroundSync } from "../sync/notify.js";
-import { setFbStatus, updateSyncDot } from "../sync/status.js";
-import { forcePushToFirebase } from "../sync/push.js";
-import { catchUp, isLive } from "../sync/live.js";
-import { renderSyncHistory } from "../settings/sync-history.js";
-import { _activeSettingsTab } from "../settings/tabs.js";
+} from "../sync/state.js?build=01bb3a137a77";
+import { requestFirebaseBackgroundSync } from "../sync/notify.js?build=01bb3a137a77";
+import { setFbStatus, updateSyncDot } from "../sync/status.js?build=01bb3a137a77";
+import { forcePushToFirebase } from "../sync/push.js?build=01bb3a137a77";
+import { catchUp, isLive } from "../sync/live.js?build=01bb3a137a77";
+import { renderSyncHistory } from "../settings/sync-history.js?build=01bb3a137a77";
+import { _activeSettingsTab } from "../settings/tabs.js?build=01bb3a137a77";
 import {
   _pendingWorker,
   _setUpdateLastCheck,
@@ -20,7 +20,7 @@ import {
   checkPublishedAppVersion,
   setPendingWorker,
   setUpdateBannerDismissed,
-} from "./updates.js";
+} from "./updates.js?build=01bb3a137a77";
 
 // ===== SERVICE WORKER + OFFLINE + INSTALL =====
 export let swRegistration = null;

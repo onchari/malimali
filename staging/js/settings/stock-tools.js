@@ -1,19 +1,19 @@
 // Stock check and repair, and the list of archived items.
 
-import { askYesNo } from "../ui/ask.js";
-import { _hlcCompare } from "../db/sync-clock.js";
-import { escapeHtml, fmtN } from "../core/format.js";
-import { dbAll } from "../db/store.js";
-import { STOCK_STORES, commit } from "../db/commit.js";
-import { toast } from "../ui/dom.js";
-import { once } from "../ui/once.js";
-import { activeItems, setAllItems } from "../inventory/catalog-state.js";
-import { sizesOfItem, _moveStamp } from "../inventory/stock-ledger.js";
-import { setArchived } from "../inventory/item-detail.js";
-import { renderList } from "../inventory/stock-list.js";
-import { renderDashboard } from "../reports/dashboard.js";
-import { currentUser } from "../auth/session.js";
-import { requirePermission } from "../auth/access.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { _hlcCompare } from "../db/sync-clock.js?build=01bb3a137a77";
+import { escapeHtml, fmtN } from "../core/format.js?build=01bb3a137a77";
+import { dbAll } from "../db/store.js?build=01bb3a137a77";
+import { STOCK_STORES, commit } from "../db/commit.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { once } from "../ui/once.js?build=01bb3a137a77";
+import { activeItems, setAllItems } from "../inventory/catalog-state.js?build=01bb3a137a77";
+import { sizesOfItem, _moveStamp } from "../inventory/stock-ledger.js?build=01bb3a137a77";
+import { setArchived } from "../inventory/item-detail.js?build=01bb3a137a77";
+import { renderList } from "../inventory/stock-list.js?build=01bb3a137a77";
+import { renderDashboard } from "../reports/dashboard.js?build=01bb3a137a77";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
+import { requirePermission } from "../auth/access.js?build=01bb3a137a77";
 
 /** Every tracked item and size, with why its number may be wrong. */
 async function stockRows() {

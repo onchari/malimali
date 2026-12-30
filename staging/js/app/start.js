@@ -1,12 +1,12 @@
 // Starts the database and Firebase. Must load after every feature module.
 
-import { rollOverDay } from "../day/business-day.js";
-import { initDB } from "../db/schema.js";
-import { setItemMode } from "../inventory/item-form.js";
-import { getFirebaseEnv } from "../core/app-environment.js";
-import { updateFirebaseEnvUI } from "../sync/environment.js";
-import { updateSyncDot } from "../sync/status.js";
-import { initFirebase } from "../sync/connection.js";
+import { rollOverDay } from "../day/business-day.js?build=01bb3a137a77";
+import { initDB } from "../db/schema.js?build=01bb3a137a77";
+import { setItemMode } from "../inventory/item-form.js?build=01bb3a137a77";
+import { getFirebaseEnv } from "../core/app-environment.js?build=01bb3a137a77";
+import { updateFirebaseEnvUI } from "../sync/environment.js?build=01bb3a137a77";
+import { updateSyncDot } from "../sync/status.js?build=01bb3a137a77";
+import { initFirebase } from "../sync/connection.js?build=01bb3a137a77";
 
 // ═══════════════════════════════════════════════════════════
 // INITIALISATION
@@ -18,7 +18,7 @@ setTimeout(() => setItemMode(false), 0);
 
 // Sample data is only for trying things out, so the shop's phones never load it.
 if (getFirebaseEnv() !== "production")
-  import("../dev/seed.js").catch((error) => console.warn("[DEV SEED] not loaded:", error.message));
+  import("../dev/seed.js?build=01bb3a137a77").catch((error) => console.warn("[DEV SEED] not loaded:", error.message));
 
 // Without this the browser may empty the database when the phone is full,
 // also when it holds sales that were not uploaded yet.

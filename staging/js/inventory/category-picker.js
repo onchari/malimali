@@ -1,7 +1,7 @@
 // Cascading category picker used by the item and wishlist forms.
 
-import { escapeHtml } from "../core/format.js";
-import { UI, toast } from "../ui/dom.js";
+import { escapeHtml } from "../core/format.js?build=01bb3a137a77";
+import { UI, toast } from "../ui/dom.js?build=01bb3a137a77";
 import {
   _activeChildTypes,
   _categoryHasActiveChildren,
@@ -9,18 +9,18 @@ import {
   getTypeById,
   getTypeRecord,
   getCategoryAncestors,
-} from "./category-tree.js";
-import { onTypeChange } from "./item-form.js";
+} from "./category-tree.js?build=01bb3a137a77";
+import { onTypeChange } from "./item-form.js?build=01bb3a137a77";
 import {
   handleCategoryScrollClick,
   renderTypeChips,
   updateCategoryScrollButtons,
-} from "./stock-filters.js";
+} from "./stock-filters.js?build=01bb3a137a77";
 import {
   applyAddFormFootwearUI,
   isAddFormFootwearContext,
   syncAddCascadeFootwearDataset,
-} from "./shoe-form.js";
+} from "./shoe-form.js?build=01bb3a137a77";
 
 window.closeCategoryPicker = closeCategoryPicker;
 window.openCategoryPicker = openCategoryPicker;

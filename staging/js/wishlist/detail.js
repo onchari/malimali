@@ -1,30 +1,30 @@
 // Wishlist detail sheet.
 
-import { askYesNo } from "../ui/ask.js";
-import { escapeHtml, fmt } from "../core/format.js";
-import { dbGet, dbPut } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { Input, Validate } from "../ui/validation.js";
-import { _photoViewerRegistry } from "../ui/photo-viewer.js";
-import { getWishPhoto } from "../photos/photo-store.js";
-import { renderStockMonitorSummary } from "../inventory/stock-monitor.js";
-import { _currentWishDetailId, setCurrentWishDetailId } from "./state.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { escapeHtml, fmt } from "../core/format.js?build=01bb3a137a77";
+import { dbGet, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { Input, Validate } from "../ui/validation.js?build=01bb3a137a77";
+import { _photoViewerRegistry } from "../ui/photo-viewer.js?build=01bb3a137a77";
+import { getWishPhoto } from "../photos/photo-store.js?build=01bb3a137a77";
+import { renderStockMonitorSummary } from "../inventory/stock-monitor.js?build=01bb3a137a77";
+import { _currentWishDetailId, setCurrentWishDetailId } from "./state.js?build=01bb3a137a77";
 import {
   buildWishVendorDetailHtml,
   normalizeWishVendorQuotes,
   renderWishShoeOverlay,
   wantAgain,
   wishStatus,
-} from "./wish-model.js";
+} from "./wish-model.js?build=01bb3a137a77";
 import {
   moveWishlistItemsToGeneralList,
   runAtomicWishlistOperation,
-} from "./saved-lists.js";
-import { renderWishlistPage } from "./page.js";
-import { deleteWishlistItem, openEditWishlistItem } from "./form.js";
-import { startWishlistRestock } from "./restock.js";
-import { renderPurchaseListOptions } from "./purchase-list.js";
-import { scheduleSync } from "../sync/scheduler.js";
+} from "./saved-lists.js?build=01bb3a137a77";
+import { renderWishlistPage } from "./page.js?build=01bb3a137a77";
+import { deleteWishlistItem, openEditWishlistItem } from "./form.js?build=01bb3a137a77";
+import { startWishlistRestock } from "./restock.js?build=01bb3a137a77";
+import { renderPurchaseListOptions } from "./purchase-list.js?build=01bb3a137a77";
+import { scheduleSync } from "../sync/scheduler.js?build=01bb3a137a77";
 
 function renderWishDetailItemInfo(wish) {
   const el = document.getElementById("wd-item-details");

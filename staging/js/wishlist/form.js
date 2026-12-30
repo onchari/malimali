@@ -1,34 +1,34 @@
 // The add and edit wishlist form.
 
-import { cascadeDeleteRecord, dbAdd, dbGet, dbPut } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { Input, Validate } from "../ui/validation.js";
-import { removeWishPhoto } from "../photos/photo-store.js";
-import { mountWishTypeCascade } from "../inventory/category-picker.js";
+import { cascadeDeleteRecord, dbAdd, dbGet, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { Input, Validate } from "../ui/validation.js?build=01bb3a137a77";
+import { removeWishPhoto } from "../photos/photo-store.js?build=01bb3a137a77";
+import { mountWishTypeCascade } from "../inventory/category-picker.js?build=01bb3a137a77";
 import {
   renderStockMonitor,
   renderStockMonitorSummary,
-} from "../inventory/stock-monitor.js";
+} from "../inventory/stock-monitor.js?build=01bb3a137a77";
 import {
   _editingWishlistId,
   _wishlistAddToSavedListId,
   setActiveWishlistView,
   setEditingWishlistId,
   setWishlistAddToSavedListId,
-} from "./state.js";
-import { normalizeWishlistStatus, wishStatus } from "./wish-model.js";
+} from "./state.js?build=01bb3a137a77";
+import { normalizeWishlistStatus, wishStatus } from "./wish-model.js?build=01bb3a137a77";
 import {
   assignWishlistItemToSavedList,
   moveWishlistItemsToGeneralList,
-} from "./saved-lists.js";
-import { renderWishlistPage, showWishlistSection } from "./page.js";
-import { computePurchaseBudget } from "./purchase-budget.js";
+} from "./saved-lists.js?build=01bb3a137a77";
+import { renderWishlistPage, showWishlistSection } from "./page.js?build=01bb3a137a77";
+import { computePurchaseBudget } from "./purchase-budget.js?build=01bb3a137a77";
 import {
   renderWishlistSupplierOptions,
   renderWishlistUnitOptions,
-} from "./suppliers.js";
-import { scheduleSync } from "../sync/scheduler.js";
-import { currentUser } from "../auth/session.js";
+} from "./suppliers.js?build=01bb3a137a77";
+import { scheduleSync } from "../sync/scheduler.js?build=01bb3a137a77";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
 
 function setWishCurrentStep(stepName, shouldFocus) {
   document.querySelectorAll(".wish-question-step").forEach((step) => {

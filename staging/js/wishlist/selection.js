@@ -1,31 +1,31 @@
 // Bulk selection and bulk editing.
 
-import { askYesNo } from "../ui/ask.js";
-import { dbGet, dbPut } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { Input } from "../ui/validation.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { dbGet, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { Input } from "../ui/validation.js?build=01bb3a137a77";
 import {
   renderStockMonitor,
   renderStockMonitorSummary,
-} from "../inventory/stock-monitor.js";
+} from "../inventory/stock-monitor.js?build=01bb3a137a77";
 import {
   _selectedWishlistIds,
   _wishlistAddToSavedListId,
   setActiveWishlistSavedList,
   setActiveWishlistView,
   setSelectedSavedWishlistListId,
-} from "./state.js";
-import { normalizeWishlistStatus, wantAgain, wishStatus } from "./wish-model.js";
+} from "./state.js?build=01bb3a137a77";
+import { normalizeWishlistStatus, wantAgain, wishStatus } from "./wish-model.js?build=01bb3a137a77";
 import {
   getSavedWishlistLists,
   moveWishlistItemsToGeneralList,
   moveWishlistItemsToSavedList,
   runAtomicWishlistOperation,
-} from "./saved-lists.js";
-import { renderWishlistPage } from "./page.js";
-import { deleteWishlistItem, openEditWishlistItem } from "./form.js";
-import { scheduleSync } from "../sync/scheduler.js";
-import { currentUser } from "../auth/session.js";
+} from "./saved-lists.js?build=01bb3a137a77";
+import { renderWishlistPage } from "./page.js?build=01bb3a137a77";
+import { deleteWishlistItem, openEditWishlistItem } from "./form.js?build=01bb3a137a77";
+import { scheduleSync } from "../sync/scheduler.js?build=01bb3a137a77";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
 
 export function getSelectedWishlistIds() {
   const checkedIds = [...document.querySelectorAll(".wish-select-item:checked")]

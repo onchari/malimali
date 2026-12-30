@@ -1,11 +1,11 @@
 // Makes sure two different records never share one cloud document.
 
-import { dbAll, dbGet } from "../db/store.js";
-import { _syncUuid } from "../db/sync-clock.js";
-import { _compareSyncVersion } from "./documents.js";
-import { _indexDrop, _localPut } from "./pull-index.js";
-import { _queueSyncUnlocked } from "./queue.js";
-import { _itemNaturalKey, ownCustomerFbId } from "./identity.js";
+import { dbAll, dbGet } from "../db/store.js?build=01bb3a137a77";
+import { _syncUuid } from "../db/sync-clock.js?build=01bb3a137a77";
+import { _compareSyncVersion } from "./documents.js?build=01bb3a137a77";
+import { _indexDrop, _localPut } from "./pull-index.js?build=01bb3a137a77";
+import { _queueSyncUnlocked } from "./queue.js?build=01bb3a137a77";
+import { _itemNaturalKey, ownCustomerFbId } from "./identity.js?build=01bb3a137a77";
 
 /** Records that name another record by its cloud ID. */
 const LINKS = {

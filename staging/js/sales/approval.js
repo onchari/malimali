@@ -2,20 +2,20 @@
 // discounts above the limit of the seller's role. A manager approves with
 // their own PIN on the seller's phone, also without internet.
 
-import { askYesNo } from "../ui/ask.js";
-import { escapeHtml, fmt, money, todayDateStr } from "../core/format.js";
-import { dbGet } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { showFormSheet } from "../ui/form-sheet.js";
-import { can } from "../auth/access.js";
-import { currentUser } from "../auth/session.js";
-import { USERS } from "../auth/users.js";
-import { loadStaff } from "../auth/staff-accounts.js";
-import { clearWrongPins, loginWait, noteWrongPin, pinMatches, usesStartingPin } from "../auth/pins.js";
-import { loadCustomers } from "../customers/accounts.js";
-import { tableDate } from "../ui/data-table.js";
-import { getRecord } from "../records/store.js";
-import { _saleBuyPrice, _saleUnitPrice } from "./sale-values.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { escapeHtml, fmt, money, todayDateStr } from "../core/format.js?build=01bb3a137a77";
+import { dbGet } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { showFormSheet } from "../ui/form-sheet.js?build=01bb3a137a77";
+import { can } from "../auth/access.js?build=01bb3a137a77";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
+import { USERS } from "../auth/users.js?build=01bb3a137a77";
+import { loadStaff } from "../auth/staff-accounts.js?build=01bb3a137a77";
+import { clearWrongPins, loginWait, noteWrongPin, pinMatches, usesStartingPin } from "../auth/pins.js?build=01bb3a137a77";
+import { loadCustomers } from "../customers/accounts.js?build=01bb3a137a77";
+import { tableDate } from "../ui/data-table.js?build=01bb3a137a77";
+import { getRecord } from "../records/store.js?build=01bb3a137a77";
+import { _saleBuyPrice, _saleUnitPrice } from "./sale-values.js?build=01bb3a137a77";
 
 export const LIMITS_ID = "rec:limits:discount";
 

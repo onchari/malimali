@@ -1,9 +1,9 @@
 // The product lines of a purchase, quotation or transfer: find a product, then
 // set how many and at what price.
 
-import { escapeHtml, fmt, fmtN, money, jsArg } from "../core/format.js";
-import { toast } from "../ui/dom.js";
-import { loadProducts } from "./products.js";
+import { escapeHtml, fmt, fmtN, money, jsArg } from "../core/format.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { loadProducts } from "./products.js?build=01bb3a137a77";
 
 let editor = null;
 

@@ -1,8 +1,8 @@
 // Device identity and the hybrid logical clock that orders sync changes.
 
-import { db } from "./connection.js";
-import { dbGet, dbPut } from "./store.js";
-import { phoneStorage as localStorage } from "../core/phone-storage.js";
+import { db } from "./connection.js?build=01bb3a137a77";
+import { dbGet, dbPut } from "./store.js?build=01bb3a137a77";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=01bb3a137a77";
 
 export let _syncClock = 0;
 

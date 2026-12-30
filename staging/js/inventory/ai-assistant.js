@@ -1,17 +1,17 @@
 // Gemini assistant for restocking and stock questions.
 
-import { askYesNo } from "../ui/ask.js";
-import { askGemini } from "./gemini.js";
-import { requirePermission } from "../auth/access.js";
-import { escapeHtml, fmt, todayDateStr, jsArg } from "../core/format.js";
-import { dbAll } from "../db/store.js";
-import { toast } from "../ui/dom.js";
-import { showPage } from "../ui/navigation.js";
-import { allItems, types, activeItems } from "./catalog-state.js";
-import { isCategoryActive } from "./category-tree.js";
-import { setAddFormType } from "./category-picker.js";
-import { setItemMode } from "./item-form.js";
-import { phoneStorage as localStorage } from "../core/phone-storage.js";
+import { askYesNo } from "../ui/ask.js?build=01bb3a137a77";
+import { askGemini } from "./gemini.js?build=01bb3a137a77";
+import { requirePermission } from "../auth/access.js?build=01bb3a137a77";
+import { escapeHtml, fmt, todayDateStr, jsArg } from "../core/format.js?build=01bb3a137a77";
+import { dbAll } from "../db/store.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { showPage } from "../ui/navigation.js?build=01bb3a137a77";
+import { allItems, types, activeItems } from "./catalog-state.js?build=01bb3a137a77";
+import { isCategoryActive } from "./category-tree.js?build=01bb3a137a77";
+import { setAddFormType } from "./category-picker.js?build=01bb3a137a77";
+import { setItemMode } from "./item-form.js?build=01bb3a137a77";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=01bb3a137a77";
 
 const KEY_GEMINI = "mg_gemini_key";
 

@@ -1,19 +1,19 @@
 // Takes the shop off a phone that is sold, given back or used by someone who
 // left. Signing out alone keeps the records on the phone for the next person.
 
-import { KEY_LEFT } from "../core/config.js";
-import { currentUser } from "../auth/session.js";
-import { closeProfileSheet } from "../auth/user-menu.js";
-import { DB_NAME, db } from "../db/connection.js";
-import { askManager } from "../sales/approval.js";
-import { cloudUser, signOutOfCloud } from "../sync/cloud-account.js";
-import { stopLive } from "../sync/live.js";
-import { stopSyncTimers } from "../sync/triggers.js";
-import { confirmByTyping } from "../ui/form-sheet.js";
-import { once } from "../ui/once.js";
-import { toast } from "../ui/dom.js";
-import { mayEmptyPhone } from "./data-reset.js";
-import { phoneStorage as localStorage } from "../core/phone-storage.js";
+import { KEY_LEFT } from "../core/config.js?build=01bb3a137a77";
+import { currentUser } from "../auth/session.js?build=01bb3a137a77";
+import { closeProfileSheet } from "../auth/user-menu.js?build=01bb3a137a77";
+import { DB_NAME, db } from "../db/connection.js?build=01bb3a137a77";
+import { askManager } from "../sales/approval.js?build=01bb3a137a77";
+import { cloudUser, signOutOfCloud } from "../sync/cloud-account.js?build=01bb3a137a77";
+import { stopLive } from "../sync/live.js?build=01bb3a137a77";
+import { stopSyncTimers } from "../sync/triggers.js?build=01bb3a137a77";
+import { confirmByTyping } from "../ui/form-sheet.js?build=01bb3a137a77";
+import { once } from "../ui/once.js?build=01bb3a137a77";
+import { toast } from "../ui/dom.js?build=01bb3a137a77";
+import { mayEmptyPhone } from "./data-reset.js?build=01bb3a137a77";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=01bb3a137a77";
 
 const deleteDatabase = (name) =>
   new Promise((resolve, reject) => {

@@ -1,17 +1,17 @@
 // Shares categories, units, suppliers, wishlist lists, messages, PINs and item
 // photos between phones. Each is one small synced record in `app_settings`.
 
-import { _localPut } from "../sync/pull-index.js";
-import { KEY_UNITS, KEY_WISHLIST_SUPPLIERS } from "../core/config.js";
-import { db } from "../db/connection.js";
-import { commit } from "../db/commit.js";
-import { setSharedValue } from "../db/shared-parts.js";
-import { dbAdd, dbAll, dbDelete, dbGet, dbPut } from "../db/store.js";
-import { loadTypes } from "../inventory/category-store.js";
-import { KEY_WISHLIST_SAVED_LISTS } from "../wishlist/state.js";
-import { KEY_BUSINESS, applyBusinessDetails } from "./business.js";
-import { _photoRecord, _savePhotoRecord, removeItemPhoto } from "../photos/photo-store.js";
-import { phoneStorage as localStorage } from "../core/phone-storage.js";
+import { _localPut } from "../sync/pull-index.js?build=01bb3a137a77";
+import { KEY_UNITS, KEY_WISHLIST_SUPPLIERS } from "../core/config.js?build=01bb3a137a77";
+import { db } from "../db/connection.js?build=01bb3a137a77";
+import { commit } from "../db/commit.js?build=01bb3a137a77";
+import { setSharedValue } from "../db/shared-parts.js?build=01bb3a137a77";
+import { dbAdd, dbAll, dbDelete, dbGet, dbPut } from "../db/store.js?build=01bb3a137a77";
+import { loadTypes } from "../inventory/category-store.js?build=01bb3a137a77";
+import { KEY_WISHLIST_SAVED_LISTS } from "../wishlist/state.js?build=01bb3a137a77";
+import { KEY_BUSINESS, applyBusinessDetails } from "./business.js?build=01bb3a137a77";
+import { _photoRecord, _savePhotoRecord, removeItemPhoto } from "../photos/photo-store.js?build=01bb3a137a77";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=01bb3a137a77";
 
 const stored = (key) => ({
   read: () => JSON.parse(localStorage.getItem(key) || "null"),
