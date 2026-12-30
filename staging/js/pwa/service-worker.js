@@ -5,13 +5,13 @@ import {
   fbDb,
   fbReady,
   setLastSyncError,
-} from "../sync/state.js?build=80e509788720";
-import { requestFirebaseBackgroundSync } from "../sync/notify.js?build=80e509788720";
-import { setFbStatus, updateSyncDot } from "../sync/status.js?build=80e509788720";
-import { forcePushToFirebase } from "../sync/push.js?build=80e509788720";
-import { catchUp, isLive } from "../sync/live.js?build=80e509788720";
-import { renderSyncHistory } from "../settings/sync-history.js?build=80e509788720";
-import { _activeSettingsTab } from "../settings/tabs.js?build=80e509788720";
+} from "../sync/state.js?build=51b86018488d";
+import { requestFirebaseBackgroundSync } from "../sync/notify.js?build=51b86018488d";
+import { setFbStatus, updateSyncDot } from "../sync/status.js?build=51b86018488d";
+import { forcePushToFirebase } from "../sync/push.js?build=51b86018488d";
+import { catchUp, isLive } from "../sync/live.js?build=51b86018488d";
+import { renderSyncHistory } from "../settings/sync-history.js?build=51b86018488d";
+import { _activeSettingsTab } from "../settings/tabs.js?build=51b86018488d";
 import {
   _pendingWorker,
   _setUpdateLastCheck,
@@ -20,7 +20,7 @@ import {
   checkPublishedAppVersion,
   setPendingWorker,
   setUpdateBannerDismissed,
-} from "./updates.js?build=80e509788720";
+} from "./updates.js?build=51b86018488d";
 
 // ===== SERVICE WORKER + OFFLINE + INSTALL =====
 export let swRegistration = null;

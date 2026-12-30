@@ -1,15 +1,15 @@
 // Sales report export.
 
-import { downloadCsv } from "../core/csv.js?build=80e509788720";
-import { fmtTime, money, todayDateStr } from "../core/format.js?build=80e509788720";
-import { can } from "../auth/access.js?build=80e509788720";
-import { dbAll } from "../db/store.js?build=80e509788720";
-import { toast } from "../ui/dom.js?build=80e509788720";
-import { salePayments } from "../customers/balances.js?build=80e509788720";
-import { _saleBuyPrice, receiptNumber, _saleProfit, _saleQuantity, _saleUnitPrice } from "./sale-values.js?build=80e509788720";
-import { PAYMENT_METHODS } from "./payment-fields.js?build=80e509788720";
-import { _histFocusedDate } from "./history-state.js?build=80e509788720";
-import { _historyFilterRange, _historySaleDate, _saleMatchesHistoryRange } from "./history-range.js?build=80e509788720";
+import { downloadCsv } from "../core/csv.js?build=51b86018488d";
+import { fmtTime, money, todayDateStr } from "../core/format.js?build=51b86018488d";
+import { can } from "../auth/access.js?build=51b86018488d";
+import { dbAll } from "../db/store.js?build=51b86018488d";
+import { toast } from "../ui/dom.js?build=51b86018488d";
+import { salePayments } from "../customers/balances.js?build=51b86018488d";
+import { _saleBuyPrice, receiptNumber, _saleProfit, _saleQuantity, _saleUnitPrice } from "./sale-values.js?build=51b86018488d";
+import { PAYMENT_METHODS } from "./payment-fields.js?build=51b86018488d";
+import { _histFocusedDate } from "./history-state.js?build=51b86018488d";
+import { _historyFilterRange, _historySaleDate, _saleMatchesHistoryRange } from "./history-range.js?build=51b86018488d";
 
 /** One spreadsheet row for each sale, newest first. */
 export function salesReportRows(sales, customers = []) {

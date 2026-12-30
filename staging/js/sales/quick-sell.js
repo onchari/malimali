@@ -1,10 +1,10 @@
 // Quick sale for items not yet in stock.
 
-import { requirePermission } from "../auth/access.js?build=80e509788720";
-import { closeShoeSizeActions } from "../inventory/shoe-restock.js?build=80e509788720";
-import { closeSheet } from "../inventory/item-detail.js?build=80e509788720";
-import { readableStockQty } from "../inventory/stock-ledger.js?build=80e509788720";
-import { addToCart, cartQty, cartQtyLike } from "./cart.js?build=80e509788720";
+import { requirePermission } from "../auth/access.js?build=51b86018488d";
+import { closeShoeSizeActions } from "../inventory/shoe-restock.js?build=51b86018488d";
+import { closeSheet } from "../inventory/item-detail.js?build=51b86018488d";
+import { readableStockQty } from "../inventory/stock-ledger.js?build=51b86018488d";
+import { addToCart, cartQty, cartQtyLike } from "./cart.js?build=51b86018488d";
 import {
   checkPayments,
   mpesaCodeIsNew,
@@ -13,28 +13,28 @@ import {
   resetPaymentBoxes,
   showCustomerFields,
   showPaymentDetails,
-} from "./payment-fields.js?build=80e509788720";
-import { approvalOf, approvePrice, approveSale } from "./approval.js?build=80e509788720";
-import { once } from "../ui/once.js?build=80e509788720";
-import { escapeHtml, sanitiseCode, fmt, money } from "../core/format.js?build=80e509788720";
-import { dbGet } from "../db/store.js?build=80e509788720";
-import { toast } from "../ui/dom.js?build=80e509788720";
-import { forgetTyping, mayLeave } from "../ui/sheets.js?build=80e509788720";
-import { showPage } from "../ui/navigation.js?build=80e509788720";
+} from "./payment-fields.js?build=51b86018488d";
+import { approvalOf, approvePrice, approveSale } from "./approval.js?build=51b86018488d";
+import { once } from "../ui/once.js?build=51b86018488d";
+import { escapeHtml, sanitiseCode, fmt, money } from "../core/format.js?build=51b86018488d";
+import { dbGet } from "../db/store.js?build=51b86018488d";
+import { toast } from "../ui/dom.js?build=51b86018488d";
+import { forgetTyping, mayLeave } from "../ui/sheets.js?build=51b86018488d";
+import { showPage } from "../ui/navigation.js?build=51b86018488d";
 import {
   _categoryHasActiveChildren,
   isCategoryActive,
   walkCategoryTree,
-} from "../inventory/category-tree.js?build=80e509788720";
-import { saveCheckout } from "./transactions.js?build=80e509788720";
+} from "../inventory/category-tree.js?build=51b86018488d";
+import { saveCheckout } from "./transactions.js?build=51b86018488d";
 import {
   afterSaleSaved,
   refreshSalesAfterSave,
   showSaleSuccess,
   showSalesTab,
-} from "./sell-page.js?build=80e509788720";
-import { onSellSearch } from "./sell-search.js?build=80e509788720";
-import { requireCurrentOpenDay } from "../day/business-day.js?build=80e509788720";
+} from "./sell-page.js?build=51b86018488d";
+import { onSellSearch } from "./sell-search.js?build=51b86018488d";
+import { requireCurrentOpenDay } from "../day/business-day.js?build=51b86018488d";
 
 export let _quickSellOutsideHandlerBound = false;
 let _quickSellIsRecord = true;

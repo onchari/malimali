@@ -1,38 +1,38 @@
 // Saves and reverses ledger entries.
 
-import { requirePermission } from "../auth/access.js?build=80e509788720";
-import { once } from "../ui/once.js?build=80e509788720";
-import { commit } from "../db/commit.js?build=80e509788720";
-import { fmt, fmtN, todayDateStr, money } from "../core/format.js?build=80e509788720";
-import { _syncUuid } from "../db/sync-clock.js?build=80e509788720";
-import { dbAll, dbGet } from "../db/store.js?build=80e509788720";
-import { toast } from "../ui/dom.js?build=80e509788720";
-import { askText } from "../ui/form-sheet.js?build=80e509788720";
-import { Validate } from "../ui/validation.js?build=80e509788720";
-import { readableStockQty } from "../inventory/stock-ledger.js?build=80e509788720";
+import { requirePermission } from "../auth/access.js?build=51b86018488d";
+import { once } from "../ui/once.js?build=51b86018488d";
+import { commit } from "../db/commit.js?build=51b86018488d";
+import { fmt, fmtN, todayDateStr, money } from "../core/format.js?build=51b86018488d";
+import { _syncUuid } from "../db/sync-clock.js?build=51b86018488d";
+import { dbAll, dbGet } from "../db/store.js?build=51b86018488d";
+import { toast } from "../ui/dom.js?build=51b86018488d";
+import { askText } from "../ui/form-sheet.js?build=51b86018488d";
+import { Validate } from "../ui/validation.js?build=51b86018488d";
+import { readableStockQty } from "../inventory/stock-ledger.js?build=51b86018488d";
 import {
   BUSINESS_LEDGER_LABELS,
   BUSINESS_LEDGER_STOCK_OUT_TYPES,
   BUSINESS_LEDGER_STOCK_TYPES,
-} from "./ledger-config.js?build=80e509788720";
+} from "./ledger-config.js?build=51b86018488d";
 import {
   EFFECT_FIELDS,
   businessLedgerEffects,
   isLedgerEntryReversed,
   normalizeBusinessLedgerAccount,
   savedEffects,
-} from "./ledger-model.js?build=80e509788720";
-import { agreeDate, agreeToday, enoughMoney } from "./ask-money.js?build=80e509788720";
-import { loadBooks } from "./books.js?build=80e509788720";
-import { moneyEntry } from "./post-entry.js?build=80e509788720";
-import { ledgerTypeOf } from "./ledger-data.js?build=80e509788720";
-import { renderBusinessLedger } from "./ledger-page.js?build=80e509788720";
-import { updateBusinessLedgerForm } from "./ledger-form.js?build=80e509788720";
-import { renderDashboard } from "../reports/dashboard.js?build=80e509788720";
-import { updateDayLiveStats } from "../day/day-view.js?build=80e509788720";
-import { openModule } from "../records/pages.js?build=80e509788720";
-import { supplierAdvance } from "../records/purchase-model.js?build=80e509788720";
-import { currentUser } from "../auth/session.js?build=80e509788720";
+} from "./ledger-model.js?build=51b86018488d";
+import { agreeDate, agreeToday, enoughMoney } from "./ask-money.js?build=51b86018488d";
+import { loadBooks } from "./books.js?build=51b86018488d";
+import { moneyEntry } from "./post-entry.js?build=51b86018488d";
+import { ledgerTypeOf } from "./ledger-data.js?build=51b86018488d";
+import { renderBusinessLedger } from "./ledger-page.js?build=51b86018488d";
+import { updateBusinessLedgerForm } from "./ledger-form.js?build=51b86018488d";
+import { renderDashboard } from "../reports/dashboard.js?build=51b86018488d";
+import { updateDayLiveStats } from "../day/day-view.js?build=51b86018488d";
+import { openModule } from "../records/pages.js?build=51b86018488d";
+import { supplierAdvance } from "../records/purchase-model.js?build=51b86018488d";
+import { currentUser } from "../auth/session.js?build=51b86018488d";
 
 const LEDGER_STORES = ["items", "shoe_sizes", "stock_moves", "finances"];
 

@@ -2,23 +2,23 @@
 // Modules do not create globals, so a new action must be added here
 // (or assigned to window in its own module). Must load last.
 
-import { showPage } from "../ui/navigation.js?build=80e509788720";
-import { toggleNotifPanel } from "../ui/notifications.js?build=80e509788720";
-import { deleteType, pickEmoji } from "../inventory/category-settings.js?build=80e509788720";
-import { showInventoryTab } from "../inventory/navigation.js?build=80e509788720";
+import { showPage } from "../ui/navigation.js?build=51b86018488d";
+import { toggleNotifPanel } from "../ui/notifications.js?build=51b86018488d";
+import { deleteType, pickEmoji } from "../inventory/category-settings.js?build=51b86018488d";
+import { showInventoryTab } from "../inventory/navigation.js?build=51b86018488d";
 import {
   cancelEdit,
   editItem,
   setItemMode,
   updateProfitPreview,
-} from "../inventory/item-form.js?build=80e509788720";
-import { saveItem } from "../inventory/save-item.js?build=80e509788720";
-import { onCodeInput, selectExistingItem } from "../inventory/code-lookup.js?build=80e509788720";
+} from "../inventory/item-form.js?build=51b86018488d";
+import { saveItem } from "../inventory/save-item.js?build=51b86018488d";
+import { onCodeInput, selectExistingItem } from "../inventory/code-lookup.js?build=51b86018488d";
 import {
   clearInventorySearch,
   onInventorySearch,
-} from "../inventory/stock-filters.js?build=80e509788720";
-import { closeStockMonitor } from "../inventory/stock-monitor.js?build=80e509788720";
+} from "../inventory/stock-filters.js?build=51b86018488d";
+import { closeStockMonitor } from "../inventory/stock-monitor.js?build=51b86018488d";
 import {
   closeSheet,
   confirmRestock,
@@ -28,68 +28,68 @@ import {
   openSheet,
   toggleRestock,
   triggerSheetPhotoUpload,
-} from "../inventory/item-detail.js?build=80e509788720";
+} from "../inventory/item-detail.js?build=51b86018488d";
 import {
   removeAddPhoto,
   triggerAddPhotoUpload,
-} from "../inventory/item-photo.js?build=80e509788720";
+} from "../inventory/item-photo.js?build=51b86018488d";
 import {
   toggleAllWishlistSelection,
   updateWishlistSelection,
-} from "../wishlist/selection.js?build=80e509788720";
-import { deleteWishlistItem, saveWishlistItem } from "../wishlist/form.js?build=80e509788720";
-import { restockFromMonitor } from "../wishlist/restock.js?build=80e509788720";
+} from "../wishlist/selection.js?build=51b86018488d";
+import { deleteWishlistItem, saveWishlistItem } from "../wishlist/form.js?build=51b86018488d";
+import { restockFromMonitor } from "../wishlist/restock.js?build=51b86018488d";
 import {
   beginPurchaseListPurchase,
   markPurchaseListItemStocked,
   returnPurchaseListItem,
-} from "../wishlist/purchase-list.js?build=80e509788720";
+} from "../wishlist/purchase-list.js?build=51b86018488d";
 import {
   addWishlistSupplier,
   removeWishlistSupplier,
   selectWishlistUnit,
-} from "../wishlist/suppliers.js?build=80e509788720";
-import { voidSale } from "../sales/void-sale.js?build=80e509788720";
-import { openSellModal } from "../sales/sell-modal.js?build=80e509788720";
-import { showBusinessLedgerCardInfo } from "../finance/ledger-cards.js?build=80e509788720";
+} from "../wishlist/suppliers.js?build=51b86018488d";
+import { voidSale } from "../sales/void-sale.js?build=51b86018488d";
+import { openSellModal } from "../sales/sell-modal.js?build=51b86018488d";
+import { showBusinessLedgerCardInfo } from "../finance/ledger-cards.js?build=51b86018488d";
 import {
   changeBusinessLedgerCustomRange,
   changeBusinessLedgerPeriod,
   getBusinessLedgerSnapshot,
-} from "../finance/ledger-page.js?build=80e509788720";
+} from "../finance/ledger-page.js?build=51b86018488d";
 import {
   openBusinessLedgerForm,
   previewBusinessLedgerStockValue,
   updateBusinessLedgerForm,
-} from "../finance/ledger-form.js?build=80e509788720";
+} from "../finance/ledger-form.js?build=51b86018488d";
 import {
   reverseBusinessLedgerEntry,
   saveBusinessLedgerEntry,
-} from "../finance/ledger-entries.js?build=80e509788720";
-import { dashSetPeriod } from "../reports/dashboard.js?build=80e509788720";
-import { confirmCloseDay } from "../day/business-day.js?build=80e509788720";
-import { closePastSessionSheet } from "../day/past-sessions.js?build=80e509788720";
-import { setFirebaseEnvironment } from "../sync/environment.js?build=80e509788720";
-import { forcePushToFirebase } from "../sync/push.js?build=80e509788720";
-import { pullFromFirebase } from "../sync/pull.js?build=80e509788720";
+} from "../finance/ledger-entries.js?build=51b86018488d";
+import { dashSetPeriod } from "../reports/dashboard.js?build=51b86018488d";
+import { confirmCloseDay } from "../day/business-day.js?build=51b86018488d";
+import { closePastSessionSheet } from "../day/past-sessions.js?build=51b86018488d";
+import { setFirebaseEnvironment } from "../sync/environment.js?build=51b86018488d";
+import { forcePushToFirebase } from "../sync/push.js?build=51b86018488d";
+import { pullFromFirebase } from "../sync/pull.js?build=51b86018488d";
 import {
   setAllProductionItemsUntracked,
-} from "../sync/production-tools.js?build=80e509788720";
-import { runSyncDebug } from "../sync/debug.js?build=80e509788720";
-import { attemptLogin, confirmLogout } from "../auth/session.js?build=80e509788720";
+} from "../sync/production-tools.js?build=51b86018488d";
+import { runSyncDebug } from "../sync/debug.js?build=51b86018488d";
+import { attemptLogin, confirmLogout } from "../auth/session.js?build=51b86018488d";
 import {
   closeProfileSheet,
   closeUserMenu,
   showUserProfile,
   toggleUserMenu,
-} from "../auth/user-menu.js?build=80e509788720";
-import { dismissInstall, triggerInstall } from "../pwa/install.js?build=80e509788720";
+} from "../auth/user-menu.js?build=51b86018488d";
+import { dismissInstall, triggerInstall } from "../pwa/install.js?build=51b86018488d";
 import {
   applyAppUpdate,
   checkForAppUpdate,
   dismissAppUpdate,
   installAppUpdate,
-} from "../pwa/updates.js?build=80e509788720";
+} from "../pwa/updates.js?build=51b86018488d";
 
 Object.assign(window, {
   addWishlistSupplier,

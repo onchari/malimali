@@ -1,11 +1,11 @@
 // What each purchase cost, what was paid and returned, and what is still owed.
 // Payments and returns are money records, so nothing is counted in two places.
 
-import { money } from "../core/format.js?build=80e509788720";
-import { dbAll } from "../db/store.js?build=80e509788720";
-import { isLedgerEntryReversed } from "../finance/ledger-model.js?build=80e509788720";
-import { shareOut } from "../inventory/stock-worth.js?build=80e509788720";
-import { listRecords } from "./store.js?build=80e509788720";
+import { money } from "../core/format.js?build=51b86018488d";
+import { dbAll } from "../db/store.js?build=51b86018488d";
+import { isLedgerEntryReversed } from "../finance/ledger-model.js?build=51b86018488d";
+import { shareOut } from "../inventory/stock-worth.js?build=51b86018488d";
+import { listRecords } from "./store.js?build=51b86018488d";
 
 export const PURCHASE_STATUS = { ordered: ["Ordered", "warning"], received: ["Received", "success"], cancelled: ["Cancelled", ""] };
 

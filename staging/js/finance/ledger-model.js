@@ -4,8 +4,8 @@
 // without counting them, what customers owe, supplier advances and equipment.
 // Where it came from: what the shop owes, the owner's money, and profit.
 
-import { kenyaDate, money } from "../core/format.js?build=80e509788720";
-import { BUSINESS_MONEY_POOL_ACCOUNTS } from "./ledger-config.js?build=80e509788720";
+import { kenyaDate, money } from "../core/format.js?build=51b86018488d";
+import { BUSINESS_MONEY_POOL_ACCOUNTS } from "./ledger-config.js?build=51b86018488d";
 
 const HAS = ["cash", "stock", "goods", "customerReceivables", "supplierAdvances", "equipment"];
 const OWES = ["customerDeposits", "supplierPayables", "vouchers", "loans", "taxesPayable"];

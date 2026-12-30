@@ -1,28 +1,28 @@
 // One transaction for a change that touches several records: stock, sales,
 // money and their sync entries are saved together or not at all.
 
-import { db, keptInMemory, storeVersion } from "./connection.js?build=80e509788720";
-import { updateMemory } from "./store.js?build=80e509788720";
+import { db, keptInMemory, storeVersion } from "./connection.js?build=51b86018488d";
+import { updateMemory } from "./store.js?build=51b86018488d";
 import {
   _nextHlc,
   _syncClient,
   _syncClock,
   _syncUuid,
   setSyncClock,
-} from "./sync-clock.js?build=80e509788720";
+} from "./sync-clock.js?build=51b86018488d";
 import {
   _prepareSyncRecord,
   _queueRecord,
   _syncIdentity,
   _syncOutboxEnabled,
-} from "./outbox.js?build=80e509788720";
-import { noteFieldChanges } from "./shared-parts.js?build=80e509788720";
-import { _SYNCABLE_STORES } from "../core/config.js?build=80e509788720";
-import { _stockMoveItemKeys, stockFromMoves } from "../inventory/stock-ledger.js?build=80e509788720";
-import { putBack, stockWorth, takeOut } from "../inventory/stock-worth.js?build=80e509788720";
-import { _notifySyncLocalChange } from "../sync/notify.js?build=80e509788720";
-import { scheduleSync } from "../sync/scheduler.js?build=80e509788720";
-import { _appDbReady } from "../app/bootstrap.js?build=80e509788720";
+} from "./outbox.js?build=51b86018488d";
+import { noteFieldChanges } from "./shared-parts.js?build=51b86018488d";
+import { _SYNCABLE_STORES } from "../core/config.js?build=51b86018488d";
+import { _stockMoveItemKeys, stockFromMoves } from "../inventory/stock-ledger.js?build=51b86018488d";
+import { putBack, stockWorth, takeOut } from "../inventory/stock-worth.js?build=51b86018488d";
+import { _notifySyncLocalChange } from "../sync/notify.js?build=51b86018488d";
+import { scheduleSync } from "../sync/scheduler.js?build=51b86018488d";
+import { _appDbReady } from "../app/bootstrap.js?build=51b86018488d";
 
 export const STOCK_STORES = ["items", "shoe_sizes", "stock_moves"];
 

@@ -1,14 +1,14 @@
 // Default categories and category loading.
 
-import { dbAdd, dbAll, dbPut } from "../db/store.js?build=80e509788720";
-import { toast } from "../ui/dom.js?build=80e509788720";
-import { setTypes, types } from "./catalog-state.js?build=80e509788720";
+import { dbAdd, dbAll, dbPut } from "../db/store.js?build=51b86018488d";
+import { toast } from "../ui/dom.js?build=51b86018488d";
+import { setTypes, types } from "./catalog-state.js?build=51b86018488d";
 import {
   _legacyFootwearName,
   _normTypeId,
   isFootwearType,
-} from "./category-tree.js?build=80e509788720";
-import { renderAllTypeDropdowns } from "./category-picker.js?build=80e509788720";
+} from "./category-tree.js?build=51b86018488d";
+import { renderAllTypeDropdowns } from "./category-picker.js?build=51b86018488d";
 
 const DEFAULT_TYPES = [
   {

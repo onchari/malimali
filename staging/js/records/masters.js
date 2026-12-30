@@ -1,16 +1,16 @@
 // Simple lists the other records choose from: suppliers, brands, stores and
 // expense categories.
 
-import { escapeHtml, jsArg } from "../core/format.js?build=80e509788720";
-import { renderDataTable } from "../ui/data-table.js?build=80e509788720";
-import { showFormSheet } from "../ui/form-sheet.js?build=80e509788720";
-import { toast } from "../ui/dom.js?build=80e509788720";
-import { requirePermission } from "../auth/access.js?build=80e509788720";
-import { activeItems } from "../inventory/catalog-state.js?build=80e509788720";
-import { addNamedRecord, deleteRecord, getRecord, listRecords, saveRecord } from "./store.js?build=80e509788720";
-import { loadPurchases } from "./purchase-model.js?build=80e509788720";
-import { showModule } from "./pages.js?build=80e509788720";
-import { shareSupplierName, sharedSupplierNames } from "../wishlist/suppliers.js?build=80e509788720";
+import { escapeHtml, jsArg } from "../core/format.js?build=51b86018488d";
+import { renderDataTable } from "../ui/data-table.js?build=51b86018488d";
+import { showFormSheet } from "../ui/form-sheet.js?build=51b86018488d";
+import { toast } from "../ui/dom.js?build=51b86018488d";
+import { requirePermission } from "../auth/access.js?build=51b86018488d";
+import { activeItems } from "../inventory/catalog-state.js?build=51b86018488d";
+import { addNamedRecord, deleteRecord, getRecord, listRecords, saveRecord } from "./store.js?build=51b86018488d";
+import { loadPurchases } from "./purchase-model.js?build=51b86018488d";
+import { showModule } from "./pages.js?build=51b86018488d";
+import { shareSupplierName, sharedSupplierNames } from "../wishlist/suppliers.js?build=51b86018488d";
 
 const plainColumn = (key, label, extra = {}) => ({ key, label, value: (row) => row[key], ...extra });
 
@@ -87,7 +87,7 @@ const MASTERS = {
       plainColumn("value", "Stock cost there", { type: "money", total: true }),
     ],
     async rows(records) {
-      const { storeHoldings } = await import("./transfers.js?build=80e509788720");
+      const { storeHoldings } = await import("./transfers.js?build=51b86018488d");
       const held = await storeHoldings();
       return records.map((record) => ({ ...record, ...(held.get(record.id) || { pieces: 0, value: 0 }) }));
     },
@@ -106,7 +106,7 @@ const MASTERS = {
     ],
     columns: [plainColumn("name", "Category"), plainColumn("spent", "Spent", { type: "money", total: true }), plainColumn("note", "Notes")],
     async rows(records) {
-      const { loadExpenses } = await import("./expenses.js?build=80e509788720");
+      const { loadExpenses } = await import("./expenses.js?build=51b86018488d");
       const expenses = await loadExpenses();
       return records.map((record) => ({
         ...record,
@@ -114,7 +114,7 @@ const MASTERS = {
       }));
     },
     async inUse(record) {
-      const { loadExpenses } = await import("./expenses.js?build=80e509788720");
+      const { loadExpenses } = await import("./expenses.js?build=51b86018488d");
       return (await loadExpenses()).some((entry) => entry.expenseCategory === record.name);
     },
   },

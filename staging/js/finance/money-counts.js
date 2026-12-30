@@ -5,7 +5,7 @@
 // earlier ones stay on record. Before version 2.5 a day had one opening count
 // without a trustworthy time, so it stands for the start of that day.
 
-import { kenyaDayStart } from "../core/format.js?build=80e509788720";
+import { kenyaDayStart } from "../core/format.js?build=51b86018488d";
 
 const FIELDS = ["cash", "mpesa", "till"];
 const amounts = (source) => {

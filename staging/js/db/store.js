@@ -1,28 +1,28 @@
 // Read, add, update and delete records. Every ordinary write goes through here.
 
-import { STORES, _SYNCABLE_STORES } from "../core/config.js?build=80e509788720";
-import { _dbReady, db, keptInMemory, storeVersion } from "./connection.js?build=80e509788720";
+import { STORES, _SYNCABLE_STORES } from "../core/config.js?build=51b86018488d";
+import { _dbReady, db, keptInMemory, storeVersion } from "./connection.js?build=51b86018488d";
 import {
   _syncClient,
   _syncClock,
   _syncUuid,
   setSyncClock,
-} from "./sync-clock.js?build=80e509788720";
+} from "./sync-clock.js?build=51b86018488d";
 import {
   _prepareSyncRecord,
   _queueRecord,
   _syncIdentity,
   _syncOutboxEnabled,
-} from "./outbox.js?build=80e509788720";
-import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=80e509788720";
-import { _stockMovesForItem } from "../inventory/stock-ledger.js?build=80e509788720";
-import { getFirebaseEnv } from "../core/app-environment.js?build=80e509788720";
-import { stableWishFbId } from "../sync/identity.js?build=80e509788720";
-import { _notifySyncLocalChange } from "../sync/notify.js?build=80e509788720";
-import { _localDataValue } from "../sync/documents.js?build=80e509788720";
-import { _queueSync } from "../sync/queue.js?build=80e509788720";
-import { scheduleSync } from "../sync/scheduler.js?build=80e509788720";
-import { _appDbReady } from "../app/bootstrap.js?build=80e509788720";
+} from "./outbox.js?build=51b86018488d";
+import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=51b86018488d";
+import { _stockMovesForItem } from "../inventory/stock-ledger.js?build=51b86018488d";
+import { getFirebaseEnv } from "../core/app-environment.js?build=51b86018488d";
+import { stableWishFbId } from "../sync/identity.js?build=51b86018488d";
+import { _notifySyncLocalChange } from "../sync/notify.js?build=51b86018488d";
+import { _localDataValue } from "../sync/documents.js?build=51b86018488d";
+import { _queueSync } from "../sync/queue.js?build=51b86018488d";
+import { scheduleSync } from "../sync/scheduler.js?build=51b86018488d";
+import { _appDbReady } from "../app/bootstrap.js?build=51b86018488d";
 
 export function _writeLocal(
   store,

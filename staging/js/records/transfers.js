@@ -1,20 +1,20 @@
 // Moves stock between this shop and other stores. Each transfer changes this
 // shop's quantities; what the other stores hold is worked out from transfers.
 
-import { escapeHtml, money, todayDateStr } from "../core/format.js?build=80e509788720";
-import { STOCK_STORES, commit } from "../db/commit.js?build=80e509788720";
-import { toast } from "../ui/dom.js?build=80e509788720";
-import { once } from "../ui/once.js?build=80e509788720";
-import { refreshUI } from "../ui/refresh.js?build=80e509788720";
-import { renderDataTable } from "../ui/data-table.js?build=80e509788720";
-import { requirePermission } from "../auth/access.js?build=80e509788720";
-import { saveAverageCost, stockActor } from "../inventory/stock-transactions.js?build=80e509788720";
-import { businessDetails } from "../settings/business.js?build=80e509788720";
-import { RECORD_STORE, listRecords, newRecordId, newReference, putRecord } from "./store.js?build=80e509788720";
-import { clearDraft } from "./drafts.js?build=80e509788720";
-import { checkedLines, startLineEditor } from "./line-editor.js?build=80e509788720";
-import { findProduct, loadProducts } from "./products.js?build=80e509788720";
-import { openModule } from "./pages.js?build=80e509788720";
+import { escapeHtml, money, todayDateStr } from "../core/format.js?build=51b86018488d";
+import { STOCK_STORES, commit } from "../db/commit.js?build=51b86018488d";
+import { toast } from "../ui/dom.js?build=51b86018488d";
+import { once } from "../ui/once.js?build=51b86018488d";
+import { refreshUI } from "../ui/refresh.js?build=51b86018488d";
+import { renderDataTable } from "../ui/data-table.js?build=51b86018488d";
+import { requirePermission } from "../auth/access.js?build=51b86018488d";
+import { saveAverageCost, stockActor } from "../inventory/stock-transactions.js?build=51b86018488d";
+import { businessDetails } from "../settings/business.js?build=51b86018488d";
+import { RECORD_STORE, listRecords, newRecordId, newReference, putRecord } from "./store.js?build=51b86018488d";
+import { clearDraft } from "./drafts.js?build=51b86018488d";
+import { checkedLines, startLineEditor } from "./line-editor.js?build=51b86018488d";
+import { findProduct, loadProducts } from "./products.js?build=51b86018488d";
+import { openModule } from "./pages.js?build=51b86018488d";
 
 const HERE = "";
 const lineKey = (line) => line.itemFbId + "|" + (line.sizeFbId || "");

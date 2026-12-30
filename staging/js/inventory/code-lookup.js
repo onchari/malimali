@@ -1,14 +1,14 @@
 // Finds existing items by code while adding stock.
 
-import { escapeHtml, sanitiseCode } from "../core/format.js?build=80e509788720";
-import { dbGet } from "../db/store.js?build=80e509788720";
-import { UI, toast } from "../ui/dom.js?build=80e509788720";
-import { showPage } from "../ui/navigation.js?build=80e509788720";
-import { allItems, activeItems } from "./catalog-state.js?build=80e509788720";
-import { clearForm } from "./item-form.js?build=80e509788720";
-import { openSheet } from "./item-detail.js?build=80e509788720";
-import { isAddFormFootwearContext } from "./shoe-form.js?build=80e509788720";
-import { preloadShoeSizesForAdd } from "./shoe-restock.js?build=80e509788720";
+import { escapeHtml, sanitiseCode } from "../core/format.js?build=51b86018488d";
+import { dbGet } from "../db/store.js?build=51b86018488d";
+import { UI, toast } from "../ui/dom.js?build=51b86018488d";
+import { showPage } from "../ui/navigation.js?build=51b86018488d";
+import { allItems, activeItems } from "./catalog-state.js?build=51b86018488d";
+import { clearForm } from "./item-form.js?build=51b86018488d";
+import { openSheet } from "./item-detail.js?build=51b86018488d";
+import { isAddFormFootwearContext } from "./shoe-form.js?build=51b86018488d";
+import { preloadShoeSizesForAdd } from "./shoe-restock.js?build=51b86018488d";
 
 // Code autocomplete helpers
 

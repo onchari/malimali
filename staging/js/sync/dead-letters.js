@@ -1,17 +1,17 @@
 // Changes that repeatedly failed to upload.
 
-import { _syncMetaGet, _syncMetaPut } from "./meta.js?build=80e509788720";
-import { db } from "../db/connection.js?build=80e509788720";
-import { dbAdd, dbAll, dbDelete } from "../db/store.js?build=80e509788720";
+import { _syncMetaGet, _syncMetaPut } from "./meta.js?build=51b86018488d";
+import { db } from "../db/connection.js?build=51b86018488d";
+import { dbAdd, dbAll, dbDelete } from "../db/store.js?build=51b86018488d";
 import {
   _syncState,
   setLastSyncError,
   setPushFailCount,
   setSyncState,
-} from "./state.js?build=80e509788720";
-import { updateSyncDot } from "./status.js?build=80e509788720";
-import { _withSyncLock } from "./lock.js?build=80e509788720";
-import { scheduleSync } from "./scheduler.js?build=80e509788720";
+} from "./state.js?build=51b86018488d";
+import { updateSyncDot } from "./status.js?build=51b86018488d";
+import { _withSyncLock } from "./lock.js?build=51b86018488d";
+import { scheduleSync } from "./scheduler.js?build=51b86018488d";
 
 export async function _moveQueueEntryToDeadLetter(entry, error) {
   if (!entry || !db.objectStoreNames.contains("sync_dead_letters")) {

@@ -1,21 +1,21 @@
 // The stock list of the Inventory page and the tiles of the Sales page.
 
-import { dbAll } from "../db/store.js?build=80e509788720";
-import { UI } from "../ui/dom.js?build=80e509788720";
-import { updateHeader } from "../ui/refresh.js?build=80e509788720";
-import { phoneStorage } from "../core/phone-storage.js?build=80e509788720";
-import { allItems, setAllItems, activeItems } from "./catalog-state.js?build=80e509788720";
-import { loadStockQuantities } from "./stock-ledger.js?build=80e509788720";
+import { dbAll } from "../db/store.js?build=51b86018488d";
+import { UI } from "../ui/dom.js?build=51b86018488d";
+import { updateHeader } from "../ui/refresh.js?build=51b86018488d";
+import { phoneStorage } from "../core/phone-storage.js?build=51b86018488d";
+import { allItems, setAllItems, activeItems } from "./catalog-state.js?build=51b86018488d";
+import { loadStockQuantities } from "./stock-ledger.js?build=51b86018488d";
 import {
   activeTrackingFilter,
   activeTypeFilter,
   itemMatchesTrackingFilter,
   itemMatchesTypeFilter,
   renderTypeChips,
-} from "./stock-filters.js?build=80e509788720";
-import { renderStockMonitorSummary } from "./stock-monitor.js?build=80e509788720";
-import { productHtml } from "./stock-rows.js?build=80e509788720";
-import { _gscScore } from "../search/global-search.js?build=80e509788720";
+} from "./stock-filters.js?build=51b86018488d";
+import { renderStockMonitorSummary } from "./stock-monitor.js?build=51b86018488d";
+import { productHtml } from "./stock-rows.js?build=51b86018488d";
+import { _gscScore } from "../search/global-search.js?build=51b86018488d";
 
 // A shop with thousands of products draws the first ones, and more while you scroll.
 const STEP = 60;
@@ -77,7 +77,7 @@ const isSales = (list) => !!list.closest("[data-stocklist-sales]");
 const viewKey = (list) => isSales(list) ? SALES_VIEW_KEY : INVENTORY_VIEW_KEY;
 const stockView = (list) => {
   const saved = phoneStorage.getItem(viewKey(list));
-  return saved === "list" || saved === "cards" ? saved : isSales(list) ? "cards" : "list";
+  return saved === "list" || saved === "cards" ? saved : "list";
 };
 const moreButton = (left) => (left > 0 ? `<button type="button" class="btn list-more" data-click="showMoreStock()">Show more (${left} left)</button>` : "");
 

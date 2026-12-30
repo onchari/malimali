@@ -1,6 +1,6 @@
 // Sales history position and navigation.
 
-import { _histSort } from "./history-table.js?build=80e509788720";
+import { _histSort } from "./history-table.js?build=51b86018488d";
 
 // ═══════════════════════════════════════════════════════════
 

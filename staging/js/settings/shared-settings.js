@@ -1,17 +1,17 @@
 // Shares categories, units, suppliers, wishlist lists, messages, PINs and item
 // photos between phones. Each is one small synced record in `app_settings`.
 
-import { _localPut } from "../sync/pull-index.js?build=80e509788720";
-import { KEY_UNITS, KEY_WISHLIST_SUPPLIERS } from "../core/config.js?build=80e509788720";
-import { db } from "../db/connection.js?build=80e509788720";
-import { commit } from "../db/commit.js?build=80e509788720";
-import { setSharedValue } from "../db/shared-parts.js?build=80e509788720";
-import { dbAdd, dbAll, dbDelete, dbGet, dbPut } from "../db/store.js?build=80e509788720";
-import { loadTypes } from "../inventory/category-store.js?build=80e509788720";
-import { KEY_WISHLIST_SAVED_LISTS } from "../wishlist/state.js?build=80e509788720";
-import { KEY_BUSINESS, applyBusinessDetails } from "./business.js?build=80e509788720";
-import { _photoRecord, _savePhotoRecord, removeItemPhoto } from "../photos/photo-store.js?build=80e509788720";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=80e509788720";
+import { _localPut } from "../sync/pull-index.js?build=51b86018488d";
+import { KEY_UNITS, KEY_WISHLIST_SUPPLIERS } from "../core/config.js?build=51b86018488d";
+import { db } from "../db/connection.js?build=51b86018488d";
+import { commit } from "../db/commit.js?build=51b86018488d";
+import { setSharedValue } from "../db/shared-parts.js?build=51b86018488d";
+import { dbAdd, dbAll, dbDelete, dbGet, dbPut } from "../db/store.js?build=51b86018488d";
+import { loadTypes } from "../inventory/category-store.js?build=51b86018488d";
+import { KEY_WISHLIST_SAVED_LISTS } from "../wishlist/state.js?build=51b86018488d";
+import { KEY_BUSINESS, applyBusinessDetails } from "./business.js?build=51b86018488d";
+import { _photoRecord, _savePhotoRecord, removeItemPhoto } from "../photos/photo-store.js?build=51b86018488d";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=51b86018488d";
 
 const stored = (key) => ({
   read: () => JSON.parse(localStorage.getItem(key) || "null"),

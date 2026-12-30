@@ -1,11 +1,11 @@
 // Waits for a screenshot made in another app and takes it from the clipboard.
 
-import { toast } from "./dom.js?build=80e509788720";
-import { pasteImageFromClipboard } from "./image-picker.js?build=80e509788720";
+import { toast } from "./dom.js?build=51b86018488d";
+import { pasteImageFromClipboard } from "./image-picker.js?build=51b86018488d";
 import {
   compressImageFile,
   compressImageForStorage,
-} from "../photos/photo-store.js?build=80e509788720";
+} from "../photos/photo-store.js?build=51b86018488d";
 
 async function _imageBlobToStorage(blob, preset) {
   if (!blob || !blob.size) return null;

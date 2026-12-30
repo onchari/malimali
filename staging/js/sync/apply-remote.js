@@ -1,7 +1,7 @@
 // Merges downloaded records into the local database.
 
-import { giveOwnCloudId, isDifferentCustomer, isDifferentItem } from "./cloud-ids.js?build=80e509788720";
-import { db } from "../db/connection.js?build=80e509788720";
+import { giveOwnCloudId, isDifferentCustomer, isDifferentItem } from "./cloud-ids.js?build=51b86018488d";
+import { db } from "../db/connection.js?build=51b86018488d";
 import {
   _hlcCompare,
   _observeHlc,
@@ -9,16 +9,16 @@ import {
   _syncClock,
   _syncUuid,
   setSyncClock,
-} from "../db/sync-clock.js?build=80e509788720";
-import { _syncNaturalKey } from "../db/outbox.js?build=80e509788720";
-import { dbAll, dbDelete, dbGet, quietPut } from "../db/store.js?build=80e509788720";
+} from "../db/sync-clock.js?build=51b86018488d";
+import { _syncNaturalKey } from "../db/outbox.js?build=51b86018488d";
+import { dbAll, dbDelete, dbGet, quietPut } from "../db/store.js?build=51b86018488d";
 import {
   recomputeDerivedQtyForItem,
   legacyStockBase,
-} from "../inventory/stock-ledger.js?build=80e509788720";
-import { SYNC_REF_STORES, SYNC_SERVER_FIELD } from "./state.js?build=80e509788720";
-import { getFirebaseEnv } from "../core/app-environment.js?build=80e509788720";
-import { stableWishFbId } from "./identity.js?build=80e509788720";
+} from "../inventory/stock-ledger.js?build=51b86018488d";
+import { SYNC_REF_STORES, SYNC_SERVER_FIELD } from "./state.js?build=51b86018488d";
+import { getFirebaseEnv } from "../core/app-environment.js?build=51b86018488d";
+import { stableWishFbId } from "./identity.js?build=51b86018488d";
 import {
   _forgetQueueEntry,
   _indexDrop,
@@ -27,14 +27,14 @@ import {
   _localDelete,
   _localPut,
   _queueEntriesFor,
-} from "./pull-index.js?build=80e509788720";
-import { _syncHlcOf, _syncMetaGet, _syncMetaPut } from "./meta.js?build=80e509788720";
-import { _withSyncLock } from "./lock.js?build=80e509788720";
-import { _compareSyncVersion, _syncValue } from "./documents.js?build=80e509788720";
-import { isFinalRecord, mergeFields, mergeSharedValue } from "../db/shared-parts.js?build=80e509788720";
-import { _queueSyncUnlocked } from "./queue.js?build=80e509788720";
-import { _sameSaleTimestamp } from "./deduplicate.js?build=80e509788720";
-import { scheduleSync } from "./scheduler.js?build=80e509788720";
+} from "./pull-index.js?build=51b86018488d";
+import { _syncHlcOf, _syncMetaGet, _syncMetaPut } from "./meta.js?build=51b86018488d";
+import { _withSyncLock } from "./lock.js?build=51b86018488d";
+import { _compareSyncVersion, _syncValue } from "./documents.js?build=51b86018488d";
+import { isFinalRecord, mergeFields, mergeSharedValue } from "../db/shared-parts.js?build=51b86018488d";
+import { _queueSyncUnlocked } from "./queue.js?build=51b86018488d";
+import { _sameSaleTimestamp } from "./deduplicate.js?build=51b86018488d";
+import { scheduleSync } from "./scheduler.js?build=51b86018488d";
 
 export async function _findLocalByFbId(store, fbId) {
   if (!fbId) return undefined;

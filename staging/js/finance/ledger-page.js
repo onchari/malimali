@@ -1,20 +1,20 @@
 // Business ledger page.
 
-import { renderCustomers } from "../customers/page.js?build=80e509788720";
-import { can } from "../auth/access.js?build=80e509788720";
-import { escapeHtml, fmt, fmtN, todayDateStr } from "../core/format.js?build=80e509788720";
-import { loadBooks } from "./books.js?build=80e509788720";
-import { changedFigures, moneyProblems } from "./money-check.js?build=80e509788720";
+import { renderCustomers } from "../customers/page.js?build=51b86018488d";
+import { can } from "../auth/access.js?build=51b86018488d";
+import { escapeHtml, fmt, fmtN, todayDateStr } from "../core/format.js?build=51b86018488d";
+import { loadBooks } from "./books.js?build=51b86018488d";
+import { changedFigures, moneyProblems } from "./money-check.js?build=51b86018488d";
 import {
   businessLedgerDateParts,
   businessLedgerEntryMatchesDirection,
   businessLedgerEntryMatchesRange,
   businessLedgerFilters,
   businessLedgerSummary,
-} from "./ledger-summary.js?build=80e509788720";
-import { bindBusinessLedgerSummaryActions } from "./ledger-cards.js?build=80e509788720";
-import { updateBusinessLedgerForm } from "./ledger-form.js?build=80e509788720";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=80e509788720";
+} from "./ledger-summary.js?build=51b86018488d";
+import { bindBusinessLedgerSummaryActions } from "./ledger-cards.js?build=51b86018488d";
+import { updateBusinessLedgerForm } from "./ledger-form.js?build=51b86018488d";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=51b86018488d";
 
 export let _businessLedgerFilter = "all";
 

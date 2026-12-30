@@ -1,21 +1,21 @@
 // Before a day is closed: what is still unfinished, and the day's summary to
 // send to the owner.
 
-import { escapeHtml, fmt, fmtN, money, todayDateStr } from "../core/format.js?build=80e509788720";
-import { dbAll } from "../db/store.js?build=80e509788720";
-import { can } from "../auth/access.js?build=80e509788720";
-import { listRecords } from "../records/store.js?build=80e509788720";
-import { isOverdue, loadStaffTotals, loadUnpaid, personName } from "../records/sale-pages.js?build=80e509788720";
-import { PAYMENT_METHODS } from "../sales/payment-fields.js?build=80e509788720";
-import { _historySaleDate } from "../sales/history-range.js?build=80e509788720";
-import { loadBooks } from "../finance/books.js?build=80e509788720";
-import { dayMoney, pool } from "./day-money.js?build=80e509788720";
-import { dayProfitText } from "./reconciliation.js?build=80e509788720";
-import { countSales } from "../sales/sale-values.js?build=80e509788720";
-import { businessDetails } from "../settings/business.js?build=80e509788720";
-import { tableDate } from "../ui/data-table.js?build=80e509788720";
-import { _businessDayPaymentTotals, _businessDaySalesTotals } from "./day-totals.js?build=80e509788720";
-import { hasCloud } from "../sync/environment.js?build=80e509788720";
+import { escapeHtml, fmt, fmtN, money, todayDateStr } from "../core/format.js?build=51b86018488d";
+import { dbAll } from "../db/store.js?build=51b86018488d";
+import { can } from "../auth/access.js?build=51b86018488d";
+import { listRecords } from "../records/store.js?build=51b86018488d";
+import { isOverdue, loadStaffTotals, loadUnpaid, personName } from "../records/sale-pages.js?build=51b86018488d";
+import { PAYMENT_METHODS } from "../sales/payment-fields.js?build=51b86018488d";
+import { _historySaleDate } from "../sales/history-range.js?build=51b86018488d";
+import { loadBooks } from "../finance/books.js?build=51b86018488d";
+import { dayMoney, pool } from "./day-money.js?build=51b86018488d";
+import { dayProfitText } from "./reconciliation.js?build=51b86018488d";
+import { countSales } from "../sales/sale-values.js?build=51b86018488d";
+import { businessDetails } from "../settings/business.js?build=51b86018488d";
+import { tableDate } from "../ui/data-table.js?build=51b86018488d";
+import { _businessDayPaymentTotals, _businessDaySalesTotals } from "./day-totals.js?build=51b86018488d";
+import { hasCloud } from "../sync/environment.js?build=51b86018488d";
 
 /** [[text, page to open]] for everything worth finishing first. */
 export async function unfinishedToday(today = todayDateStr()) {

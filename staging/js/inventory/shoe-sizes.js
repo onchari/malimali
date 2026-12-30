@@ -1,8 +1,8 @@
 // Reads, creates and repairs per-size footwear records.
 
-import { _nextHlc } from "../db/sync-clock.js?build=80e509788720";
-import { dbAdd, dbAll, dbDelete, dbPut } from "../db/store.js?build=80e509788720";
-import { fbSyncShoeSize } from "../sync/record-sync.js?build=80e509788720";
+import { _nextHlc } from "../db/sync-clock.js?build=51b86018488d";
+import { dbAdd, dbAll, dbDelete, dbPut } from "../db/store.js?build=51b86018488d";
+import { fbSyncShoeSize } from "../sync/record-sync.js?build=51b86018488d";
 
 export async function getShoeSizes(itemCode) {
   if (!itemCode) return [];
