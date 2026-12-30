@@ -121,7 +121,9 @@ const steps = {
       showSalesTab("sell");
     });
     const sales = page.locator("[data-stocklist-sales]");
-    await sales.locator('[data-stocklist-view="cards"][aria-pressed="true"]').waitFor();
+    await sales.locator('[data-stocklist-view="list"][aria-pressed="true"]').waitFor();
+    await sales.locator('[data-stocklist-view="cards"]').click();
+    await sales.locator(".pos-grid:not(.is-list)").waitFor();
     await sales.locator('[data-stocklist-view="list"]').click();
     await sales.locator(".pos-grid.is-list").waitFor();
 

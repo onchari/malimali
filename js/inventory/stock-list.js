@@ -77,7 +77,7 @@ const isSales = (list) => !!list.closest("[data-stocklist-sales]");
 const viewKey = (list) => isSales(list) ? SALES_VIEW_KEY : INVENTORY_VIEW_KEY;
 const stockView = (list) => {
   const saved = phoneStorage.getItem(viewKey(list));
-  return saved === "list" || saved === "cards" ? saved : isSales(list) ? "cards" : "list";
+  return saved === "list" || saved === "cards" ? saved : "list";
 };
 const moreButton = (left) => (left > 0 ? `<button type="button" class="btn list-more" data-click="showMoreStock()">Show more (${left} left)</button>` : "");
 
