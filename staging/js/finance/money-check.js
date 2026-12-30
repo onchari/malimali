@@ -1,10 +1,10 @@
 // Finds everything in the books that does not agree, and says why.
 
-import { fmt, fmtN, money } from "../core/format.js?build=3d98d81207b7";
-import { salePayments, txnAmount } from "../customers/balances.js?build=3d98d81207b7";
-import { listRecords } from "../records/store.js?build=3d98d81207b7";
-import { loadPurchases } from "../records/purchase-model.js?build=3d98d81207b7";
-import { tableDate } from "../ui/data-table.js?build=3d98d81207b7";
+import { fmt, fmtN, money } from "../core/format.js?build=39bb78c9011d";
+import { salePayments, txnAmount } from "../customers/balances.js?build=39bb78c9011d";
+import { listRecords } from "../records/store.js?build=39bb78c9011d";
+import { loadPurchases } from "../records/purchase-model.js?build=39bb78c9011d";
+import { tableDate } from "../ui/data-table.js?build=39bb78c9011d";
 
 export const CHECKED_KIND = "moneychecked";
 

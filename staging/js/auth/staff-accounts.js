@@ -1,10 +1,10 @@
 // Staff added or changed inside the app, and what each role may do. Both are
 // shared records, so every phone uses them after it syncs.
 
-import { addNamedRecord, listRecords, saveRecord } from "../records/store.js?build=3d98d81207b7";
-import { readSharedValue, saveSharedValue } from "../settings/shared-settings.js?build=3d98d81207b7";
-import { USERS } from "./users.js?build=3d98d81207b7";
-import { PERMISSION_NAMES, completePermissions, setPermissions } from "./access.js?build=3d98d81207b7";
+import { addNamedRecord, listRecords, saveRecord } from "../records/store.js?build=39bb78c9011d";
+import { readSharedValue, saveSharedValue } from "../settings/shared-settings.js?build=39bb78c9011d";
+import { USERS } from "./users.js?build=39bb78c9011d";
+import { PERMISSION_NAMES, completePermissions, setPermissions } from "./access.js?build=39bb78c9011d";
 
 export const ROLE_NAMES = { super: "Super user", user: "User", clerk: "Clerk" };
 const ROLE_TABS = {

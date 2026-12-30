@@ -1,36 +1,36 @@
 // Page routing, access guard and last-view memory.
 
-import { showSettingsTab, _activeSettingsTab } from "../settings/tabs.js?build=3d98d81207b7";
-import { KEY_LAST_PAGE, KEY_LAST_VIEW } from "../core/config.js?build=3d98d81207b7";
-import { toast } from "./dom.js?build=3d98d81207b7";
-import { renderCategorySettings } from "../inventory/category-settings.js?build=3d98d81207b7";
+import { showSettingsTab, _activeSettingsTab } from "../settings/tabs.js?build=39bb78c9011d";
+import { KEY_LAST_PAGE, KEY_LAST_VIEW } from "../core/config.js?build=39bb78c9011d";
+import { toast } from "./dom.js?build=39bb78c9011d";
+import { renderCategorySettings } from "../inventory/category-settings.js?build=39bb78c9011d";
 import {
   _activeInventoryTab,
   setActiveInventoryTab,
   showInventoryTab,
-} from "../inventory/navigation.js?build=3d98d81207b7";
-import { _addFormIsRecord } from "../inventory/form-state.js?build=3d98d81207b7";
-import { setItemMode } from "../inventory/item-form.js?build=3d98d81207b7";
+} from "../inventory/navigation.js?build=39bb78c9011d";
+import { _addFormIsRecord } from "../inventory/form-state.js?build=39bb78c9011d";
+import { setItemMode } from "../inventory/item-form.js?build=39bb78c9011d";
 import {
   _activeWishlistSection,
   setActiveWishlistSection,
-} from "../wishlist/state.js?build=3d98d81207b7";
-import { renderWishlistSuppliers } from "../wishlist/suppliers.js?build=3d98d81207b7";
-import { showSalesTab } from "../sales/sell-page.js?build=3d98d81207b7";
-import { renderBusinessLedger } from "../finance/ledger-page.js?build=3d98d81207b7";
-import { renderDashboard } from "../reports/dashboard.js?build=3d98d81207b7";
-import { clearDayTabLocks } from "../day/business-day.js?build=3d98d81207b7";
-import { updateDayLiveStats } from "../day/day-view.js?build=3d98d81207b7";
-import { renderDaySessionsList } from "../day/past-sessions.js?build=3d98d81207b7";
-import { renderDayState } from "../day/reconciliation.js?build=3d98d81207b7";
-import { renderMotivationSettings } from "../settings/motivation.js?build=3d98d81207b7";
-import { renderUnitsSettings } from "../settings/units.js?build=3d98d81207b7";
-import { navAccessKey, userCanAccessNav } from "../auth/access.js?build=3d98d81207b7";
-import { showModule } from "../records/pages.js?build=3d98d81207b7";
-import { currentUser } from "../auth/session.js?build=3d98d81207b7";
-import { businessDetails } from "../settings/business.js?build=3d98d81207b7";
-import { notePage } from "./back-button.js?build=3d98d81207b7";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=3d98d81207b7";
+} from "../wishlist/state.js?build=39bb78c9011d";
+import { renderWishlistSuppliers } from "../wishlist/suppliers.js?build=39bb78c9011d";
+import { showSalesTab } from "../sales/sell-page.js?build=39bb78c9011d";
+import { renderBusinessLedger } from "../finance/ledger-page.js?build=39bb78c9011d";
+import { renderDashboard } from "../reports/dashboard.js?build=39bb78c9011d";
+import { clearDayTabLocks } from "../day/business-day.js?build=39bb78c9011d";
+import { updateDayLiveStats } from "../day/day-view.js?build=39bb78c9011d";
+import { renderDaySessionsList } from "../day/past-sessions.js?build=39bb78c9011d";
+import { renderDayState } from "../day/reconciliation.js?build=39bb78c9011d";
+import { renderMotivationSettings } from "../settings/motivation.js?build=39bb78c9011d";
+import { renderUnitsSettings } from "../settings/units.js?build=39bb78c9011d";
+import { navAccessKey, userCanAccessNav } from "../auth/access.js?build=39bb78c9011d";
+import { showModule } from "../records/pages.js?build=39bb78c9011d";
+import { currentUser } from "../auth/session.js?build=39bb78c9011d";
+import { businessDetails } from "../settings/business.js?build=39bb78c9011d";
+import { notePage } from "./back-button.js?build=39bb78c9011d";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=39bb78c9011d";
 
 // ===== PAGES =====
 let _operationsMounted = false;
