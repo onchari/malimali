@@ -1,0 +1,256 @@
+// Waits for a screenshot made in another app and takes it from the clipboard.
+
+import { toast } from "./dom.js";
+import { pasteImageFromClipboard } from "./image-picker.js";
+import {
+  compressImageFile,
+  compressImageForStorage,
+} from "../photos/photo-store.js";
+
+async function _imageBlobToStorage(blob, preset) {
+  if (!blob || !blob.size) return null;
+  const type = blob.type || "image/png";
+  const rough = await compressImageFile(
+    new File([blob], "screenshot.jpg", { type }),
+    960,
+    0.82,
+  );
+  return compressImageForStorage(rough, preset);
+}
+
+export async function _readImageFromClipboardItems(items, preset) {
+  for (const item of items) {
+    const types =
+      item.types && item.types.length
+        ? [...item.types]
+        : ["image/png", "image/jpeg", "image/webp"];
+    for (const type of types) {
+      if (!type.startsWith("image/")) continue;
+      try {
+        const blob = await item.getType(type);
+        const dataUrl = await _imageBlobToStorage(blob, preset);
+        if (dataUrl) return dataUrl;
+      } catch (_) {
+        /* try next type */
+      }
+    }
+  }
+  return null;
+}
+
+function cancelClipboardScreenshotWait() {
+  if (!_clipboardPastePending) return;
+  document.removeEventListener(
+    "visibilitychange",
+    _clipboardPastePending.onVis,
+  );
+  window.removeEventListener("focus", _clipboardPastePending.onFocus);
+  window.removeEventListener("pageshow", _clipboardPastePending.onPageShow);
+  document.removeEventListener("paste", _clipboardPastePending.onPaste, true);
+  if (_clipboardPastePending.retryTimers) {
+    _clipboardPastePending.retryTimers.forEach((id) => clearTimeout(id));
+  }
+  if (_clipboardPastePending.timeoutId)
+    clearTimeout(_clipboardPastePending.timeoutId);
+  const el = document.getElementById("clipboard-wait-overlay");
+  if (el) el.remove();
+  _clipboardPastePending = null;
+}
+
+function _updateClipboardWaitOverlay(state) {
+  const el = document.getElementById("clipboard-wait-overlay");
+  if (!el) return;
+  const importBtn = el.querySelector("#clipboard-wait-import-btn");
+  const text = el.querySelector(".clipboard-wait-text");
+  if (state === "ready") {
+    if (importBtn) importBtn.classList.add("pulse");
+    if (text)
+      text.textContent =
+        "You're back - tap Import now to attach the screenshot.";
+  } else if (state === "waiting") {
+    if (importBtn) importBtn.classList.remove("pulse");
+    if (text)
+      text.innerHTML =
+        "Open another app, take your screenshot, tap <strong>Done</strong> or <strong>Complete</strong>, then switch back here.";
+  }
+}
+
+function _showClipboardWaitOverlay() {
+  let el = document.getElementById("clipboard-wait-overlay");
+  if (el) {
+    _updateClipboardWaitOverlay("waiting");
+    return el;
+  }
+  el = document.createElement("div");
+  el.id = "clipboard-wait-overlay";
+  el.className = "clipboard-wait-overlay";
+  el.innerHTML =
+    '<div class="clipboard-wait-card">' +
+    '<div class="clipboard-wait-icon"><i class="fa-solid fa-paste"></i></div>' +
+    '<div class="clipboard-wait-title">Waiting for screenshot</div>' +
+    '<p class="clipboard-wait-text">Open another app, take your screenshot, tap <strong>Done</strong> or <strong>Complete</strong>, then switch back here.</p>' +
+    '<button type="button" class="clipboard-wait-import" id="clipboard-wait-import-btn">Import now</button>' +
+    '<button type="button" class="clipboard-wait-gallery" id="clipboard-wait-gallery-btn">Pick from gallery instead</button>' +
+    '<button type="button" class="clipboard-wait-cancel" id="clipboard-wait-cancel-btn">Cancel</button>' +
+    "</div>";
+  el.querySelector("#clipboard-wait-cancel-btn").addEventListener(
+    "click",
+    () => {
+      cancelClipboardScreenshotWait();
+      toast("Screenshot import cancelled", "ok");
+    },
+  );
+  el.querySelector("#clipboard-wait-import-btn").addEventListener(
+    "click",
+    () => {
+      if (_clipboardPastePending && _clipboardPastePending.tryImport) {
+        _clipboardPastePending.tryImport(true);
+      }
+    },
+  );
+  el.querySelector("#clipboard-wait-gallery-btn").addEventListener(
+    "click",
+    () => {
+      const pending = _clipboardPastePending;
+      if (!pending) return;
+      const preset = pending.opts.photoPreset || "item";
+      const onPick = pending.opts.onPick;
+      cancelClipboardScreenshotWait();
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*";
+      input.onchange = async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          const rough = await compressImageFile(file, 960, 0.82);
+          const dataUrl = await compressImageForStorage(rough, preset);
+          if (onPick) await onPick(dataUrl);
+          toast("Photo attached", "ok");
+        } catch (_) {
+          toast("Could not load image", "err");
+        }
+      };
+      input.click();
+    },
+  );
+  document.body.appendChild(el);
+  return el;
+}
+
+async function _completeScreenshotImport(dataUrl) {
+  if (!dataUrl || !_clipboardPastePending) return false;
+  const onPick = _clipboardPastePending.opts.onPick;
+  cancelClipboardScreenshotWait();
+  if (onPick) await onPick(dataUrl);
+  toast("Screenshot imported", "ok");
+  return true;
+}
+
+export function startClipboardScreenshotImport(opts) {
+  cancelClipboardScreenshotWait();
+  const pickOpts = {
+    photoPreset: opts.photoPreset || "item",
+    onPick: opts.onPick,
+  };
+
+  _showClipboardWaitOverlay();
+
+  let importing = false;
+  async function tryImport(fromUserTap) {
+    if (!_clipboardPastePending || importing) return false;
+    importing = true;
+    try {
+      const dataUrl = await pasteImageFromClipboard({
+        silent: !fromUserTap,
+        photoPreset: pickOpts.photoPreset,
+      });
+      if (dataUrl) {
+        await _completeScreenshotImport(dataUrl);
+        return true;
+      }
+      if (fromUserTap) {
+        toast(
+          "No screenshot in clipboard - try Gallery or take the screenshot again",
+          "err",
+        );
+      }
+      return false;
+    } finally {
+      importing = false;
+    }
+  }
+
+  async function tryImportFromPasteEvent(e) {
+    if (!_clipboardPastePending || importing) return;
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items || !items.length) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item.type || item.type.indexOf("image") === -1) continue;
+      e.preventDefault();
+      const file = item.getAsFile();
+      if (!file) continue;
+      importing = true;
+      try {
+        const dataUrl = await _imageBlobToStorage(file, pickOpts.photoPreset);
+        if (dataUrl) await _completeScreenshotImport(dataUrl);
+      } finally {
+        importing = false;
+      }
+      return;
+    }
+  }
+
+  const retryDelays = [200, 600, 1200, 2200];
+  const retryTimers = [];
+
+  const onReturn = () => {
+    if (document.visibilityState && document.visibilityState !== "visible")
+      return;
+    _updateClipboardWaitOverlay("ready");
+    retryTimers.forEach((id) => clearTimeout(id));
+    retryDelays.forEach((ms) => {
+      retryTimers.push(
+        setTimeout(() => {
+          if (_clipboardPastePending) tryImport(false);
+        }, ms),
+      );
+    });
+  };
+
+  const onPaste = (e) => {
+    tryImportFromPasteEvent(e);
+  };
+
+  _clipboardPastePending = {
+    opts: pickOpts,
+    tryImport,
+    onVis: onReturn,
+    onFocus: onReturn,
+    onPageShow: onReturn,
+    onPaste,
+    retryTimers,
+    timeoutId: setTimeout(
+      () => {
+        if (_clipboardPastePending) {
+          cancelClipboardScreenshotWait();
+          toast("Screenshot import timed out", "err");
+        }
+      },
+      10 * 60 * 1000,
+    ),
+  };
+
+  document.addEventListener("visibilitychange", onReturn);
+  window.addEventListener("focus", onReturn);
+  window.addEventListener("pageshow", onReturn);
+  document.addEventListener("paste", onPaste, true);
+
+  tryImport(false).then((imported) => {
+    if (imported || !_clipboardPastePending) return;
+    toast("Take screenshot in another app, then return here", "ok");
+  });
+}
+
+let _clipboardPastePending = null;

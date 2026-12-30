@@ -1,0 +1,135 @@
+rules_version = '2';
+
+// Who may read and change the shop's cloud data.
+// Follow SECURITY_SETUP.md before publishing: a phone that has not signed in
+// under Settings > Cloud account stops syncing once these rules are active.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Fill these in. Small letters only. ----------
+
+    // The account that the owner's own phone signs in with.
+    function ownerEmails() {
+      return ['CHANGE-ME-OWNER@example.com'];
+    }
+
+    // The account that the staff phones sign in with. With one account for all
+    // phones, write the owner's email here too: every phone then counts as the owner's.
+    function staffEmails() {
+      return ['CHANGE-ME-STAFF@example.com'];
+    }
+
+    // The app username of the super user. Staff phones cannot change this PIN.
+    function superUsername() {
+      return 'onchari';
+    }
+
+    // '' in the live shop's project, 'stage_' in the Staging project. The live
+    // project refuses Staging, and the Staging project refuses the live app.
+    function collectionPrefix() {
+      return '';
+    }
+
+    // ---------- Who is asking ----------
+
+    function signedInAs(emails) {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email in emails;
+    }
+
+    function isOwner() {
+      return signedInAs(ownerEmails());
+    }
+
+    function isShopPhone() {
+      return isOwner() || signedInAs(staffEmails());
+    }
+
+    // ---------- What is written ----------
+
+    function isShopData(name) {
+      return name.matches(collectionPrefix() + '(items|shoe_sizes|stock_moves|sales|finances|business_days'
+        + '|wishlist|purchase_budgets|customers|customer_txns|app_settings)');
+    }
+
+    // Every record says which phone wrote it and in what order. The time comes
+    // from the server, never from a phone: other phones use it to find what is
+    // new, so a record without it would never reach them.
+    function hasSyncStamp(data) {
+      return data._serverSyncAt == request.time
+        && data._syncClient is string
+        && data._hlc.wall is number
+        && data.get('_syncDeleted', false) is bool;
+    }
+
+    function isSettings(collection) {
+      return collection == collectionPrefix() + 'app_settings';
+    }
+
+    // Staff, permissions, limits and business details (such as the till number).
+    function isOwnerSetting(document) {
+      return document in ['set_permissions', 'set_business']
+        || document.matches('set_rec:(staff|limits):.*');
+    }
+
+    // The setting itself, and '' when there is none.
+    function settingBefore() {
+      return resource == null ? '' : resource.data.get('json', '');
+    }
+
+    function settingAfter() {
+      return request.resource.data.get('json', '');
+    }
+
+    // The list of PINs is kept as text. Only plain letters and signs, so that
+    // nothing can be hidden from the check below.
+    function isPlainText(json) {
+      return json.matches('[A-Za-z0-9_.{}:",-]*');
+    }
+
+    // The super user's part of it. It may be there once.
+    function hasSuperPin(json) {
+      return json.split('"' + superUsername() + '":').size() == 2;
+    }
+
+    function noSuperPin(json) {
+      return json.split('"' + superUsername() + '":').size() == 1;
+    }
+
+    function superPin(json) {
+      return json.split('"' + superUsername() + '":')[1].split('[}]')[0];
+    }
+
+    function superPinIsKept() {
+      return hasSuperPin(settingBefore())
+        ? hasSuperPin(settingAfter()) && superPin(settingBefore()) == superPin(settingAfter())
+        : noSuperPin(settingAfter());
+    }
+
+    // A staff phone may send an owner setting again, but not change it, and may
+    // not save a record under another record's name.
+    function staffMayWriteSetting(document) {
+      return request.resource.data.fbId == document
+        && (isOwnerSetting(document)
+          ? resource != null && settingBefore() == settingAfter()
+          : document != 'set_pins' || (isPlainText(settingAfter()) && superPinIsKept()));
+    }
+
+    // ---------- The rules ----------
+
+    match /{collection}/{document} {
+      allow read: if isShopData(collection) && isShopPhone();
+
+      allow create, update: if isShopData(collection)
+        && isShopPhone()
+        && hasSyncStamp(request.resource.data)
+        && (isOwner() || !isSettings(collection) || staffMayWriteSetting(document));
+
+      // The app marks records as deleted. Only "Delete all data" really removes them.
+      allow delete: if isShopData(collection) && isOwner();
+    }
+
+    // Everything else is refused, because nothing else is allowed here.
+  }
+}

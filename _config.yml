@@ -1,0 +1,19 @@
+# GitHub Pages publishes this folder. These files are for the people who work on
+# the app, so they are left out of the public website.
+exclude:
+  - tests
+  - scripts
+  - node_modules
+  - js/dev
+  - staging/manifest.json
+  - "*.md"
+  - js/sync/README.md
+  - Sync_UI_plugin/README.md
+  - Sync_UI_plugin/package.json
+  - package.json
+  - package-lock.json
+  - js/package.json
+  - eslint.config.mjs
+  - dev-server.js
+  - firestore.rules
+  - manual-regression-tests.html

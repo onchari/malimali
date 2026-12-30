@@ -1,0 +1,412 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+const { readModules } = require("./helpers/module-source.js");
+
+const root = path.resolve(__dirname, "..");
+
+function extractFunction(source, name) {
+  const start = source.indexOf(`function ${name}(`);
+  assert.notEqual(start, -1, `Expected function ${name} to exist`);
+  const openingBrace = source.indexOf("{", source.indexOf(") {", start));
+  assert.notEqual(openingBrace, -1);
+  let depth = 0;
+  let quote = "";
+  let escaped = false;
+  for (let index = openingBrace; index < source.length; index += 1) {
+    const character = source[index];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === quote) quote = "";
+      continue;
+    }
+    if (character === "'" || character === '"' || character === "`") {
+      quote = character;
+    } else if (character === "{") {
+      depth += 1;
+    } else if (character === "}" && --depth === 0) {
+      return source.slice(start, index + 1);
+    }
+  }
+  throw new Error(`Could not find the end of ${name}`);
+}
+
+function extractConstDeclaration(source, name) {
+  const start = source.indexOf(`const ${name} =`);
+  assert.notEqual(start, -1, `Expected constant ${name} to exist`);
+  const openingBrace = source.indexOf("{", start);
+  assert.notEqual(openingBrace, -1);
+  let depth = 0;
+  let quote = "";
+  let escaped = false;
+  for (let index = openingBrace; index < source.length; index += 1) {
+    const character = source[index];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === quote) quote = "";
+      continue;
+    }
+    if (character === "'" || character === '"' || character === "`") {
+      quote = character;
+    } else if (character === "{") {
+      depth += 1;
+    } else if (character === "}" && --depth === 0) {
+      const end = source.indexOf(";", index);
+      assert.notEqual(end, -1);
+      return source.slice(start, end + 1);
+    }
+  }
+  throw new Error(`Could not find the end of ${name}`);
+}
+
+function readFinanceSource() {
+  return readModules("finance");
+}
+
+function loadLedgerModel(source) {
+  const historySource = readModules("sales");
+  const financeSource = readFinanceSource();
+  const context = vm.createContext({});
+  context.fmtN = (value) => String(value);
+  vm.runInContext(
+    [
+      extractFunction(historySource, "_historyDateOffset"),
+      extractFunction(historySource, "_weekStartDate"),
+      extractFunction(historySource, "_historyFilterRange"),
+      extractFunction(historySource, "_historySaleDate"),
+      extractFunction(historySource, "_saleMatchesHistoryRange"),
+      extractConstDeclaration(financeSource, "BUSINESS_LEDGER_ACCOUNTS"),
+      'const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till"]);',
+      extractConstDeclaration(financeSource, "BUSINESS_LEDGER_LABELS"),
+      extractConstDeclaration(financeSource, "BUSINESS_LEDGER_CARD_INFO"),
+      extractFunction(financeSource, "businessLedgerEffects"),
+      extractFunction(source, "_businessDaySalesTotals"),
+      extractFunction(financeSource, "businessLedgerPoolEffect"),
+      extractFunction(financeSource, "businessLedgerAccountEffect"),
+      extractFunction(financeSource, "businessLedgerAccountBalance"),
+      extractFunction(financeSource, "businessLedgerBalanceAnchors"),
+      extractFunction(financeSource, "businessLedgerLatestBalanceAnchor"),
+      extractFunction(financeSource, "businessLedgerAvailableFunds"),
+      extractFunction(financeSource, "businessLedgerStockPurchaseSummary"),
+      extractFunction(financeSource, "businessLedgerFilters"),
+      extractFunction(financeSource, "businessLedgerEntryMatchesDirection"),
+      extractFunction(financeSource, "businessLedgerEntryMatchesPoolDirection"),
+      extractFunction(financeSource, "businessLedgerEntryMatchesRange"),
+      extractFunction(financeSource, "businessLedgerDateParts"),
+      extractFunction(financeSource, "businessLedgerCashMovementsForDay"),
+      extractFunction(financeSource, "businessLedgerCashMovementTotals"),
+      extractFunction(financeSource, "businessLedgerSummaryForFilters"),
+      "async " + extractFunction(financeSource, "_businessLedgerTotalsForDay"),
+      "async " + extractFunction(financeSource, "_businessLedgerCashFlowsForDay"),
+      extractFunction(financeSource, "showBusinessLedgerCardInfo"),
+      extractFunction(financeSource, "businessLedgerCardEntryRows"),
+      "async " + extractFunction(financeSource, "showBusinessLedgerCardEntries"),
+      extractFunction(financeSource, "bindBusinessLedgerSummaryActions"),
+      extractFunction(financeSource, "normalizeBusinessLedgerAccount"),
+      extractFunction(financeSource, "businessLedgerRecordedValue"),
+      extractFunction(financeSource, "businessLedgerStockValue"),
+      extractFunction(financeSource, "businessLedgerStockRetailValue"),
+      extractFunction(financeSource, "buildBusinessLedgerData"),
+      "async " + extractFunction(financeSource, "_computeFinanceMovement"),
+    ].join("\n"),
+    context,
+  );
+  return context;
+}
+
+{
+  test(`Finances mounts the hidden cash flow form below the date financial summary`, () => {
+    const source = readModules();
+    const html = fs.readFileSync(
+      path.join(root, "index.html"),
+      "utf8",
+    );
+    const makeNode = (children) => {
+      const node = {
+        children: children || [],
+        classList: { add() {}, remove() {} },
+        appendChild(child) {
+          if (child.parentNode) {
+            const previousIndex = child.parentNode.children.indexOf(child);
+            if (previousIndex >= 0)
+              child.parentNode.children.splice(previousIndex, 1);
+          }
+          this.children.push(child);
+          child.parentNode = this;
+        },
+        insertBefore(child, before) {
+          if (child.parentNode) {
+            const previousIndex = child.parentNode.children.indexOf(child);
+            if (previousIndex >= 0)
+              child.parentNode.children.splice(previousIndex, 1);
+          }
+          const index = this.children.indexOf(before);
+          this.children.splice(index < 0 ? this.children.length : index, 0, child);
+          child.parentNode = this;
+        },
+      };
+      node.children.forEach((child) => {
+        child.parentNode = node;
+      });
+      return node;
+    };
+    const formSlot = makeNode([]);
+    const summary = makeNode([formSlot]);
+    const dayStepOpen = {};
+    const reconciledSection = {};
+    const entryPanel = {};
+    const dayPage = makeNode([summary, dayStepOpen, reconciledSection]);
+    const ledgerPage = makeNode([entryPanel]);
+    const financesSlot = makeNode([]);
+    const elements = {
+      "ops-finances-slot": financesSlot,
+      "page-day": dayPage,
+      "page-business-ledger": ledgerPage,
+      "ledger-entry-panel": entryPanel,
+      "day-cash-flow-form-slot": formSlot,
+      "day-step-open": dayStepOpen,
+      "day-step-reconciled": reconciledSection,
+    };
+    const rendered = [];
+    const context = vm.createContext({
+      _operationsMounted: false,
+      document: { getElementById: (id) => elements[id] || null },
+      updateDayLiveStats: () => rendered.push("day"),
+      renderDaySessionsList: () => {},
+      renderDayState: () => {},
+      renderBusinessLedger: () => rendered.push("ledger"),
+      saveLastView() {},
+    });
+    vm.runInContext(
+      [
+        extractFunction(source, "mountOperationsPage"),
+        extractFunction(source, "showOperationsTab"),
+      ].join("\n"),
+      context,
+    );
+
+    context.showOperationsTab();
+
+    assert.deepEqual(financesSlot.children, [ledgerPage, dayPage]);
+    assert.deepEqual(dayPage.children, [summary, dayStepOpen, reconciledSection]);
+    assert.deepEqual(summary.children, [formSlot]);
+    assert.deepEqual(formSlot.children, [entryPanel]);
+    assert.equal(entryPanel.parentNode, formSlot);
+    assert.deepEqual(rendered, ["day", "ledger"]);
+    assert.match(html, /<h1 class="page-title">Finances<\/h1>/);
+    assert.match(html, /id="ops-finances-slot"/);
+    assert.ok(
+      html.indexOf('id="ledger-summary-grid"') <
+        html.indexOf('id="page-day"'),
+    );
+    assert.doesNotMatch(html, /class="ops-tabs"/);
+  });
+
+  test(`ledger add action opens the entry form`, () => {
+    const source = readModules();
+    const panel = { hidden: true, closest: () => null };
+    const field = {
+      focused: false,
+      scrolled: false,
+      focus() {
+        this.focused = true;
+      },
+      scrollIntoView() {
+        this.scrolled = true;
+      },
+    };
+    const context = vm.createContext({
+      document: {
+        getElementById(id) {
+          return id === "ledger-entry-panel"
+            ? panel
+            : id === "ledger-type"
+              ? field
+              : null;
+        },
+      },
+      toast() {},
+    });
+    vm.runInContext(
+      extractFunction(readFinanceSource(), "openBusinessLedgerForm"),
+      context,
+    );
+
+    context.openBusinessLedgerForm();
+
+    assert.equal(panel.hidden, false);
+    assert.equal(field.focused, true);
+    assert.equal(field.scrolled, true);
+  });
+
+  test(`ledger form offers a date and transaction notes`, () => {
+    const html = fs.readFileSync(
+      path.join(root, "index.html"),
+      "utf8",
+    );
+    const app = readModules();
+    const finance = readFinanceSource();
+    assert.match(html, /<textarea[\s\S]*?id="ledger-desc"/);
+    assert.match(html, /Notes/);
+    assert.match(html, /id="ledger-date"/);
+    assert.match(html, /Cash flow type \*/);
+    assert.doesNotMatch(html, /Accounting treatment|Notes \/ description/);
+    assert.doesNotMatch(
+      html,
+      /Sales, credit payments, and inventory restocks are linked from their modules/,
+    );
+    assert.doesNotMatch(html, /id="ledger-party"|id="ledger-reference"/);
+    assert.doesNotMatch(html, /Supplier \/ customer \/ reference|Receipt \/ reference number/);
+    assert.match(html, /id="ops-finances-slot"/);
+    assert.match(html, /class="[^"]*day-ledger-entry-panel/);
+    assert.doesNotMatch(html, /Add Record|Record another business transaction/);
+    assert.doesNotMatch(html, /class="ops-tabs"/);
+    assert.doesNotMatch(html, /ops-tab-finance|page-finance|saveFinanceEntry/);
+    assert.doesNotMatch(
+      app,
+      /renderFinancePage|saveFinanceEntry|reconcileFinances|deleteFinanceEntry|filterFinance/,
+    );
+    assert.match(html, /id="ledger-period-filter"[\s\S]*?data-change="changeBusinessLedgerPeriod/);
+    assert.match(html, /id="ledger-custom-from"[\s\S]*?data-change="changeBusinessLedgerCustomRange/);
+    assert.match(html, /id="ledger-custom-to"[\s\S]*?data-change="changeBusinessLedgerCustomRange/);
+  });
+
+}
+
+// The test expects a full download first, but the app runs an incremental one.
+test("Production bulk conversion preserves stock and historical sale modes", async () => {
+  const source = readModules("sync");
+  const stores = {
+    items: [
+      { id: 1, isRecord: false, qty: 8, qtyCache: 8 },
+      { id: 2, isRecord: false, isShoe: true, qty: 12, qtyCache: 12 },
+      { id: 3, isRecord: true, qty: 4, qtyCache: 4 },
+    ],
+    sales: [
+      { id: 11, itemId: 1, qty: 1 },
+      { id: 12, itemId: 2, qty: 1, isRecord: false },
+      { id: 13, itemId: 999, qty: 1 },
+    ],
+    shoe_sizes: [{ id: 21, itemId: 2, size: 42, qty: 6 }],
+  };
+  let pushCount = 0;
+  let pullOptions = null;
+  const messages = [];
+  const context = vm.createContext({
+    currentUser: { role: "super", username: "onchari" },
+    location: { hostname: "onchari.github.io" },
+    navigator: { onLine: true },
+    fbReady: true,
+    fbDb: {},
+    getFirebaseEnv: () => "production",
+    askYesNo: () => true,
+    toast: (message) => messages.push(message),
+    _overlay: { show() {}, hide() {} },
+    forcePushToFirebase: async () => {
+      pushCount += 1;
+    },
+    pullFromFirebase: async (_silent, options) => {
+      pullOptions = options;
+    },
+    dbAll: async (store) => stores[store] || [],
+    dbPut: async (store, record) => {
+      const index = stores[store].findIndex((entry) => entry.id === record.id);
+      stores[store][index] = record;
+    },
+    enrichShoeItems: async () => {},
+    renderList() {},
+    renderDashboard() {},
+    updateHeader() {},
+    console: { error() {} },
+  });
+  vm.runInContext(
+    "async " + extractFunction(source, "setAllProductionItemsUntracked"),
+    context,
+  );
+
+  await context.setAllProductionItemsUntracked();
+
+  assert.equal(pullOptions.full, true);
+  assert.equal(pushCount, 2);
+  assert.equal(stores.items[0].isRecord, true);
+  assert.equal(stores.items[0].qty, 8);
+  assert.equal(stores.items[0].qtyCache, 8);
+  assert.equal(stores.items[1].isRecord, true);
+  assert.equal(stores.items[1].qty, 12);
+  assert.deepEqual(stores.shoe_sizes, [{ id: 21, itemId: 2, size: 42, qty: 6 }]);
+  assert.equal(stores.sales[0].isRecord, false);
+  assert.equal(stores.sales[1].isRecord, false);
+  assert.equal(stores.sales[2].isRecord, undefined);
+  assert.match(messages[0], /2 items set to Record Only/);
+});
+
+test("Production bulk conversion cannot run from local Development", async () => {
+  const source = readModules("sync");
+  let pushCount = 0;
+  const messages = [];
+  const context = vm.createContext({
+    currentUser: { role: "super", username: "onchari" },
+    location: { hostname: "127.0.0.1" },
+    navigator: { onLine: true },
+    getFirebaseEnv: () => "development",
+    toast: (message) => messages.push(message),
+    forcePushToFirebase: async () => {
+      pushCount += 1;
+    },
+    console: { error() {} },
+  });
+  vm.runInContext(
+    "async " + extractFunction(source, "setAllProductionItemsUntracked"),
+    context,
+  );
+
+  await context.setAllProductionItemsUntracked();
+
+  assert.equal(pushCount, 0);
+  assert.match(messages[0], /only in the Production deployment/);
+});
+
+test("a new business day records its opening time and stock value once", async () => {
+  const source = readModules("day");
+  const days = [];
+  const context = vm.createContext({
+    dbAll: async (store) =>
+      ({
+        items: [{ qty: 4, buyPrice: 50 }],
+        shoe_sizes: [],
+        business_days: days,
+      })[store],
+    dbAdd: async (_store, day) => days.push({ ...day, id: days.length + 1 }),
+    dbGet: async (_store, id) => days[id - 1],
+    loadBooks: async () => ({ stockValue: 200, unknownStockCostCount: 1, items: [], sizes: [] }),
+    businessLedgerStockRetailValue: () => 320,
+    console: { error() {} },
+  });
+  vm.runInContext(
+    ["_openingStockSnapshot", "getBusinessDay", "createDayRecord"]
+      .map((name) => "async " + extractFunction(source, name))
+      .join("\n"),
+    context,
+  );
+
+  const day = await context.createDayRecord("2026-12-26");
+  assert.equal(day.status, "OPEN");
+  assert.equal(day.openingStockCost, 200);
+  assert.equal(day.openingStockUnknownCostCount, 1);
+  assert.equal(day.openingStockRetail, 320);
+  assert.ok(day.opened_at && day.opened_at === day.openedAt);
+
+  await context.createDayRecord("2026-12-26");
+  assert.equal(days.length, 1);
+
+  context.loadBooks = () => {
+    throw new Error("bad record");
+  };
+  const next = await context.createDayRecord("2026-12-27");
+  assert.equal(next.status, "OPEN");
+  assert.equal(next.openingStockCost, undefined);
+});

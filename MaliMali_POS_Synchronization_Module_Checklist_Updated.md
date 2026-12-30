@@ -130,8 +130,8 @@ implemented or add them to sync without confirming their data model.
     ordering/connectivity, local device registration, persistence gates,
     relationship and stock-ledger validation, checkpoint, validation-progress,
     failure, and report-only cloud reconciliation tests.
--   `stock-reconciliation.js`: shared stock/ledger comparison used by the
-    sync report and standalone `reconcile.js` diagnostic.
+-   `scripts/stock-reconciliation.js`: shared stock/ledger comparison used by the
+    sync report and standalone `scripts/reconcile.js` diagnostic.
 -   `ARCHITECTURE.md`: documents the current stores and explicit limits
     (no remote device registry, periodic cross-device reconciliation,
     tombstone garbage collection, or Firebase Storage attachment sync).

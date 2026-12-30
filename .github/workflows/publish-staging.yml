@@ -4,20 +4,6 @@ on:
   push:
     branches:
       - staging
-    paths:
-      - app.js
-      - stock-reconciliation.js
-      - app.css
-      - version.json
-      - icon-192.png
-      - icon-512.png
-      - Inventory/**
-      - Sales/**
-      - staging/index.html
-      - staging/manifest.json
-      - 404.html
-      - dreams-pos-main/**
-      - .github/workflows/publish-staging.yml
 
 permissions:
   contents: write
@@ -29,6 +15,8 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      STAGING_BUILD_ID: ${{ github.sha }}
     steps:
       - name: Check out the published site
         uses: actions/checkout@v4
@@ -43,43 +31,20 @@ jobs:
           ref: staging
           path: source
 
-      - name: Build isolated staging assets
-        env:
-          STAGING_BUILD_ID: ${{ github.sha }}
-        run: |
-          cp source/staging/index.html site/staging/index.html
-          cp source/staging/manifest.json site/staging/manifest.json
-          cp source/app.js site/staging/app.js
-          cp source/stock-reconciliation.js site/staging/stock-reconciliation.js
-          cp source/app.css site/staging/app.css
-          cp source/version.json site/staging/version.json
-          cp source/icon-192.png site/staging/icon-192.png
-          cp source/icon-512.png site/staging/icon-512.png
-          cp source/404.html site/404.html
-          mkdir -p site/staging/Inventory site/staging/Sales
-          cp -R source/Inventory/. site/staging/Inventory/
-          cp -R source/Sales/. site/staging/Sales/
-          python - <<'PY'
-          import os
-          from pathlib import Path
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
-          index = Path("site/staging/index.html")
-          html = index.read_text(encoding="utf-8")
-          marker = "__STAGING_BUILD_ID__"
-          if marker not in html:
-              raise SystemExit(f"Missing {marker} in {index}")
-          index.write_text(
-              html.replace(marker, os.environ["STAGING_BUILD_ID"][:12]),
-              encoding="utf-8",
-          )
-          PY
-          cp -R source/dreams-pos-main/. site/staging/
-          find site/staging -maxdepth 1 -type f -name '*.html' ! -name 'index.html' -delete
-          rm -rf site/staging/dreams-pos-main
+      - name: Test
+        run: npm test
+        working-directory: source
+
+      - name: Build isolated staging assets
+        run: |
+          node source/scripts/build-staging.mjs site/staging "$STAGING_BUILD_ID"
+          cp source/404.html site/404.html
 
       - name: Publish staging app and staging-aware fallback
-        env:
-          STAGING_BUILD_ID: ${{ github.sha }}
         run: |
           cd site
           git config user.name "github-actions[bot]"

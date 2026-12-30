@@ -60,6 +60,24 @@ The app includes a hardcoded user list with PIN-based login:
 
 The app is a single-page application using HTML, CSS, and JavaScript.
 
+### Design system
+
+One look for the whole app, built on Material Design 3 with the green brand colour.
+
+| File | Holds |
+|---|---|
+| `styles/tokens.css` | Every colour (light and dark), text size, space, corner and shadow |
+| `styles/components.css` | Buttons, fields, tabs, chips, cards, badges, tables, pop-ups, messages, page headings |
+| `styles/shell.css` | Top bar, sidebar, bottom navigation and page area |
+| `styles/screens.css` | Layout of single screens |
+| `app.css`, `Inventory/`, `Sales/` | Older layout rules, loaded first so the files above win |
+
+- The files are CSS layers: `base, features, components, screens, shell`. A later layer wins, so no `!important` is needed to override an older rule.
+- Never write a colour outside `tokens.css`. `tests/design-system.test.js` fails if one appears, if the dark theme misses a colour, or if text contrast drops below 4.5 to 1.
+- The same status has the same colour everywhere: green for in stock and paid, amber for low and part paid, red for out and unpaid, blue for information.
+- New lists use `renderDataTable`, new forms use `showFormSheet`.
+- Layout changes at 768 px (icon sidebar) and 1100 px (full sidebar, cart beside the products).
+
 ### UI structure
 The shared app shell, navigation, and common components are defined in [index.html](index.html). Inventory-specific page and sheet markup is in [Inventory/inventory.html](Inventory/inventory.html) and is mounted by the shell at startup.
 
@@ -137,7 +155,7 @@ Cloud sync layer
 | File | Purpose |
 |---|---|
 | [index.html](index.html) | Shared SPA shell, navigation, and component mount points |
-| [app.js](app.js) | Shared application logic and services |
+| [js/](js/) | Application code as ES modules, listed in [ARCHITECTURE.md](ARCHITECTURE.md) |
 | [app.css](app.css) | Shared application styles |
 | [sw.js](sw.js) | Service worker for offline cache and background sync |
 | [manifest.json](manifest.json) | PWA manifest |
@@ -146,9 +164,6 @@ Cloud sync layer
 | File | Purpose |
 |---|---|
 | [Inventory/inventory.html](Inventory/inventory.html) | Inventory pages and inventory-specific sheets, loaded by the shell |
-| [Inventory/navigation.js](Inventory/navigation.js) | Inventory page and tab navigation |
-| [Inventory/inventory-items.js](Inventory/inventory-items.js) | Item forms, stock list, item details, and footwear sizes |
-| [Inventory/inventory-planning.js](Inventory/inventory-planning.js) | Wishlist, purchase planning, and photo-based stock import |
 | [Inventory/inventory.css](Inventory/inventory.css) | Inventory styles and layout |
 
 ---
@@ -183,13 +198,14 @@ The app uses IndexedDB as the primary transactional store because browser storag
 - Cache app files
 - Use network-first strategy with cache fallback
 - Cache Firebase CDN separately
-- Provide background sync tag: `firebase-sync`
+- Drain the durable Firebase upload queue with environment-specific Background Sync tags (`firebase-sync-production` and `firebase-sync-staging`).
+- Treat background execution as best-effort; browser support and scheduling vary, and cloud downloads/realtime updates require the app to be open.
 
 ### Cache strategy
 - App files: network-first, fallback to cache
 - Firebase CDN: separate cache with network-first behavior
 - `CACHE_NAME` must be bumped on every deploy
-- Current documented version: `mandela-v20260903a-robust-sync`
+- The app version is in `js/core/config.js` and `version.json`; the cache name is in `sw.js`. `scripts/release.mjs` updates all three.
 
 ---
 
@@ -506,6 +522,7 @@ The app supports multiple database and Firestore contexts:
 ### Development behavior
 - Uses database `InventoryApp_dev`
 - Firestore collections are prefixed with `dev_`
+- Cloud sync is disabled
 
 ### Deployment
 The app is deployed to GitHub Pages via the main branch.
@@ -631,7 +648,7 @@ It is a full retail management app for inventory, sales, finance, and business-d
 ## 21. Minimal Technical Summary
 
 - Frontend: HTML, CSS, vanilla JS (ES2020)
-- Storage: IndexedDB v19
+- Storage: IndexedDB
 - Cloud sync: Firebase Firestore v10 modular SDK
 - Sync diagnostics: local bounded session/event history, durable outbox, dead-letter archive, and a Sync Management page
 - Sync limits: no remote device registry or Firebase Storage attachment sync
