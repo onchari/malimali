@@ -19,6 +19,10 @@ function replaceOnce(file, pattern, replacement) {
   writeFileSync(path.join(target, file), text.replace(pattern, replacement));
 }
 
+function addBuildQuery(value) {
+  return value + (value.includes("?") ? "&" : "?") + "build=" + id;
+}
+
 rmSync(target, { recursive: true, force: true });
 // Staging can also be filled with sample data, which the shop's phones never load.
 const sampleData = readdirSync(path.join(root, "js/dev")).map((file) => "./js/dev/" + file);
@@ -32,6 +36,27 @@ cpSync(
 );
 
 const id = buildId.replace(/[^\w.-]/g, "").slice(0, 12);
+for (const file of readdirSync(target, { recursive: true })) {
+  const relative = String(file);
+  const fullPath = path.join(target, relative);
+  if (relative.endsWith(".js")) {
+    const source = readFileSync(fullPath, "utf8");
+    const stamped = source.replace(
+      /((?:\bfrom\s*|\bimport\s*(?:\(\s*)?)["'])(\.{1,2}\/[^"']+\.js)(["'])/g,
+      (_match, before, specifier, after) =>
+        before + addBuildQuery(specifier) + after,
+    );
+    if (stamped !== source) writeFileSync(fullPath, stamped);
+  } else if (relative.endsWith(".html")) {
+    const source = readFileSync(fullPath, "utf8");
+    const stamped = source.replace(
+      /(\b(?:src|href)=["'])(?!https?:|data:|#)([^"']+\.(?:js|css))(["'])/g,
+      (_match, before, asset, after) =>
+        before + addBuildQuery(asset) + after,
+    );
+    if (stamped !== source) writeFileSync(fullPath, stamped);
+  }
+}
 replaceOnce(
   "index.html",
   /<meta name="theme-color"/,
