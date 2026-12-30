@@ -7,7 +7,7 @@
 //
 // CACHE_VERSION and APP_FILES are maintained by: node scripts/release.mjs
 
-const CACHE_VERSION = "staging-8c6708540516";
+const CACHE_VERSION = "staging-cbad872fa100";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
@@ -15,6 +15,7 @@ const FIREBASE_CACHE = "firebase-sdk-v1";
 const APP_FILES = [
   "./",
   "./index.html",
+  "./boot.js",
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",
@@ -63,23 +64,32 @@ const APP_FILES = [
   "./js/app/bootstrap.js",
   "./js/app/dom-init.js",
   "./js/app/error-handler.js",
+  "./js/app/error-log.js",
   "./js/app/features.js",
   "./js/app/shell.js",
   "./js/app/start.js",
   "./js/app/window-exports.js",
   "./js/auth/access.js",
+  "./js/auth/idle-lock.js",
   "./js/auth/pins.js",
   "./js/auth/session-seal.js",
   "./js/auth/session.js",
   "./js/auth/staff-accounts.js",
   "./js/auth/user-menu.js",
   "./js/auth/users.js",
+  "./js/core/app-environment.js",
   "./js/core/config.js",
   "./js/core/csv.js",
+  "./js/core/firebase-projects.js",
   "./js/core/format.js",
+  "./js/core/phone-storage.js",
   "./js/customers/accounts.js",
+  "./js/customers/balances.js",
   "./js/customers/page.js",
+  "./js/customers/restore-missing.js",
   "./js/day/business-day.js",
+  "./js/day/close-checks.js",
+  "./js/day/day-money.js",
   "./js/day/day-totals.js",
   "./js/day/day-view.js",
   "./js/day/past-sessions.js",
@@ -92,8 +102,8 @@ const APP_FILES = [
   "./js/db/shared-parts.js",
   "./js/db/store.js",
   "./js/db/sync-clock.js",
-  "./js/dev/seed-data.js",
-  "./js/dev/seed.js",
+  "./js/finance/ask-money.js",
+  "./js/finance/books.js",
   "./js/finance/day-cash-flow.js",
   "./js/finance/ledger-cards.js",
   "./js/finance/ledger-config.js",
@@ -103,6 +113,8 @@ const APP_FILES = [
   "./js/finance/ledger-model.js",
   "./js/finance/ledger-page.js",
   "./js/finance/ledger-summary.js",
+  "./js/finance/money-check.js",
+  "./js/finance/money-counts.js",
   "./js/finance/post-entry.js",
   "./js/inventory/ai-assistant.js",
   "./js/inventory/catalog-state.js",
@@ -132,18 +144,23 @@ const APP_FILES = [
   "./js/inventory/stock-levels.js",
   "./js/inventory/stock-list.js",
   "./js/inventory/stock-monitor.js",
+  "./js/inventory/stock-questions.js",
+  "./js/inventory/stock-rows.js",
   "./js/inventory/stock-transactions.js",
+  "./js/inventory/stock-worth.js",
   "./js/main.js",
   "./js/photos/photo-store.js",
   "./js/pwa/install.js",
   "./js/pwa/service-worker.js",
   "./js/pwa/updates.js",
   "./js/records/barcode.js",
+  "./js/records/drafts.js",
   "./js/records/expenses.js",
   "./js/records/import-products.js",
   "./js/records/invoices.js",
   "./js/records/line-editor.js",
   "./js/records/masters.js",
+  "./js/records/money-check-page.js",
   "./js/records/pages.js",
   "./js/records/people.js",
   "./js/records/products.js",
@@ -151,10 +168,13 @@ const APP_FILES = [
   "./js/records/purchases.js",
   "./js/records/quotations.js",
   "./js/records/reports.js",
+  "./js/records/sale-pages.js",
   "./js/records/settings-pages.js",
   "./js/records/store.js",
+  "./js/records/supplier-payments.js",
   "./js/records/transfers.js",
   "./js/reports/dashboard.js",
+  "./js/sales/approval.js",
   "./js/sales/backfill.js",
   "./js/sales/cart-lines.js",
   "./js/sales/cart.js",
@@ -166,8 +186,12 @@ const APP_FILES = [
   "./js/sales/payment-fields.js",
   "./js/sales/quick-sell.js",
   "./js/sales/receipt.js",
+  "./js/sales/return-sheet.js",
+  "./js/sales/sale-amounts.js",
   "./js/sales/sale-detail.js",
   "./js/sales/sale-values.js",
+  "./js/sales/sales-check.js",
+  "./js/sales/scan.js",
   "./js/sales/sell-modal.js",
   "./js/sales/sell-page.js",
   "./js/sales/sell-search.js",
@@ -176,8 +200,10 @@ const APP_FILES = [
   "./js/search/global-search.js",
   "./js/settings/business.js",
   "./js/settings/data-reset.js",
+  "./js/settings/leave-phone.js",
   "./js/settings/motivation.js",
   "./js/settings/plugin-manager.js",
+  "./js/settings/safety-check.js",
   "./js/settings/shared-settings.js",
   "./js/settings/staff.js",
   "./js/settings/stock-tools.js",
@@ -187,6 +213,7 @@ const APP_FILES = [
   "./js/settings/tabs.js",
   "./js/settings/units.js",
   "./js/sync/apply-remote.js",
+  "./js/sync/backup-lock.js",
   "./js/sync/cloud-account.js",
   "./js/sync/cloud-ids.js",
   "./js/sync/connection.js",
@@ -220,6 +247,9 @@ const APP_FILES = [
   "./js/sync/status.js",
   "./js/sync/triggers.js",
   "./js/sync/usage.js",
+  "./js/ui/actions.js",
+  "./js/ui/ask.js",
+  "./js/ui/back-button.js",
   "./js/ui/data-table.js",
   "./js/ui/dom.js",
   "./js/ui/form-sheet.js",
@@ -232,7 +262,9 @@ const APP_FILES = [
   "./js/ui/print.js",
   "./js/ui/refresh.js",
   "./js/ui/saving-overlay.js",
+  "./js/ui/screenshot-import.js",
   "./js/ui/sheet-backdrops.js",
+  "./js/ui/sheets.js",
   "./js/ui/splash.js",
   "./js/ui/theme.js",
   "./js/ui/validation.js",
@@ -283,7 +315,8 @@ self.addEventListener("install", (e) => {
         Promise.allSettled(
           FIREBASE_URLS.map((url) =>
             fetch(url)
-              .then((res) => c.put(url, res))
+              // An error page must never be kept as if it were the SDK.
+              .then((res) => res.ok && c.put(url, res))
               .catch(() => {}),
           ),
         ),
@@ -333,11 +366,13 @@ self.addEventListener("fetch", (e) => {
   if (url.includes("gstatic.com/firebasejs")) {
     e.respondWith(
       caches.match(e.request).then((cached) => {
-        if (cached) return cached;
+        // Up to version 2.5.1 an error page could be kept here.
+        if (cached?.ok) return cached;
         return fetch(e.request).then((res) => {
-          caches
-            .open(FIREBASE_CACHE)
-            .then((c) => c.put(e.request, res.clone()));
+          if (res.ok) {
+            const copy = res.clone(); // Now: later its content is already read.
+            e.waitUntil(caches.open(FIREBASE_CACHE).then((c) => c.put(e.request, copy)));
+          }
           return res;
         });
       }),
@@ -390,7 +425,8 @@ const BACKGROUND_FIREBASE_CONFIG = {
   projectId: "mandela-generals",
 };
 const BACKGROUND_SYNC_ENVIRONMENTS = {
-  production: { database: "InventoryApp", collectionPrefix: "" },
+  production: { database: "InventoryApp", collectionPrefix: "", project: BACKGROUND_FIREBASE_CONFIG },
+  // Its project is the one that the app saved in this database.
   staging: { database: "InventoryApp_staging", collectionPrefix: "stage_" },
 };
 
@@ -781,26 +817,26 @@ function needsBackgroundMerge(collectionName, data, document) {
 
 const waitsForApp = (entry) => entry.needsApp || entry.collection === "app_settings";
 
-async function writeBackgroundSyncDocument(collectionName, documentId, data, authHeaders = {}) {
+async function writeBackgroundSyncDocument(project, collectionName, documentId, data, authHeaders = {}) {
   const documentPath =
     "https://firestore.googleapis.com/v1/projects/" +
-    encodeURIComponent(BACKGROUND_FIREBASE_CONFIG.projectId) +
+    encodeURIComponent(project.projectId) +
     "/databases/(default)/documents/" +
     encodeURIComponent(collectionName) +
     "/" +
     encodeURIComponent(documentId);
   const apiKey =
-    "?key=" + encodeURIComponent(BACKGROUND_FIREBASE_CONFIG.apiKey);
+    "?key=" + encodeURIComponent(project.apiKey);
   const documentName =
     "projects/" +
-    BACKGROUND_FIREBASE_CONFIG.projectId +
+    project.projectId +
     "/databases/(default)/documents/" +
     collectionName +
     "/" +
     documentId;
   const commitUrl =
     "https://firestore.googleapis.com/v1/projects/" +
-    encodeURIComponent(BACKGROUND_FIREBASE_CONFIG.projectId) +
+    encodeURIComponent(project.projectId) +
     "/databases/(default)/documents:commit" +
     apiKey;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -898,11 +934,16 @@ async function syncBackgroundOutbox(environment) {
 
     // Signed in to the cloud? Then use that sign-in. A page renews it hourly, so
     // once it has run out the queue simply waits for the app to be opened.
-    const cloudToken = await new Promise((resolve) => {
-      const request = database.transaction("sync_meta").objectStore("sync_meta").get("cloud_token");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
-    });
+    const readMeta = (key) =>
+      new Promise((resolve) => {
+        const request = database.transaction("sync_meta").objectStore("sync_meta").get(key);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => resolve(null);
+      });
+    // Staging without its own project has no cloud, and it never gets the live one.
+    const project = config.project || (await readMeta("cloud_project"));
+    if (!project?.projectId || (!config.project && project.projectId === BACKGROUND_FIREBASE_CONFIG.projectId)) return;
+    const cloudToken = await readMeta("cloud_token");
     if (cloudToken && cloudToken.until <= Date.now()) return;
     const authHeaders = cloudToken ? { Authorization: "Bearer " + cloudToken.token } : {};
 
@@ -1081,6 +1122,7 @@ async function syncBackgroundOutbox(environment) {
           await writeBackgroundSyncEntry(database, entry);
         }
         const written = await writeBackgroundSyncDocument(
+          project,
           collectionName,
           entry.recordKey,
           payload,

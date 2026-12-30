@@ -1,7 +1,9 @@
 // Gemini assistant for restocking and stock questions.
 
+import { askYesNo } from "../ui/ask.js";
 import { askGemini } from "./gemini.js";
-import { escapeHtml, fmt, todayDateStr } from "../core/format.js";
+import { requirePermission } from "../auth/access.js";
+import { escapeHtml, fmt, todayDateStr, jsArg } from "../core/format.js";
 import { dbAll } from "../db/store.js";
 import { toast } from "../ui/dom.js";
 import { showPage } from "../ui/navigation.js";
@@ -9,6 +11,7 @@ import { allItems, types, activeItems } from "./catalog-state.js";
 import { isCategoryActive } from "./category-tree.js";
 import { setAddFormType } from "./category-picker.js";
 import { setItemMode } from "./item-form.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 const KEY_GEMINI = "mg_gemini_key";
 
@@ -38,8 +41,8 @@ function saveGeminiKey() {
   toast("AI key saved — tap ✦ button to use AI", "ok");
 }
 
-function clearGeminiKey() {
-  if (!confirm("Remove the Gemini API key? AI features will be disabled."))
+async function clearGeminiKey() {
+  if (!(await askYesNo("Remove the Gemini API key? AI features will be disabled.")))
     return;
   localStorage.removeItem(KEY_GEMINI);
   const inp = document.getElementById("gemini-api-key-input");
@@ -77,6 +80,8 @@ async function _callGemini(userPrompt, systemPrompt) {
 }
 
 function openAIPanel() {
+  // Its answers use buying prices and profit.
+  if (!requirePermission("seeCost")) return;
   const panel = document.getElementById("ai-panel");
   const overlay = document.getElementById("ai-panel-overlay");
   const noKey = document.getElementById("ai-no-key");
@@ -217,7 +222,7 @@ For each item: suggest a short restocking note (1 line). Format as JSON array: [
     }
 
     const cards = list
-      .map((x, i) => {
+      .map((x) => {
         const sug =
           suggestions.find((s) => s.code === x.code)?.suggestion || "";
         return `<div class="ai-restock-card">
@@ -230,7 +235,7 @@ For each item: suggest a short restocking note (1 line). Format as JSON array: [
           <span>${x.sales}× sold</span>
           <span>${fmt(x.revenue)}</span>
         </div>
-        <button class="ai-restock-add" onclick="aiAddToInventory('${escapeHtml(x.code)}','${escapeHtml(x.name)}')">
+        <button class="ai-restock-add" data-click="aiAddToInventory(${jsArg(x.code)},${jsArg(x.name)})">
           <i class="fa-solid fa-plus"></i> Add
         </button>
       </div>`;
@@ -269,6 +274,14 @@ function aiAddToInventory(code, name) {
   }, 100);
 }
 
+/** An answer comes from outside, so it is text: only bold, headings and new lines are drawn. */
+export const answerHtml = (text) =>
+  escapeHtml(text || "No answer came back. Try again.")
+    .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*(\S.*?)\*/g, "<em>$1</em>")
+    .replace(/^#+\s(.+)/gm, '<div class="ai-section-head">$1</div>')
+    .replace(/\n/g, "<br>");
+
 async function aiInsights() {
   _aiShowLoading("📊 Business Insights");
   try {
@@ -279,12 +292,7 @@ async function aiInsights() {
     const sys =
       "You are a friendly business advisor for a small Kenyan retail shop. Be concise, use bullet points, mention specific item names and numbers. Use KES for currency.";
     const text = await _callGemini(prompt, sys);
-    // Convert markdown-ish to HTML
-    const html = text
-      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-      .replace(/\*(.*?)\*/g, "<em>$1</em>")
-      .replace(/^#+\s(.+)/gm, '<div class="ai-section-head">$1</div>')
-      .replace(/\n/g, "<br>");
+    const html = answerHtml(text);
     _aiShowResult('<div class="ai-msg ai-msg-ai">' + html + "</div>");
   } catch (e) {
     _aiShowResult(
@@ -316,9 +324,7 @@ async function aiSendQuestion() {
     const text = await _callGemini(prompt, sys);
     const el = document.getElementById("ai-inline-loading");
     if (el) el.remove();
-    const html = text
-      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-      .replace(/\n/g, "<br>");
+    const html = answerHtml(text);
     body.innerHTML += '<div class="ai-msg ai-msg-ai">' + html + "</div>";
     body.scrollTop = body.scrollHeight;
   } catch (e) {
@@ -333,7 +339,7 @@ function _aiShowFab() {
   fab.style.display = "none"; // Opened from the More page instead.
   fab.style.opacity = getGeminiKey() ? "1" : "0.5";
   fab.title = getGeminiKey()
-    ? "AI Assistant"
+    ? "AI assistant"
     : "AI Assistant — add API key in Settings";
 }
 

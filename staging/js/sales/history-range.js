@@ -1,6 +1,6 @@
 // Date ranges and labels for sales history.
 
-import { fmtN } from "../core/format.js";
+import { fmtN, kenyaDate } from "../core/format.js";
 
 export function _historyDateOffset(today, offsetDays) {
   const [year, month, day] = today.split("-").map(Number);
@@ -95,29 +95,22 @@ export function _saleMatchesHistoryRange(sale, range, today) {
   return true;
 }
 
+const checkedDates = new Map(); // thousands of sales share a few hundred dates
+
+/** True for a day that exists, written as 2026-12-28. */
+export function isRealDate(text) {
+  if (!checkedDates.has(text)) {
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(text + "T00:00:00Z") : null;
+    checkedDates.set(text, !!date && !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text);
+  }
+  return checkedDates.get(text);
+}
+
 export function _historySaleDate(sale) {
   const businessDate = sale.businessDate || sale.business_date;
-  if (businessDate && /^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
-    const [year, month, day] = businessDate.split("-").map(Number);
-    const check = new Date(Date.UTC(year, month - 1, day));
-    if (
-      check.getUTCFullYear() === year &&
-      check.getUTCMonth() === month - 1 &&
-      check.getUTCDate() === day
-    )
-      return businessDate;
-  }
+  if (businessDate && isRealDate(businessDate)) return businessDate;
   if (!sale.date) return null;
-  const date = new Date(sale.date);
-  if (Number.isNaN(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Nairobi",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
+  return kenyaDate(sale.date) || null;
 }
 
 export function _histCountLabel(count, singular) {

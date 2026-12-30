@@ -4,9 +4,9 @@
 import { addNamedRecord, listRecords, saveRecord } from "../records/store.js";
 import { readSharedValue, saveSharedValue } from "../settings/shared-settings.js";
 import { USERS } from "./users.js";
-import { DEFAULT_PERMISSIONS, setPermissions } from "./access.js";
+import { PERMISSION_NAMES, completePermissions, setPermissions } from "./access.js";
 
-export const ROLE_NAMES = { super: "Super User", user: "User", clerk: "Clerk" };
+export const ROLE_NAMES = { super: "Super user", user: "User", clerk: "Clerk" };
 const ROLE_TABS = {
   super: ["dash", "inventory", "sell", "operations", "settings"],
   user: ["dash", "inventory", "sell", "operations"],
@@ -32,7 +32,7 @@ export async function loadStaff() {
   }
   // A shop must always have someone who can open Staff.
   if (!USERS.some((user) => user.role === "super" && !user.disabled)) USERS[0].disabled = false;
-  setPermissions({ ...DEFAULT_PERMISSIONS, ...(permissions || {}) });
+  setPermissions(completePermissions(permissions));
 }
 
 /** One record per username, whichever phone saves it. */
@@ -44,6 +44,6 @@ export async function saveStaff(values) {
 }
 
 export async function savePermissions(permissions) {
-  await saveSharedValue("permissions", permissions);
+  await saveSharedValue("permissions", { ...permissions, known: Object.keys(PERMISSION_NAMES) });
   await loadStaff();
 }

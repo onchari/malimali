@@ -2,6 +2,7 @@
 
 import { setCurrency } from "../core/config.js";
 import { publishSetting } from "./shared-settings.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 export const KEY_BUSINESS = "mg_business";
 const DEFAULT_BUSINESS = Object.freeze({

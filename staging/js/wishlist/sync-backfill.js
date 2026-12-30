@@ -2,7 +2,7 @@
 
 import { db } from "../db/connection.js";
 import { dbAll, dbGet, dbPut } from "../db/store.js";
-import { getFirebaseEnv } from "../sync/environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { _queueSync } from "../sync/queue.js";
 
 export async function backfillWishlistSyncOutbox() {

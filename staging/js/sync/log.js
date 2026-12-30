@@ -3,7 +3,7 @@
 import { db } from "../db/connection.js";
 import { _syncClient, _syncUuid } from "../db/sync-clock.js";
 import { dbAll, dbDelete } from "../db/store.js";
-import { getFirebaseEnv } from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { _syncMetaGet, _syncMetaPut } from "./meta.js";
 
 const SYNC_LOG_KEY_PREFIX = "sync-log:";

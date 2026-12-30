@@ -5,6 +5,7 @@ import { escapeHtml, fmt } from "../core/format.js";
 import { db } from "../db/connection.js";
 import { dbAdd, dbAll } from "../db/store.js";
 import { toast } from "../ui/dom.js";
+import { can, requirePermission } from "../auth/access.js";
 import { Input, Validate } from "../ui/validation.js";
 import { setSelectedPurchaseBudgetId } from "./state.js";
 import { renderWishlistPage } from "./page.js";
@@ -63,7 +64,8 @@ export async function computePurchaseBudget() {
     planned,
     purchased,
     remaining: amount - purchased,
-    unfunded: Math.max(0, planned - amount),
+    // What is planned, above the money that is left.
+    unfunded: Math.max(0, planned - Math.max(0, amount - purchased)),
     plannedCount: plannedWishes.length,
   };
 }
@@ -91,6 +93,7 @@ function purchaseBudgetMetricsHtml(summary) {
 }
 
 export async function renderPurchaseBudget() {
+  document.getElementById("purchase-budget-panel")?.toggleAttribute("hidden", !can("purchases"));
   const summary = await computePurchaseBudget();
   await renderPurchaseListOptions(
     "purchase-budget-select",
@@ -115,7 +118,7 @@ export async function renderPurchaseBudget() {
     const warnings = [];
     if (summary.unfunded > 0)
       warnings.push(
-        "Planned purchases exceed this budget by " +
+        "The money left does not cover the plan. Missing: " +
           fmt(summary.unfunded) +
           ".",
       );
@@ -150,6 +153,7 @@ export async function renderPurchaseBudget() {
 }
 
 async function savePurchaseBudget() {
+  if (!requirePermission("purchases")) return;
   const name = Input.text("budget-name");
   const amount = Input.money("budget-amount");
   const startDate = Input.raw("budget-start-date");

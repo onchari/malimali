@@ -1,5 +1,6 @@
 // Category management in Settings.
 
+import { askYesNo } from "../ui/ask.js";
 import { publishSetting } from "../settings/shared-settings.js";
 import { escapeHtml } from "../core/format.js";
 import { dbAdd, dbAll, dbDelete, dbPut } from "../db/store.js";
@@ -81,18 +82,18 @@ export async function renderCategorySettings() {
         '<div class="cat-toggles">' +
         '<button type="button" class="cat-toggle' +
         (active ? " on" : "") +
-        '" onclick="toggleCategoryActive(' +
+        '" data-click="toggleCategoryActive(' +
         t.id +
         ')" title="Show in dropdowns">' +
         (active ? "ON" : "OFF") +
         "</button>" +
         '<button type="button" class="cat-toggle foot' +
         (footwear ? " on" : "") +
-        '" onclick="toggleCategoryFootwear(' +
+        '" data-click="toggleCategoryFootwear(' +
         t.id +
         ')" title="Use shoe size grid">' +
         "Sizes</button>" +
-        '<button type="button" class="type-del" onclick="deleteType(' +
+        '<button type="button" class="type-del" data-click="deleteType(' +
         t.id +
         ')">X</button>' +
         "</div>" +
@@ -227,7 +228,7 @@ export async function deleteType(id) {
         "\n\n" +
         inUse +
         " item(s) still use these names - they will keep the label.";
-    if (!confirm(msg)) return;
+    if (!(await askYesNo(msg))) return;
     for (const did of descIds) await dbDelete("types", did);
     await dbDelete("types", id);
     await loadTypes();

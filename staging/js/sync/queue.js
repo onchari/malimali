@@ -9,7 +9,7 @@ import {
 } from "../db/sync-clock.js";
 import { _prepareSyncRecord, _queueRecord } from "../db/outbox.js";
 import { dbAll, dbDelete, dbGet, dbPut, quietPut } from "../db/store.js";
-import { getFirebaseEnv } from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { _attachStableForeignIds, _syncRecordKey } from "./identity.js";
 import { requestFirebaseBackgroundSync } from "./notify.js";
 import { _withSyncLock } from "./lock.js";

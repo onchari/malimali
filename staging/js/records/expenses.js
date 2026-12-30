@@ -9,14 +9,13 @@ import { refreshUI } from "../ui/refresh.js";
 import { renderDataTable } from "../ui/data-table.js";
 import { showFormSheet } from "../ui/form-sheet.js";
 import { requirePermission } from "../auth/access.js";
-import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_LABELS } from "../finance/ledger-config.js";
+import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_LABELS, EXPENSE_TYPES } from "../finance/ledger-config.js";
 import { isLedgerEntryReversed } from "../finance/ledger-model.js";
+import { agreeDate, enoughMoney } from "../finance/ask-money.js";
 import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js";
 import { listRecords } from "./store.js";
 import { statusBadge } from "./purchases.js";
 import { showModule } from "./pages.js";
-
-const EXPENSE_TYPES = ["expense", "wages", "rent", "damages"];
 
 export async function loadExpenses() {
   const finances = await dbAll("finances");
@@ -65,8 +64,12 @@ export async function addExpense() {
       { name: "reference", label: "Reference", hint: "Receipt or M-Pesa code" },
     ],
     async save({ category, amount, date, account, description, reference }) {
+      if (!(amount > 0)) throw new Error("Enter an amount greater than zero");
+      if (!(await enoughMoney(account, amount))) throw new Error("Not saved. Check the account, or pay from another one");
+      const agreed = await agreeDate(date);
+      if (!agreed) return toast("Expense not saved", "");
       const own = category.startsWith("c:");
-      const entry = moneyEntry(own || !category ? "expense" : category, { amount, date, account, description, reference });
+      const entry = moneyEntry(own || !category ? "expense" : category, { amount, account, description, reference, ...agreed });
       if (own) entry.expenseCategory = category.slice(2);
       await commit(["finances"], (t) => t.add("finances", entry));
       toast("Expense saved", "ok");

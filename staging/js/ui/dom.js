@@ -64,13 +64,20 @@ export class UI {
   }
 }
 
+/** A short message. Errors stay longer, long texts too, and a tap closes it. */
 export function toast(msg, type = "") {
   const t = document.getElementById("toast");
   if (!t) return;
+  t.setAttribute("aria-live", type === "err" ? "assertive" : "polite");
   t.textContent = msg;
   t.className = "toast show " + (type || "");
+  shownAt = Date.now();
   clearTimeout(window._toastTimer);
-  window._toastTimer = setTimeout(() => {
-    t.className = "toast";
-  }, 2800);
+  window._toastTimer = setTimeout(hideToast, Math.min(12000, (type === "err" ? 5000 : 2800) + String(msg).length * 25));
 }
+let shownAt = 0;
+// It lies over the top bar, so taps go through it. Any tap also puts it away, after a moment to read it.
+document.addEventListener("pointerdown", () => Date.now() - shownAt > 700 && hideToast());
+const hideToast = () => {
+  document.getElementById("toast").className = "toast";
+};

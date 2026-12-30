@@ -22,7 +22,8 @@ import {
   setSyncRetryTimer,
   setSyncState,
 } from "./state.js";
-import { fbDoc, getFirebaseEnv } from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
+import { fbDoc } from "./environment.js";
 import { _broadcastSyncStatus } from "./notify.js";
 import { _syncHlcOf, _syncMetaGet, _syncMetaPut } from "./meta.js";
 import {
@@ -163,7 +164,7 @@ export async function processSyncQueue(silent = false, onProgress = null) {
           entry.payload?._syncVersion ||
           entry.createdAt ||
           0;
-        let newer =
+        const newer =
           typeof previousVersion === "object" || typeof nextVersion === "object"
             ? _hlcCompare(nextVersion, previousVersion) >= 0
             : Number(nextVersion) >= Number(previousVersion);
@@ -287,7 +288,10 @@ export async function processSyncQueue(silent = false, onProgress = null) {
           return;
         }
         if (q.collection === "app_settings" && isRejection(e)) {
-          // Rules that do not allow shared settings yet: try again tomorrow.
+          // Only the owner's cloud account may change staff, permissions, limits,
+          // business details and the super user's PIN. Say so, try again tomorrow.
+          if (/^set_(pins|permissions|business|rec:(staff|limits):.*)$/.test(q.recordKey))
+            toast("Not shared with other phones: change staff, PINs, limits and business details on the owner's phone", "err");
           q.attempts = 0;
           q.nextAttemptAt = Date.now() + DAY;
           failureDetails.pop();

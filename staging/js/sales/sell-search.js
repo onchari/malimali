@@ -17,6 +17,7 @@ import {
   setQuickSellOutsideHandlerBound,
 } from "./quick-sell.js";
 import { openSellModal, openSellShoeModal } from "./sell-modal.js";
+import { sellTypedCode } from "./scan.js";
 import { _gscScore } from "../search/global-search.js";
 
 let _sellSearchTimer = null;
@@ -96,6 +97,13 @@ window.clearSellSearch = clearSellSearch;
 function onSellSearchKeydown(event, input) {
   if (!input?.closest("[data-stocklist-sales]")) return;
   const results = document.getElementById("sell-results");
+  // Enter on a code, as a scanner sends it, sells that product at once.
+  if (event.key === "Enter" && _sellSearchActiveIndex < 0) {
+    event.preventDefault();
+    clearTimeout(_sellSearchTimer);
+    sellTypedCode(input).then((sold) => sold || _renderSellMatches(_sellSearchVersion));
+    return;
+  }
   if (!results || results.hidden) {
     if (event.key === "Escape") _hideSellResults();
     return;
@@ -226,7 +234,7 @@ async function _renderSellMatches(version) {
             <span class="sell-search-meta">${escapeHtml(row.code)} · ${escapeHtml(row.category)}${row.size == null ? "" : ` · Size ${escapeHtml(row.size)}`}</span>
           </span>
           <span class="sell-search-option-data">
-            <span class="sell-search-stock">${row.recordOnly ? "Record Only" : `${Number(row.quantity || 0)} in stock`}</span>
+            <span class="sell-search-stock">${row.recordOnly ? "Record only" : `${Number(row.quantity || 0)} in stock`}</span>
             <span class="sell-search-price">${row.price == null ? "Price not set" : fmt(row.price)}</span>
             ${row.item.incomplete ? '<span class="sell-search-badge is-incomplete">Incomplete</span>' : '<span class="sell-search-badge">In inventory</span>'}
           </span>

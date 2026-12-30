@@ -15,11 +15,11 @@ export function showSplash(name, sell, profit, persist) {
   const closeBtn = document.querySelector(".splash-close");
   const saleActions = document.getElementById("splash-sale-actions");
 
-  msg.textContent = "Item Saved!";
+  msg.textContent = "Item saved!";
   const profitLabel = document.querySelector(
     "#splash-profit-wrap .splash-profit-lbl",
   );
-  if (profitLabel) profitLabel.textContent = "Selling Price";
+  if (profitLabel) profitLabel.textContent = "Selling price";
   if (closeBtn) closeBtn.style.display = persist ? "block" : "none";
   if (saleActions) saleActions.hidden = !persist;
   sub.textContent = name;

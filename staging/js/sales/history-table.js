@@ -1,22 +1,20 @@
 // Sales history table, sorting and totals.
 
-import { escapeHtml } from "../core/format.js";
+import { amountText, escapeHtml } from "../core/format.js";
 import { allItems } from "../inventory/catalog-state.js";
 import {
   _saleBuyPrice,
   _saleQuantity,
   _saleUnitPrice,
   _saleProfit,
+  countSales,
 } from "./sale-values.js";
 import { _histCountLabel, _histPartialTotal } from "./history-range.js";
 import { renderHistoryPage } from "./history-page.js";
 
 // Money formatted for a table cell (no currency prefix - shown once in the header instead)
 export function _fmtNum(n) {
-  return (parseFloat(n) || 0).toLocaleString("en-KE", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
+  return amountText(n);
 }
 
 export let _histSort = { key: "date", dir: -1 };
@@ -27,7 +25,7 @@ function _histSortArrow(key) {
 }
 
 function _histSortButton(label, key, title = label) {
-  return `<button type="button" class="hist-sort-btn" title="${title}" aria-label="${title}" onclick="sortHistTable('${key}')">${label}${_histSortArrow(key)}</button>`;
+  return `<button type="button" class="hist-sort-btn" title="${title}" aria-label="${title === label ? "Sort by " + label : label + ": " + title.toLowerCase()}" data-click="sortHistTable('${key}')">${label}${_histSortArrow(key)}</button>`;
 }
 
 function sortHistTable(key) {
@@ -41,10 +39,9 @@ function sortHistTable(key) {
 window.sortHistTable = sortHistTable;
 
 export function _histSalesTotals(sales) {
-  return sales.reduce(
+  const totals = sales.reduce(
     (sum, sale) => {
       const qty = _saleQuantity(sale);
-      sum.transactions += 1;
       sum.qty += qty;
       const buyPrice = _saleBuyPrice(sale);
       if (buyPrice != null) sum.buy += buyPrice * qty;
@@ -56,7 +53,6 @@ export function _histSalesTotals(sales) {
       return sum;
     },
     {
-      transactions: 0,
       qty: 0,
       buy: 0,
       unknownCost: 0,
@@ -65,6 +61,7 @@ export function _histSalesTotals(sales) {
       unknownProfit: 0,
     },
   );
+  return { ...totals, transactions: countSales(sales) };
 }
 
 function _histTotalsRow(totals) {
@@ -74,12 +71,12 @@ function _histTotalsRow(totals) {
     _histPartialTotal(_fmtNum(totals.profit), totals.unknownProfit);
   const transactionCount = _histCountLabel(
     totals.transactions,
-    "transaction",
+    "sale",
   );
   const itemCount = _histCountLabel(totals.qty, "item");
   return `<tr class="hist-totals-top">
-    <td></td>
-    <td>
+    <td class="hist-num"></td>
+    <td class="hist-name">
       <strong class="hist-total-label">Totals</strong>
       <span class="hist-total-meta">
         <span>${transactionCount}</span>
@@ -87,11 +84,11 @@ function _histTotalsRow(totals) {
         <span>${itemCount}</span>
       </span>
     </td>
-    <td></td>
-    <td>${costTotal}</td>
+    <td class="cost-only hist-unit"></td>
+    <td class="cost-only">${costTotal}</td>
     <td>${_fmtNum(totals.sale)}</td>
-    <td class="${totals.unknownProfit ? "" : totals.profit >= 0 ? "hp-pos" : "hp-neg"}">${profitTotal}</td>
-    <td></td>
+    <td class="cost-only ${totals.unknownProfit ? "" : totals.profit >= 0 ? "hp-pos" : "hp-neg"}">${profitTotal}</td>
+    <td class="hist-td-chevron"></td>
   </tr>`;
 }
 
@@ -138,7 +135,7 @@ export function _histTable(sales) {
         (s.itemName || s.itemCode || "Item") +
         (s.itemSize ? " · Sz " + s.itemSize : "") +
         (Math.abs(qty) > 1 ? " ×" + Math.abs(qty) : "");
-      const click = s.id ? `onclick="openSaleDetail(${s.id})"` : "";
+      const click = s.id ? `data-click="openSaleDetail(${s.id})"` : "";
       const profCls = !hasProfit ? "" : profit >= 0 ? "hp-pos" : "hp-neg";
       const inInv = allItems.some(
         (item) =>
@@ -152,11 +149,11 @@ export function _histTable(sales) {
       return (
         `<tr class="hist-clickable-row" ${click}>` +
         `<td class="hist-num">${i + 1}</td>` +
-        `<td>${escapeHtml(rawName)}</td>` +
-        `<td>${hasCost ? _fmtNum(unitCost) : "N/A"}</td>` +
-        `<td>${hasCost ? _fmtNum(buy) : "N/A"}</td>` +
+        `<td class="hist-name">${escapeHtml(rawName)}${hasCost ? `<small class="hist-each cost-only">${_fmtNum(unitCost)} each</small>` : ""}</td>` +
+        `<td class="cost-only hist-unit">${hasCost ? _fmtNum(unitCost) : "N/A"}</td>` +
+        `<td class="cost-only">${hasCost ? _fmtNum(buy) : "N/A"}</td>` +
         `<td>${_fmtNum(sell)}</td>` +
-        `<td class="${profCls}">${hasProfit ? _fmtNum(profit) : "N/A"}</td>` +
+        `<td class="cost-only ${profCls}">${hasProfit ? _fmtNum(profit) : "N/A"}</td>` +
         `<td class="hist-td-chevron">${invBadge}</td>` +
         `</tr>`
       );
@@ -170,11 +167,11 @@ export function _histTable(sales) {
     `<tr>` +
     `<th class="hist-num">#</th>` +
     `<th>${_histSortButton("Item", "item")}</th>` +
-    `<th>${_histSortButton("Each", "unitCost", "Unit cost per item")}</th>` +
-    `<th>${_histSortButton("Buy", "cost")}</th>` +
+    `<th class="cost-only hist-unit">${_histSortButton("Each", "unitCost", "Unit cost per item")}</th>` +
+    `<th class="cost-only">${_histSortButton("Buy", "cost")}</th>` +
     `<th>${_histSortButton("Sale", "revenue")}</th>` +
-    `<th>${_histSortButton("Profit", "earning")}</th>` +
-    `<th></th>` +
+    `<th class="cost-only">${_histSortButton("Profit", "earning")}</th>` +
+    `<th class="hist-td-chevron"><span class="is-screen-reader-only">In inventory</span></th>` +
     `</tr>` +
     `</thead>` +
     `<tbody>${detailRows}</tbody>` +

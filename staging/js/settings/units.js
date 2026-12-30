@@ -1,10 +1,12 @@
 // Units of measurement.
 
+import { askYesNo } from "../ui/ask.js";
 import { publishSetting } from "./shared-settings.js";
 import { KEY_UNITS } from "../core/config.js";
-import { escapeHtml } from "../core/format.js";
+import { escapeHtml, jsArg } from "../core/format.js";
 import { toast } from "../ui/dom.js";
 import { renderWishlistUnitOptions } from "../wishlist/suppliers.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 // ══════════════════════════════════════════════════════════════════
 // UNITS OF MEASUREMENT
@@ -67,9 +69,10 @@ function toggleUnit(abbr) {
     renderWishlistUnitOptions();
 }
 window.toggleUnit = toggleUnit;
+window.focusUnitName = () => document.getElementById("unit-add-name").focus();
 
-function resetUnitsToDefault() {
-  if (!confirm("Reset units to the default list?")) return;
+async function resetUnitsToDefault() {
+  if (!(await askYesNo("Reset units to the default list?"))) return;
   _saveUnits([...DEFAULT_UNITS]);
   renderUnitsSettings();
   if (typeof renderWishlistUnitOptions === "function")
@@ -105,8 +108,8 @@ function addCustomUnit() {
 }
 window.addCustomUnit = addCustomUnit;
 
-function removeCustomUnit(abbr) {
-  if (!confirm('Remove "' + abbr + '" unit?')) return;
+async function removeCustomUnit(abbr) {
+  if (!(await askYesNo('Remove "' + abbr + '" unit?'))) return;
   const units = getUnits().filter((u) => u.abbr !== abbr);
   _saveUnits(units);
   renderUnitsSettings();
@@ -122,10 +125,10 @@ export function renderUnitsSettings() {
   container.innerHTML = units
     .map(
       (u) => `
-    <div class="unit-chip ${u.active ? "unit-chip-on" : ""}" onclick="toggleUnit('${escapeHtml(u.abbr)}')">
+    <div class="unit-chip ${u.active ? "unit-chip-on" : ""}" data-click="toggleUnit(${jsArg(u.abbr)})">
       <span class="unit-chip-abbr">${escapeHtml(u.abbr)}</span>
       <span class="unit-chip-name">${escapeHtml(u.name)}</span>
-      ${u.custom ? `<button type="button" class="unit-chip-del" onclick="event.stopPropagation();removeCustomUnit('${escapeHtml(u.abbr)}')" title="Remove">×</button>` : ""}
+      ${u.custom ? `<button type="button" class="unit-chip-del" data-click="event.stopPropagation();removeCustomUnit(${jsArg(u.abbr)})" title="Remove">×</button>` : ""}
     </div>`,
     )
     .join("");

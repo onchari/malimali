@@ -17,7 +17,7 @@ import {
   showShoePricingPanel,
 } from "./shoe-form.js";
 
-export function setRestockBanner(show, message) {
+export function hideRestockBanner() {
   const banner = document.getElementById("restock-mode-banner");
   if (!banner) return;
   banner.style.display = "none";
@@ -90,7 +90,7 @@ export function showRestockView(meta) {
   setCell("rs-sell", meta.sell != null ? fmt(meta.sell) : "-");
 
   renderStockSource("restock");
-  setRestockBanner(false);
+  hideRestockBanner();
   const ml = UI.el("form-mode-label");
   if (ml) {
     ml.hidden = false;

@@ -1,5 +1,6 @@
 // Firebase configuration and environment selection.
 
+import { askYesNo } from "../ui/ask.js";
 import {
   APP_VERSION,
   DEV_SEED_DATA_VERSION,
@@ -11,88 +12,43 @@ import { toast } from "../ui/dom.js";
 import { SYNC_SERVER_FIELD, fbDb } from "./state.js";
 import { _hasServerCursor } from "./meta.js";
 import { currentUser } from "../auth/session.js";
+import { getFirebaseEnv, isLocalHost, isStagingSite } from "../core/app-environment.js";
+import { PRODUCTION_PROJECT, STAGING_PROJECT } from "../core/firebase-projects.js";
 
 // ===== FIREBASE ENVIRONMENTS =====
-export const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCCHwRweqKLQeXFOOiqNLbZ2vJAzdZAD2U",
-  authDomain: "mandela-generals.firebaseapp.com",
-  projectId: "mandela-generals",
-  storageBucket: "mandela-generals.firebasestorage.app",
-  messagingSenderId: "467998749242",
-  appId: "1:467998749242:web:222226a3a0e767eb067b03",
-  measurementId: "G-W184ZWRGJH",
-};
-
-export function isLocalHost() {
-  const host = location.hostname.toLowerCase();
-  if (
-    host === "" ||
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "::1" ||
-    host === "[::1]" ||
-    host.endsWith(".local")
-  ) {
-    return true;
-  }
-  const octets = host.split(".").map(Number);
-  if (
-    octets.length !== 4 ||
-    octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
-  ) {
-    return false;
-  }
-  const [first, second] = octets;
-  return (
-    first === 0 ||
-    first === 10 ||
-    first === 127 ||
-    (first === 169 && second === 254) ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168)
-  );
-}
-
 export const FIREBASE_ENVIRONMENTS = Object.freeze({
   production: Object.freeze({
     label: "Production",
-    projectId: "mandela-generals",
+    project: PRODUCTION_PROJECT,
     collectionPrefix: "",
     appName: "mandela-prod",
   }),
+  // The prefix stays, although Staging has its own project: if anything is ever
+  // set up wrongly, the names still do not match those of the live shop.
   staging: Object.freeze({
     label: "Staging",
-    projectId: "mandela-generals",
+    project: STAGING_PROJECT,
     collectionPrefix: "stage_",
     appName: "mandela-stage",
   }),
   development: Object.freeze({
     label: "Development",
-    projectId: "mandela-generals",
+    project: null,
     collectionPrefix: "dev_",
     appName: "mandela-dev",
   }),
 });
 
-export function getFirebaseEnv() {
-  const host = location.hostname;
-  const isLocal = isLocalHost();
-  const pathname = location.pathname.replace(/\/+/g, "/");
-  if (!isLocal) {
-    if (host.includes("staging") || host.includes("stage")) return "staging";
-    if (pathname.includes("/staging/")) return "staging";
-  }
-  if (isLocal) {
-    const stored = localStorage.getItem(KEY_FIREBASE_ENV);
-    if (stored === "staging") return "staging";
-    if (stored && stored !== "development")
-      localStorage.removeItem(KEY_FIREBASE_ENV);
-    return "development";
-  }
-  const stored = localStorage.getItem(KEY_FIREBASE_ENV);
-  if (stored && FIREBASE_ENVIRONMENTS[stored]) return stored;
-  return "production";
+/** The Firebase project to use, or null for none. Only Production gets the live one. */
+export function cloudProject(env = getFirebaseEnv()) {
+  const project = FIREBASE_ENVIRONMENTS[env]?.project;
+  if (!project?.projectId || !project.apiKey) return null;
+  if (env !== "production" && project.projectId === FIREBASE_ENVIRONMENTS.production.project.projectId) return null;
+  return project;
 }
+
+/** False where records stay on this device: Development, and Staging without its own project. */
+export const hasCloud = () => cloudProject() !== null;
 
 export function getFirebaseEnvConfig() {
   return FIREBASE_ENVIRONMENTS[getFirebaseEnv()];
@@ -147,6 +103,7 @@ export function updateFirebaseEnvUI() {
   const isDev = env === "development";
   const isStaging = env === "staging";
   const isLocal = isLocalHost();
+  const project = cloudProject(env);
   const productionItemsWrap = document.getElementById(
     "production-items-untracked-wrap",
   );
@@ -162,21 +119,26 @@ export function updateFirebaseEnvUI() {
   if (nameEl) nameEl.textContent = cfg.label;
   const projectEl = document.getElementById("fb-env-project");
   if (projectEl)
-    projectEl.textContent = isDev
-      ? "None - local database only"
-      : cfg.projectId;
+    projectEl.textContent = project
+      ? project.projectId
+      : isStaging
+        ? "None yet. Staging works on this device only, until it has its own Firebase project"
+        : "None - local database only";
   const prefixEl = document.getElementById("fb-env-prefix");
   if (prefixEl)
-    prefixEl.textContent = isDev
+    prefixEl.textContent = !project
       ? "Collections: none (cloud sync disabled)"
       : isStaging
         ? "Collections: stage_items, stage_sales,..."
         : "Collections: items, sales,...";
   const autosyncEl = document.getElementById("fb-env-autosync");
   if (autosyncEl)
-    autosyncEl.textContent = isDev
+    autosyncEl.textContent = !project
       ? "Disabled (local database only)"
       : "On every change (when online)";
+  // The Staging site is always Staging. The choice below belongs to the live app.
+  const environmentSwitch = document.getElementById("fb-env-switch");
+  if (environmentSwitch) environmentSwitch.style.display = isStagingSite() ? "none" : "";
   const productionButton = document.getElementById("fb-env-prod");
   if (productionButton) {
     productionButton.classList.toggle("active", env === "production");
@@ -197,15 +159,11 @@ export function updateFirebaseEnvUI() {
   const dbNameEl = document.getElementById("dev-tools-dbname");
   if (dbNameEl) dbNameEl.textContent = DB_NAME;
 
-  // Sync actions and diagnostics are inert in Development (cloud is always
-  // off there) - hide them so Settings isn't cluttered with dead buttons.
+  // Sync actions do nothing without a cloud, so they are hidden there.
   const syncActions = document.getElementById("fb-sync-actions-wrap");
-  if (syncActions) syncActions.style.display = isDev ? "none" : "";
+  if (syncActions) syncActions.style.display = !project ? "none" : "";
   const diagnostics = document.getElementById("fb-diagnostics-wrap");
-  if (diagnostics) diagnostics.style.display = isDev ? "none" : "";
-  const stagingClone = document.getElementById("staging-clone-wrap");
-  if (stagingClone)
-    stagingClone.style.display = isStaging && !isLocal ? "" : "none";
+  if (diagnostics) diagnostics.style.display = !project ? "none" : "";
   const stagingSeed = document.getElementById("staging-seed-wrap");
   if (stagingSeed)
     stagingSeed.style.display =
@@ -213,7 +171,7 @@ export function updateFirebaseEnvUI() {
 }
 
 export async function setFirebaseEnvironment(env) {
-  if (!FIREBASE_ENVIRONMENTS[env]) return;
+  if (!FIREBASE_ENVIRONMENTS[env] || isStagingSite()) return;
   if (isLocalHost() && env === "production") {
     toast(
       "Production is unavailable locally. Choose Staging to test sync.",
@@ -225,12 +183,7 @@ export async function setFirebaseEnvironment(env) {
     updateFirebaseEnvUI();
     return;
   }
-  const label = FIREBASE_ENVIRONMENTS[env].label;
-  let msg =
-    "Switch to " +
-    label +
-    "?\n\n" +
-    "This uses a separate local IndexedDB database and may reload sync state. The app will reload.";
+  let msg;
   if (env === "development") {
     msg =
       "Switch to Development?\n\n" +
@@ -239,15 +192,17 @@ export async function setFirebaseEnvironment(env) {
   } else if (env === "staging") {
     msg =
       "Switch to Staging?\n\n" +
-      "This moves to the separate staging database and uses stage_-prefixed collections " +
-      "in the Mandela Firebase project. Changes sync with shared Staging data, not Production. " +
+      "This moves to a separate database with test data. It never reads or changes the live shop. " +
+      (cloudProject("staging")
+        ? "Changes sync with the Staging project, not Production. "
+        : "Changes stay on this device. ") +
       "Use test data. The app will reload.";
   } else {
     msg =
       "Switch to Production?\n\n" +
       "This moves to the live shop database and unprefixed Firestore collections. The app will reload.";
   }
-  if (!confirm(msg)) return;
+  if (!(await askYesNo(msg))) return;
   localStorage.setItem(KEY_FIREBASE_ENV, env);
   location.reload();
 }

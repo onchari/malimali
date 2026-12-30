@@ -5,7 +5,7 @@
 // closed, and moves the cursor on, so nothing is downloaded twice.
 
 import { SYNC_PULL_ORDER, SYNC_SERVER_FIELD, _syncState, fbDb, fbReady, setLastSyncError, setSyncState } from "./state.js";
-import { getFirebaseEnv } from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { db } from "../db/connection.js";
 import { _getCursor, _getServerStart, _hasServerCursor, _legacySinceQuery, _setCursor, _syncSinceQuery, _tsKey } from "./meta.js";
 import { _finishSyncLog, _startSyncLog } from "./log.js";
@@ -37,7 +37,7 @@ const listeners = new Map(); // store -> { stop, live }
 let failures = 0;
 let restartTimer = null;
 let catchingUp = null;
-let waiting = [];
+const waiting = [];
 
 /** True when every collection is being kept up to date by the cloud. */
 export const isLive = () => listeners.size > 0 && [...listeners.values()].every((entry) => entry.live);
@@ -185,7 +185,7 @@ async function applyChanges(store, changes) {
           if (change.type === "removed" && _consumeCloudClearRemoval(store, id)) continue;
           if (change.type !== "removed" && !window._cloudClearInProgress) _consumeCloudClearRemoval(store, id);
           const data = { ...change.doc.data(), fbId: id };
-          let reference = null;
+          let reference;
           if (change.type === "removed") {
             // A document leaves this query only when it is physically
             // deleted (restore/deploy tools); normal deletes are tombstones.

@@ -2,13 +2,12 @@
 
 import { db } from "./connection.js";
 import { dbGet, dbPut } from "./store.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 export let _syncClock = 0;
 
 export function _syncUuid() {
-  try {
-    if (crypto && crypto.randomUUID) return crypto.randomUUID();
-  } catch (_) {}
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
   return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
 }
 
@@ -17,12 +16,16 @@ export function _syncClient() {
   let id = null;
   try {
     id = localStorage.getItem(key);
-  } catch (_) {}
+  } catch (_) {
+    // Storage is blocked or damaged: the default below is used.
+  }
   if (!id) {
     id = _syncUuid();
     try {
       localStorage.setItem(key, id);
-    } catch (_) {}
+    } catch (_) {
+    // Storage is blocked or damaged: the default below is used.
+  }
   }
   return id;
 }
@@ -38,7 +41,9 @@ function _readHlcState() {
         counter: Number(parsed.counter || 0),
         clientId: parsed.clientId || _syncClient(),
       };
-  } catch (_) {}
+  } catch (_) {
+    // Storage is blocked or damaged: the default below is used.
+  }
   return { wall: 0, counter: 0, clientId: _syncClient() };
 }
 
@@ -46,7 +51,9 @@ function _writeHlcState(state) {
   try {
     localStorage.setItem("mgs_hlc_state", JSON.stringify(state));
     return true;
-  } catch (_) {}
+  } catch (_) {
+    // Storage is blocked or damaged: the default below is used.
+  }
   return false;
 }
 

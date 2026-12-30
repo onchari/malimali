@@ -1,14 +1,35 @@
 // Changing PINs, and the shop's cloud account.
 
-import { escapeHtml } from "../core/format.js";
+import { askYesNo } from "../ui/ask.js";
+import { escapeHtml, jsArg } from "../core/format.js";
 import { toast } from "../ui/dom.js";
 import { once } from "../ui/once.js";
 import { USERS } from "../auth/users.js";
-import { pinMatches, savePin, usesStartingPin } from "../auth/pins.js";
+import { clearWrongPins, loginWait, noteWrongPin, pinMatches, savePin, usesStartingPin } from "../auth/pins.js";
 import { currentUser } from "../auth/session.js";
+import { saveSession } from "../auth/session-seal.js";
 import { closeUserMenu } from "../auth/user-menu.js";
 import { signInToCloud, signOutOfCloud, cloudUser } from "../sync/cloud-account.js";
 import { initFirebase } from "../sync/connection.js";
+
+let firstPin = null; // { user, done } while someone replaces a starting PIN
+
+function showPinForm(title, note = "") {
+  document.getElementById("pin-title").textContent = title;
+  document.getElementById("pin-note").textContent = note;
+  document.getElementById("pin-note").hidden = !note;
+  document.getElementById("pin-current-field").hidden = !!firstPin;
+  for (const id of ["pin-current", "pin-new", "pin-again"]) document.getElementById(id).value = "";
+  document.getElementById("pin-error").textContent = "";
+  document.getElementById("pin-sheet").classList.toggle("is-first", !!firstPin);
+  document.getElementById("pin-sheet").classList.add("open");
+}
+
+/** Nobody enters the app with a PIN from the published files: choose one first. */
+export function askFirstPin(user, done) {
+  firstPin = { user, done };
+  showPinForm("Choose your own PIN, " + user.name, "The PIN you just used came with the app, and others can look it up.");
+}
 
 /** Open the PIN form for yourself, or for a colleague (super user only). */
 export function openPinForm(username = currentUser?.username) {
@@ -19,27 +40,42 @@ export function openPinForm(username = currentUser?.username) {
   closeUserMenu();
   const sheet = document.getElementById("pin-sheet");
   sheet.dataset.user = username;
-  document.getElementById("pin-title").textContent = own ? "Change your PIN" : "New PIN for " + user.name;
   document.getElementById("pin-current-label").textContent = own ? "Your PIN now" : "Your own PIN";
-  for (const id of ["pin-current", "pin-new", "pin-again"]) document.getElementById(id).value = "";
-  document.getElementById("pin-error").textContent = "";
-  sheet.classList.add("open");
+  firstPin = null;
+  showPinForm(own ? "Change your PIN" : "New PIN for " + user.name);
 }
 window.openPinForm = openPinForm;
-window.closePinForm = () => document.getElementById("pin-sheet").classList.remove("open");
+/** Closing it while a starting PIN is replaced goes back to the sign-in page. */
+window.closePinForm = () => {
+  firstPin = null;
+  document.getElementById("pin-sheet").classList.remove("open");
+};
 
 window.savePinForm = once(async function () {
   const value = (id) => document.getElementById(id).value.trim();
   const error = document.getElementById("pin-error");
   try {
     error.textContent = "";
-    if (!(await pinMatches(currentUser, value("pin-current")))) throw new Error("Your PIN is not correct");
     if (value("pin-new") !== value("pin-again")) throw new Error("The two new PINs are not the same");
+    if (firstPin) {
+      const { user, done } = firstPin;
+      await savePin(user.username, value("pin-new"));
+      window.closePinForm();
+      return await done();
+    }
+    const wait = loginWait();
+    if (wait) throw new Error("Too many wrong PINs. Try again in " + (wait > 90 ? Math.ceil(wait / 60) + " minutes" : wait + " seconds"));
+    if (!(await pinMatches(currentUser, value("pin-current")))) {
+      noteWrongPin();
+      throw new Error("Your PIN is not correct");
+    }
+    clearWrongPins();
     if (value("pin-new") === value("pin-current")) throw new Error("Choose a different PIN");
     await savePin(document.getElementById("pin-sheet").dataset.user, value("pin-new"));
     window.closePinForm();
     renderStaff();
-    toast("PIN changed. Other phones use it after they sync", "ok");
+    await saveSession(currentUser.username);
+    toast("PIN changed. Other phones ask for it after they sync", "ok");
   } catch (problem) {
     error.textContent = problem.message;
   }
@@ -52,7 +88,7 @@ export async function renderStaff() {
     USERS.map(async (user) => {
       const starting = await usesStartingPin(user.username);
       return `<div class="staff-row"><span><strong>${escapeHtml(user.name)}</strong><small>${escapeHtml(user.roleLabel)}${starting ? ' · <b class="is-owed">still the starting PIN</b>' : ""}</small></span>
-        <button type="button" class="settings-btn settings-btn--ghost" onclick="openPinForm('${escapeHtml(user.username)}')">Change PIN</button></div>`;
+        <button type="button" class="settings-btn settings-btn--ghost" data-click="openPinForm(${jsArg(user.username)})">Change PIN</button></div>`;
     }),
   );
   list.innerHTML = rows.join("");
@@ -84,7 +120,7 @@ window.cloudSignIn = once(async function () {
   }
 });
 window.cloudSignOut = async function () {
-  if (!confirm("Sign this phone out of the cloud? It stops syncing if the cloud requires sign-in.")) return;
+  if (!(await askYesNo("Sign this phone out of the cloud? It stops syncing if the cloud requires sign-in."))) return;
   await signOutOfCloud();
   renderCloudAccount();
 };

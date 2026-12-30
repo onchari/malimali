@@ -3,6 +3,7 @@
 import { rollOverDay } from "../day/business-day.js";
 import { initDB } from "../db/schema.js";
 import { setItemMode } from "../inventory/item-form.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { updateFirebaseEnvUI } from "../sync/environment.js";
 import { updateSyncDot } from "../sync/status.js";
 import { initFirebase } from "../sync/connection.js";
@@ -14,6 +15,14 @@ initDB();
 updateFirebaseEnvUI();
 setTimeout(initFirebase, 800);
 setTimeout(() => setItemMode(false), 0);
+
+// Sample data is only for trying things out, so the shop's phones never load it.
+if (getFirebaseEnv() !== "production")
+  import("../dev/seed.js").catch((error) => console.warn("[DEV SEED] not loaded:", error.message));
+
+// Without this the browser may empty the database when the phone is full,
+// also when it holds sales that were not uploaded yet.
+navigator.storage?.persist?.().catch(() => {});
 
 setInterval(rollOverDay, 60000);
 document.addEventListener("visibilitychange", () => {

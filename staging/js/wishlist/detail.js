@@ -1,5 +1,6 @@
 // Wishlist detail sheet.
 
+import { askYesNo } from "../ui/ask.js";
 import { escapeHtml, fmt } from "../core/format.js";
 import { dbGet, dbPut } from "../db/store.js";
 import { toast } from "../ui/dom.js";
@@ -242,7 +243,7 @@ async function wishlistDetailDelete() {
   const wish = await dbGet("wishlist", id);
   const label = wish ? wish.name || wish.code || "this item" : "this item";
   if (wish && wishStatus(wish) === "stocked") {
-    if (!confirm('Discard "' + label + '"?')) return;
+    if (!(await askYesNo('Discard "' + label + '"?'))) return;
     const now = new Date().toISOString();
     try {
       await runAtomicWishlistOperation(
@@ -263,7 +264,7 @@ async function wishlistDetailDelete() {
     toast("Item discarded", "ok");
     return;
   }
-  if (!confirm('Remove "' + label + '" from wishlist?')) return;
+  if (!(await askYesNo('Remove "' + label + '" from wishlist?'))) return;
   closeWishlistDetail();
   await deleteWishlistItem(id);
 }

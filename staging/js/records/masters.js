@@ -1,7 +1,7 @@
 // Simple lists the other records choose from: suppliers, brands, stores and
 // expense categories.
 
-import { escapeHtml } from "../core/format.js";
+import { escapeHtml, jsArg } from "../core/format.js";
 import { renderDataTable } from "../ui/data-table.js";
 import { showFormSheet } from "../ui/form-sheet.js";
 import { toast } from "../ui/dom.js";
@@ -137,6 +137,7 @@ export async function renderMaster(box, kind) {
     ),
     sort: { key: "name", dir: 1 },
     open: "editMaster",
+    actions: kind === "supplier" ? (row) => `<button type="button" class="btn" data-click="paySupplier(${jsArg(row.id)})">Pay</button>` : null,
     empty: { icon: master.icon, title: "No " + master.title.toLowerCase() + " yet", note: "Use the button above to add the first one." },
   });
 }

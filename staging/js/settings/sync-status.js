@@ -3,6 +3,7 @@
 import { KEY_SYNC_LAST_SUCCESS } from "../core/config.js";
 import { _lastSyncError, _syncState } from "../sync/state.js";
 import { cloudLimitUntil } from "../sync/usage.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 export let _lastPluginFirebaseStatus = null;
 let _lastSuccessfulSyncAt = 0;

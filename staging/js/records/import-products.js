@@ -1,6 +1,7 @@
 // Adds many products at once from a CSV spreadsheet, after showing what each
 // row will do.
 
+import { isRealDate } from "../sales/history-range.js";
 import { escapeHtml, fmt, fmtN, money, sanitiseCode } from "../core/format.js";
 import { downloadCsv, parseCsv } from "../core/csv.js";
 import { toast } from "../ui/dom.js";
@@ -9,6 +10,7 @@ import { refreshUI } from "../ui/refresh.js";
 import { requirePermission } from "../auth/access.js";
 import { activeItems, types } from "../inventory/catalog-state.js";
 import { isCategoryActive, isFootwearType } from "../inventory/category-tree.js";
+import { agreeToImport } from "../inventory/stock-questions.js";
 import { STOCK_SOURCES, createItem } from "../inventory/stock-transactions.js";
 import { getActiveUnits } from "../settings/units.js";
 
@@ -19,9 +21,22 @@ let importRows = [];
 export function renderImport(box) {
   importRows = [];
   box.innerHTML = `<section class="card"><h2 class="card-title">1. Fill in the sheet</h2><p class="page-desc">Code, name, category and buying price are needed. Leave the rest empty if you do not know it. Add footwear on the Add item page, because each size is counted on its own.</p>
-      <button type="button" class="btn" onclick="downloadImportSample()"><i class="fa-solid fa-download" aria-hidden="true"></i> Download the empty sheet</button></section>
-    <section class="card"><h2 class="card-title">2. Choose the file</h2><p class="page-desc">In Excel or Google Sheets, save it as CSV first.</p><input type="file" id="import-file" accept=".csv,text/csv" aria-label="CSV file" onchange="readImportFile(this)" /></section>
+      <button type="button" class="btn" data-click="downloadImportSample()"><i class="fa-solid fa-download" aria-hidden="true"></i> Download the empty sheet</button></section>
+    <section class="card"><h2 class="card-title">2. Choose the file</h2><p class="page-desc">In Excel or Google Sheets, save it as CSV first.</p><input type="file" id="import-file" accept=".csv,text/csv" aria-label="CSV file" data-change="readImportFile(this)" /></section>
     <div id="import-preview"></div>`;
+}
+
+/** 1,250.50 and 1.250,50 and 1250.5 are the same amount. null when empty. */
+export function amountIn(text) {
+  let digits = String(text).replace(/kes|ksh|\/=|\s/gi, "");
+  if (digits === "") return null;
+  const comma = digits.lastIndexOf(",");
+  const dot = digits.lastIndexOf(".");
+  const commaIsDecimal = comma > dot ? dot >= 0 || !/^-?\d{1,3}(,\d{3})+$/.test(digits) : false;
+  if (commaIsDecimal) digits = digits.replaceAll(".", "").replace(",", ".");
+  else digits = digits.replaceAll(",", "");
+  if (digits.split(".").length > 2) digits = digits.replaceAll(".", "");
+  return Number(digits);
 }
 
 const wordsOf = (text) => String(text).toLowerCase().replace(/[^a-z]/g, "");
@@ -50,7 +65,7 @@ async function readImportFile(input) {
 }
 
 function checkImportRow(cell, taken) {
-  const number = (field) => (cell(field) === "" ? null : Number(cell(field).replace(/[, ]|kes|ksh/gi, "")));
+  const number = (field) => amountIn(cell(field));
   const category = types.find((type) => type.name.toLowerCase() === cell("category").toLowerCase() && isCategoryActive(type));
   const units = getActiveUnits();
   const row = {
@@ -88,7 +103,7 @@ function importDate(text) {
   if (!text) return "";
   const day = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(text);
   const iso = day ? `${day[3]}-${day[2].padStart(2, "0")}-${day[1].padStart(2, "0")}` : text;
-  return /^\d{4}-\d{2}-\d{2}$/.test(iso) && !Number.isNaN(Date.parse(iso)) ? iso : null;
+  return isRealDate(iso) ? iso : null;
 }
 
 function drawImportPreview(preview) {
@@ -102,20 +117,22 @@ function drawImportPreview(preview) {
       .map((row) => `<tr><td data-label="Code">${escapeHtml(row.code)}</td><td data-label="Name"><strong>${escapeHtml(row.name)}</strong></td><td data-label="Category">${escapeHtml(row.type)}</td><td class="num" data-label="Quantity">${escapeHtml(String(row.qty))}</td><td class="num" data-label="Buying">${escapeHtml(String(row.buyPrice ?? ""))}</td><td class="num" data-label="Selling">${escapeHtml(String(row.sellPrice))}</td><td data-label="Result"><span class="badge badge-${row.problem ? "error" : "success"}">${escapeHtml(row.problem || "Ready")}</span></td></tr>`)
       .join("")}</tbody></table></div>${importRows.length > 200 ? `<p class="page-desc">Showing the first 200 of ${fmtN(importRows.length)}.</p>` : ""}
     <div class="form-grid"><div class="form-field"><label class="form-label" for="import-source">This stock was</label><select id="import-source">${sources}</select><small class="add-hint">Bought stock takes its cost off your available funds.</small></div>
-      <div class="form-actions is-wide"><button type="button" class="btn btn-filled" onclick="importProducts()"${good.length ? "" : " disabled"}>Import ${fmtN(good.length)} products</button></div></div></section>`;
+      <div class="form-actions is-wide"><button type="button" class="btn btn-filled" data-click="importProducts()"${good.length ? "" : " disabled"}>Import ${fmtN(good.length)} products</button></div></div></section>`;
 }
 
 const importProducts = once(async function () {
   if (!requirePermission("editStock")) return;
   const source = document.getElementById("import-source").value;
   const good = importRows.filter((row) => !row.problem);
+  const agreed = await agreeToImport(source, money(good.reduce((sum, row) => sum + row.qty * row.buyPrice, 0)));
+  if (!agreed) return;
   let done = 0;
   const failed = [];
   for (const { problem: _problem, qty, ...row } of good) {
     try {
       await createItem(
         { ...row, minQty: row.minQty ?? undefined, expiryDate: row.expiryDate || undefined, brand: row.brand || undefined, variant: "", profit: money(row.sellPrice - row.buyPrice), isRecord: false, createdAt: new Date().toISOString() },
-        { qty, source, unitBuy: row.buyPrice, label: "Imported stock" },
+        { qty, source, unitBuy: row.buyPrice, label: "Imported stock", ...agreed },
       );
       done += 1;
     } catch (error) {

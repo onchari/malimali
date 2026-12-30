@@ -1,5 +1,6 @@
 // Restores local data from the cloud and rebuilds the queue.
 
+import { askYesNo } from "../ui/ask.js";
 import { requirePermission } from "../auth/access.js";
 import {
   KEY_DELETED_FIN,
@@ -10,6 +11,7 @@ import { db } from "../db/connection.js";
 import { setSyncClock } from "../db/sync-clock.js";
 import { dbAll, dbPut } from "../db/store.js";
 import { toast } from "../ui/dom.js";
+import { confirmByTyping } from "../ui/form-sheet.js";
 import { refreshUI } from "../ui/refresh.js";
 import { fbCol } from "./environment.js";
 import { fbDb, fbReady, setLastSyncError, setPushFailCount } from "./state.js";
@@ -17,6 +19,7 @@ import { updateSyncDot } from "./status.js";
 import { _withSyncLease, _withSyncLock } from "./lock.js";
 import { _queueSync } from "./queue.js";
 import { pullFromFirebase } from "./pull.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 export async function _clearLocalSyncForRestore() {
   const stores = _SYNCABLE_STORES.filter((store) =>
@@ -99,15 +102,15 @@ window.syncRestoreFromCloud = syncRestoreFromCloud;
 async function restoreLocalFromCloud() {
   if (!requirePermission("cloudTools")) return;
   const waiting = (await dbAll("sync_queue")).length + (await dbAll("sync_dead_letters")).length;
-  if (
-    !confirm(
-      "Replace local inventory with the latest cloud snapshot?\n\n" +
-        (waiting
-          ? waiting + " change(s) on this phone have NOT been uploaded and will be lost for good. Cancel and sync first."
-          : "All changes on this phone have been uploaded."),
-    )
-  )
-    return;
+  const agreed = waiting
+    ? await confirmByTyping({
+        title: "Replace this phone's data",
+        note: waiting + " change(s) on this phone were NOT uploaded and will be lost for good. Cancel and sync first if you can.",
+        word: "REPLACE",
+        button: "Replace",
+      })
+    : (await askYesNo("Replace this phone's data with the latest cloud copy? All changes on this phone have been uploaded."));
+  if (!agreed) return;
   try {
     await syncRestoreFromCloud(false);
   } catch (e) {

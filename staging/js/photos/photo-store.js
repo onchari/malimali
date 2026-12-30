@@ -1,9 +1,10 @@
 // Compresses, stores and caches item and wishlist photos.
 
-import { publishPhoto } from "../settings/shared-settings.js";
+import { publishPhoto, publishPhotoRemoved } from "../settings/shared-settings.js";
 import { db } from "../db/connection.js";
 import { dbAll, dbDelete, dbPut, dbGet } from "../db/store.js";
 import { toast } from "../ui/dom.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 // ===== PHOTO STORAGE & COMPRESSION =====
 // Photos live in IndexedDB ("photos" store) as compressed data URLs (WebP or JPEG).
@@ -67,7 +68,7 @@ function compressImageDataUrl(dataUrl, maxW, maxH, quality, mime) {
 
 export async function compressImageForStorage(source, presetName) {
   const preset = PHOTO_PRESETS[presetName] || PHOTO_PRESETS.item;
-  let dataUrl =
+  const dataUrl =
     typeof source === "string"
       ? source
       : await compressImageFile(source, Math.max(preset.maxW, 640), 0.82);
@@ -132,7 +133,7 @@ async function _migrateLegacyLocalStoragePhotos() {
       localStorage.removeItem(k);
       continue;
     }
-    let storeKey = null;
+    let storeKey;
     let preset = "item";
     if (k.startsWith("item_photo_")) {
       storeKey = _photoKey("item", k.slice("item_photo_".length));
@@ -146,10 +147,10 @@ async function _migrateLegacyLocalStoragePhotos() {
     }
     try {
       await _persistPhoto(storeKey, raw, preset);
-    } catch (_) {
-      /* keep in localStorage if migrate fails */
+      localStorage.removeItem(k);
+    } catch (error) {
+      console.warn("[photos] kept in the old place:", error.message);
     }
-    localStorage.removeItem(k);
   }
 }
 
@@ -203,7 +204,9 @@ export async function setItemPhoto(itemId, dataUrl) {
   }
 }
 
-export async function removeItemPhoto(itemId) {
+export async function removeItemPhoto(itemId, { share = true, fbId } = {}) {
+  const shared = share && (fbId || (db && (await dbGet("items", itemId))?.fbId));
+  if (shared) publishPhotoRemoved(shared).catch((error) => console.error("[settings] photo removal not shared", error));
   const key = _photoKey("item", itemId);
   _photoCache.delete(key);
   localStorage.removeItem("item_photo_" + itemId);

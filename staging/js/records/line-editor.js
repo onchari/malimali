@@ -1,7 +1,7 @@
 // The product lines of a purchase, quotation or transfer: find a product, then
 // set how many and at what price.
 
-import { escapeHtml, fmt, fmtN, money } from "../core/format.js";
+import { escapeHtml, fmt, fmtN, money, jsArg } from "../core/format.js";
 import { toast } from "../ui/dom.js";
 import { loadProducts } from "./products.js";
 
@@ -12,9 +12,20 @@ export async function startLineEditor(options) {
   editor = { lines: [], onChange() {}, ...options, products: await loadProducts() };
   if (editor.trackedOnly) editor.products = editor.products.filter((product) => !product.isRecord);
   editor.box.innerHTML = `<div class="line-search"><div class="search-wrap"><i class="fa-solid fa-magnifying-glass s-icon" aria-hidden="true"></i>
-      <input class="search-input" type="search" id="line-search" placeholder="Search by name or scan a code" aria-label="Add a product" autocomplete="off" oninput="lineSearch(this.value)" onkeydown="lineSearchKey(event)" /></div>
+      <input class="search-input" type="search" id="line-search" placeholder="Search by name or scan a code" aria-label="Add a product" autocomplete="off" data-input="lineSearch(this.value)" data-keydown="lineSearchKey(event)" /></div>
       <div class="line-results" id="line-results" hidden></div></div><div id="line-list"></div>`;
   drawLines();
+}
+
+export function setEditorLines(lines) {
+  editor.lines = lines;
+  drawLines();
+}
+
+/** Tell the form around the lines that they changed. */
+function linesChanged() {
+  editor.onChange(editor.lines);
+  editor.box.dispatchEvent(new CustomEvent("lines-changed", { bubbles: true }));
 }
 
 export const editedLines = () => editor.lines;
@@ -34,7 +45,7 @@ function lineSearch(text) {
   results.innerHTML = found.length
     ? found
         .map(
-          (product) => `<button type="button" class="list-row" onclick="addEditorLine('${escapeHtml(product.id)}')"><span class="list-main"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.code)}${product.qty == null ? "" : " · " + fmtN(product.qty) + " in stock"}</small></span>${editor.price ? `<span class="list-amount">${fmt(product[editor.price])}</span>` : ""}</button>`,
+          (product) => `<button type="button" class="list-row" data-click="addEditorLine(${jsArg(product.id)})"><span class="list-main"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.code)}${product.qty == null ? "" : " · " + fmtN(product.qty) + " in stock"}</small></span>${editor.price ? `<span class="list-amount">${fmt(product[editor.price])}</span>` : ""}</button>`,
         )
         .join("")
     : '<div class="empty-state"><span>No product matches. Add it to the stock list first.</span></div>';
@@ -77,13 +88,13 @@ function drawLines() {
     ? editor.lines
         .map(
           (line, i) => `<div class="edit-line"><div class="edit-line-name"><strong>${escapeHtml(line.name)}</strong><small>${escapeHtml(line.code || "")}</small></div>
-          <label>Quantity<input type="number" min="1" step="1" inputmode="numeric" value="${line.qty}" oninput="changeEditorLine(${i}, 'qty', this)" /></label>
-          ${editor.price ? `<label>${escapeHtml(editor.priceLabel || "Price each")}<input type="number" min="0" step="0.01" inputmode="decimal" value="${line.price}" oninput="changeEditorLine(${i}, 'price', this)" /></label><strong class="edit-line-total" data-line-total="${i}">${fmt(line.qty * line.price)}</strong>` : ""}
-          <button type="button" class="icon-btn" onclick="removeEditorLine(${i})" aria-label="Remove ${escapeHtml(line.name)}"><i class="fa-solid fa-trash" aria-hidden="true"></i></button></div>`,
+          <label>Quantity<input type="number" min="1" step="1" inputmode="numeric" value="${line.qty}" data-input="changeEditorLine(${i}, 'qty', this)" /></label>
+          ${editor.price ? `<label>${escapeHtml(editor.priceLabel || "Price each")}<input type="number" min="0" step="0.01" inputmode="decimal" value="${line.price}" data-input="changeEditorLine(${i}, 'price', this)" /></label><strong class="edit-line-total" data-line-total="${i}">${fmt(line.qty * line.price)}</strong>` : ""}
+          <button type="button" class="icon-btn" data-click="removeEditorLine(${i})" aria-label="Remove ${escapeHtml(line.name)}"><i class="fa-solid fa-trash" aria-hidden="true"></i></button></div>`,
         )
         .join("")
     : '<div class="empty-state"><i class="fa-solid fa-box-open" aria-hidden="true"></i><strong>No products added</strong><span>Search above to add the first one.</span></div>';
-  editor.onChange(editor.lines);
+  linesChanged();
 }
 
 function changeEditorLine(i, field, input) {
@@ -91,7 +102,7 @@ function changeEditorLine(i, field, input) {
   line[field] = Number(input.value);
   const total = document.querySelector(`[data-line-total="${i}"]`);
   if (total) total.textContent = fmt(line.qty * line.price);
-  editor.onChange(editor.lines);
+  linesChanged();
 }
 
 /** The lines, or an error message when one of them cannot be saved. */

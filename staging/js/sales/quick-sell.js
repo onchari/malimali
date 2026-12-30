@@ -4,17 +4,22 @@ import { requirePermission } from "../auth/access.js";
 import { closeShoeSizeActions } from "../inventory/shoe-restock.js";
 import { closeSheet } from "../inventory/item-detail.js";
 import { readableStockQty } from "../inventory/stock-ledger.js";
-import { addToCart, cartQty } from "./cart.js";
+import { addToCart, cartQty, cartQtyLike } from "./cart.js";
 import {
-  approvePrice,
   checkPayments,
+  mpesaCodeIsNew,
   readCustomer,
+  readPaymentDetails,
+  resetPaymentBoxes,
   showCustomerFields,
+  showPaymentDetails,
 } from "./payment-fields.js";
+import { approvalOf, approvePrice, approveSale } from "./approval.js";
 import { once } from "../ui/once.js";
 import { escapeHtml, sanitiseCode, fmt, money } from "../core/format.js";
 import { dbGet } from "../db/store.js";
 import { toast } from "../ui/dom.js";
+import { forgetTyping, mayLeave } from "../ui/sheets.js";
 import { showPage } from "../ui/navigation.js";
 import {
   _categoryHasActiveChildren,
@@ -54,6 +59,7 @@ export function openQuickSell(item, typedName, sizeRec = null, availableQty = nu
   const page = document.getElementById("quick-sell-page");
   const salesView = document.getElementById("sales-main-view");
   if (!page || !salesView) return;
+  forgetTyping(page);
   const title = document.getElementById("quick-sell-title");
   const note = document.getElementById("quick-sell-note");
   if (title) title.textContent = "Sell item";
@@ -164,6 +170,7 @@ export function openQuickSell(item, typedName, sizeRec = null, availableQty = nu
     toggleQuickSellBuyUnknown(buyUnknown.checked);
   }
   setQuickSellMode(isRecordItem);
+  resetPaymentBoxes("quick-sell-customer", "quick-sell-details");
   updateQuickSellPayment();
   const error = document.getElementById("quick-sell-error");
   if (error) {
@@ -187,6 +194,7 @@ window.toggleQuickSellBuyUnknown = toggleQuickSellBuyUnknown;
 function closeQuickSell() {
   const page = document.getElementById("quick-sell-page");
   const salesView = document.getElementById("sales-main-view");
+  forgetTyping(page);
   if (page) page.hidden = true;
   if (salesView) salesView.hidden = false;
   const returnPage = window._sellFormReturnPage;
@@ -195,6 +203,9 @@ function closeQuickSell() {
   else document.getElementById("sell-search")?.focus();
 }
 window.closeQuickSell = closeQuickSell;
+window.leaveQuickSell = async () => {
+  if (await mayLeave(document.getElementById("quick-sell-page"))) closeQuickSell();
+};
 
 function setQuickSellMode(isRecord) {
   _quickSellIsRecord = !!isRecord;
@@ -318,17 +329,22 @@ async function readSaleLine() {
       return fail("Only " + available + " in stock" + (inCart ? " and " + inCart + " already in the cart." : "."));
   }
   const newTracked = !known && !line.isRecord && (line.addToInventory || item);
-  if (newTracked && !(Number.isInteger(line.stockQty) && line.stockQty >= line.qty))
-    return fail("Stock quantity must be at least the quantity being sold.");
+  line.counted = !!newTracked;
+  if (newTracked) {
+    const inCart = cartQtyLike(line);
+    if (!(Number.isInteger(line.stockQty) && line.stockQty >= line.qty + inCart))
+      return fail("Stock quantity must be at least the quantity being sold" + (inCart ? ", and " + inCart + " are already in the cart." : "."));
+  }
   const cost = size?.buyPrice ?? item?.buyPrice ?? item?.buy;
-  const approved = approvePrice({
+  const approved = await approvePrice({
     name: line.name,
     qty: line.qty,
     price: line.price,
     buyPrice: Number(cost) > 0 ? cost : line.buyPrice,
     minPrice: size?.sellPriceMin ?? item?.sellPriceMin,
   });
-  return approved ? line : null;
+  if (!approved) return null;
+  return { ...line, okPrice: line.price, ...approvalOf(approved, line.qty) };
 }
 
 async function withSubmitButtons(work) {
@@ -360,9 +376,15 @@ const submitQuickSell = once(() =>
     if (!businessDate) return;
     const method = document.getElementById("quick-sell-payment")?.value || "cash";
     const payments = [{ method, amount: money(line.qty * line.price) }];
+    const details = readPaymentDetails("quick-sell-details");
     const customer = await readCustomer("quick-sell-customer", [method]);
     await checkPayments(payments, customer);
-    const { sales, total } = await saveCheckout([line], { payments, customer, businessDate });
+    if (!(await mpesaCodeIsNew(details.mpesaCode))) return;
+    const approval = await approveSale([line], [line], { customer, payments });
+    if (!approval) return;
+    if (approval.by) details.approval = approval;
+    const { sales, total } = await saveCheckout([line], { payments, customer, businessDate, details });
+    const change = details.cashReceived ? money(details.cashReceived - total) : 0;
     await afterSaleSaved(async () => {
       window._sellFormReturnPage = null;
       closeQuickSell();
@@ -370,7 +392,7 @@ const submitQuickSell = once(() =>
       closeShoeSizeActions();
       clearSaleSearch();
       showPage("history");
-      toast(fmt(total) + " - Sale saved", "ok");
+      toast(fmt(total) + " - Sale saved" + (change ? ". Change: " + fmt(change) : ""), "ok");
       showSaleSuccess(sales[0].profit);
       await refreshSalesAfterSave();
     });
@@ -402,9 +424,11 @@ function clearSaleSearch() {
 }
 
 function updateQuickSellPayment() {
-  return showCustomerFields("quick-sell-customer", [
-    document.getElementById("quick-sell-payment")?.value || "cash",
-  ]);
+  const value = (id) => document.getElementById(id)?.value || "";
+  const method = value("quick-sell-payment") || "cash";
+  const amount = money((Number(value("quick-sell-qty")) || 0) * (Number(value("quick-sell-price")) || 0));
+  showPaymentDetails("quick-sell-details", [{ method, amount }]);
+  return showCustomerFields("quick-sell-customer", [method]);
 }
 window.updateQuickSellPayment = updateQuickSellPayment;
 

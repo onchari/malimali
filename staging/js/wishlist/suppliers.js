@@ -1,10 +1,12 @@
 // Suppliers and units for the wishlist.
 
+import { askYesNo } from "../ui/ask.js";
 import { publishSetting } from "../settings/shared-settings.js";
 import { KEY_WISHLIST_SUPPLIERS } from "../core/config.js";
-import { escapeHtml } from "../core/format.js";
+import { escapeHtml, jsArg } from "../core/format.js";
 import { toast } from "../ui/dom.js";
 import { getActiveUnits } from "../settings/units.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 function getWishlistSuppliers() {
   try {
@@ -67,9 +69,9 @@ export function renderWishlistUnitOptions() {
             (unit.abbr === selected ? " unit-chip-on" : "") +
             '" role="radio" aria-checked="' +
             (unit.abbr === selected ? "true" : "false") +
-            '" onclick="selectWishlistUnit(&quot;' +
-            escapeHtml(unit.abbr) +
-            '&quot;)"><span class="unit-chip-abbr">' +
+            '" data-click="selectWishlistUnit(' +
+            jsArg(unit.abbr) +
+            ')"><span class="unit-chip-abbr">' +
             escapeHtml(unit.abbr) +
             '</span><span class="unit-chip-name">' +
             escapeHtml(unit.name) +
@@ -99,8 +101,8 @@ export function renderWishlistSuppliers() {
           (supplier) =>
             '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--outline-variant);"><span>' +
             escapeHtml(supplier) +
-            '</span><button type="button" class="settings-btn settings-btn--ghost" onclick="removeWishlistSupplier(' +
-            escapeHtml(JSON.stringify(supplier)) +
+            '</span><button type="button" class="settings-btn settings-btn--ghost" data-click="removeWishlistSupplier(' +
+            jsArg(supplier) +
             ')"><i class="fa-solid fa-trash"></i></button></div>',
         )
         .join("")
@@ -124,7 +126,8 @@ export function addWishlistSupplier() {
   toast("Supplier added", "ok");
 }
 
-export function removeWishlistSupplier(name) {
+export async function removeWishlistSupplier(name) {
+  if (!(await askYesNo("Remove this supplier?\n" + name + " is taken off the list. Items that name them keep the name."))) return;
   const suppliers = getWishlistSuppliers().filter(
     (supplier) => supplier !== name,
   );

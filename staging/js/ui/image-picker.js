@@ -9,7 +9,7 @@ import {
 import {
   _readImageFromClipboardItems,
   startClipboardScreenshotImport,
-} from "../wishlist/screenshot-import.js";
+} from "./screenshot-import.js";
 
 function _closeImagePickerSheet() {
   const el = document.getElementById("image-picker-sheet");
@@ -64,7 +64,7 @@ export function showImagePickerSheet(opts) {
   const btnStyle =
     "width:100%;padding:14px;border-radius:var(--radius-md);font-size:var(--text-md);font-weight:600;cursor:pointer;font-family:var(--font);margin-bottom:8px;border:none;";
   sheet.innerHTML =
-    '<div style="background:var(--surface);border-radius:var(--radius-xl) var(--radius-xl) 0 0;width:100%;max-width:520px;padding:24px 16px 32px;" onclick="event.stopPropagation()">' +
+    '<div style="background:var(--surface);border-radius:var(--radius-xl) var(--radius-xl) 0 0;width:100%;max-width:520px;padding:24px 16px 32px;" data-click="event.stopPropagation()">' +
     '<div style="font-size:var(--text-md);font-weight:600;color:var(--on-surface);margin-bottom:8px;text-align:center;">' +
     escapeHtml(title) +
     "</div>" +
@@ -78,6 +78,7 @@ export function showImagePickerSheet(opts) {
     '<button type="button" data-src="clipboard" style="' +
     btnStyle +
     'background:var(--surface-container);color:var(--on-surface);border:1px solid var(--outline-variant);">Screenshot from another app</button>' +
+    (opts.onRemove ? '<button type="button" data-src="remove" style="' + btnStyle + 'background:none;color:var(--error);border:1px solid var(--error);">Remove the photo</button>' : "") +
     '<button type="button" data-src="cancel" style="width:100%;padding:12px;background:transparent;color:var(--on-surface-variant);border:none;font-size:var(--text-md);cursor:pointer;font-family:var(--font);">Cancel</button>' +
     "</div>";
   sheet.querySelectorAll("button[data-src]").forEach((btn) => {
@@ -86,6 +87,10 @@ export function showImagePickerSheet(opts) {
       if (src === "cancel") {
         _closeImagePickerSheet();
         return;
+      }
+      if (src === "remove") {
+        _closeImagePickerSheet();
+        return opts.onRemove();
       }
       if (src === "clipboard") {
         startClipboardScreenshotImport(opts);

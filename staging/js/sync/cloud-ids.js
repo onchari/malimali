@@ -5,7 +5,7 @@ import { _syncUuid } from "../db/sync-clock.js";
 import { _compareSyncVersion } from "./documents.js";
 import { _indexDrop, _localPut } from "./pull-index.js";
 import { _queueSyncUnlocked } from "./queue.js";
-import { _itemNaturalKey } from "./identity.js";
+import { _itemNaturalKey, ownCustomerFbId } from "./identity.js";
 
 /** Records that name another record by its cloud ID. */
 const LINKS = {
@@ -17,6 +17,7 @@ const LINKS = {
   ],
   shoe_sizes: [["stock_moves", "sizeId", "sizeFbId"]],
   purchase_budgets: [["wishlist", "purchaseBudgetId", "purchaseBudgetFbId"]],
+  customers: [], // Sales and payments name them by customerId.
 };
 
 const send = (store, record) =>
@@ -32,9 +33,13 @@ export function isDifferentItem(local, remote) {
   return !!local.archived !== !!remote.archived || _itemNaturalKey(local) !== _itemNaturalKey(remote);
 }
 
+/** Up to version 2.5.1, "+254722..." and "254722..." got the same cloud ID and replaced each other. */
+export const isDifferentCustomer = (local, remote) =>
+  local.customerId != null && remote.customerId != null && String(local.customerId) !== String(remote.customerId);
+
 /** Give a record its own cloud ID and upload it, with everything that names it. */
 export async function giveOwnCloudId(store, record) {
-  record.fbId += "_" + _syncUuid().replace(/-/g, "").slice(0, 8);
+  record.fbId = store === "customers" ? ownCustomerFbId(record.customerId) : record.fbId + "_" + _syncUuid().replace(/-/g, "").slice(0, 8);
   await _localPut(store, record);
   _indexDrop(store); // It is still filed under the old ID.
   await send(store, record);

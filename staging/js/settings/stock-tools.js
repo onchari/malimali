@@ -1,5 +1,6 @@
 // Stock check and repair, and the list of archived items.
 
+import { askYesNo } from "../ui/ask.js";
 import { _hlcCompare } from "../db/sync-clock.js";
 import { escapeHtml, fmtN } from "../core/format.js";
 import { dbAll } from "../db/store.js";
@@ -96,12 +97,12 @@ window.saveStockCheck = once(async function () {
     .map((input) => input.dataset.name + ": " + input.dataset.was + " → " + input.value)
     .join("\n");
   if (
-    !confirm(
+    !(await askYesNo(
       counts.length + " counted, " + changes.length + " will change." +
         (report ? "\n\n" + report : "") +
         (changes.length > 15 ? "\n...and " + (changes.length - 15) + " more" : "") +
         "\n\nSave these counts?",
-    )
+    ))
   )
     return;
   try {
@@ -132,7 +133,7 @@ export async function renderArchived() {
     ? archived
         .map(
           (item) => `<div class="staff-row"><span><strong>${escapeHtml(item.name || item.code)}</strong><small>${escapeHtml(item.code || "")}</small></span>
-          <button type="button" class="settings-btn settings-btn--ghost" onclick="restoreArchivedItem(${Number(item.id)})">Restore</button></div>`,
+          <button type="button" class="settings-btn settings-btn--ghost" data-click="restoreArchivedItem(${Number(item.id)})">Restore</button></div>`,
         )
         .join("")
     : '<p class="settings-hint">Nothing is archived.</p>';

@@ -13,7 +13,8 @@ export async function openSellModal(itemId) {
       return;
     }
     const availableQty = item.isRecord ? 0 : await readableStockQty(item);
-    if (availableQty <= 0 && !item.isRecord) {
+    // The form asks for the stock of an unfinished item.
+    if (availableQty <= 0 && !item.isRecord && !item.incomplete) {
       toast(
         "Warning: " +
           (item.name || item.code) +

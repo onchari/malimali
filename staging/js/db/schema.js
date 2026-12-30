@@ -2,7 +2,7 @@
 
 import { applyBusinessDetails } from "../settings/business.js";
 import { DB_VER, KEY_LAST_PAGE } from "../core/config.js";
-import { DB_NAME, db, setDb, setDbName } from "./connection.js";
+import { DB_NAME, db, setDb, setDbName, watchChanges } from "./connection.js";
 import { migrateData } from "./migrations.js";
 import { toast } from "../ui/dom.js";
 import { updateCurrencyUI } from "../ui/refresh.js";
@@ -13,12 +13,13 @@ import {
 } from "../inventory/stock-ledger-migration.js";
 import { loadTypes } from "../inventory/category-store.js";
 import { backfillWishlistSyncOutbox } from "../wishlist/sync-backfill.js";
-import { getFirebaseEnv } from "../sync/environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { _reconcileInterruptedSync } from "../sync/progress.js";
-import { _ensureDevSeedDataCurrent } from "../dev/seed.js";
 import { resolveLandingPage } from "../auth/access.js";
+import { startTrail } from "../ui/back-button.js";
 import { checkSession, currentUser, setLoginReady } from "../auth/session.js";
 import { bootstrapAppData, setAppDbReady } from "../app/bootstrap.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 const OPEN_TRIES = 3;
 
@@ -331,7 +332,7 @@ export function initDB(attempt = 1) {
   req.onsuccess = (e) => {
     clearTimeout(slow);
     showOpenProblem("");
-    setDb(e.target.result);
+    setDb(watchChanges(e.target.result));
     // Another tab is upgrading the database: let go so it can finish.
     db.onversionchange = () => {
       db.close();
@@ -364,6 +365,7 @@ export function initDB(attempt = 1) {
         }
         if (getFirebaseEnv() === "development") {
           try {
+            const { _ensureDevSeedDataCurrent } = await import("../dev/seed.js");
             await _ensureDevSeedDataCurrent();
           } catch (seedError) {
             console.warn(
@@ -393,6 +395,7 @@ export function initDB(attempt = 1) {
               localStorage.getItem(KEY_LAST_PAGE),
             ),
           );
+          startTrail(resolveLandingPage(currentUser, localStorage.getItem(KEY_LAST_PAGE)));
         }
       })
       .catch((err) => {

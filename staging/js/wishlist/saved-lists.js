@@ -1,9 +1,11 @@
 // Saved lists: create, edit, move items and drag and drop.
 
+import { askYesNo } from "../ui/ask.js";
 import { publishSetting } from "../settings/shared-settings.js";
 import { db } from "../db/connection.js";
 import { dbAll, dbGet, dbPut } from "../db/store.js";
 import { toast } from "../ui/dom.js";
+import { askText } from "../ui/form-sheet.js";
 import {
   KEY_WISHLIST_SAVED_LISTS,
   _activeWishlistSavedList,
@@ -15,6 +17,7 @@ import {
 } from "./state.js";
 import { isWishlistSaleMonitorEntry, wishStatus } from "./wish-model.js";
 import { renderWishlistPage } from "./page.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 /* ===== wishlist.js ===== */
 export function getSavedWishlistLists() {
@@ -95,9 +98,7 @@ export async function runAtomicWishlistOperation(itemIds, updateRecord, updateLi
     updateLists();
   } catch (error) {
     for (const record of previousRecords) {
-      try {
-        await dbPut("wishlist", record);
-      } catch (_) {}
+      await dbPut("wishlist", record).catch((problem) => console.error("[wishlist] could not put back", problem));
     }
     if (previousLists === null)
       localStorage.removeItem(KEY_WISHLIST_SAVED_LISTS);
@@ -144,8 +145,8 @@ export function getSavedWishlistListForAdd() {
   return lists.find((list) => list.name === _activeWishlistSavedList) || null;
 }
 
-function createSavedWishlistList() {
-  const rawName = window.prompt("Name this saved list", "");
+async function createSavedWishlistList() {
+  const rawName = await askText({ title: "New list", label: "Name" });
   if (rawName === null) return;
   const name = String(rawName).trim();
   if (!name) return toast("Enter a name for the list", "err");
@@ -170,11 +171,11 @@ function createSavedWishlistList() {
 }
 window.createSavedWishlistList = createSavedWishlistList;
 
-function editSavedWishlistList(listId) {
+async function editSavedWishlistList(listId) {
   const lists = getSavedWishlistLists();
   const list = lists.find((entry) => entry.id === listId);
   if (!list) return toast("Saved list not found", "err");
-  const rawName = window.prompt("Rename saved list", list.name);
+  const rawName = await askText({ title: "Rename list", label: "Name", value: list.name });
   if (rawName === null) return;
   const name = String(rawName).trim();
   if (!name) return toast("Enter a name for the list", "err");
@@ -249,7 +250,7 @@ async function deleteSavedWishlistList(listId) {
       (stockedIds.length === 1 ? "" : "s") +
       " marked as stocked to Stocked list",
   ].join("\n");
-  if (!confirm(transferMessage + '\n\nDelete wishlist "' + list.name + '"?'))
+  if (!(await askYesNo(transferMessage + '\n\nDelete wishlist "' + list.name + '"?')))
     return;
   removeWishlistItemsFromLists(lists, [...liveIds, ...stockedIds]);
   persistSavedWishlistLists(lists.filter((entry) => entry.id !== listId));
@@ -478,7 +479,7 @@ function clearStockedItemsFromSavedList(listId) {
 }
 window.clearStockedItemsFromSavedList = clearStockedItemsFromSavedList;
 
-function moveWishlistItemToList(itemId, targetListId, sourceListId) {
+function moveWishlistItemToList(itemId, targetListId) {
   if (!targetListId) return;
   const result = moveWishlistItemsToSavedList([itemId], targetListId);
   if (!result.ok) return toast(result.reason, "info");

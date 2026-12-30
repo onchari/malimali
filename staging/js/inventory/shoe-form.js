@@ -76,7 +76,7 @@ export function setShoeMode(mode) {
   if (_shoeState.perSizeMode) renderShoeRows();
   updateShoeCollectiveSummary();
 }
-window.setShoeMode = setShoeMode;
+window.setShoeSizePrices = (perSize) => setShoeMode(perSize ? "persize" : "shared");
 
 export function updateShoeCollectiveSummary() {
   renderShoeSummary();

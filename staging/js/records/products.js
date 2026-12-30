@@ -4,11 +4,13 @@
 import { dbAll } from "../db/store.js";
 import { activeItems } from "../inventory/catalog-state.js";
 import { loadStockQuantities, sizesOfItem } from "../inventory/stock-ledger.js";
+import { worthReader } from "../inventory/stock-worth.js";
 
 const price = (...values) => values.map(Number).find((value) => Number.isFinite(value) && value > 0) || 0;
 
 export async function loadProducts() {
-  const [items, stock, allSizes] = await Promise.all([activeItems(), loadStockQuantities(), dbAll("shoe_sizes")]);
+  const [items, stock, allSizes, moves] = await Promise.all([activeItems(), loadStockQuantities(), dbAll("shoe_sizes"), dbAll("stock_moves")]);
+  const worth = worthReader(moves, items);
   const products = [];
   for (const item of items) {
     const base = {
@@ -31,6 +33,7 @@ export async function loadProducts() {
         sizeText: "",
         name: item.name || item.code || "Item",
         qty: item.isRecord ? null : stock.forItem(item),
+        worth: item.isRecord ? 0 : worth.item(item).value,
         buy: price(item.buyPrice, item.buy),
         sell: price(item.sellPrice, item.sell),
       });
@@ -43,6 +46,7 @@ export async function loadProducts() {
         sizeText: String(size.size),
         name: (item.name || item.code || "Item") + " · Size " + size.size,
         qty: stock.forSize(size),
+        worth: worth.size(size).value,
         buy: price(size.buyPrice, item.buyPrice, item.buy),
         sell: price(size.sellPrice, item.sellPrice, item.sell),
       });

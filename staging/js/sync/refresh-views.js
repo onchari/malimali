@@ -13,7 +13,6 @@ import { renderList } from "../inventory/stock-list.js";
 import { renderStockMonitor } from "../inventory/stock-monitor.js";
 import { renderWishlistPage } from "../wishlist/page.js";
 import { refreshSalesViews } from "../sales/sell-page.js";
-import { searchSell } from "../sales/sell-search.js";
 import { renderDashboard } from "../reports/dashboard.js";
 import { renderDaySessionsList } from "../day/past-sessions.js";
 import { renderDayState } from "../day/reconciliation.js";
@@ -35,60 +34,34 @@ export function _refreshAllViews() {
 }
 window._refreshAllViews = _refreshAllViews;
 
+function viewsOf(page) {
+  if (page === "page-dash") return [renderDashboard];
+  if (page === "page-sell") return [refreshSalesViews];
+  if (page === "page-operations" || page === "page-day") return [renderDayState, renderDaySessionsList];
+  if (page === "page-wishlist") return [renderWishlistPage];
+  if (page === "page-inventory" && _activeInventoryTab === "wishlist") return [renderList, renderWishlistPage];
+  if (page === "page-inventory" && _activeInventoryTab === "stock-control") return [renderList, renderStockMonitor];
+  if (["page-list", "page-inventory", "page-add"].includes(page)) return [renderList];
+  return [];
+}
+
 async function _doRefresh() {
   if (!_refreshPending) return;
   _refreshPending = false;
   if (!currentUser) return;
   try {
-    // Always refresh data model
     setAllItems(await activeItems());
     await enrichShoeItems(allItems);
-    // Always refresh lightweight always-visible elements
-    try {
-      updateHeader();
-    } catch (_) {}
-    try {
-      renderDashboard();
-    } catch (_) {}
+    updateHeader();
     updateSyncDot();
-    // Refresh only the currently visible page to avoid full re-render flicker
-    const active = document.querySelector(".page.active");
-    const pid = active ? active.id : "";
-    if (pid === "page-list" || pid === "page-inventory" || pid === "page-add") {
+    // Only what is on the screen: every other page is drawn when it is opened.
+    for (const draw of viewsOf(document.querySelector(".page.active")?.id)) {
       try {
-        renderList();
-      } catch (_) {}
-    }
-    if (pid === "page-inventory" && _activeInventoryTab === "wishlist") {
-      try {
-        renderWishlistPage();
-      } catch (_) {}
-    }
-    if (pid === "page-inventory" && _activeInventoryTab === "stock-control") {
-      try {
-        renderStockMonitor();
-      } catch (_) {}
-    }
-    if (pid === "page-sell") {
-      try {
-        refreshSalesViews();
-      } catch (_) {}
-      try {
-        searchSell();
-      } catch (_) {}
-    }
-    if (pid === "page-operations" || pid === "page-day") {
-      try {
-        renderDayState();
-      } catch (_) {}
-      try {
-        renderDaySessionsList();
-      } catch (_) {}
-    }
-    if (pid === "page-wishlist") {
-      try {
-        renderWishlistPage();
-      } catch (_) {}
+        await draw();
+      } catch (error) {
+        // One view that fails must not stop the others.
+        console.error("[SYNC] a view did not refresh:", error);
+      }
     }
   } catch (e) {
     console.warn("[SYNC] refresh error:", e.message);

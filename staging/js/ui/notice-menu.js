@@ -2,8 +2,13 @@
 
 import { escapeHtml, fmt, fmtN } from "../core/format.js";
 import { db } from "../db/connection.js";
+import { dbAll } from "../db/store.js";
+import { salesToCheck } from "../sales/sale-amounts.js";
 import { showPage } from "./navigation.js";
 import { openModule } from "../records/pages.js";
+import { isOverdue, loadUnpaid } from "../records/sale-pages.js";
+import { loadBooks } from "../finance/books.js";
+import { moneyProblems } from "../finance/money-check.js";
 import { loadPurchases } from "../records/purchase-model.js";
 import { loadStockLevels } from "../inventory/stock-levels.js";
 import { currentUser } from "../auth/session.js";
@@ -40,6 +45,40 @@ async function currentNotices() {
         note: "Take them off the shelf",
         page: "expiry",
         count: levels.expired.length,
+      });
+  }
+  if (can("voidSale")) {
+    const wrong = salesToCheck(await dbAll("sales"));
+    if (wrong.length)
+      notices.push({
+        icon: "circle-exclamation",
+        title: fmtN(wrong.length) + (wrong.length === 1 ? " sale" : " sales") + " to check",
+        note: { refund: "One sale was refunded more than once", code: "One M-Pesa code was used more than once", twice: "One order was sold more than once" }[wrong[0].kind] || "The amounts do not add up",
+        page: "sales-check",
+        count: wrong.length,
+      });
+  }
+  if (can("money")) {
+    const problems = await moneyProblems(await loadBooks());
+    if (problems.length)
+      notices.push({
+        icon: "scale-balanced",
+        title: fmtN(problems.length) + " to check in the books",
+        note: problems[0].title,
+        page: "money-check",
+        count: problems.length,
+      });
+  }
+  if (can("customers")) {
+    const late = (await loadUnpaid()).filter(isOverdue);
+    const people = new Set(late.map((invoice) => invoice.customerId)).size;
+    if (people)
+      notices.push({
+        icon: "hand-holding-dollar",
+        title: fmtN(people) + (people === 1 ? " customer is" : " customers are") + " late paying",
+        note: fmt(late.reduce((sum, invoice) => sum + invoice.due, 0)) + " to collect",
+        page: "credit-due",
+        count: people,
       });
   }
   if (can("purchases")) {
@@ -104,7 +143,7 @@ function syncRow() {
   };
   const note = [...new Set([words("detail"), words("last")])].filter(Boolean).join(" · ");
   const canOpen = userCanAccessNav("settings", currentUser);
-  return `<${canOpen ? 'button type="button" onclick="closeNotices(); openSyncPage()"' : "div"} class="menu-item"><i class="fa-solid fa-rotate" aria-hidden="true"></i><span>${escapeHtml(words("title"))}<small>${escapeHtml(note)}</small></span></${canOpen ? "button" : "div"}>`;
+  return `<${canOpen ? 'button type="button" data-click="closeNotices(); openSyncPage()"' : "div"} class="menu-item"><i class="fa-solid fa-rotate" aria-hidden="true"></i><span>${escapeHtml(words("title"))}<small>${escapeHtml(note)}</small></span></${canOpen ? "button" : "div"}>`;
 }
 
 async function toggleNotices() {
@@ -118,7 +157,7 @@ async function toggleNotices() {
       ? notices
           .map(
             (n) =>
-              `<button type="button" class="menu-item" onclick="openNotice('${n.page}')"><i class="fa-solid fa-${n.icon}" aria-hidden="true"></i><span>${escapeHtml(n.title)}<small>${escapeHtml(n.note)}</small></span></button>`,
+              `<button type="button" class="menu-item" data-click="openNotice('${n.page}')"><i class="fa-solid fa-${n.icon}" aria-hidden="true"></i><span>${escapeHtml(n.title)}<small>${escapeHtml(n.note)}</small></span></button>`,
           )
           .join("")
       : '<div class="empty-state"><i class="fa-regular fa-bell" aria-hidden="true"></i><strong>All clear</strong><span>Nothing needs your attention.</span></div>') +
@@ -132,7 +171,7 @@ function openNotice(page) {
   closeNotices();
   if (page === "sync") {
     if (userCanAccessNav("settings", currentUser)) window.openSyncPage();
-  } else if (["expiry", "purchases"].includes(page)) openModule(page);
+  } else if (["expiry", "purchases", "sales-check", "credit-due", "money-check"].includes(page)) openModule(page);
   else showPage(page);
 }
 

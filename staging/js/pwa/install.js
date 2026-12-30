@@ -2,6 +2,7 @@
 
 import { toast } from "../ui/dom.js";
 import { _skipServiceWorkerOnLocal } from "./service-worker.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 let deferredInstallPrompt = null;
 

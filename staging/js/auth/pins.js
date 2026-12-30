@@ -2,6 +2,7 @@
 
 import { readSharedValue, saveSharedValue } from "../settings/shared-settings.js";
 import { USERS, hashPin } from "./users.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 const ROUNDS = 200000;
 const TRIES_KEY = "mg_login_tries";
@@ -25,6 +26,9 @@ async function pinRecord(username) {
   return record && record.at > resetAt ? record : undefined;
 }
 
+/** When this PIN was chosen, or "" for a starting PIN. */
+export const pinSetAt = async (username) => (await pinRecord(username))?.at || "";
+
 /** Still using the PIN written in the app's published files? */
 export const usesStartingPin = async (username) => !(await pinRecord(username));
 
@@ -44,8 +48,18 @@ export async function savePin(username, pin, { isNew = false } = {}) {
   const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
   const pins = (await readSharedValue("pins")) || {};
   pins[username] = { salt, rounds: ROUNDS, hash: await stretch(pin, salt, ROUNDS), at: new Date().toISOString() };
+  if (isUsing(username)) usePin(username, pins[username].at); // This phone goes on with the new one.
   await saveSharedValue("pins", pins);
 }
+
+let used = { username: "", at: "" };
+/** The sign-in on this phone belongs to this PIN. */
+export function usePin(username, at) {
+  used = { username, at };
+}
+const isUsing = (username) => used.username === username;
+/** False when the PIN was changed on another phone since signing in here. */
+export const pinStillValid = async (username) => !isUsing(username) || used.at === (await pinSetAt(username));
 
 function tries() {
   try {

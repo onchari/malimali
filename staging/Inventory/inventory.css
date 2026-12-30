@@ -9,20 +9,6 @@
   margin: 0 auto;
   padding: 12px 16px 32px;
 }
-.app-detail-page-header {
-  margin: 0 auto 16px;
-}
-.app-detail-page-content {
-  position: relative;
-  width: 100%;
-  max-width: 920px;
-  max-height: none;
-  margin: 0 auto;
-  overflow: visible;
-  border-radius: var(--radius-lg);
-  box-shadow: none;
-  animation: none;
-}
 #inventory-stock-slot #page-list,
 #inventory-wishlist-slot #page-wishlist {
   padding: 8px 12px 24px;
@@ -36,9 +22,6 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--elevation-2);
-}
-#inventory-monitor-slot {
-  padding: 8px 12px 24px;
 }
 .inventory-section-tabs {
   width: 100%;
@@ -87,25 +70,6 @@
   display: flex;
   flex-shrink: 0;
   gap: 12px;
-}
-.inventory-add-item-btn {
-  width: 190px;
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--primary);
-  color: var(--on-primary);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: var(--elevation-1);
-  transition: background-color 0.18s ease, box-shadow 0.18s ease;
 }
 .inventory-add-item-btn:hover {
   background: var(--primary);
@@ -332,7 +296,6 @@
 }
 .stock-source-field { margin: 4px 0 12px; }
 .stock-source-field[hidden] { display: none; }
-.detail-item-title { margin: 4px 0 12px; font-size: var(--text-xl); line-height: 1.25; overflow-wrap: anywhere; }
 #detail-sheet button[hidden], #sale-detail-sheet button[hidden] { display: none; }
 .detail-action-count { background: var(--surface-container); color: var(--on-surface); }
 .pi-stock-source { padding: 0 16px 12px; }
@@ -350,7 +313,6 @@
 #purchase-budget-panel .purchase-budget-form-row > :first-child { grid-column: 1 / -1; }
 #purchase-budget-panel input, #purchase-budget-panel select { min-width: 0; box-sizing: border-box; width: 100%; }
 #purchase-budget-panel .purchase-list-actions { grid-template-columns: 1fr 1fr; }
-.detail-item-title { padding: 0 12px; }
 .day-history > .day-extra { padding: 4px 12px 12px; }
 #cloud-account-status { font-size: var(--text-md); }
 .detail-restock-panel .add-label { display: block; margin-top: 12px; }

@@ -1,5 +1,6 @@
 // Wishlist page.
 
+import { askYesNo } from "../ui/ask.js";
 import { fmt, fmtN } from "../core/format.js";
 import { db } from "../db/connection.js";
 import { dbAll, dbGet, dbPut } from "../db/store.js";
@@ -78,6 +79,12 @@ export function showWishlistSection(section) {
 
 window.showWishlistSection = showWishlistSection;
 
+/** A "Move to..." list: does it for the chosen one, and shows its title again. */
+window.moveWithSelect = (action, select) => {
+  if (select.value) window[action](select.value);
+  select.value = "";
+};
+
 export async function renderWishlistPage() {
   const list = document.getElementById("wishlist-list");
   if (!list) return;
@@ -97,17 +104,17 @@ export async function renderWishlistPage() {
         (_activeWishlistView === "saved" ? " active" : "") +
         '" role="tab" aria-selected="' +
         (_activeWishlistView === "saved") +
-        '" onclick="chooseWishlistSavedList()"><i class="fa-solid fa-list-ul"></i> Wish lists</button>' +
+        '" data-click="chooseWishlistSavedList()"><i class="fa-solid fa-list-ul"></i> Wish lists</button>' +
         '<button type="button" class="wish-view-tab' +
         (_activeWishlistView === "main" ? " active" : "") +
         '" role="tab" aria-selected="' +
         (_activeWishlistView === "main") +
-        '" onclick="setWishlistView(\'main\')"><i class="fa-solid fa-layer-group"></i> Main list</button>' +
+        '" data-click="setWishlistView(\'main\')"><i class="fa-solid fa-layer-group"></i> Main list</button>' +
         '<button type="button" class="wish-view-tab' +
         (_activeWishlistView === "stocked" ? " active" : "") +
         '" role="tab" aria-selected="' +
         (_activeWishlistView === "stocked") +
-        '" onclick="setWishlistView(\'stocked\')">Stocked</button>' +
+        '" data-click="setWishlistView(\'stocked\')">Stocked</button>' +
         "</div>" +
         (_activeWishlistView === "saved"
           ? renderSavedWishlistListsPanel(savedLists, allWishes)
@@ -117,7 +124,7 @@ export async function renderWishlistPage() {
       controls.innerHTML = "";
     }
   }
-  let filteredWishes = allWishes
+  const filteredWishes = allWishes
     .filter((wish) => !isWishlistSaleMonitorEntry(wish))
     .filter((wish) => {
       if (_activeWishlistView === "stocked")
@@ -206,7 +213,7 @@ export async function renderWishlistPage() {
     list.innerHTML =
       '<div class="wish-empty"><div class="wish-empty-icon">+</div><p class="wish-empty-title">No item to display.</p>' +
       (!showAdd
-        ? '<button type="button" class="wish-empty-btn" onclick="window.showWishlistSection(\'add\')">Add item</button>'
+        ? '<button type="button" class="wish-empty-btn" data-click="showWishlistSection(\'add\')">Add item</button>'
         : "") +
       "</div>";
     return;
@@ -226,9 +233,10 @@ async function toggleWishlistStockedState(wishId) {
   const isStocked = wishStatus(wish) === "stocked";
   if (isStocked) {
     const label = wish.name || "this wishlist item";
-    if (confirm('Revert "' + label + '" to the wishlist?')) {
-      wantAgain(wish);
-      await dbPut("wishlist", wish);
+    if (await askYesNo('Revert "' + label + '" to the wishlist?')) {
+      const latest = (await dbGet("wishlist", wishId)) || wish; // A sync may have changed it during the question.
+      wantAgain(latest);
+      await dbPut("wishlist", latest);
       scheduleSync();
       await renderWishlistPage();
       await renderStockMonitorSummary();
@@ -236,7 +244,7 @@ async function toggleWishlistStockedState(wishId) {
       return;
     }
     if (
-      confirm(
+      await askYesNo(
         'Delete "' + label + '" from the wishlist? This cannot be undone.',
       )
     ) {

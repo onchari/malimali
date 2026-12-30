@@ -10,7 +10,8 @@ import { dbAdd, dbAll, dbDelete, dbGet, dbPut } from "../db/store.js";
 import { loadTypes } from "../inventory/category-store.js";
 import { KEY_WISHLIST_SAVED_LISTS } from "../wishlist/state.js";
 import { KEY_BUSINESS, applyBusinessDetails } from "./business.js";
-import { _photoRecord, _savePhotoRecord } from "../photos/photo-store.js";
+import { _photoRecord, _savePhotoRecord, removeItemPhoto } from "../photos/photo-store.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 const stored = (key) => ({
   read: () => JSON.parse(localStorage.getItem(key) || "null"),
@@ -136,7 +137,9 @@ export async function applySharedSettings() {
       if (record.id.startsWith("photo:")) {
         const item = (await dbAll("items")).find((entry) => "photo:" + entry.fbId === record.id);
         if (!item) continue; // Its item has not arrived yet.
-        await _savePhotoRecord("item_" + item.id, value);
+        if (!value) await removeItemPhoto(item.id, { share: false });
+        else if (!/^data:image\/(png|jpeg|webp);base64,[\w+/=]+$/.test(value)) throw new Error("not a picture");
+        else await _savePhotoRecord("item_" + item.id, value);
       } else await SHARED[record.id]?.write(value);
       record.applied = record.json;
       await _localPut("app_settings", record); // Only a note for this phone.
@@ -174,6 +177,11 @@ async function sharePhoto(key) {
   const item = await dbGet("items", Number(key.slice(5)));
   const photo = await _photoRecord(key);
   if (item?.fbId && photo && photo.length < 200000) await save("photo:" + item.fbId, photo);
+}
+
+/** A photo taken off a product goes from the other phones too. */
+export async function publishPhotoRemoved(itemFbId) {
+  if (await dbGet("app_settings", "photo:" + itemFbId)) await save("photo:" + itemFbId, "");
 }
 
 /** Called each time a photo is saved on this phone. */

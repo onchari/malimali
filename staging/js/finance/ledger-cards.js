@@ -1,22 +1,14 @@
 // Ledger summary cards and their breakdowns.
 
 import { stockElsewhere } from "../records/transfers.js";
-import { escapeHtml, fmtN, todayDateStr } from "../core/format.js";
+import { escapeHtml, fmtN, money, todayDateStr } from "../core/format.js";
 import { dbAll } from "../db/store.js";
 import { toast } from "../ui/dom.js";
-import { BUSINESS_LEDGER_CARD_INFO } from "./ledger-config.js";
-import {
-  businessLedgerLatestBalanceAnchor,
-  businessLedgerPoolEffect,
-  businessLedgerRecordedValue,
-} from "./ledger-model.js";
-import { buildBusinessLedgerData } from "./ledger-data.js";
-import {
-  businessLedgerDateParts,
-  businessLedgerEntryMatchesPoolDirection,
-  businessLedgerEntryMatchesRange,
-  businessLedgerFilters,
-} from "./ledger-summary.js";
+import { worthReader } from "../inventory/stock-worth.js";
+import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_CARD_INFO } from "./ledger-config.js";
+import { twoSides } from "./ledger-model.js";
+import { isFirstMoney, loadBooks } from "./books.js";
+import { businessLedgerDateParts, businessLedgerFilters } from "./ledger-summary.js";
 
 export function showBusinessLedgerCardInfo(cardKey) {
   const info = BUSINESS_LEDGER_CARD_INFO[cardKey];
@@ -47,184 +39,71 @@ export function showBusinessLedgerCardInfo(cardKey) {
   dialog.showModal();
 }
 
+const MOST_ROWS = 500;
+
 function businessLedgerCardEntryRows(
   cardKey,
   data,
   items,
   shoeSizes,
-  filters = null,
+  filters,
+  worth,
 ) {
   const entries = data.entries || [];
   if (cardKey === "trackedStock") {
-    const sizesByItem = new Map();
-    for (const size of shoeSizes) {
-      const key = String(size.itemId || "");
-      if (!sizesByItem.has(key)) sizesByItem.set(key, []);
-      sizesByItem.get(key).push(size);
-    }
+    const byId = new Map(items.map((item) => [String(item.id), item]));
     const rows = [];
-    for (const item of items) {
-      if (item.isRecord || item.archived) continue;
-      const itemName = item.name || item.code || "Unnamed item";
-      const unitCost = businessLedgerRecordedValue(
-        item.buyPrice,
-        item.buy,
-        item.defaultBuy,
-      );
-      if (item.isShoe) {
-        for (const size of sizesByItem.get(String(item.id)) || []) {
-          const quantity = businessLedgerRecordedValue(
-            size.qty,
-            0,
-          );
-          if (!Number.isFinite(quantity) || quantity <= 0) continue;
-          const cost = businessLedgerRecordedValue(
-            size.buyPrice,
-            size.buy,
-            unitCost,
-          );
-          rows.push({
-            date: "",
-            label: itemName + " · size " + (size.size || "?"),
-            description:
-              quantity +
-              " in stock × " +
-              (Number.isFinite(cost) && cost >= 0
-                ? fmtN(cost) + " unit cost"
-                : "unit cost not recorded"),
-            amount:
-              Number.isFinite(cost) && cost >= 0 ? quantity * cost : null,
-          });
-        }
-        continue;
-      }
-      const quantity = businessLedgerRecordedValue(
-        item.qty,
-        0,
-      );
-      if (!Number.isFinite(quantity) || quantity <= 0) continue;
+    const add = (name, { qty, value, noCost }) => {
+      if (!qty && !value) return;
       rows.push({
         date: "",
-        label: itemName,
-        description:
-          quantity +
-          " in stock × " +
-          (Number.isFinite(unitCost) && unitCost >= 0
-            ? fmtN(unitCost) + " unit cost"
-            : "unit cost not recorded"),
-        amount:
-          Number.isFinite(unitCost) && unitCost >= 0
-            ? quantity * unitCost
-            : null,
+        label: name,
+        description: qty + " in stock" + (noCost > 0 ? ", " + noCost + " without a known cost" : qty > 0 ? " × " + fmtN(money(value / qty)) + " on average" : ""),
+        amount: noCost > 0 && !value ? null : value,
       });
+    };
+    for (const item of items) if (!item.isRecord && !item.archived && !item.isShoe) add(item.name || item.code || "Unnamed item", worth.item(item));
+    for (const size of shoeSizes) {
+      const item = byId.get(String(size.itemId));
+      if (item?.isShoe && !item.isRecord && !item.archived) add((item.name || item.code) + " · size " + size.size, worth.size(size));
     }
     return rows;
   }
 
-  const balanceAnchor =
-    cardKey === "availableFunds"
-      ? businessLedgerLatestBalanceAnchor(
-          data.balanceAnchors || [],
-          filters?.historyRange?.to || filters?.today,
-        )
-      : null;
-  const scopedEntries = filters
-    ? entries.filter((entry) => {
-        if (cardKey === "moneyIn" || cardKey === "moneyOut")
-          return (
-            businessLedgerEntryMatchesRange(
-              entry,
-              filters.historyRange,
-              filters.today,
-              filters.period === "all",
-            ) &&
-            businessLedgerEntryMatchesPoolDirection(entry, filters.direction)
-          );
-        return businessLedgerEntryMatchesRange(
-          entry,
-          { from: null, to: filters.historyRange.to },
-          filters.today,
-          filters.period === "all",
-        );
-      })
-    : entries;
-  const effectFields = {
-    customerCredit: "customerReceivables",
-    supplierPayables: "supplierPayables",
-    customerDeposits: "customerDeposits",
-  };
-  const filteredEntries = scopedEntries.filter((entry) => {
-    const movement = businessLedgerPoolEffect(entry);
-    if (cardKey === "moneyIn")
-      return entry.ledgerType !== "opening_balance" && movement > 0;
-    if (cardKey === "moneyOut")
-      return entry.ledgerType !== "opening_balance" && movement < 0;
-    if (cardKey === "availableFunds") {
-      const date = String(entry.date || "").slice(0, 10);
-      if (balanceAnchor && (!date || date < balanceAnchor.date)) return false;
-      if (
-        balanceAnchor &&
-        entry.ledgerType === "opening_balance" &&
-        date === balanceAnchor.date
-      )
-        return false;
-      return movement !== 0;
-    }
-    if (cardKey === "netPosition") return true;
-    const effectField = effectFields[cardKey];
-    if (!effectField) throw new Error("Unknown Business Ledger card entries");
-    return Number(entry.accountingEffects[effectField] || 0) !== 0;
-  });
-  const rows = filteredEntries.map((entry) => {
-    const effectField = effectFields[cardKey];
-    let amount = Number(entry.amount || 0);
-    if (cardKey === "moneyIn") amount = businessLedgerPoolEffect(entry);
-    if (cardKey === "moneyOut")
-      amount = Math.abs(businessLedgerPoolEffect(entry));
-    if (cardKey === "availableFunds") amount = businessLedgerPoolEffect(entry);
-    if (effectField) amount = Number(entry.accountingEffects[effectField] || 0);
-    return {
-      date: entry.date || "",
+  const { from } = filters.historyRange;
+  const end = filters.historyRange.to || filters.today;
+  const effectField = { customerCredit: "customerReceivables", supplierPayables: "supplierPayables", customerDeposits: "customerDeposits" }[cardKey];
+  const inside = (entry) => !from || entry.moneyDate >= from;
+  // Each card lists exactly the entries its figure is the sum of.
+  const amountOf = {
+    startBalance: (entry) => (inside(entry) && !isFirstMoney(entry) ? 0 : entry.poolEffect),
+    moneyIn: (entry) => (inside(entry) && entry.source !== "count" ? (entry.exchange ? entry.poolEffect : Math.max(0, entry.poolEffect)) : 0),
+    moneyOut: (entry) => (inside(entry) && entry.source !== "count" && !entry.exchange ? Math.max(0, -entry.poolEffect) : 0),
+    countDifference: (entry) => (inside(entry) && entry.source === "count" && !isFirstMoney(entry) ? entry.poolEffect : 0),
+    availableFunds: (entry) => entry.poolEffect,
+    netPosition: (entry) => {
+      const sides = twoSides({ ...entry.accountingEffects, goods: 0 });
+      return sides.has - sides.owes;
+    },
+  }[cardKey] || ((entry) => entry.accountingEffects[effectField]);
+  if (!effectField && !BUSINESS_LEDGER_CARD_INFO[cardKey]) throw new Error("Unknown Business Ledger card entries");
+  return entries
+    .filter((entry) => !entry.moneyDate || entry.moneyDate <= end)
+    .map((entry) => ({
+      date: entry.moneyDate || "",
       label: entry.label || "Business transaction",
-      description: [entry.cashFlowType, entry.description]
-        .filter(Boolean)
-        .join(" · "),
-      amount,
-    };
-  });
-  if (balanceAnchor)
-    rows.unshift({
-      date: balanceAnchor.date,
-      label: "Opening Cash + Till + M-Pesa",
-      description: "Opening funds recorded in Day Money Check",
-      amount: balanceAnchor.total,
-    });
-  return rows;
+      description: [entry.cashFlowType, entry.description, BUSINESS_LEDGER_ACCOUNTS[entry.account] && entry.cashEffect ? BUSINESS_LEDGER_ACCOUNTS[entry.account] : ""].filter((text, i, all) => text && text !== entry.label && all.indexOf(text) === i).join(" · "),
+      amount: money(amountOf(entry) || 0),
+    }))
+    .filter((row) => row.amount);
 }
 
 async function showBusinessLedgerCardEntries(cardKey) {
   const info = BUSINESS_LEDGER_CARD_INFO[cardKey];
   if (!info) throw new Error("Unknown Business Ledger card entries");
   try {
-    const [elsewhere, finances, sales, customerTransactions, items, shoeSizes, businessDays] =
-      await Promise.all([
-        stockElsewhere(),
-        dbAll("finances"),
-        dbAll("sales"),
-        dbAll("customer_txns"),
-        dbAll("items"),
-        dbAll("shoe_sizes"),
-        dbAll("business_days"),
-      ]);
-    const data = buildBusinessLedgerData(
-      finances,
-      sales,
-      customerTransactions,
-      items,
-      shoeSizes,
-      businessDays,
-      elsewhere,
-    );
+    const [elsewhere, data] = await Promise.all([stockElsewhere(), loadBooks()]);
+    const { items, sizes: shoeSizes } = data;
     const today = todayDateStr();
     const filters = businessLedgerFilters(today);
     filters.today = today;
@@ -234,6 +113,7 @@ async function showBusinessLedgerCardEntries(cardKey) {
       items,
       shoeSizes,
       filters,
+      worthReader(await dbAll("stock_moves"), items),
     );
     if (cardKey === "trackedStock" && elsewhere)
       rows.push({ date: "", label: "At other stores", description: "See More > Stock at other stores", amount: elsewhere });
@@ -258,17 +138,13 @@ async function showBusinessLedgerCardEntries(cardKey) {
       return;
     }
     title.textContent = info.title + " details";
-    calculation.textContent =
-      rows.length + " entr" + (rows.length === 1 ? "y" : "ies");
-    description.textContent =
-      cardKey === "trackedStock"
-        ? "Current tracked inventory quantities and recorded buy costs."
-        : cardKey === "moneyIn" || cardKey === "moneyOut"
-          ? "Transactions matching the selected period and direction."
-          : "All transactions through the selected period end are included; the direction filter does not change balance details.";
+    const total = money(rows.reduce((sum, row) => sum + (row.amount || 0), 0));
+    calculation.textContent = rows.length + " entr" + (rows.length === 1 ? "y" : "ies") + ", together " + (total < 0 ? "−" : "") + fmtN(Math.abs(total));
+    description.textContent = info.description;
     details.innerHTML = rows.length
       ? '<div class="ledger-card-detail-table-wrap"><table class="ledger-card-detail-table"><thead><tr><th>Date</th><th>Entry</th><th class="ledger-detail-amount">Amount</th></tr></thead><tbody>' +
         rows
+          .slice(0, MOST_ROWS)
           .map((row) => {
             const dateParts = businessLedgerDateParts(row.date, "—");
             const amountLabel =
@@ -298,7 +174,8 @@ async function showBusinessLedgerCardEntries(cardKey) {
             );
           })
           .join("") +
-        "</tbody></table></div>"
+        "</tbody></table></div>" +
+        (rows.length > MOST_ROWS ? '<p class="page-desc">Showing the latest ' + fmtN(MOST_ROWS) + " of " + fmtN(rows.length) + ". The total counts all of them.</p>" : "")
       : '<div class="ledger-card-detail-empty">No entries are associated with this card yet.</div>';
     details.hidden = false;
     dialog.showModal();

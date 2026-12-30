@@ -1,5 +1,5 @@
-// Functions called by name from onclick and other inline handlers in the HTML.
-// Modules do not create globals, so a new inline handler must be added here
+// Functions called by name from data-click and other actions in the HTML.
+// Modules do not create globals, so a new action must be added here
 // (or assigned to window in its own module). Must load last.
 
 import { showPage } from "../ui/navigation.js";
@@ -73,8 +73,6 @@ import { setFirebaseEnvironment } from "../sync/environment.js";
 import { forcePushToFirebase } from "../sync/push.js";
 import { pullFromFirebase } from "../sync/pull.js";
 import {
-  cloneProductionDataToStaging,
-  deployStagingDataToProduction,
   setAllProductionItemsUntracked,
 } from "../sync/production-tools.js";
 import { runSyncDebug } from "../sync/debug.js";
@@ -103,7 +101,6 @@ Object.assign(window, {
   changeBusinessLedgerPeriod,
   checkForAppUpdate,
   clearInventorySearch,
-  cloneProductionDataToStaging,
   closePastSessionSheet,
   closeProfileSheet,
   closeSheet,
@@ -117,7 +114,6 @@ Object.assign(window, {
   deleteItem,
   deleteType,
   deleteWishlistItem,
-  deployStagingDataToProduction,
   dismissAppUpdate,
   dismissInstall,
   editItem,

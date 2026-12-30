@@ -90,11 +90,11 @@ export function mergeSharedValue(from, into) {
 // ===== Items, footwear sizes and customers =====
 // The same idea for ordinary records: only details people type in, never
 // quantities (those come from movements) or anything that identifies the record.
-const PRICES = ["buyPrice", "lastBuyPrice", "sellPrice", "sellPriceMin"];
+const PRICES = ["buyPrice", "lastBuyPrice", "startCost", "startCostAt", "sellPrice", "sellPriceMin"];
 const OWN_FIELDS = {
   items: [...PRICES, "name", "brand", "type", "unit", "notes", "minQty", "expiryDate", "archived", "archivedAt"],
   shoe_sizes: [...PRICES, "minQty"],
-  customers: ["name", "phone", "email", "address", "note"],
+  customers: ["name", "phone", "email", "address", "note", "creditLimit"],
 };
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const savedAt = (record) =>

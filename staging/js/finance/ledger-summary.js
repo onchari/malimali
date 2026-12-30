@@ -4,12 +4,9 @@ import {
   _historyFilterRange,
   _saleMatchesHistoryRange,
 } from "../sales/history-range.js";
-import {
-  businessLedgerAccountBalance,
-  businessLedgerAvailableFunds,
-  businessLedgerLatestBalanceAnchor,
-  businessLedgerPoolEffect,
-} from "./ledger-model.js";
+import { money } from "../core/format.js";
+import { businessLedgerAccountBalance, businessLedgerPoolEffect } from "./ledger-model.js";
+import { entriesBetween, moneyBetween, profitOf, stockValueOn } from "./books.js";
 import { _businessLedgerFilter } from "./ledger-page.js";
 
 export function businessLedgerFilters(today) {
@@ -67,90 +64,22 @@ export function businessLedgerDateParts(dateValue, missingLabel = "-") {
   };
 }
 
-export function businessLedgerSummaryForFilters(
-  data,
-  periodEntries,
-  asOfEntries,
-  direction,
-  asOfDate,
-) {
-  const totals = {
-    customerDeposits: 0,
-    supplierAdvances: 0,
-    supplierPayables: 0,
-    customerReceivables: 0,
-    vouchers: 0,
-    loans: 0,
-    taxesPayable: 0,
-    equipment: 0,
-    ownerEquity: 0,
-    income: 0,
-    expenses: 0,
-    stockCostAdjustments: 0,
-  };
-  const latestAnchor = businessLedgerLatestBalanceAnchor(
-    data.balanceAnchors || [],
-    asOfDate,
-  );
-  const openingBalance = latestAnchor
-    ? latestAnchor.total
-    : asOfEntries.reduce(
-        (total, entry) =>
-          total +
-          (entry.ledgerType === "opening_balance"
-            ? businessLedgerPoolEffect(entry)
-            : 0),
-        0,
-      );
-  for (const entry of asOfEntries) {
-    for (const key of Object.keys(totals))
-      totals[key] += Number(entry.accountingEffects[key] || 0);
-  }
-  const currentBalance = businessLedgerAvailableFunds(
-    asOfEntries,
-    data.balanceAnchors || [],
-    asOfDate,
-  );
-  const netBusinessPosition =
-    currentBalance +
-    businessLedgerAccountBalance(asOfEntries, "bank") +
-    data.stockValue +
-    totals.customerReceivables +
-    totals.supplierAdvances +
-    totals.equipment +
-    totals.stockCostAdjustments -
-    totals.customerDeposits -
-    totals.vouchers -
-    totals.supplierPayables -
-    totals.loans -
-    totals.taxesPayable;
-  const selectedPeriodEntries = periodEntries.filter((entry) =>
-    businessLedgerEntryMatchesPoolDirection(entry, direction),
-  );
-  const moneyIn = selectedPeriodEntries.reduce(
-    (total, entry) =>
-      total +
-      (entry.ledgerType === "opening_balance"
-        ? 0
-        : Math.max(0, businessLedgerPoolEffect(entry))),
-    0,
-  );
-  const moneyOut = selectedPeriodEntries.reduce(
-    (total, entry) =>
-      total +
-      (entry.ledgerType === "opening_balance"
-        ? 0
-        : Math.max(0, -businessLedgerPoolEffect(entry))),
-    0,
-  );
-  return {
-    ...data,
-    ...totals,
-    openingBalance,
-    moneyIn,
-    moneyOut,
-    netCashMovement: moneyIn - moneyOut,
-    currentBalance,
-    netBusinessPosition,
-  };
+/**
+ * The figures of the ledger page for a period. Money at the start + in − out +
+ * short or over is always the money at the end; balances are at the end date.
+ */
+export function businessLedgerSummary(books, { from, to }, today) {
+  const end = to || today;
+  const flow = moneyBetween(books.entries, { from, to: end });
+  const before = books.entries.filter((entry) => !entry.moneyDate || entry.moneyDate <= end);
+  const sum = (field) => money(before.reduce((total, entry) => total + entry.accountingEffects[field], 0));
+  const stock = stockValueOn(books, end);
+  const bank = money(businessLedgerAccountBalance(before, "bank"));
+  const other = money(businessLedgerAccountBalance(before, "unassigned"));
+  const totals = Object.fromEntries(["customerReceivables", "customerDeposits", "supplierPayables", "supplierAdvances", "equipment", "vouchers", "loans", "taxesPayable"].map((field) => [field, sum(field)]));
+  const position =
+    stock == null
+      ? null
+      : money(flow.end + bank + other + stock + totals.customerReceivables + totals.supplierAdvances + totals.equipment - totals.customerDeposits - totals.vouchers - totals.supplierPayables - totals.loans - totals.taxesPayable);
+  return { ...totals, flow, bank, stock, position, profit: profitOf(entriesBetween(books.entries, { from, to: end })) };
 }

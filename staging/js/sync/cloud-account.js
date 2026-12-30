@@ -34,9 +34,9 @@ export async function signInToCloud(email, password) {
     await window._fbImports.signInWithEmailAndPassword(auth(), email, password);
   } catch (error) {
     if (/invalid-credential|wrong-password|user-not-found|invalid-email/.test(error.code))
-      throw new Error("The email or password is not correct");
+      throw new Error("The email or password is not correct", { cause: error });
     if (/operation-not-allowed|configuration-not-found/.test(error.code))
-      throw new Error("Email sign-in is not switched on in Firebase yet. See SECURITY_SETUP.md");
+      throw new Error("Email sign-in is not switched on yet. Ask the person who set up the app", { cause: error });
     throw error;
   }
 }

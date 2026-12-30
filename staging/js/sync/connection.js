@@ -1,16 +1,14 @@
 // Connects to Firebase and listens for remote changes.
 
+import { KEY_LEFT } from "../core/config.js";
 import { separateSharedCloudIds } from "./cloud-ids.js";
 import { prepareCloudAuth } from "./cloud-account.js";
 import { shareLocalSettingsOnce } from "../settings/shared-settings.js";
+import { dbDelete, dbPut } from "../db/store.js";
 import { toast } from "../ui/dom.js";
 import { fbApp, fbReady, setFbApp, setFbDb, setFbReady, setLastSyncError } from "./state.js";
-import {
-  FIREBASE_CONFIG,
-  getFirebaseEnv,
-  getFirebaseEnvConfig,
-  updateFirebaseEnvUI,
-} from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
+import { cloudProject, getFirebaseEnvConfig, updateFirebaseEnvUI } from "./environment.js";
 import { normalizeSyncIds } from "./identity.js";
 import { _notifySyncLocalChange } from "./notify.js";
 import { _reconcileInterruptedSync } from "./progress.js";
@@ -22,23 +20,28 @@ import { setFbStatus, updateSyncDot } from "./status.js";
 import { _onVisibilityChange, startSyncTimers, stopSyncTimers } from "./triggers.js";
 import { _withSyncLock } from "./lock.js";
 import { _migrateLegacySaleStockMoves } from "./legacy-sales.js";
+import { restoreMissingCustomers } from "../customers/restore-missing.js";
 import { _backfillStableForeignIds } from "./apply-remote.js";
 import { forcePushToFirebase } from "./push.js";
 import { queueUnsentRecords } from "./queue.js";
 import { catchUp, stopLive } from "./live.js";
 import { cloudLimitUntil } from "./usage.js";
 import { waitForAppDb } from "../app/bootstrap.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 export async function initFirebase() {
   try {
     updateFirebaseEnvUI();
     _notifySyncLocalChange("init");
-    // Development never talks to the cloud - it runs entirely on its own
-    // local database (see initDB()). This is the single choke point every
-    // caller (startup, reconnect, sync debug, env switch) goes through.
-    if (getFirebaseEnv() === "development") {
+    // Development never talks to the cloud, and Staging only to its own project,
+    // never to that of the live shop. This is the single choke point every
+    // caller (startup, reconnect, sync debug, env switch) goes through. The same
+    // for a phone that the shop was removed from, until it is connected again.
+    const project = cloudProject();
+    if (!project || localStorage.getItem(KEY_LEFT)) {
       await waitForAppDb();
-      await _clearDevelopmentSyncOutbox();
+      if (getFirebaseEnv() === "development") await _clearDevelopmentSyncOutbox();
+      await dbDelete("sync_meta", "cloud_project");
       setFbApp(null);
       setFbDb(null);
       setFbReady(false);
@@ -59,11 +62,13 @@ export async function initFirebase() {
     const apps = getApps();
     setFbApp(
       apps.find((a) => a.name === envCfg.appName) ||
-      initializeApp(FIREBASE_CONFIG, envCfg.appName),
+      initializeApp(project, envCfg.appName),
     );
     setFbDb(envCfg.databaseId
       ? getFirestore(fbApp, envCfg.databaseId)
       : getFirestore(fbApp));
+    // For background sync, which cannot read the app's modules.
+    await dbPut("sync_meta", { key: "cloud_project", projectId: project.projectId, apiKey: project.apiKey });
     await prepareCloudAuth(fbApp);
     setFbReady(true);
 
@@ -95,7 +100,7 @@ export async function initFirebase() {
     await _backfillStableForeignIds();
     await queueUnsentRecords();
     // Downloads what changed since last time, and stays connected for the rest.
-    await catchUp();
+    if (await catchUp()) await restoreMissingCustomers();
     await shareLocalSettingsOnce();
     if (!cloudLimitUntil()) await forcePushToFirebase(true);
   } catch (e) {

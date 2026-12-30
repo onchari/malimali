@@ -169,7 +169,7 @@ export async function _deduplicateItemsUnlocked({
     for (const item of all) {
       const code = String(item.code || "").trim().toLowerCase();
       if (!code) continue;
-      let variant = "";
+      let variant;
       if (item.isShoe) {
         const dedupKey = String(item.dedupKey || "").trim().toLowerCase();
         const dedupPrefix = "shoe:" + code + ":";

@@ -1,5 +1,6 @@
 // The one pop-up form used to add or change a record.
 
+import { askYesNo } from "./ask.js";
 import { escapeHtml } from "../core/format.js";
 import { toast } from "./dom.js";
 import { once } from "./once.js";
@@ -28,23 +29,57 @@ function fieldHtml(field, value) {
   return `<div class="form-field${field.wide ? " is-wide" : ""}"><label class="form-label" for="${id}">${escapeHtml(field.label)}${field.required ? ' <span class="add-required">*</span>' : ""}</label>${input}${field.hint ? `<small class="add-hint">${escapeHtml(field.hint)}</small>` : ""}</div>`;
 }
 
-/** fields: [{ name, label, type, options, required, hint, wide }]. `save(values)` may throw a message. */
-export function showFormSheet({ title, note = "", fields, values = {}, button = "Save", save, remove }) {
-  openForm = { fields, save, remove };
+/** `cancel` runs when the form is closed without saving.
+ * fields: [{ name, label, type, options, required, hint, wide }]. `save(values)` may throw a message. */
+export function showFormSheet({ title, note = "", fields, values = {}, button = "Save", save, remove, cancel }) {
+  openForm?.cancel?.();
+  openForm = { fields, save, remove, cancel };
   const sheet = document.getElementById("form-sheet");
   document.getElementById("form-sheet-title").textContent = title;
   document.getElementById("form-sheet-body").innerHTML = `${note ? `<p class="page-desc">${escapeHtml(note)}</p>` : ""}
-    <form class="form-grid" onsubmit="event.preventDefault(); submitFormSheet()" novalidate>${fields.map((field) => fieldHtml(field, values[field.name])).join("")}
+    <form class="form-grid" data-submit="event.preventDefault(); submitFormSheet()" novalidate>${fields.map((field) => fieldHtml(field, values[field.name])).join("")}
       <p class="form-error" id="form-sheet-error" role="alert" hidden></p>
-      <div class="form-actions">${remove ? '<button type="button" class="btn btn-danger" onclick="removeFromFormSheet()">Delete</button>' : ""}
-        <button type="button" class="btn" onclick="closeFormSheet()">Cancel</button>
+      <div class="form-actions">${remove ? '<button type="button" class="btn btn-danger" data-click="removeFromFormSheet()">Delete</button>' : ""}
+        <button type="button" class="btn" data-click="closeFormSheet()">Cancel</button>
         <button type="submit" class="btn btn-filled">${escapeHtml(button)}</button></div></form>`;
   sheet.classList.add("open");
   document.querySelector("#form-sheet-body :is(input, select, textarea):not(:disabled)")?.focus();
 }
 
-function closeFormSheet() {
+/** Ask someone to type `word` before something that cannot be undone. Resolves true or false. */
+export function confirmByTyping({ title, note, word, button }) {
+  return new Promise((resolve) =>
+    showFormSheet({
+      title,
+      note,
+      button,
+      fields: [{ name: "word", label: `Type ${word} to go on`, required: true, wide: true }],
+      async save({ word: typed }) {
+        if (typed.toUpperCase() !== word) throw new Error(`Type ${word} exactly, or choose Cancel`);
+        resolve(true);
+      },
+      cancel: () => resolve(false),
+    }),
+  );
+}
+
+/** Ask for one short text, or null when it is cancelled. */
+export function askText({ title, label, value = "", note = "", button = "Save", required = true, type = "text" }) {
+  return new Promise((resolve) =>
+    showFormSheet({
+      title,
+      note,
+      button,
+      fields: [{ name: "text", label, value, required, type, wide: true }],
+      save: async ({ text }) => resolve(text),
+      cancel: () => resolve(null),
+    }),
+  );
+}
+
+function closeFormSheet(saved = false) {
   document.getElementById("form-sheet").classList.remove("open");
+  if (!saved) openForm?.cancel?.();
   openForm = null;
 }
 
@@ -57,9 +92,11 @@ function formProblem(message, field) {
   input?.focus();
 }
 
-const submitFormSheet = once(async function () {
-  if (!openForm) return;
-  const { fields, save } = openForm;
+async function submitFormSheet() {
+  // Each form is saved once, but saving one may open another and wait for it.
+  if (!openForm || openForm.saving) return;
+  const form = openForm;
+  const { fields, save } = form;
   document.getElementById("form-sheet-error").hidden = true;
   const values = {};
   for (const field of fields) {
@@ -75,20 +112,25 @@ const submitFormSheet = once(async function () {
       values[field.name] = raw === "" ? null : Number(raw);
     } else values[field.name] = raw;
   }
+  form.saving = true;
   try {
     await save(values);
-    closeFormSheet();
+    // Saving may have opened the next form, which stays.
+    if (openForm === form) closeFormSheet(true);
   } catch (error) {
     console.error("[form]", error);
-    formProblem(error.message || "Could not save");
+    if (openForm === form) formProblem(error.message || "Could not save");
+    else toast(error.message || "Could not save", "err");
+  } finally {
+    form.saving = false;
   }
-});
+}
 
 const removeFromFormSheet = once(async function () {
-  if (!openForm?.remove || !confirm("Delete this? It cannot be undone.")) return;
+  if (!openForm?.remove || !(await askYesNo("Delete this? It cannot be undone."))) return;
   try {
     await openForm.remove();
-    closeFormSheet();
+    closeFormSheet(true);
     toast("Deleted", "ok");
   } catch (error) {
     formProblem(error.message);

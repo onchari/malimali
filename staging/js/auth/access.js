@@ -18,11 +18,24 @@ export const PERMISSION_NAMES = {
   purchases: "Suppliers and purchases",
   money: "Finances, expenses and reports",
   customers: "Customer accounts",
+  seeCost: "See buying prices and profit",
 };
 export const DEFAULT_PERMISSIONS = Object.freeze({
   clerk: ["sell", "addStock"],
   user: Object.keys(PERMISSION_NAMES),
 });
+// Permissions that saved lists from before version 2.4 say nothing about.
+const NEW_PERMISSIONS = ["seeCost"];
+
+/** Saved lists as they are used: a permission they never heard of keeps its default. */
+export function completePermissions(saved) {
+  const lists = { ...DEFAULT_PERMISSIONS };
+  for (const role of Object.keys(DEFAULT_PERMISSIONS))
+    if (saved?.[role])
+      lists[role] = [...saved[role], ...DEFAULT_PERMISSIONS[role].filter((name) => NEW_PERMISSIONS.includes(name) && !(saved.known || []).includes(name))];
+  return lists;
+}
+
 let permissionsByRole = DEFAULT_PERMISSIONS;
 export function setPermissions(value) {
   permissionsByRole = value;

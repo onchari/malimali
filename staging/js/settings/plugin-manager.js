@@ -1,11 +1,13 @@
 // Installs, loads and removes bundled plugins.
 
+import { askYesNo } from "../ui/ask.js";
 import { KEY_INSTALLED_PLUGINS } from "../core/config.js";
 import { toast } from "../ui/dom.js";
 import { showPage } from "../ui/navigation.js";
 import { toggleNotifPanel } from "../ui/notifications.js";
 import { updateSyncDot } from "../sync/status.js";
 import { showSettingsTab } from "./tabs.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 const BUNDLED_PLUGIN_CATALOG = Object.freeze([
   Object.freeze({
@@ -222,7 +224,7 @@ async function toggleBundledPlugin(pluginId) {
   const installed = new Set(_readInstalledPluginIds());
   const shouldInstall = !installed.has(plugin.id);
   if (!shouldInstall) {
-    const confirmed = confirm(
+    const confirmed = await askYesNo(
       "Uninstall " +
         plugin.name +
         " from this device?\n\nYou can reinstall it later from Settings. The app's sync services and data are not removed.",

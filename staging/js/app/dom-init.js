@@ -2,7 +2,6 @@
 
 import { initCleanNumericInputs } from "../ui/validation.js";
 import { closePhotoLightbox, initPhotoViewers } from "../ui/photo-viewer.js";
-import { initWishlistScreenshotWatch } from "../wishlist/screenshot-import.js";
 import { setLoginReady } from "../auth/session.js";
 import { closeProfileSheet } from "../auth/user-menu.js";
 import { _appDbReady } from "./bootstrap.js";
@@ -10,7 +9,6 @@ import { _appDbReady } from "./bootstrap.js";
 function initializeAppDom() {
   setLoginReady(!!_appDbReady);
   initCleanNumericInputs();
-  initWishlistScreenshotWatch();
   initPhotoViewers();
   const ps = document.getElementById("profile-sheet");
   if (ps)

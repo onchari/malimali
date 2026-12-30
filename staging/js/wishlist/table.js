@@ -32,18 +32,18 @@ export function buildWishTableHtml(rows, wishById) {
     .join("");
   const bulkActions =
     '<div id="wishlist-bulk-actions" class="wishlist-bulk-actions" hidden>' +
-    '<button type="button" id="wishlist-add-selected-btn" class="wish-bulk-btn" onclick="addSelectedItemsToPendingWishlistList()" hidden><i class="fa-solid fa-arrow-right"></i> Add to current list</button>' +
-    '<button type="button" class="wish-bulk-btn wish-bulk-stocked" onclick="markSelectedWishlistItemsStocked()"><i class="fa-solid fa-check"></i> Mark Stocked</button>' +
-    '<button type="button" class="wish-bulk-btn" onclick="moveSelectedWishlistItemsToGeneral()"><i class="fa-solid fa-arrow-left"></i> General List</button>' +
-    '<select id="wishlist-stocked-destination" class="wish-bulk-destination" aria-label="Move stocked items to active list" onchange="if(this.value){moveSelectedStockedItemsToList(this.value);this.value=\'\';}"><option value="">Move stocked to...</option><option value="general">General List</option>' +
+    '<button type="button" id="wishlist-add-selected-btn" class="wish-bulk-btn" data-click="addSelectedItemsToPendingWishlistList()" hidden><i class="fa-solid fa-arrow-right"></i> Add to current list</button>' +
+    '<button type="button" class="wish-bulk-btn wish-bulk-stocked" data-click="markSelectedWishlistItemsStocked()"><i class="fa-solid fa-check"></i> Mark Stocked</button>' +
+    '<button type="button" class="wish-bulk-btn" data-click="moveSelectedWishlistItemsToGeneral()"><i class="fa-solid fa-arrow-left"></i> General List</button>' +
+    '<select id="wishlist-stocked-destination" class="wish-bulk-destination" aria-label="Move stocked items to active list" data-change="moveWithSelect(\'moveSelectedStockedItemsToList\', this)"><option value="">Move stocked to...</option><option value="general">General list</option>' +
     stockedMoveOptions +
     "</select>" +
-    '<button type="button" class="wish-bulk-btn" onclick="editSelectedWishlistItem()"><i class="fa-solid fa-pen"></i> Edit</button>' +
-    '<button type="button" class="wish-bulk-btn" onclick="deleteSelectedWishlistItems()"><i class="fa-solid fa-trash"></i> Delete</button>' +
+    '<button type="button" class="wish-bulk-btn" data-click="editSelectedWishlistItem()"><i class="fa-solid fa-pen"></i> Edit</button>' +
+    '<button type="button" class="wish-bulk-btn" data-click="deleteSelectedWishlistItems()"><i class="fa-solid fa-trash"></i> Delete</button>' +
     "</div>";
   return (
     bulkActions +
-    '<div class="wish-table-wrap"><table class="wish-table"><thead><tr><th scope="col" style="width:8%;"><span class="wish-column-label">Sel.</span><input type="checkbox" id="wish-select-all" aria-label="Select all visible wishlist items" onchange="toggleAllWishlistSelection(this.checked)"></th><th scope="col">Item</th><th scope="col">Supplier</th><th scope="col">Qty</th><th scope="col">Est. amount</th></tr></thead><tbody>' +
+    '<div class="wish-table-wrap"><table class="wish-table"><thead><tr><th scope="col" style="width:8%;"><span class="wish-column-label">Sel.</span><input type="checkbox" id="wish-select-all" aria-label="Select all visible wishlist items" data-change="toggleAllWishlistSelection(this.checked)"></th><th scope="col">Item</th><th scope="col">Supplier</th><th scope="col">Qty</th><th scope="col">Est. amount</th></tr></thead><tbody>' +
     rows
       .map((row) => {
         const wish = wishById.get(row.wishId) || {};
@@ -78,7 +78,7 @@ export function buildWishTableHtml(rows, wishById) {
           (stocked ? " is-stocked" : "") +
           '" data-wish-id="' +
           row.wishId +
-          '" onclick="openWishlistDetail(' +
+          '" data-click="openWishlistDetail(' +
           row.wishId +
           ')">' +
           '<td class="wish-table-check-cell"><input type="checkbox" class="wish-select-item" value="' +
@@ -87,7 +87,7 @@ export function buildWishTableHtml(rows, wishById) {
           escapeHtml(itemName) +
           '"' +
           (isSelected ? " checked" : "") +
-          ' onchange="event.stopPropagation();updateWishlistSelection()"></td>' +
+          ' data-change="event.stopPropagation();updateWishlistSelection()"></td>' +
           '<td class="wish-table-name"><div class="wish-table-name-main">' +
           escapeHtml(itemName) +
           "</div>" +

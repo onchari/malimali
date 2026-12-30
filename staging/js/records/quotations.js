@@ -1,6 +1,8 @@
 // Quotations and held orders: both keep a list of products until they are sold.
 
-import { escapeHtml, fmt, fmtTime, money, todayDateStr } from "../core/format.js";
+import { askYesNo } from "../ui/ask.js";
+import { escapeHtml, fmt, fmtTime, money, todayDateStr, jsArg } from "../core/format.js";
+import { dbAll } from "../db/store.js";
 import { toast } from "../ui/dom.js";
 import { once } from "../ui/once.js";
 import { renderDataTable, tableDate } from "../ui/data-table.js";
@@ -11,15 +13,33 @@ import { businessDetails, taxInside } from "../settings/business.js";
 import { payHereLine } from "../sales/receipt.js";
 import { fillCart } from "../sales/cart.js";
 import { deleteRecord, getRecord, listRecords, newReference, saveRecord } from "./store.js";
+import { clearDraft } from "./drafts.js";
 import { checkedLines, linesTotal, startLineEditor } from "./line-editor.js";
 import { docLinesTable, docTotals, statusBadge } from "./purchases.js";
 import { openModule, showModule } from "./pages.js";
 
-const QUOTE_STATUS = { open: ["Open", "info"], accepted: ["Accepted", "success"], declined: ["Declined", ""], sold: ["Sold", "success"], expired: ["Expired", "warning"] };
-const quoteState = (quote) => (quote.status === "open" && quote.validUntil && quote.validUntil < todayDateStr() ? "expired" : quote.status);
+const QUOTE_STATUS = { open: ["Open", "info"], accepted: ["Accepted", "success"], declined: ["Declined", ""], sold: ["Sold", "success"], expired: ["Expired", "warning"], voided: ["Sale voided", "warning"] };
+
+// "Sold" is written on the quotation once. Whether it still holds follows from
+// its sales, so voiding the sale needs no second change that could clash.
+let soldLinks = new Set();
+async function loadSoldLinks() {
+  soldLinks = new Set((await dbAll("sales")).filter((sale) => !sale.refundOf).flatMap((sale) => [sale.quotationId, sale.receiptId]));
+  soldLinks.delete(undefined);
+}
+const hasSale = (quote) => soldLinks.has(quote.id) || soldLinks.has(quote.receiptId);
+
+/** True while a sale made from this quotation still exists. */
+export async function quoteWasSold(id) {
+  await loadSoldLinks();
+  return hasSale((await getRecord(id)) || { id });
+}
+
+const quoteState = (quote) => (quote.status === "sold" ? (hasSale(quote) ? "sold" : "voided") : quote.status === "open" && quote.validUntil && quote.validUntil < todayDateStr() ? "expired" : quote.status);
 const quoteTotal = (quote) => money(linesTotal(quote.lines) - (quote.discount || 0) + (quote.delivery || 0));
 
 export async function renderQuotations(box) {
+  await loadSoldLinks();
   renderDataTable(box, "quotation", {
     title: "Quotations",
     rows: await listRecords("quotation"),
@@ -46,7 +66,7 @@ export async function renderQuotationForm(box, param) {
   const inTwoWeeks = new Date(Date.parse(todayDateStr() + "T12:00:00Z") + 14 * 86400000).toISOString().slice(0, 10);
   box.innerHTML = `<div class="doc-form" data-quote="${param && param !== "draft" ? escapeHtml(param) : ""}">
     <section class="card form-grid">
-      <div class="form-field"><label class="form-label" for="qt-customer">Customer</label><select id="qt-customer" onchange="document.getElementById('qt-new').hidden = this.value !== 'new'"><option value="">Walk-in customer</option><option value="new">+ New customer</option>${customers
+      <div class="form-field"><label class="form-label" for="qt-customer">Customer</label><select id="qt-customer" data-change="showNewQuoteCustomer(this.value)"><option value="">Walk-in customer</option><option value="new">+ New customer</option>${customers
         .map((customer) => `<option value="${escapeHtml(customer.customerId)}"${quote?.customerId === customer.customerId ? " selected" : ""}>${escapeHtml(customer.name)}</option>`)
         .join("")}</select></div>
       <div class="form-field"><label class="form-label" for="qt-valid">Valid until</label><input id="qt-valid" type="date" value="${quote?.validUntil || inTwoWeeks}" /></div>
@@ -54,11 +74,11 @@ export async function renderQuotationForm(box, param) {
     </section>
     <section class="card"><h2 class="card-title">Products</h2><div id="qt-lines"></div></section>
     <section class="card form-grid">
-      <div class="form-field"><label class="form-label" for="qt-discount">Discount</label><input id="qt-discount" type="number" min="0" step="0.01" inputmode="decimal" value="${quote?.discount || ""}" oninput="updateQuoteTotal()" /></div>
-      <div class="form-field"><label class="form-label" for="qt-delivery">Delivery</label><input id="qt-delivery" type="number" min="0" step="0.01" inputmode="decimal" value="${quote?.delivery || ""}" oninput="updateQuoteTotal()" /></div>
+      <div class="form-field"><label class="form-label" for="qt-discount">Discount</label><input id="qt-discount" type="number" min="0" step="0.01" inputmode="decimal" value="${quote?.discount || ""}" data-input="updateQuoteTotal()" /></div>
+      <div class="form-field"><label class="form-label" for="qt-delivery">Delivery</label><input id="qt-delivery" type="number" min="0" step="0.01" inputmode="decimal" value="${quote?.delivery || ""}" data-input="updateQuoteTotal()" /></div>
       <div class="form-field is-wide"><label class="form-label" for="qt-note">Notes for the customer</label><textarea id="qt-note" rows="2" maxlength="300">${escapeHtml(quote?.note || "")}</textarea></div>
       <div class="doc-total is-wide"><span>Total</span><strong id="qt-total"></strong></div>
-      <div class="form-actions is-wide"><button type="button" class="btn btn-filled" onclick="saveQuotation()">Save quotation</button></div>
+      <div class="form-actions is-wide"><button type="button" class="btn btn-filled" data-click="saveQuotation()">Save quotation</button></div>
     </section></div>`;
   await startLineEditor({
     box: document.getElementById("qt-lines"),
@@ -101,6 +121,7 @@ const saveQuotation = once(async function () {
     };
     if (!id) Object.assign(values, { ref: newReference("QT"), date: todayDateStr(), status: "open" });
     const saved = await saveRecord("quotation", values, id);
+    clearDraft();
     toast("Quotation " + saved.ref + " saved", "ok");
     await openModule("quotation", saved.id);
   } catch (error) {
@@ -111,14 +132,15 @@ const saveQuotation = once(async function () {
 export async function renderQuotation(box, id) {
   const quote = await getRecord(id);
   if (!quote) return openModule("quotations");
+  await loadSoldLinks();
   const state = quoteState(quote);
-  const button = (label, call, style = "") => `<button type="button" class="btn ${style}" onclick="${call}">${label}</button>`;
-  const key = escapeHtml(id);
+  const button = (label, call, style = "") => `<button type="button" class="btn ${style}" data-click="${call}">${label}</button>`;
+  const key = jsArg(id);
   box.innerHTML = `<div class="doc-actions">
-      ${state === "sold" ? "" : button("Sell now", `sellQuotation('${key}')`, "btn-filled")}
-      ${state === "open" || state === "expired" ? button("Mark accepted", `setQuotation('${key}', 'accepted')`) + button("Declined", `setQuotation('${key}', 'declined')`) : ""}
-      ${button("Send on WhatsApp", `shareQuotation('${key}')`)}${button("Print", `printQuotation('${key}')`)}
-      ${state === "sold" ? "" : button("Change", `openModule('new-quotation', '${key}')`) + button("Delete", `deleteQuotation('${key}')`, "btn-danger")}</div>
+      ${state === "sold" ? "" : button("Sell now", `sellQuotation(${key})`, "btn-filled")}
+      ${state === "open" || state === "expired" ? button("Mark accepted", `setQuotation(${key}, 'accepted')`) + button("Declined", `setQuotation(${key}, 'declined')`) : ""}
+      ${button("Send on WhatsApp", `shareQuotation(${key})`)}${button("Print", `printQuotation(${key})`)}
+      ${quote.status === "sold" ? "" : button("Change", `openModule('new-quotation', ${key})`) + button("Delete", `deleteQuotation(${key})`, "btn-danger")}</div>
     <section class="card">${quotePaper(quote)}</section>`;
 }
 
@@ -145,12 +167,15 @@ export async function renderHeldOrders(box) {
       { key: "by", label: "Held by", value: (row) => row.createdBy },
       { key: "total", label: "Total", type: "money", total: true, value: (row) => row.total },
     ],
-    actions: (row) => `<button type="button" class="btn btn-tonal" onclick="resumeHeldOrder('${escapeHtml(row.id)}')">Continue</button><button type="button" class="icon-btn" onclick="deleteHeldOrder('${escapeHtml(row.id)}')" aria-label="Delete ${escapeHtml(row.name)}"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>`,
+    actions: (row) => `<button type="button" class="btn btn-tonal" data-click="resumeHeldOrder(${jsArg(row.id)})">Continue</button><button type="button" class="icon-btn" data-click="deleteHeldOrder(${jsArg(row.id)})" aria-label="Delete ${escapeHtml(row.name)}"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>`,
     empty: { icon: "pause", title: "No held orders", note: "Choose Hold in the cart to serve someone else first." },
   });
 }
 
 Object.assign(window, {
+  showNewQuoteCustomer(choice) {
+    document.getElementById("qt-new").hidden = choice !== "new";
+  },
   updateQuoteTotal,
   saveQuotation,
   openQuotation: (id) => openModule("quotation", id),
@@ -168,7 +193,7 @@ Object.assign(window, {
     await showModule();
   },
   async deleteQuotation(id) {
-    if (!requirePermission("sell") || !confirm("Delete this quotation?")) return;
+    if (!requirePermission("sell") || !(await askYesNo("Delete this quotation?"))) return;
     await deleteRecord(id);
     toast("Quotation deleted", "ok");
     openModule("quotations");
@@ -200,7 +225,7 @@ Object.assign(window, {
     }
   }),
   async deleteHeldOrder(id) {
-    if (!requirePermission("sell") || !confirm("Delete this held order?")) return;
+    if (!requirePermission("sell") || !(await askYesNo("Delete this held order?"))) return;
     await deleteRecord(id);
     await showModule();
   },

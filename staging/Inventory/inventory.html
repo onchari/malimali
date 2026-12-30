@@ -3,19 +3,19 @@
 <!-- ==============================================================
      PAGE: INVENTORY
      ============================================================== -->
-    <div class="page" id="page-inventory">
-      <header class="page-head">
+    <div role="main" class="page" id="page-inventory">
+      <div class="page-head">
         <div>
           <h1 class="page-title">Inventory</h1>
           <p class="page-desc" id="inventory-sub">Products, quantities and prices.</p>
         </div>
-        <button type="button" class="btn" onclick="openPhotoImport()" aria-label="Scan to add">
-          <i class="fa-solid fa-camera" aria-hidden="true"></i> <span class="wide-only">Scan to add</span>
+        <button type="button" class="btn" data-click="openPhotoImport()">
+          <i class="fa-solid fa-camera" aria-hidden="true"></i> <span>Scan to add</span>
         </button>
-        <button type="button" class="btn btn-filled" onclick="cancelEdit(); showInventoryTab('add')">
+        <button type="button" class="btn btn-filled" data-click="cancelEdit(); showInventoryTab('add')">
           <i class="fa-solid fa-plus" aria-hidden="true"></i> Add item
         </button>
-      </header>
+      </div>
       <div class="ops-tabs inventory-section-tabs" role="tablist" aria-label="Inventory sections">
         <button
           class="ops-tab active"
@@ -23,7 +23,7 @@
           type="button"
           role="tab"
           aria-selected="true"
-          onclick="showInventoryTab('stock')"
+          data-click="showInventoryTab('stock')"
         >
           <i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Stock
         </button>
@@ -33,7 +33,7 @@
           type="button"
           role="tab"
           aria-selected="false"
-          onclick="showInventoryTab('stock-control')"
+          data-click="showInventoryTab('stock-control')"
         >
           <i class="fa-solid fa-display" aria-hidden="true"></i> Needs attention
         </button>
@@ -43,7 +43,7 @@
           type="button"
           role="tab"
           aria-selected="false"
-          onclick="showInventoryTab('wishlist')"
+          data-click="showInventoryTab('wishlist')"
         >
           <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Wishlist
         </button>
@@ -79,11 +79,11 @@
           "
         >
           <div>
-            <div class="sheet-title">Out of Stock</div>
+            <div class="sheet-title">Out of stock</div>
             <div class="sheet-code">Items that need restocking</div>
           </div>
           <button
-            onclick="closeStockMonitor()"
+            data-click="closeStockMonitor()"
             class="stock-icon-btn"
             title="Close"
           >
@@ -111,20 +111,20 @@
         <summary>Purchase budget <span id="purchase-budget-status" class="purchase-budget-status"></span></summary>
         <p id="purchase-budget-sub"></p>
         <div class="purchase-budget-head-actions">
-          <select id="purchase-budget-select" class="wish-filter-input" aria-label="Purchase list" onchange="selectPurchaseBudget(this.value)"></select>
+          <select id="purchase-budget-select" class="wish-filter-input" aria-label="Purchase list" data-change="selectPurchaseBudget(this.value)"></select>
         </div>
         <div id="purchase-budget-metrics" class="purchase-budget-metrics"></div>
         <div id="purchase-budget-warning" class="purchase-budget-warning" hidden></div>
         <div id="purchase-list-items" class="purchase-list-items"></div>
         <div class="purchase-list-actions">
-          <button type="button" onclick="togglePurchaseWishlistChooser()">Add wishlist items</button>
-          <button type="button" onclick="completePurchaseList()">Mark list complete</button>
-          <button type="button" onclick="emptyPurchaseList()">Return items to wishlist</button>
-          <button type="button" class="is-danger" onclick="recyclePurchaseList()">Discard list</button>
+          <button type="button" data-click="togglePurchaseWishlistChooser()">Add wishlist items</button>
+          <button type="button" data-click="completePurchaseList()">Mark list complete</button>
+          <button type="button" data-click="emptyPurchaseList()">Return items to wishlist</button>
+          <button type="button" class="is-danger" data-click="recyclePurchaseList()">Discard list</button>
         </div>
         <div id="purchase-wishlist-chooser" class="purchase-list-add-wishlist" hidden>
           <div id="purchase-wishlist-chooser-list"></div>
-          <button type="button" class="purchase-budget-save" onclick="assignSelectedWishlistItems()">Add selected</button>
+          <button type="button" class="purchase-budget-save" data-click="assignSelectedWishlistItems()">Add selected</button>
         </div>
         <div class="purchase-budget-form">
           <strong>New budget</strong>
@@ -134,7 +134,7 @@
             <input id="budget-start-date" class="add-input" type="date" aria-label="Start date" />
             <input id="budget-end-date" class="add-input" type="date" aria-label="End date" />
           </div>
-          <button type="button" class="purchase-budget-save" onclick="savePurchaseBudget()">Save budget</button>
+          <button type="button" class="purchase-budget-save" data-click="savePurchaseBudget()">Save budget</button>
         </div>
         <div id="purchase-list-history" class="purchase-list-history"></div>
       </details>
@@ -202,14 +202,14 @@
               <button
                 type="button"
                 class="wish-back-btn"
-                onclick="cancelWishlistEdit()"
+                data-click="cancelWishlistEdit()"
               >
                 <i class="fa-solid fa-arrow-left"></i> Back to list
               </button>
               <button
                 type="button"
                 class="wish-save-btn"
-                onclick="saveWishlistItem()"
+                data-click="saveWishlistItem()"
               >
                 <i class="fa-solid fa-floppy-disk"></i> Save to wishlist
               </button>
@@ -251,7 +251,7 @@
           >
           <label
             ><input type="radio" name="wish-share-scope" value="not-stocked" />
-            Not Yet Stocked only</label
+            Not yet stocked only</label
           >
         </fieldset>
         <label class="wish-share-price-option"
@@ -288,7 +288,7 @@
           <button
             type="button"
             class="stock-icon-btn"
-            onclick="closeWishlistBulkEdit()"
+            data-click="closeWishlistBulkEdit()"
             aria-label="Close bulk edit"
             title="Close"
           >
@@ -383,14 +383,14 @@
           <button
             type="button"
             class="wish-detail-btn"
-            onclick="closeWishlistBulkEdit()"
+            data-click="closeWishlistBulkEdit()"
           >
             Cancel
           </button>
           <button
             type="button"
             class="wish-detail-btn save"
-            onclick="saveWishlistBulkEdit()"
+            data-click="saveWishlistBulkEdit()"
           >
             <i class="fa-solid fa-floppy-disk"></i> Apply changes
           </button>
@@ -469,7 +469,7 @@
                 type="button"
                 id="add-photo-placeholder"
                 class="add-photo-ph"
-                onclick="triggerAddPhotoUpload()"
+                data-click="triggerAddPhotoUpload()"
                 aria-label="Add item photo"
                 title="Add item photo"
               >
@@ -481,7 +481,7 @@
               <button
                 type="button"
                 id="add-photo-remove"
-                onclick="removeAddPhoto(event)"
+                data-click="removeAddPhoto(event)"
                 class="add-photo-remove"
                 style="display: none"
                 aria-label="Remove item photo"
@@ -494,7 +494,7 @@
               <div class="add-mode-row">
                 <div id="item-mode-toggle" class="add-mode-bar record-mode">
                   <div class="mode-opt mode-opt-active" id="mode-opt-record">
-                    <i class="fa-solid fa-file-lines"></i> Record Only
+                    <i class="fa-solid fa-file-lines"></i> Record only
                   </div>
                   <label
                     class="ios-toggle"
@@ -504,7 +504,7 @@
                     <input
                       type="checkbox"
                       id="mode-toggle-input"
-                      onchange="setItemMode(!this.checked)"
+                      data-change="setItemMode(!this.checked)"
                     />
                     <span class="ios-toggle-track"
                       ><span class="ios-toggle-on-label">ON</span></span
@@ -512,7 +512,7 @@
                     <span class="ios-toggle-thumb"></span>
                   </label>
                   <div class="mode-opt" id="mode-opt-track">
-                    <i class="fa-solid fa-boxes-stacked"></i> Track Stock
+                    <i class="fa-solid fa-boxes-stacked"></i> Track stock
                   </div>
                 </div>
                 <div
@@ -558,7 +558,7 @@
                   autocomplete="off"
                   spellcheck="false"
                   style="text-transform: none"
-                  oninput="onCodeInput()"
+                  data-input="onCodeInput()"
                   required
                 />
                 <div class="add-field" id="code-match-field">
@@ -651,7 +651,7 @@
                       type="checkbox"
                       id="shoe-mode-toggle"
                       aria-label="Use per-size entry"
-                      onchange="setShoeMode(this.checked ? 'persize' : 'shared')"
+                      data-change="setShoeSizePrices(this.checked)"
                     />
                     <span class="shoe-mode-switch-track" aria-hidden="true">
                       <span></span>
@@ -666,7 +666,7 @@
                 <form
                   id="shoe-stock-form"
                   class="shoe-stock-form"
-                  onsubmit="return false;"
+                  data-submit=""
                 >
                   <div id="shoe-shared-wrap">
                     <div class="shoe-form-grid">
@@ -734,7 +734,7 @@
                   min="0"
                   inputmode="numeric"
                   aria-label="Quantity in stock"
-                  oninput="updateProfitPreview()"
+                  data-input="updateProfitPreview()"
                   required
                 />
               </div>
@@ -761,7 +761,7 @@
                   placeholder="0"
                   inputmode="decimal"
                   aria-label="Buy price"
-                  oninput="updateProfitPreview()"
+                  data-input="updateProfitPreview()"
                 />
                 <span id="bp-cur" style="display: none">KES</span>
               </div>
@@ -776,7 +776,7 @@
                   placeholder="0"
                   inputmode="decimal"
                   aria-label="Maximum sell price"
-                  oninput="updateProfitPreview()"
+                  data-input="updateProfitPreview()"
                 />
                 <span id="sp-cur" style="display: none">KES</span>
               </div>
@@ -791,7 +791,7 @@
                   placeholder="Optional"
                   inputmode="decimal"
                   aria-label="Minimum sell price"
-                  oninput="updateProfitPreview()"
+                  data-input="updateProfitPreview()"
                 />
               </div>
             </div>
@@ -830,15 +830,15 @@
               type="button"
               class="add-save-btn"
               id="save-btn"
-              onclick="saveItem(true)"
+              data-click="saveItem(true)"
             >
-              <i class="fa-solid fa-check"></i> Save &amp; Add New
+              <i class="fa-solid fa-check"></i> Save &amp; add new
             </button>
             <button
               type="button"
               class="btn"
               id="save-only-btn"
-              onclick="saveItem(false)"
+              data-click="saveItem(false)"
             >
               Save
             </button>
@@ -846,7 +846,7 @@
               type="button"
               class="btn btn-text"
               id="add-cancel-btn"
-              onclick="cancelEdit()"
+              data-click="cancelEdit()"
             >
               Cancel
             </button>
@@ -866,12 +866,12 @@
       <div class="sheet wish-detail-sheet">
         <div class="wish-detail-header">
           <div class="wish-detail-header-title">
-            <i class="fa-regular fa-file-lines"></i><span>Item Details</span>
+            <i class="fa-regular fa-file-lines"></i><span>Item details</span>
           </div>
           <button
             type="button"
             class="wish-detail-close"
-            onclick="closeWishlistDetail()"
+            data-click="closeWishlistDetail()"
             aria-label="Close"
             title="Close"
           >
@@ -913,14 +913,14 @@
             <button
               type="button"
               class="wish-detail-btn edit-action"
-              onclick="wishlistDetailEdit()"
+              data-click="wishlistDetailEdit()"
             >
               <i class="fa-solid fa-pen"></i> Edit
             </button>
             <button
               type="button"
               class="wish-detail-btn close-action"
-              onclick="closeWishlistDetail()"
+              data-click="closeWishlistDetail()"
             >
               <i class="fa-solid fa-xmark"></i> Close
             </button>
@@ -936,15 +936,15 @@
      Top: 400px photo area (pannable with touch, pinch-to-zoom).
      Bottom: prices, stock counts, restock, edit, delete, and return.
      ============================================================== -->
-    <div class="page app-detail-page" id="detail-sheet">
-      <header class="page-head">
-        <button type="button" class="icon-btn" onclick="closeSheet()" aria-label="Back"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>
+    <div role="main" class="page app-detail-page" id="detail-sheet">
+      <div class="page-head">
+        <button type="button" class="icon-btn" data-click="closeSheet()" aria-label="Back"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>
         <div>
           <h1 class="page-title" id="sh-title"></h1>
           <p class="page-desc"><span id="sh-code-large"></span> · <span id="sh-type"></span> <span id="sh-incomplete-badge" class="tag tag-amber" style="display: none">Incomplete</span></p>
         </div>
-        <button type="button" class="btn btn-edit" onclick="editItem()"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
-      </header>
+        <button type="button" class="btn btn-edit" data-click="editItem()"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
+      </div>
       <div class="detail-layout">
         <div class="card detail-photo">
           <div id="sh-photo-area-inner" class="detail-photo-hero">
@@ -954,24 +954,24 @@
             <p class="photo-pan-hint" id="sh-photo-pan-hint" style="display: none">Tap to enlarge</p>
             <div id="sh-photo-fallback" class="detail-photo-none"><span id="sh-icon"></span></div>
           </div>
-          <button type="button" id="sh-photo-btn" class="btn btn-block" onclick="triggerSheetPhotoUpload(event)">Add photo</button>
+          <button type="button" id="sh-photo-btn" class="btn btn-block" data-click="triggerSheetPhotoUpload(event)">Add photo</button>
         </div>
         <div class="detail-info">
           <div id="sh-out-badge" class="detail-out" style="display: none"><i class="fa-solid fa-box-open" aria-hidden="true"></i> Out of stock. Restock it to sell again.</div>
           <div id="sh-shoe-sizes" class="card" style="display: none"></div>
           <div id="sh-selected-size-bar" class="detail-size-bar" style="display: none"></div>
           <div id="sh-price-cols" class="stat-grid detail-stats">
-            <div class="stat"><span class="stat-label">Buying</span><span class="stat-value" id="sh-buy"></span></div>
+            <div class="stat cost-only"><span class="stat-label">Buying</span><span class="stat-value" id="sh-buy"></span></div>
             <div class="stat"><span class="stat-label">Selling</span><span class="stat-value" id="sh-sell"></span></div>
             <div class="stat"><span class="stat-label">Stock</span><span class="stat-value" id="sh-qty"></span></div>
             <div class="stat"><span class="stat-label">Sold</span><span class="stat-value" id="sh-sold">0</span></div>
           </div>
           <dl id="sh-more" class="card detail-more" hidden></dl>
-          <button type="button" id="sh-sell-btn" class="detail-sell-btn btn-block" onclick="openSellFromSheet()">Sell</button>
+          <button type="button" id="sh-sell-btn" class="detail-sell-btn btn-block" data-click="openSellFromSheet()">Sell</button>
           <div id="sh-action-row" class="detail-action-row">
-            <button type="button" class="detail-action-btn detail-action-restock" onclick="toggleRestock()"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Restock</button>
-            <button type="button" id="sh-count-btn" class="detail-action-btn detail-action-count" onclick="countItemStock()"><i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Count</button>
-            <button type="button" class="btn-del detail-action-btn" onclick="deleteItem()"><i class="fa-solid fa-trash" aria-hidden="true"></i> Remove</button>
+            <button type="button" class="detail-action-btn detail-action-restock" data-click="toggleRestock()"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Restock</button>
+            <button type="button" id="sh-count-btn" class="detail-action-btn detail-action-count" data-click="countItemStock()"><i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Count</button>
+            <button type="button" class="btn-del detail-action-btn" data-click="deleteItem()"><i class="fa-solid fa-trash" aria-hidden="true"></i> Remove</button>
           </div>
           <!-- Inline restock panel -->
           <div
@@ -1017,14 +1017,14 @@
                 type="button"
                 id="detail-restock-btn"
                 class="btn btn-filled"
-                onclick="confirmRestock()"
+                data-click="confirmRestock()"
               >
                 Restock
               </button>
               <button
                 type="button"
                 class="btn"
-                onclick="toggleRestock()"
+                data-click="toggleRestock()"
               >
                 Cancel
               </button>
@@ -1064,10 +1064,10 @@
             "
           >
             <div class="sheet-title" style="margin: 0">
-              Scan to Add
+              Scan to add
             </div>
             <button
-              onclick="closePhotoImport()"
+              data-click="closePhotoImport()"
               style="
                 width: 30px;
                 height: 30px;
@@ -1097,10 +1097,10 @@
               id="pi-file-input"
               accept="image/*"
               style="display: none"
-              onchange="onPhotoImportFileSelected(this)"
+              data-change="onPhotoImportFileSelected(this)"
             />
             <label for="pi-file-input" class="pi-pick-btn">
-              <i class="fa-solid fa-camera"></i> Take or Choose Photo
+              <i class="fa-solid fa-camera"></i> Take or choose photo
             </label>
             <img
               id="pi-image-preview"
@@ -1145,7 +1145,7 @@
           <div class="pi-preview-header">
             <div>
               <div style="display: flex; align-items: center; gap: 8px">
-                <div class="sheet-title" style="margin: 0">Check & Import</div>
+                <div class="sheet-title" style="margin: 0">Check & import</div>
                 <span class="pi-count-badge" id="pi-count-badge">0 items</span>
               </div>
               <div
@@ -1155,7 +1155,7 @@
               </div>
             </div>
             <button
-              onclick="closePhotoImport()"
+              data-click="closePhotoImport()"
               style="
                 width: 30px;
                 height: 30px;
@@ -1194,14 +1194,14 @@
             <select class="add-select" id="pi-stock-source"></select>
           </div>
           <div class="pi-preview-footer">
-            <button class="pi-add-row-btn" onclick="piAddRow()">
-              <i class="fa-solid fa-plus"></i> Add Row
+            <button class="pi-add-row-btn" data-click="piAddRow()">
+              <i class="fa-solid fa-plus"></i> Add row
             </button>
-            <button class="pi-cancel-btn" onclick="closePhotoImport()">
+            <button class="pi-cancel-btn" data-click="closePhotoImport()">
               Cancel
             </button>
-            <button class="pi-import-btn" onclick="importPhotoItems()">
-              <i class="fa-solid fa-file-import"></i> Import All
+            <button class="pi-import-btn" data-click="importPhotoItems()">
+              <i class="fa-solid fa-file-import"></i> Import all
             </button>
           </div>
         </div>

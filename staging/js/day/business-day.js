@@ -12,11 +12,9 @@ import {
 import { dbAdd, dbAll, dbGet, dbPut } from "../db/store.js";
 import { toast } from "../ui/dom.js";
 import { _historySaleDate } from "../sales/history-range.js";
-import {
-  businessLedgerStockPurchaseSummary,
-  businessLedgerStockRetailValue,
-  businessLedgerStockValue,
-} from "../finance/ledger-model.js";
+import { businessLedgerStockPurchaseSummary, businessLedgerStockRetailValue } from "../finance/ledger-model.js";
+import { loadBooks } from "../finance/books.js";
+import { commit } from "../db/commit.js";
 import { renderDashboard } from "../reports/dashboard.js";
 import {
   _businessDaySalesTotals,
@@ -25,12 +23,9 @@ import {
 } from "./day-totals.js";
 import { updateDayBanner, updateDayLiveStats } from "./day-view.js";
 import { renderDaySessionsList } from "./past-sessions.js";
-import {
-  _getDayRecon,
-  _saveDayRecon,
-  renderDayState,
-} from "./reconciliation.js";
-import { scheduleSync } from "../sync/scheduler.js";
+import { closeMoneyForms, dayProfitText, renderDayState, sinceClosingCount } from "./reconciliation.js";
+import { showUnfinished } from "./close-checks.js";
+import { countSales } from "../sales/sale-values.js";
 
 // Firebase sync engine is provided by Sync_Core_plugin/src/sync-engine.js.
 
@@ -114,15 +109,11 @@ export async function refreshDayTab() {
 // Days open automatically, so the opening stock value is captured on creation.
 async function _openingStockSnapshot() {
   try {
-    const [items, shoeSizes] = await Promise.all([
-      dbAll("items"),
-      dbAll("shoe_sizes"),
-    ]);
-    const stock = businessLedgerStockValue(items, shoeSizes);
+    const books = await loadBooks();
     return {
-      openingStockCost: stock.value,
-      openingStockUnknownCostCount: stock.unknownCostCount,
-      openingStockRetail: businessLedgerStockRetailValue(items, shoeSizes),
+      openingStockCost: books.stockValue,
+      openingStockUnknownCostCount: books.unknownStockCostCount,
+      openingStockRetail: businessLedgerStockRetailValue(books.items, books.sizes),
     };
   } catch (error) {
     // A valuation problem must not stop the shop from trading.
@@ -136,7 +127,7 @@ export function _daySalesFigures(date, allSales) {
   const sales = allSales.filter((sale) => _historySaleDate(sale) === date);
   const totals = _businessDaySalesTotals(sales);
   return {
-    salesCount: sales.length,
+    salesCount: countSales(sales),
     revenue: money(totals.revenue),
     profit: money(totals.profit),
     itemsSold: totals.itemsSold,
@@ -198,7 +189,7 @@ export async function getBusinessDay(dateStr) {
 }
 
 // ── OPEN DAY ─────────────────────────────────────────────────────────
-async function openDay() {
+async function reopenDay() {
   const today = todayDateStr();
   let bday = await getBusinessDay(today);
   if (!bday) bday = await createDayRecord(today);
@@ -237,6 +228,41 @@ async function openDay() {
 }
 
 // ── CLOSE DAY ────────────────────────────────────────────────────────
+/** The line at the top of the close-day page. `margin` is null when it cannot be known. */
+function showVerdict(margin, daySales) {
+  const box = document.getElementById("ds-verdict");
+  if (!box) return;
+  let text = "Quiet day. " + countSales(daySales) + " sales.";
+  let tone = ["var(--surface-container)", "var(--on-surface-variant)"];
+  if (margin === null) text = "Profit margin unavailable because some sales lack cost or price data.";
+  else if (daySales.length) {
+    const percent = parseFloat(margin);
+    if (percent >= 15) {
+      text = (percent >= 30 ? "Excellent! " : "Good day! ") + margin + "% margin.";
+      tone = ["var(--primary-container)", "var(--primary)"];
+    } else if (percent >= 0) {
+      text = "Small margin today: " + margin + "%.";
+      tone = ["var(--warning-container)", "var(--warning)"];
+    } else {
+      text = "Goods were sold for less than they cost. " + margin + "% margin.";
+      tone = ["var(--error-container)", "var(--error)"];
+    }
+  }
+  Object.assign(box.style, { background: tone[0], color: tone[1], border: "1px solid " + tone[1], borderRadius: "var(--radius-md)", padding: "14px 16px", marginBottom: "14px", textAlign: "center", fontSize: "var(--text-lg)", fontWeight: "600" });
+  box.textContent = text.replace("-", "−");
+}
+
+/** How much of the opening stock is gone. */
+function showStockMoved(closingStock) {
+  const opening = activeDay.openingStockCost || 0;
+  const unknown = activeDay.openingStockUnknownCostCount || closingStock.unknownCostCount;
+  const percent = unknown ? null : opening > 0 ? Math.round(((opening - closingStock.value) / opening) * 100) : 0;
+  const bar = document.getElementById("ds-stock-bar");
+  const label = document.getElementById("ds-stock-pct-label");
+  if (bar) bar.style.width = Math.max(0, Math.min(100, percent || 0)) + "%";
+  if (label) label.textContent = percent == null ? "N/A" : percent + "%";
+}
+
 async function closeDay() {
   if (!requirePermission("money")) return;
   const today = todayDateStr();
@@ -258,13 +284,9 @@ async function closeDay() {
   const revenue = totals.revenue;
   const profit = totals.profit;
   const itemsSold = totals.itemsSold;
-  const [items, shoeSizes, finances] = await Promise.all([
-    dbAll("items"),
-    dbAll("shoe_sizes"),
-    dbAll("finances"),
-  ]);
-  const purchases = businessLedgerStockPurchaseSummary(finances, _dayDate);
-  const closingStock = businessLedgerStockValue(items, shoeSizes);
+  const books = await loadBooks();
+  const purchases = businessLedgerStockPurchaseSummary(books.entries, _dayDate);
+  const closingStock = { value: books.stockValue, unknownCostCount: books.unknownStockCostCount };
   const closingStockCost = closingStock.value;
   if (todayDateStr() !== _dayDate) {
     await loadActiveDay();
@@ -282,8 +304,8 @@ async function closeDay() {
   const avgSale =
     totals.unknownRevenue > 0
       ? null
-      : daySales.length > 0
-        ? revenue / daySales.length
+      : countSales(daySales) > 0
+        ? revenue / countSales(daySales)
         : 0;
   const openT = activeDay.opened_at ? fmtTime(activeDay.opened_at) : "?";
   const nowT = new Date().toLocaleTimeString("en-GB", { timeZone: "Africa/Nairobi",
@@ -311,9 +333,9 @@ async function closeDay() {
     "ds-profit",
     _profitLabel(totals, fmt),
   );
-  set("ds-margin", totalsUnavailable ? "N/A" : margin + "%");
+  set("ds-margin", totalsUnavailable ? "N/A" : margin.replace("-", "−") + "%");
   set("ds-avg-sale", avgSale == null ? "N/A" : fmt(avgSale));
-  set("ds-sales", daySales.length);
+  set("ds-sales", countSales(daySales));
   set("ds-items-sold", itemsSold);
   set("ds-custom-price", daySales.filter((s) => s.overridden).length);
   set(
@@ -329,54 +351,8 @@ async function closeDay() {
   set("ds-purchases", purchases.count);
   set("ds-purchases-val", fmt(purchases.value));
 
-  // Stock movement bar
-  const opening = activeDay.openingStockCost || 0;
-  const pct =
-    activeDay.openingStockUnknownCostCount || closingStock.unknownCostCount
-      ? null
-      : opening > 0
-        ? Math.round(((opening - closingStockCost) / opening) * 100)
-        : 0;
-  const bar = document.getElementById("ds-stock-bar");
-  const lbl = document.getElementById("ds-stock-pct-label");
-  if (bar) bar.style.width = Math.max(0, Math.min(100, pct || 0)) + "%";
-  if (lbl) lbl.textContent = pct == null ? "N/A" : pct + "%";
-
-  // Verdict
-  const verdictEl = document.getElementById("ds-verdict");
-  if (verdictEl) {
-    let verdict = totalsUnavailable
-      ? "Profit margin unavailable because some sales lack cost or price data."
-      : "Quiet day. " + daySales.length + " sales.";
-    let vBg = "var(--surface-container)",
-      vColor = "var(--on-surface-variant)";
-    if (!totalsUnavailable && daySales.length > 0) {
-      const m = parseFloat(margin);
-      if (m >= 30) {
-        verdict = "Excellent! " + margin + "% margin.";
-        vBg = "var(--primary-container)";
-        vColor = "var(--primary)";
-      } else if (m >= 15) {
-        verdict = "Good day! " + margin + "% margin.";
-        vBg = "var(--primary-container)";
-        vColor = "var(--primary)";
-      } else {
-        verdict = "Decent. " + margin + "% margin.";
-        vBg = "var(--warning-container)";
-        vColor = "var(--warning)";
-      }
-    }
-    verdictEl.style.cssText =
-      "background:" +
-      vBg +
-      ";color:" +
-      vColor +
-      ";border:1px solid " +
-      vColor +
-      ";border-radius:var(--radius-md);padding:14px 16px;margin-bottom:14px;text-align:center;";
-    verdictEl.innerHTML =
-      '<div style="font-size:var(--text-lg);font-weight:600;">' + verdict + "</div>";
-  }
+  showStockMoved(closingStock);
+  showVerdict(totalsUnavailable ? null : margin, daySales);
 
   // Notes reset
   const notes = document.getElementById("ds-notes");
@@ -387,15 +363,53 @@ async function closeDay() {
   const pauseBtn = document.getElementById("ds-pause-btn");
   if (confirmBtn) {
     confirmBtn.style.display = "block";
-    confirmBtn.textContent = "Confirm Close Day";
+    confirmBtn.textContent = "Confirm close day";
   }
   if (pauseBtn) pauseBtn.style.display = "none";
 
+  const { onSales, afterCosts } = dayProfitText(books, _dayDate);
+  set("ds-profit-net", afterCosts);
+  for (const [id, text] of [["ds-profit", onSales], ["ds-profit-net", afterCosts]]) {
+    const box = document.getElementById(id);
+    box.classList.toggle("green", !/^−/.test(text));
+    box.classList.toggle("is-loss", /^−/.test(text));
+  }
+  await askAboutCount(_dayDate);
+  await showUnfinished();
   document.getElementById("day-summary-sheet").classList.add("open");
 }
 
+/** The money was not counted, or not after the last sale: say so, and ask why it closes anyway. */
+async function askAboutCount(date) {
+  const { counted, since } = await sinceClosingCount(date);
+  const box = document.getElementById("ds-uncounted");
+  const text = !counted
+    ? "The closing money was not counted today."
+    : since != null
+      ? fmt(Math.abs(since)) + (since < 0 ? " went out" : " came in") + " after the money was counted."
+      : "";
+  box.hidden = !text;
+  document.getElementById("ds-uncounted-text").textContent = text;
+  document.getElementById("ds-uncounted-reason").value = "";
+}
+
+window.countBeforeClosing = () => {
+  window.cancelCloseDay();
+  document.getElementById("day-financial-summary")?.setAttribute("open", "");
+  window.dayStartOver();
+};
+
+/** Leave the summary without closing the day. */
+export function cancelCloseDay() {
+  document.getElementById("day-summary-sheet").classList.remove("open");
+  renderDayState();
+}
+window.cancelCloseDay = cancelCloseDay;
+
 // ── CONFIRM CLOSE ────────────────────────────────────────────────────
 export const confirmCloseDay = once(async function () {
+  if (!requirePermission("money")) return;
+  if (activeDay?.status !== "OPEN") return toast("No open day to close", "err");
   const today = todayDateStr();
   if ((activeDay?.businessDate || activeDay?.business_date) !== today) {
     await loadActiveDay();
@@ -406,14 +420,18 @@ export const confirmCloseDay = once(async function () {
   }
   const notes = (document.getElementById("ds-notes") || {}).value || "";
   const _dayDate = activeDay.businessDate || activeDay.business_date;
-  const [items, shoeSizes, finances, sales] = await Promise.all([
-    dbAll("items"),
-    dbAll("shoe_sizes"),
-    dbAll("finances"),
-    dbAll("sales"),
-  ]);
-  const purchases = businessLedgerStockPurchaseSummary(finances, _dayDate);
-  const closingStock = businessLedgerStockValue(items, shoeSizes);
+  // Looked at again: a sale may have come in while the summary was open.
+  const { counted, since } = await sinceClosingCount(_dayDate);
+  const uncounted = !counted || since != null;
+  const reasonBox = document.getElementById("ds-uncounted-reason");
+  const reason = reasonBox.value.trim();
+  if (uncounted && !reason) {
+    if (document.getElementById("ds-uncounted").hidden) await askAboutCount(_dayDate);
+    reasonBox.focus();
+    return toast("Count the money first, or say why the day closes without it", "err");
+  }
+  const books = await loadBooks();
+  const purchases = businessLedgerStockPurchaseSummary(books.entries, _dayDate);
 
   if (todayDateStr() !== _dayDate) {
     await loadActiveDay();
@@ -422,16 +440,30 @@ export const confirmCloseDay = once(async function () {
     toast("The business date changed. Review today's closing details.", "err");
     return;
   }
-  activeDay.status = "CLOSED";
-  activeDay.closed_at = new Date().toISOString();
-  activeDay.notes = notes;
-  Object.assign(activeDay, _daySalesFigures(_dayDate, sales));
-  activeDay.purchasesCount = purchases.count;
-  activeDay.purchaseCost = purchases.value;
-  activeDay.closingStockCost = closingStock.value;
-  activeDay.closingStockUnknownCostCount = closingStock.unknownCostCount;
-
-  await dbPut("business_days", activeDay);
+  try {
+    const day = await commit(["business_days"], async (t) => {
+      // The saved day, not this screen's copy: another phone may have counted.
+      const record = await t.get("business_days", activeDay.id);
+      if (record?.status !== "OPEN") throw new Error("This day was already closed");
+      const closedAt = new Date().toISOString();
+      Object.assign(record, _daySalesFigures(_dayDate, books.sales), {
+        status: "CLOSED",
+        closed_at: closedAt,
+        notes,
+        purchasesCount: purchases.count,
+        purchaseCost: purchases.value,
+        closingStockCost: books.stockValue,
+        closingStockUnknownCostCount: books.unknownStockCostCount,
+        uncountedReason: uncounted ? reason : "",
+      });
+      return t.put("business_days", record);
+    });
+    activeDay = day;
+  } catch (error) {
+    toast("The day was not closed: " + error.message, "err");
+    return;
+  }
+  closeMoneyForms();
   document.getElementById("day-summary-sheet").classList.remove("open");
   clearDayTabLocks();
   updateDayBanner();
@@ -439,25 +471,16 @@ export const confirmCloseDay = once(async function () {
   renderDashboard();
   renderDayState();
   toast("Day closed. You can open it again from Finances.", "ok");
-  scheduleSync();
 });
-
-// cancelCloseDay: handled by day reconciliation flow below
 
 window.closeDay = closeDay;
 
-// ── openDay: existing logic + advance to opening form ────────────
-// Wrap the existing openDay to also advance the state
-const _origOpenDay = openDay;
-openDay = async function () {
-  await _origOpenDay();
-  const today = todayDateStr();
-  const data = _getDayRecon(today);
-  if (!data) {
-    _saveDayRecon(today, { step: "opening_form", date: today });
-  }
-  renderDayState(); // resets the opening form to 0 as part of showing it
-};
+/** Open today again after it was closed, starting with the opening balances. */
+async function openDay() {
+  if (!requirePermission("money")) return;
+  await reopenDay();
+  renderDayState();
+}
 window.openDay = openDay;
 
 // Imported variables are read-only, so other modules change these through setters.

@@ -4,6 +4,8 @@ import { escapeHtml, fmt } from "../core/format.js";
 import { db } from "../db/connection.js";
 import { dbAll, dbGet, dbPut } from "../db/store.js";
 import { toast } from "../ui/dom.js";
+import { askYesNo } from "../ui/ask.js";
+import { requirePermission } from "../auth/access.js";
 import {
   _selectedPurchaseBudgetId,
   setPurchaseProcessing,
@@ -112,12 +114,12 @@ export async function renderPurchaseListItems(budget) {
               wish.id +
               '" type="number" min="0" placeholder="Actual price" aria-label="Actual buying price for ' +
               escapeHtml(wish.name || "item") +
-              '"><button type="button" onclick="beginPurchaseListPurchase(' +
+              '"><button type="button" data-click="beginPurchaseListPurchase(' +
               wish.id +
-              ')">Purchase</button><button type="button" onclick="markPurchaseListItemStocked(' +
+              ')">Purchase</button><button type="button" data-click="markPurchaseListItemStocked(' +
               wish.id +
               ')">Close as stocked</button>') +
-          '<button type="button" onclick="returnPurchaseListItem(' +
+          '<button type="button" data-click="returnPurchaseListItem(' +
           wish.id +
           ')">Return to Wishlist</button>' +
           "</div></div>"
@@ -163,6 +165,7 @@ async function renderPurchaseWishlistChooser() {
 }
 
 async function assignSelectedWishlistItems() {
+  if (!requirePermission("purchases")) return;
   const budget = await getActivePurchaseBudget();
   if (!budget) return toast("Select a purchase list first", "info");
   const selected = Array.from(
@@ -197,6 +200,7 @@ async function updatePurchaseListItem(wishId, changes) {
 }
 
 export async function beginPurchaseListPurchase(wishId) {
+  if (!requirePermission("purchases")) return;
   const wish = await dbGet("wishlist", wishId);
   if (!wish) return;
   const qty = parseInt(
@@ -223,6 +227,7 @@ export async function beginPurchaseListPurchase(wishId) {
 }
 
 export async function markPurchaseListItemStocked(wishId) {
+  if (!requirePermission("purchases")) return;
   const wish = await dbGet("wishlist", wishId);
   if (!wish) return;
   await markWishlistStockedById(
@@ -237,6 +242,7 @@ export async function markPurchaseListItemStocked(wishId) {
 }
 
 export async function returnPurchaseListItem(wishId) {
+  if (!requirePermission("purchases")) return;
   await updatePurchaseListItem(wishId, {
     purchaseBudgetId: "",
     purchaseStatus: "unstocked",
@@ -248,8 +254,9 @@ export async function returnPurchaseListItem(wishId) {
 }
 
 async function emptyPurchaseList() {
+  if (!requirePermission("purchases")) return;
   const budget = await getActivePurchaseBudget();
-  if (!budget) return;
+  if (!budget || !(await askYesNo("Return items to the wishlist?\nEverything not bought yet leaves this purchase list."))) return;
   const wishes = (await dbAll("wishlist")).filter(
     (wish) =>
       String(wish.purchaseBudgetId || "") === String(budget.id) &&
@@ -267,8 +274,9 @@ async function emptyPurchaseList() {
 }
 
 async function recyclePurchaseList() {
+  if (!requirePermission("purchases")) return;
   const budget = await getActivePurchaseBudget();
-  if (!budget) return;
+  if (!budget || !(await askYesNo(`Discard "${budget.name || "this list"}"?\nItems not bought yet go back to the wishlist. What was bought stays in the history.`))) return;
   const wishes = (await dbAll("wishlist")).filter(
     (wish) =>
       String(wish.purchaseBudgetId || "") === String(budget.id) &&
@@ -283,13 +291,15 @@ async function recyclePurchaseList() {
   budget.status = "recycled";
   budget.recycledAt = new Date().toISOString();
   await dbPut("purchase_budgets", budget);
+  setSelectedPurchaseBudgetId("");
   scheduleSync();
   await renderPurchaseBudget();
   await renderWishlistPage();
-  toast("Purchase list recycled", "ok");
+  toast("Purchase list discarded", "ok");
 }
 
 async function completePurchaseList() {
+  if (!requirePermission("purchases")) return;
   const budget = await getActivePurchaseBudget();
   if (!budget) return;
   const outstanding = (await dbAll("wishlist")).some(
@@ -341,7 +351,7 @@ export async function renderPurchaseListHistory() {
             '<div class="purchase-list-history-row"><strong>' +
             escapeHtml(budget.name || "Purchase list") +
             "</strong><span>" +
-            (budget.status === "completed" ? "Completed" : "Recycled") +
+            (budget.status === "completed" ? "Completed" : "Discarded") +
             " - " +
             escapeHtml(
               String(

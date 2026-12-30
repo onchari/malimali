@@ -3,7 +3,7 @@
 import { _SYNCABLE_STORES } from "../core/config.js";
 import { db } from "./connection.js";
 import { _nextHlc, _syncClient, _syncUuid } from "./sync-clock.js";
-import { getFirebaseEnv } from "../sync/environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import {
   _itemNaturalKey,
   stableBusinessDayFbId,

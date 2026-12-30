@@ -32,9 +32,11 @@ export async function renderLabels(box) {
     <section class="card form-grid"><div class="form-field"><label class="form-label" for="lb-size">Label size</label><select id="lb-size"><option value="38">38 mm wide</option><option value="50" selected>50 mm wide</option><option value="70">70 mm wide</option></select></div>
       <label class="form-field is-check"><input type="checkbox" id="lb-price" checked /> <span>Show the selling price</span></label>
       <label class="form-field is-check"><input type="checkbox" id="lb-shop" checked /> <span>Show the shop name</span></label>
-      <div class="form-actions is-wide"><button type="button" class="btn btn-filled" onclick="printLabels()">Print labels</button></div></section>`;
+      <div class="form-actions is-wide"><button type="button" class="btn btn-filled" data-click="printLabels()">Print labels</button></div></section>`;
   await startLineEditor({ box: document.getElementById("lb-lines") });
 }
+
+const MOST_LABELS = 500;
 
 window.printLabels = async function () {
   const products = await loadProducts();
@@ -47,7 +49,9 @@ window.printLabels = async function () {
     const code = String(line.code || "").toUpperCase();
     if (!code || !barcodeSvg(code)) return toast(line.name + " has no code to print", "err");
     const label = `<div class="label" style="width:${width}mm">${shop ? `<small>${escapeHtml(shop)}</small>` : ""}<strong>${escapeHtml(line.name)}</strong>${barcodeSvg(code)}<span>${escapeHtml(code)}</span>${price && product?.sell ? `<b>${fmt(product.sell)}</b>` : ""}</div>`;
-    for (let i = 0; i < Math.min(line.qty, 500); i++) labels.push(label);
+    if (!(Number.isInteger(line.qty) && line.qty >= 1)) return toast(line.name + ": enter how many labels", "err");
+    if (line.qty > MOST_LABELS) return toast("Print at most " + MOST_LABELS + " labels of one product at a time", "err");
+    for (let i = 0; i < line.qty; i++) labels.push(label);
   }
   if (!labels.length) return toast("Add at least one product", "err");
   printDocument(`<div class="label-sheet">${labels.join("")}</div>`, { heading: false });

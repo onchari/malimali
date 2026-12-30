@@ -3,7 +3,7 @@
 import { db } from "../db/connection.js";
 import { renderList } from "../inventory/stock-list.js";
 import { renderSellPage } from "../sales/sell-page.js";
-import { _cleanupFinanceCoherence } from "../finance/day-cash-flow.js";
+import { startBooks } from "../finance/books.js";
 import { renderDashboard, renderSummary } from "../reports/dashboard.js";
 import { loadActiveDay } from "../day/business-day.js";
 
@@ -23,11 +23,7 @@ export async function bootstrapAppData() {
   if (_appDataBootstrapped) return;
   _appDataBootstrapped = true;
   await loadActiveDay();
-  try {
-    await _cleanupFinanceCoherence(true);
-  } catch (_) {
-    /* intentionally ignored */
-  }
+  startBooks().catch((error) => console.error("[books]", error));
   renderDashboard();
   renderList();
   renderSummary();

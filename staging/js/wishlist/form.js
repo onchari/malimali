@@ -22,7 +22,6 @@ import {
   moveWishlistItemsToGeneralList,
 } from "./saved-lists.js";
 import { renderWishlistPage, showWishlistSection } from "./page.js";
-import { _wishFormPhotoData, clearWishPhotoForm } from "./photo.js";
 import { computePurchaseBudget } from "./purchase-budget.js";
 import {
   renderWishlistSupplierOptions,
@@ -63,7 +62,7 @@ function updateWishFormProgress() {
       Input.raw("wish-cost"),
     ),
     Boolean(Input.text("wish-supplier")),
-    Boolean(Input.text("wish-note") || _wishFormPhotoData),
+    Boolean(Input.text("wish-note")),
   ];
   const answered = steps.filter(Boolean).length;
   const label = document.getElementById("wish-form-progress-label");
@@ -146,9 +145,6 @@ export async function saveWishlistItem() {
       updatedAt: new Date().toISOString(),
       updatedBy: currentUser ? currentUser.username : "system",
     });
-    delete existing.code;
-    delete existing.priority;
-    delete existing.plannedPurchaseDate;
     await dbPut("wishlist", existing);
     if (
       wishStatus(existing) === "stocked" ||
@@ -157,7 +153,6 @@ export async function saveWishlistItem() {
       moveWishlistItemsToGeneralList([existing.id]);
     }
     setEditingWishlistId(null);
-    clearWishPhotoForm();
     ["wish-name", "wish-qty", "wish-cost", "wish-supplier"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.value = "";
@@ -191,7 +186,6 @@ export async function saveWishlistItem() {
     const el = document.getElementById(id);
     if (el) el.value = "";
   });
-  clearWishPhotoForm();
   scheduleSync();
   if (addList) setActiveWishlistView("saved");
   showWishlistSection("list");

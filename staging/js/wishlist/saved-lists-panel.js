@@ -1,6 +1,6 @@
 // Saved list panel and adding items to lists.
 
-import { escapeHtml, fmtN } from "../core/format.js";
+import { escapeHtml, fmtN, jsArg } from "../core/format.js";
 import { toast } from "../ui/dom.js";
 import {
   _activeWishlistSavedList,
@@ -48,13 +48,13 @@ export function renderSavedWishlistListsPanel(savedLists, allWishes) {
           return (
             '<tr class="wish-saved-list-row' +
             stockedClass +
-            '" draggable="true" onclick="openWishlistDetail(' +
+            '" draggable="true" data-click="openWishlistDetail(' +
             wish.id +
             ')" ondragstart="beginWishlistItemDrag(event,' +
             wish.id +
-            ')" ondragover="event.preventDefault()" ondrop="dropWishlistItem(event,\'' +
-            escapeHtml(list.id) +
-            "'," +
+            ')" ondragover="event.preventDefault()" ondrop="dropWishlistItem(event,' +
+            jsArg(list.id) +
+            "," +
             wish.id +
             ')"><td class="wish-table-check-cell"><input type="checkbox" class="wish-select-item" value="' +
             wish.id +
@@ -62,7 +62,7 @@ export function renderSavedWishlistListsPanel(savedLists, allWishes) {
             escapeHtml(itemName) +
             '"' +
             (_selectedWishlistIds.has(Number(wish.id)) ? " checked" : "") +
-            ' onchange="event.stopPropagation();updateWishlistSelection()"></td><td class="wish-table-name"><button type="button" class="wish-saved-list-item-name" onclick="event.stopPropagation();openWishlistDetail(' +
+            ' data-change="event.stopPropagation();updateWishlistSelection()"></td><td class="wish-table-name"><button type="button" class="wish-saved-list-item-name" data-click="event.stopPropagation();openWishlistDetail(' +
             wish.id +
             ')">' +
             escapeHtml(itemName) +
@@ -76,9 +76,9 @@ export function renderSavedWishlistListsPanel(savedLists, allWishes) {
         .join("");
       const clearStockedButton =
         isActive && stockedItems.length
-          ? '<button type="button" class="wish-saved-list-clear-stocked" onclick="clearStockedItemsFromSavedList(\'' +
-            escapeHtml(list.id) +
-            '\')"><i class="fa-solid fa-broom"></i> Clear stocked</button>'
+          ? '<button type="button" class="wish-saved-list-clear-stocked" data-click="clearStockedItemsFromSavedList(' +
+            jsArg(list.id) +
+            ')"><i class="fa-solid fa-broom"></i> Clear stocked</button>'
           : "";
       const itemPreview = isActive
         ? '<div class="wish-saved-list-items">' +
@@ -97,17 +97,17 @@ export function renderSavedWishlistListsPanel(savedLists, allWishes) {
       const listActions =
         '<div class="wish-saved-list-actions"><button type="button" title="Edit list" aria-label="Edit list ' +
         escapeHtml(list.name) +
-        '" onclick="editSavedWishlistList(\'' +
-        escapeHtml(list.id) +
-        '\')"><i class="fa-solid fa-pen"></i></button><button type="button" title="Delete list" aria-label="Delete list ' +
+        '" data-click="editSavedWishlistList(' +
+        jsArg(list.id) +
+        ')"><i class="fa-solid fa-pen"></i></button><button type="button" title="Delete list" aria-label="Delete list ' +
         escapeHtml(list.name) +
-        '" onclick="deleteSavedWishlistList(\'' +
-        escapeHtml(list.id) +
-        '\')"><i class="fa-solid fa-trash"></i></button><button type="button" class="wish-saved-list-whatsapp" title="Share list via WhatsApp" aria-label="Share list ' +
+        '" data-click="deleteSavedWishlistList(' +
+        jsArg(list.id) +
+        ')"><i class="fa-solid fa-trash"></i></button><button type="button" class="wish-saved-list-whatsapp" title="Share list via WhatsApp" aria-label="Share list ' +
         escapeHtml(list.name) +
-        ' via WhatsApp" onclick="shareSavedWishlistListViaWhatsApp(\'' +
-        escapeHtml(list.id) +
-        '\')"><i class="fa-brands fa-whatsapp"></i></button></div>';
+        ' via WhatsApp" data-click="shareSavedWishlistListViaWhatsApp(' +
+        jsArg(list.id) +
+        ')"><i class="fa-brands fa-whatsapp"></i></button></div>';
       const moveOptions = savedLists
         .filter((target) => target.id !== list.id)
         .map(
@@ -121,18 +121,18 @@ export function renderSavedWishlistListsPanel(savedLists, allWishes) {
         .join("");
       const bulkActions = isActive
         ? '<div class="wish-saved-list-bulk-actions" hidden>' +
-          '<button type="button" class="wish-saved-list-bulk-btn wish-saved-list-stock-btn" title="Mark selected stocked" aria-label="Mark selected stocked" onclick="markSelectedWishlistItemsStocked()"><i class="fa-solid fa-check"></i><span>Stocked</span></button>' +
+          '<button type="button" class="wish-saved-list-bulk-btn wish-saved-list-stock-btn" title="Mark selected stocked" aria-label="Mark selected stocked" data-click="markSelectedWishlistItemsStocked()"><i class="fa-solid fa-check"></i><span>Stocked</span></button>' +
           (moveOptions
-            ? '<select class="wish-saved-list-bulk-select wish-saved-list-move-select" title="Move selected items" aria-label="Move selected items" onchange="if(this.value){moveSelectedSavedWishlistItemsToList(this.value);this.value=\'\';}"><option value="">Move to...</option>' +
+            ? '<select class="wish-saved-list-bulk-select wish-saved-list-move-select" title="Move selected items" aria-label="Move selected items" data-change="moveWithSelect(\'moveSelectedSavedWishlistItemsToList\', this)"><option value="">Move to...</option>' +
               moveOptions +
               "</select>"
             : "") +
-          '<button type="button" class="wish-saved-list-bulk-btn" title="Edit selected" aria-label="Edit selected" onclick="editSelectedWishlistItem()"><i class="fa-solid fa-pen"></i><span>Edit</span></button>' +
-          '<button type="button" class="wish-saved-list-bulk-btn danger" title="Delete selected" aria-label="Delete selected" onclick="deleteSelectedWishlistItems()"><i class="fa-solid fa-trash"></i><span>Delete</span></button>' +
+          '<button type="button" class="wish-saved-list-bulk-btn" title="Edit selected" aria-label="Edit selected" data-click="editSelectedWishlistItem()"><i class="fa-solid fa-pen"></i><span>Edit</span></button>' +
+          '<button type="button" class="wish-saved-list-bulk-btn danger" title="Delete selected" aria-label="Delete selected" data-click="deleteSelectedWishlistItems()"><i class="fa-solid fa-trash"></i><span>Delete</span></button>' +
           "</div>"
         : "";
       const actionRow = isActive
-        ? '<div class="wish-saved-list-actions-row"><div class="wish-saved-list-add-group"><button type="button" class="wish-saved-list-add-items" onclick="showWishlistSection(\'add\')"><i class="fa-solid fa-plus"></i> Add item</button></div>' +
+        ? '<div class="wish-saved-list-actions-row"><div class="wish-saved-list-add-group"><button type="button" class="wish-saved-list-add-items" data-click="showWishlistSection(\'add\')"><i class="fa-solid fa-plus"></i> Add item</button></div>' +
           bulkActions +
           "</div>"
         : "";
@@ -153,11 +153,11 @@ export function renderSavedWishlistListsPanel(savedLists, allWishes) {
             escapeHtml(list.id) +
             '">Move to</label><select id="wish-move-target-' +
             escapeHtml(list.id) +
-            '" class="wish-saved-list-transfer-select" onchange="toggleSavedWishlistMoveButton(this)"><option value="">Choose list...</option>' +
+            '" class="wish-saved-list-transfer-select" data-change="toggleSavedWishlistMoveButton(this)"><option value="">Choose list...</option>' +
             moveTargets +
-            '</select><button type="button" class="wish-saved-list-transfer-btn" disabled onclick="moveAllItemsFromSavedWishlistList(\'' +
-            escapeHtml(list.id) +
-            "', this.closest('.wish-saved-list-transfer').querySelector('select').value)\">Move all</button></div>"
+            '</select><button type="button" class="wish-saved-list-transfer-btn" disabled data-click="moveAllItemsFromSavedWishlistList(' +
+            jsArg(list.id) +
+            ", this.closest('.wish-saved-list-transfer').querySelector('select').value)\">Move all</button></div>"
           : "";
       return (
         '<article class="wish-saved-list-card' +
@@ -166,13 +166,13 @@ export function renderSavedWishlistListsPanel(savedLists, allWishes) {
         (_selectedSavedWishlistListId === list.id ? " checked" : "") +
         ' aria-label="Select list ' +
         escapeHtml(list.name) +
-        '" onchange="event.stopPropagation();toggleSavedWishlistListSelection(\'' +
-        escapeHtml(list.id) +
-        "',this.checked)\">" +
+        '" data-change="event.stopPropagation();toggleSavedWishlistListSelection(' +
+        jsArg(list.id) +
+        ",this.checked)\">" +
         listActions +
-        '<button type="button" class="wish-saved-list-open" onclick="openSavedWishlistList(\'' +
-        escapeHtml(list.id) +
-        '\')"><span class="wish-saved-list-icon"><i class="fa-solid fa-list-check"></i></span><span class="wish-saved-list-copy"><strong>' +
+        '<button type="button" class="wish-saved-list-open" data-click="openSavedWishlistList(' +
+        jsArg(list.id) +
+        ')"><span class="wish-saved-list-icon"><i class="fa-solid fa-list-check"></i></span><span class="wish-saved-list-copy"><strong>' +
         escapeHtml(list.name) +
         "</strong></span></button>" +
         listTransfer +
@@ -184,7 +184,7 @@ export function renderSavedWishlistListsPanel(savedLists, allWishes) {
     })
     .join("");
   return (
-    '<div class="wish-saved-lists-panel"><div class="wish-saved-lists-head"><strong><i class="fa-solid fa-list-ul"></i> Wish lists</strong><button type="button" class="wish-filter-btn" onclick="createSavedWishlistList()"><i class="fa-solid fa-plus"></i> Add list</button></div><div class="wish-saved-list-grid">' +
+    '<div class="wish-saved-lists-panel"><div class="wish-saved-lists-head"><strong><i class="fa-solid fa-list-ul"></i> Wish lists</strong><button type="button" class="wish-filter-btn" data-click="createSavedWishlistList()"><i class="fa-solid fa-plus"></i> Add list</button></div><div class="wish-saved-list-grid">' +
     (cards ||
       '<div class="wish-saved-empty"><i class="fa-solid fa-list"></i><span>No saved lists yet.</span></div>') +
     "</div></div>"

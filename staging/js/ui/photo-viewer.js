@@ -1,7 +1,6 @@
 // Pan, zoom and full-screen photo viewer.
 
 import { _addFormPhotoData } from "../inventory/item-photo.js";
-import { _wishFormPhotoData } from "../wishlist/photo.js";
 
 // ===== PHOTO VIEWER - pan, pinch-zoom, double-tap fullscreen =====
 export const _photoViewerRegistry = new Map();
@@ -272,16 +271,6 @@ export function initPhotoViewers() {
       isActive: () =>
         !!_addFormPhotoData &&
         document.getElementById("add-photo-img")?.style.display !== "none",
-    },
-  );
-  attachPhotoViewer(
-    document.querySelector(".wish-photo-box"),
-    document.getElementById("wish-photo-img"),
-    {
-      key: "wish",
-      isActive: () =>
-        !!_wishFormPhotoData &&
-        document.getElementById("wish-photo-img")?.style.display !== "none",
     },
   );
   attachPhotoViewer(

@@ -2,6 +2,8 @@
 
 import { fmt, todayDateStr } from "../core/format.js";
 import { toast } from "../ui/dom.js";
+import { topSheet } from "../ui/sheets.js";
+import { can } from "../auth/access.js";
 import { updateHeader } from "../ui/refresh.js";
 import {
   _activeSalesTab,
@@ -29,6 +31,7 @@ import {
   MOTIVATION_STATE_KEY,
   getMotivationMessages,
 } from "../settings/motivation.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 export function showSalesTab(tab) {
   setActiveSalesTab(tab === "history" ? "history" : "sell");
@@ -47,13 +50,10 @@ export function showSalesTab(tab) {
   }
   if (_activeSalesTab === "sell") {
     renderSellPage();
-    renderList().catch((error) => {
-      console.error("[showSalesTab] stock list failed to render", error);
-      toast("Inventory list could not be loaded: " + (error.message || "Unknown error"), "err");
-    });
     setTimeout(() => {
       const el = document.getElementById("sell-search");
-      if (el) el.focus();
+      // A receipt that opened meanwhile keeps the focus.
+      if (el && !topSheet()) el.focus();
     }, 150);
   } else {
     renderHistoryPage();
@@ -75,7 +75,9 @@ function getSaleMotivation() {
   let state = {};
   try {
     state = JSON.parse(localStorage.getItem(MOTIVATION_STATE_KEY) || "{}");
-  } catch (_) {}
+  } catch (_) {
+    // Nothing usable is saved, so the default is used.
+  }
   if (state.year !== year)
     state = { year, used: [], categoryCounts: {}, lastUsed: {} };
   if (!Array.isArray(state.used)) state.used = [];
@@ -108,7 +110,8 @@ function getSaleMotivation() {
 }
 
 export function showSaleSuccess(profit) {
-  const hasProfit = profit != null && Number.isFinite(Number(profit));
+  const mayKnow = can("seeCost");
+  const hasProfit = mayKnow && profit != null && Number.isFinite(Number(profit));
   showSplash("", hasProfit ? Number(profit) : 0, hasProfit ? Number(profit) : null, true);
   const msg = document.getElementById("splash-msg");
   const sub = document.getElementById("splash-sub");
@@ -116,11 +119,16 @@ export function showSaleSuccess(profit) {
     "#splash-profit-wrap .splash-profit-lbl",
   );
   const motivation = document.getElementById("splash-motivation");
-  if (msg) msg.textContent = "Congratulations!";
-  if (label) label.textContent = hasProfit ? "Profit earned" : "Profit";
+  const lost = hasProfit && Number(profit) < 0;
+  if (msg) msg.textContent = lost || !mayKnow ? "Sale saved" : "Congratulations!";
+  if (label) label.textContent = lost ? "Lost" : hasProfit ? "Profit earned" : "Profit";
   if (sub) {
-    sub.textContent = hasProfit
+    sub.textContent = lost
+      ? "This sale lost " + fmt(-Number(profit)) + ": it was sold below its cost."
+      : hasProfit
       ? "You earned " + fmt(Number(profit)) + " from this sale."
+      : !mayKnow
+      ? ""
       : "Sale recorded. Profit is unavailable because the item cost is unknown.";
   }
   const profitWrap = document.getElementById("splash-profit-wrap");
@@ -148,7 +156,6 @@ export async function refreshSalesAfterSave(refreshDaySessions = false) {
   try {
     setAllItems(await activeItems());
     await enrichShoeItems(allItems);
-    await renderList();
     await renderDashboard();
     await renderStockMonitor();
     await refreshSalesViews();

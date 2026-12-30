@@ -5,6 +5,14 @@ import { escapeHtml, todayDateStr } from "../core/format.js";
 import { dbAll, dbGet } from "../db/store.js";
 import { toast } from "../ui/dom.js";
 import { BUSINESS_LEDGER_STOCK_TYPES } from "./ledger-config.js";
+import { paySupplier } from "../records/supplier-payments.js";
+
+const TYPE_HINTS = {
+  stock_purchase: "Only for goods you do not count. For counted stock use More, New purchase, or Restock on the item, so the pieces are added too.",
+  damages: "Money you paid because something was broken. For broken stock choose Damaged / lost stock below.",
+  stock_writeoff: "Pieces that are gone. No money moves; their cost becomes a loss.",
+  loan_repayment: "Type everything you paid, then how much of it was interest.",
+};
 
 function updateBusinessLedgerOptionSigns() {
   const typeSelect = document.getElementById("ledger-type");
@@ -13,8 +21,7 @@ function updateBusinessLedgerOptionSigns() {
     document.getElementById("ledger-adjustment-direction")?.value || "in";
   const sign = direction === "out" ? "−" : "+";
   const labels = {
-    cash_adjustment: "Cash-count over / short",
-    stock_count_adjustment: "Physical stock-count adjustment",
+        stock_count_adjustment: "Physical stock-count adjustment",
   };
   Array.from(typeSelect.options).forEach((option) => {
     if (labels[option.value])
@@ -25,7 +32,16 @@ function updateBusinessLedgerOptionSigns() {
 export async function updateBusinessLedgerForm() {
   updateBusinessLedgerOptionSigns();
   const typeSelect = document.getElementById("ledger-type");
+  if (typeSelect?.value === "supplier_payment") {
+    // A payment belongs to a supplier and their purchases, so it has its own form.
+    typeSelect.value = "";
+    paySupplier();
+  }
   const type = typeSelect?.value || "";
+  const interestField = document.getElementById("ledger-interest-field");
+  if (interestField) interestField.hidden = type !== "loan_repayment";
+  const hint = document.getElementById("ledger-type-hint");
+  if (hint) hint.textContent = TYPE_HINTS[type] || "";
   const amountInput = document.getElementById("ledger-amount");
   const previousType = typeSelect?.dataset.ledgerType || "";
   if (typeSelect && previousType !== type && amountInput)
@@ -49,7 +65,7 @@ export async function updateBusinessLedgerForm() {
   if (stockFields) stockFields.hidden = !stockRequired;
   if (adjustmentField)
     adjustmentField.hidden =
-      type !== "cash_adjustment" && type !== "stock_count_adjustment";
+      type !== "stock_count_adjustment";
   if (transferFields) transferFields.hidden = type !== "account_transfer";
   if (locationFields) locationFields.hidden = type !== "stock_transfer";
 

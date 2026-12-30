@@ -8,9 +8,11 @@ import {
   setSyncChannel,
   setSyncState,
 } from "./state.js";
-import { getFirebaseEnv } from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { updateSyncDot } from "./status.js";
 import { scheduleSync } from "./scheduler.js";
+import { phoneStorage as localStorage, storageKey } from "../core/phone-storage.js";
+import { hasCloud } from "./environment.js";
 
 let _countTimer = null;
 
@@ -47,7 +49,9 @@ export function _notifySyncLocalChange(store) {
       "mgs_sync_signal",
       JSON.stringify({ at: Date.now(), store }),
     );
-  } catch (_) {}
+  } catch (error) {
+    console.warn("[SYNC] other tabs were not told:", error.message);
+  }
   requestFirebaseBackgroundSync().catch((error) => {
     console.warn("[SYNC] background sync registration failed:", error);
   });
@@ -56,7 +60,7 @@ export function _notifySyncLocalChange(store) {
 export async function requestFirebaseBackgroundSync() {
   if (!("serviceWorker" in navigator)) return Promise.resolve(false);
   const env = getFirebaseEnv();
-  if (env === "development") return Promise.resolve(false);
+  if (!hasCloud()) return Promise.resolve(false);
   const registration = await navigator.serviceWorker.ready;
   if (!registration.sync || typeof registration.sync.register !== "function")
     return false;
@@ -65,7 +69,7 @@ export async function requestFirebaseBackgroundSync() {
 }
 
 window.addEventListener("storage", (e) => {
-  if (e.key !== "mgs_sync_signal") return;
+  if (e.key !== storageKey("mgs_sync_signal")) return;
   updateSyncDot();
   if (navigator.onLine && fbReady && fbDb) scheduleSync(100);
 });
@@ -77,5 +81,7 @@ export function _broadcastSyncStatus() {
         type: "sync-status",
         state: { ..._syncState },
       });
-  } catch (_) {}
+  } catch (error) {
+    console.warn("[SYNC] other tabs were not told:", error.message);
+  }
 }

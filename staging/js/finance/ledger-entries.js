@@ -1,6 +1,5 @@
 // Saves and reverses ledger entries.
 
-import { loadCustomers } from "../customers/accounts.js";
 import { requirePermission } from "../auth/access.js";
 import { once } from "../ui/once.js";
 import { commit } from "../db/commit.js";
@@ -8,40 +7,68 @@ import { fmt, fmtN, todayDateStr, money } from "../core/format.js";
 import { _syncUuid } from "../db/sync-clock.js";
 import { dbAll, dbGet } from "../db/store.js";
 import { toast } from "../ui/dom.js";
+import { askText } from "../ui/form-sheet.js";
 import { Validate } from "../ui/validation.js";
 import { readableStockQty } from "../inventory/stock-ledger.js";
 import {
-  BUSINESS_LEDGER_ACCOUNTS,
   BUSINESS_LEDGER_LABELS,
   BUSINESS_LEDGER_STOCK_OUT_TYPES,
   BUSINESS_LEDGER_STOCK_TYPES,
 } from "./ledger-config.js";
 import {
-  businessLedgerAccountFunds,
+  EFFECT_FIELDS,
   businessLedgerEffects,
   isLedgerEntryReversed,
   normalizeBusinessLedgerAccount,
+  savedEffects,
 } from "./ledger-model.js";
-import { buildBusinessLedgerData } from "./ledger-data.js";
+import { agreeDate, agreeToday, enoughMoney } from "./ask-money.js";
+import { loadBooks } from "./books.js";
+import { moneyEntry } from "./post-entry.js";
+import { ledgerTypeOf } from "./ledger-data.js";
 import { renderBusinessLedger } from "./ledger-page.js";
 import { updateBusinessLedgerForm } from "./ledger-form.js";
 import { renderDashboard } from "../reports/dashboard.js";
 import { updateDayLiveStats } from "../day/day-view.js";
-import { scheduleSync } from "../sync/scheduler.js";
+import { openModule } from "../records/pages.js";
+import { supplierAdvance } from "../records/purchase-model.js";
 import { currentUser } from "../auth/session.js";
 
-/** Save a ledger entry together with the stock it moves, if any. */
-async function persistBusinessLedgerEntry(entry, stockMutation = null) {
-  return commit(["items", "shoe_sizes", "stock_moves", "finances"], async (t) => {
-    if (stockMutation) {
-      const item = await t.get("items", Number(stockMutation.itemId));
+const LEDGER_STORES = ["items", "shoe_sizes", "stock_moves", "finances"];
+
+/**
+ * Save a ledger entry together with the stock it moves, if any. What the pieces
+ * really cost is only known while saving, so the entry gets its stock side here.
+ */
+async function persistBusinessLedgerEntry(entry, stockMutations = [], also = []) {
+  return commit(LEDGER_STORES, async (t) => {
+    let stock = 0;
+    for (const mutation of stockMutations) {
+      const item = await t.get("items", Number(mutation.itemId));
       if (!item) throw new Error("The stock item no longer exists");
-      const size = stockMutation.sizeId ? await t.get("shoe_sizes", Number(stockMutation.sizeId)) : null;
-      await t.stock({ ...stockMutation, item, size });
+      const size = mutation.sizeId ? await t.get("shoe_sizes", Number(mutation.sizeId)) : null;
+      const { moved } = await t.stock({ ...mutation, item, size });
+      stock = money(stock + Math.sign(mutation.delta) * moved.value);
     }
+    if (stockMutations.length) entry = withStockValue(entry, stock);
     entry.fbId ||= "fin_ledger_" + _syncUuid();
+    for (const other of also) await t.add("finances", other);
     return t.add("finances", entry);
   });
+}
+
+/** Fit an entry to the value that really moved; money received above or below it is a gain or a loss. */
+function withStockValue(entry, stock) {
+  const effects = { ...entry.accountingEffects };
+  const difference = money(stock - effects.stock);
+  effects.stock = stock;
+  if (entry.reversalOf != null || entry.ledgerType === "supplier_return_refund") {
+    effects.income = money(effects.income + Math.max(0, difference));
+    effects.expenses = money(effects.expenses + Math.max(0, -difference));
+    return { ...entry, accountingEffects: effects };
+  }
+  const amount = Math.abs(stock);
+  return { ...entry, amount, stockValue: amount, accountingEffects: businessLedgerEffects(entry.ledgerType, amount, entry.adjustmentDirection) };
 }
 
 async function _saveBusinessLedgerEntry() {
@@ -56,7 +83,7 @@ async function _saveBusinessLedgerEntry() {
   );
   const adjustmentDirection =
     document.getElementById("ledger-adjustment-direction")?.value || "in";
-  if (!BUSINESS_LEDGER_LABELS[type])
+  if (!BUSINESS_LEDGER_LABELS[type] || type === "supplier_payment")
     return Validate.fail("Choose a transaction type", "ledger-type");
   if (description.length > 200)
     return Validate.fail("Notes are too long", "ledger-desc");
@@ -189,21 +216,14 @@ async function _saveBusinessLedgerEntry() {
     adjustmentDirection,
   );
   if (!effects) return Validate.fail("This transaction is not supported", "ledger-type");
-  const [existingFinances, existingSales, existingCustomerTransactions] =
-    await Promise.all([
-      dbAll("finances"),
-      dbAll("sales"),
-      dbAll("customer_txns"),
-    ]);
-  const currentBalances = buildBusinessLedgerData(
-    existingFinances,
-    existingSales,
-    existingCustomerTransactions,
-  );
+  const interest = type === "loan_repayment" ? money(document.getElementById("ledger-interest")?.value || 0) : 0;
+  if (!(interest >= 0) || interest > amount) return Validate.fail("The interest cannot be more than what was paid", "ledger-interest");
+  const books = await loadBooks();
+  const currentBalances = { ...books };
   if (type === "customer_payment" || type === "bad_debt") {
     // Named customers have their own statements; only unnamed debt is left here.
-    const named = (await loadCustomers()).reduce((sum, customer) => sum + customer.ledgerOwes, 0);
-    currentBalances.customerReceivables = money(currentBalances.customerReceivables - named);
+    const named = [...books.balances.values()].reduce((sum, balance) => sum + balance.owes, 0);
+    currentBalances.customerReceivables = money(books.customerReceivables - named);
     if (amount > currentBalances.customerReceivables && named > 0)
       return toast("Record this under the customer's name in Customers", "err");
   }
@@ -213,7 +233,6 @@ async function _saveBusinessLedgerEntry() {
     customer_deposit_refund: ["customerDeposits"],
     customer_deposit_forfeit: ["customerDeposits"],
     supplier_advance_settled: ["supplierAdvances"],
-    supplier_payment: ["supplierPayables"],
     supplier_return_credit: ["supplierPayables"],
     voucher_redemption: ["vouchers", "customerReceivables"],
     loan_repayment: ["loans"],
@@ -222,7 +241,7 @@ async function _saveBusinessLedgerEntry() {
   };
   for (const requiredBalance of balanceConstraints[type] || []) {
     if (
-      amount > Math.max(0, Number(currentBalances[requiredBalance] || 0))
+      money(amount - interest) > Math.max(0, Number(currentBalances[requiredBalance] || 0))
     )
       return toast(
         "This exceeds the recorded balance for " +
@@ -230,6 +249,10 @@ async function _saveBusinessLedgerEntry() {
         "err",
       );
   }
+  const from = type === "account_transfer" ? normalizeBusinessLedgerAccount(document.getElementById("ledger-transfer-from")?.value) : account;
+  if ((effects.cash < 0 || type === "account_transfer") && !(await enoughMoney(from, amount))) return;
+  const agreed = await agreeDate(date, { moves: !!effects.cash || type === "account_transfer" });
+  if (!agreed) return;
   const entry = {
     type: "ledger_entry",
     ledgerType: type,
@@ -237,7 +260,7 @@ async function _saveBusinessLedgerEntry() {
     amount,
     description: description || cashFlowType,
     category: type,
-    date,
+    ...agreed,
     account,
     paymentMethod: account,
     adjustmentDirection,
@@ -252,20 +275,6 @@ async function _saveBusinessLedgerEntry() {
     entry.toAccount = normalizeBusinessLedgerAccount(
       document.getElementById("ledger-transfer-to")?.value,
     );
-    // A warning only: the records may miss money the shop already had.
-    const available = businessLedgerAccountFunds(
-      currentBalances.entries,
-      await dbAll("business_days"),
-      entry.fromAccount,
-    );
-    if (
-      amount > available &&
-      !confirm(
-        "The records show " + fmt(available) + " in " + BUSINESS_LEDGER_ACCOUNTS[entry.fromAccount] +
-          ". Move " + fmt(amount) + " anyway?",
-      )
-    )
-      return;
   }
   if (type === "stock_transfer") {
     entry.locationFrom = String(
@@ -285,8 +294,16 @@ async function _saveBusinessLedgerEntry() {
     entry.unitCost = stockUnitCost;
     entry.stockValue = entry.unitCost * stockQty;
   }
+  const also = [];
+  if (interest) {
+    // Interest is a cost; only the rest lowers the loan.
+    also.push(moneyEntry("loan_interest", { amount: interest, account, description: "Interest: " + entry.description, ...agreed }));
+    entry.amount = money(amount - interest);
+    entry.accountingEffects = businessLedgerEffects(type, entry.amount);
+  }
   try {
-    await persistBusinessLedgerEntry(entry, stockMutation);
+    if (interest && !entry.amount) await commit(LEDGER_STORES, (t) => t.add("finances", also[0]));
+    else await persistBusinessLedgerEntry(entry, stockMutation ? [stockMutation] : [], also);
   } catch (error) {
     console.error("[saveBusinessLedgerEntry]", error);
     toast("Could not save ledger entry: " + error.message, "err");
@@ -295,6 +312,7 @@ async function _saveBusinessLedgerEntry() {
   [
     "ledger-type",
     "ledger-amount",
+    "ledger-interest",
     "ledger-desc",
     "ledger-stock-item",
     "ledger-stock-qty",
@@ -308,7 +326,6 @@ async function _saveBusinessLedgerEntry() {
   await renderBusinessLedger();
   renderDashboard();
   await updateDayLiveStats();
-  scheduleSync();
   toast("Ledger entry saved: " + fmtN(amount), "ok");
 }
 
@@ -341,37 +358,62 @@ async function findEntryStock(entry) {
   return move?.itemId == null ? null : { itemId: Number(move.itemId), sizeId: move.sizeId ?? null };
 }
 
+/** The pieces a purchase brought in, found on this phone. Null when some of them are gone. */
+async function findReceived(entry) {
+  const [items, sizes] = [await dbAll("items"), await dbAll("shoe_sizes")];
+  const found = [];
+  for (const line of entry.received || []) {
+    const item = items.find((record) => record.fbId === line.itemFbId && !record.isRecord);
+    const size = line.sizeFbId ? sizes.find((record) => record.fbId === line.sizeFbId) : null;
+    if (!item || (line.sizeFbId && !size)) return null;
+    found.push({ itemId: item.id, sizeId: size?.id ?? null, qty: line.qty });
+  }
+  return found;
+}
+
+/** Entries that belong to a purchase are undone there, together with its stock. */
+function belongsToPurchase(entry, type) {
+  if (!entry.purchaseId || type === "supplier_payment") return false;
+  toast(type === "supplier_credit_purchase" ? "This belongs to a purchase. Use Return products there, so its stock and debt change together" : "This is part of a return to the supplier. Receive the goods again with a new purchase", "err");
+  openModule("purchase", entry.purchaseId);
+  return true;
+}
+
 async function _reverseBusinessLedgerEntry(id) {
   if (!requirePermission("money")) return;
   const original = await dbGet("finances", Number(id));
   // Older entries have only a type, which is also their ledger type.
-  if (original && original.type !== "ledger_entry") original.ledgerType = original.type;
+  if (original) original.ledgerType = ledgerTypeOf(original);
   if (!original || original.reversalOf)
     return toast("This ledger entry cannot be reversed", "err");
   const finances = await dbAll("finances");
   if (isLedgerEntryReversed(original, finances))
     return toast("This entry has already been reversed", "err");
+  if (belongsToPurchase(original, original.ledgerType)) return;
+  if (original.ledgerType === "supplier_advance" && original.supplierId && Number(original.amount) > supplierAdvance(original.supplierId, finances))
+    return toast("Part of this advance already paid for a purchase. Reverse that payment first", "err");
   const boughtStock = ["stock_purchase", "supplier_credit_purchase", "owner_stock_contribution"];
-  if (
-    !confirm(
-      "Create a reversal for this entry? The original record will remain in the audit history." +
-        (boughtStock.includes(original.ledgerType) && !original.stockDelta
-          ? "\n\nOnly the money is reversed. Correct the quantity on the item itself."
-          : ""),
-    )
-  )
-    return;
-  const effects =
-    original.accountingEffects ||
-    businessLedgerEffects(
-      original.ledgerType,
-      original.amount,
-      original.adjustmentDirection,
-    );
+  const received = original.received ? await findReceived(original) : null;
+  const itemLeft = !received && original.itemCode && (await dbAll("items")).some((item) => item.code === original.itemCode && !item.archived);
+  const note = received?.length
+    ? "The pieces it brought in leave the stock again."
+    : boughtStock.includes(original.ledgerType) && !original.stockDelta && itemLeft
+      ? "Only the money is reversed. Correct the quantity on the item itself."
+      : "";
+  const reason = await askText({
+    title: "Reverse this entry?",
+    label: "What was wrong with it?",
+    note: (original.description || "") + ", " + fmt(original.amount) + ". The entry stays in the list, with a second one that undoes it. " + note,
+    button: "Reverse it",
+  });
+  if (reason === null) return;
+  const agreed = await agreeToday();
+  if (!agreed) return;
+  const effects = savedEffects(original, original.ledgerType);
   if (!effects) return toast("Could not determine the original entry effects", "err");
-  const reversedEffects = Object.fromEntries(
-    Object.entries(effects).map(([key, value]) => [key, -Number(value || 0)]),
-  );
+  const reversedEffects = Object.fromEntries(EFFECT_FIELDS.map((field) => [field, -effects[field] || 0]));
+  // The pieces stay on the shelf until somebody corrects the quantity.
+  if (note && !received?.length) Object.assign(reversedEffects, { stock: 0, income: money(reversedEffects.income - reversedEffects.stock) });
   const stock = Number(original.stockDelta || 0) ? await findEntryStock(original) : null;
   if (Number(original.stockDelta || 0) && !stock)
     return toast("The item in this entry was not found on this phone. Correct its stock on the item itself", "err");
@@ -384,6 +426,17 @@ async function _reverseBusinessLedgerEntry(id) {
     actor: currentUser ? currentUser.username : "system",
     source: "business-ledger",
   };
+  const mutations = stockMutation
+    ? [stockMutation]
+    : (received || []).map((line, index) => ({
+        itemId: line.itemId,
+        sizeId: line.sizeId,
+        delta: -line.qty,
+        reason: "ledger_reversal",
+        refId: "ledger-reversal:" + original.fbId,
+        moveId: "mv_reversal_" + original.fbId + "_" + index,
+        actor: currentUser ? currentUser.username : "system",
+      }));
   if (stockMutation && stockMutation.delta < 0) {
     const item = await dbGet("items", stockMutation.itemId);
     const target = stockMutation.sizeId
@@ -400,11 +453,14 @@ async function _reverseBusinessLedgerEntry(id) {
       ...(original.fbId && { fbId: "fin_reversal_" + original.fbId }),
       type: "ledger_entry",
       ledgerType: original.ledgerType,
+      reversalReason: reason,
       cashFlowType: original.cashFlowType || "",
       amount: Number(original.amount),
       description: "Reversal: " + (original.description || BUSINESS_LEDGER_LABELS[original.ledgerType] || ""),
       category: original.category || original.ledgerType,
       date: todayDateStr(),
+      ...agreed,
+      ...(original.supplierId && { supplierId: original.supplierId }),
       account: original.account || "cash",
       paymentMethod: original.paymentMethod || original.account || "cash",
       party: original.party || "",
@@ -421,7 +477,7 @@ async function _reverseBusinessLedgerEntry(id) {
       createdAt: new Date().toISOString(),
       createdBy: currentUser ? currentUser.username : "system",
       },
-      stockMutation,
+      mutations,
     );
   } catch (error) {
     console.error("[reverseBusinessLedgerEntry]", error);
@@ -431,7 +487,6 @@ async function _reverseBusinessLedgerEntry(id) {
   await renderBusinessLedger();
   renderDashboard();
   await updateDayLiveStats();
-  scheduleSync();
   toast("Reversal recorded", "ok");
 }
 

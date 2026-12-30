@@ -3,6 +3,7 @@
 
 import { money, todayDateStr } from "../core/format.js";
 import { commit } from "../db/commit.js";
+import { dbAll } from "../db/store.js";
 import { _syncUuid } from "../db/sync-clock.js";
 import { types } from "../inventory/catalog-state.js";
 import {
@@ -10,15 +11,22 @@ import {
   isCategoryActive,
 } from "../inventory/category-tree.js";
 import { _saleStockMoveId } from "../inventory/stock-ledger.js";
-import { _saleQuantity, _saleUnitPrice } from "./sale-values.js";
+import { _saleBuyPrice, _saleProfit, _saleQuantity } from "./sale-values.js";
 import {
   _itemNaturalKey,
   stableItemFbId,
   stableSaleFbId,
 } from "../sync/identity.js";
-import { stockActor } from "../inventory/stock-transactions.js";
+import { purchaseEntry, stockActor } from "../inventory/stock-transactions.js";
+import { keepStartingCost } from "../inventory/stock-worth.js";
+import { customerStatement } from "../customers/accounts.js";
+import { salePayments } from "../customers/balances.js";
+import { RECORD_STORE, newRecordId, putRecord } from "../records/store.js";
+import { editedAmounts, refundConflict, refundedSoFar, refundPlan, strandedDelivery } from "./sale-amounts.js";
 
 const SALE_STORES = ["items", "shoe_sizes", "stock_moves", "sales", "wishlist", "business_days"];
+/** Stock found on the shelf while selling is recorded as money too. */
+const CHECKOUT_STORES = [...SALE_STORES, "finances"];
 const sameText = (a, b) =>
   String(a || "").trim().replace(/\s+/g, " ").toLowerCase() ===
   String(b || "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -30,19 +38,27 @@ const sameText = (a, b) =>
 export function _allocatePayments(lineTotals, payments) {
   const cents = (value) => Math.round(Math.abs(Number(value)) * 100);
   const sign = lineTotals.some((total) => total < 0) ? -1 : 1;
-  const left = payments.map((payment) => ({ method: payment.method, cents: cents(payment.amount) }));
+  const left = payments.map((payment) => ({ ...payment, cents: cents(payment.amount) }));
   return lineTotals.map((total) => {
     let due = cents(total);
     const parts = [];
     for (const payment of left) {
       const used = Math.min(due, payment.cents);
       if (!used) continue;
-      parts.push({ method: payment.method, amount: (sign * used) / 100 });
+      parts.push({ method: payment.method, amount: (sign * used) / 100, ...(payment.exchange && { exchange: true }) });
       payment.cents -= used;
       due -= used;
     }
     return parts;
   });
+}
+
+/** Pieces nobody knew the cost of are worth this from now on. That is no profit. */
+async function learnCost(t, item, size, each) {
+  const { now } = await t.worth(item, size);
+  if (!(each > 0) || !(now.noCost > 0)) return;
+  const learned = money(now.noCost * each);
+  await t.revalue({ item, size, value: money(now.value + learned), noCost: 0, learned, reason: "cost", actor: stockActor() });
 }
 
 /** Create or complete the item for a sale of something not fully in inventory. */
@@ -71,6 +87,7 @@ async function itemForQuickSale(t, line) {
     item.type = type.name;
   }
   const buy = line.buyPrice ?? item.buyPrice ?? null;
+  if (item.id != null) keepStartingCost(item, null);
   Object.assign(item, {
     name: line.name,
     isRecord: !!line.isRecord,
@@ -93,25 +110,62 @@ async function itemForQuickSale(t, line) {
     item.fbId = item.code ? stableItemFbId(item) : "itm_offstock_" + _syncUuid();
     await t.add("items", item);
   } else await t.put("items", item);
-  if (!item.isRecord) await t.count({ item, qty: line.stockQty, reason: "receive", actor: stockActor() });
+  if (!item.isRecord) {
+    // The pieces were in the shop already; from now on the books know them too.
+    const cost = Number(item.buyPrice) > 0 ? Number(item.buyPrice) : 0;
+    const { before } = await t.stock({ item, delta: 0 });
+    const found = line.stockQty - before;
+    const worth = cost ? { value: money(Math.abs(found) * cost), noCost: 0 } : { value: 0, noCost: Math.abs(found) };
+    await t.count({ item, qty: line.stockQty, reason: found > 0 ? "receive" : "count", actor: stockActor(), ...(found > 0 && { worth }) });
+    const entry = found > 0 ? purchaseEntry(item, worth.value, found, "Found while selling", "owned") : null;
+    if (entry) await t.add("finances", entry);
+    await learnCost(t, item, null, cost);
+  }
   return item;
 }
+
+/** One line for the history of changes, saved together with the change itself. */
+const logChange = (t, entry) => putRecord(t, { ...entry, id: newRecordId("salelog") });
+const summary = (sale) => ({
+  qty: _saleQuantity(sale),
+  price: money(Number(sale.revenue || 0) / (_saleQuantity(sale) || 1)),
+  total: Number(sale.revenue) || 0,
+  paid: salePayments(sale).map((part) => part.method).join("+"),
+});
+const itemLabel = (sale) => (sale.itemName || sale.itemCode || "Item") + (sale.itemSize ? " · " + sale.itemSize : "");
 
 /**
  * Save one checkout: every line, its stock and its payments, or nothing.
  * lines: [{ itemId, sizeId, name, code, type, qty, price, listPrice, buyPrice,
  *           addToInventory, isRecord, stockQty }]
+ * details: mpesaCode, dueDate, cashReceived, and `approval` { by, what } of a manager.
+ * exchange: { lines: [{ saleId, qty }], amount, method, reason, returnToStock }
  */
-export async function saveCheckout(lines, { payments, customer = null, businessDate }) {
+export async function saveCheckout(lines, { payments, customer = null, businessDate, quotationId = "", heldId = "", details = {}, exchange = null }) {
+  for (const line of lines) {
+    if (!Number.isInteger(line.qty) || line.qty < 1) throw new Error((line.name || "An item") + " needs a whole quantity of 1 or more");
+    if (!(line.price >= 0)) throw new Error((line.name || "An item") + " has a price below zero");
+  }
   const totals = lines.map((line) => money(line.qty * line.price));
   const total = money(totals.reduce((sum, value) => sum + value, 0));
-  const paid = money(payments.reduce((sum, payment) => sum + Number(payment.amount), 0));
+  if (!(total > 0)) throw new Error("The total must be more than zero");
+  const paid = money(payments.reduce((sum, payment) => sum + Number(payment.amount), exchange ? Math.min(total, exchange.amount) : 0));
   if (paid !== total) throw new Error("The payments do not add up to the total");
-  const split = _allocatePayments(totals, payments);
+  const used = exchange ? Math.min(total, exchange.amount) : 0;
+  const split = _allocatePayments(totals, [...(used ? [{ method: "cash", amount: used, exchange: true }] : []), ...payments]);
   const receiptId = "r_" + _syncUuid();
   const date = new Date().toISOString();
 
-  return commit(SALE_STORES, async (t) => {
+  const stores = [...CHECKOUT_STORES];
+  if (exchange) stores.push("customer_txns");
+  if (details.approval) stores.push(RECORD_STORE);
+  return commit(stores, async (t) => {
+    let returned = null;
+    if (exchange) {
+      returned = await returnGoods(t, exchange.lines, { ...exchange, exchange: used });
+      if (money(returned.exchanged + returned.giveBack) !== exchange.amount)
+        throw new Error("The returned sale has changed. Cancel the exchange and start it again");
+    }
     const sales = [];
     const completed = new Map(); // name -> item this checkout added or completed
     for (const [index, line] of lines.entries()) {
@@ -131,6 +185,10 @@ export async function saveCheckout(lines, { payments, customer = null, businessD
       // A cost typed while selling fills in a missing one for next time.
       if (!(Number(buy) > 0) && line.buyPrice != null) {
         buy = line.buyPrice;
+        if (target && item && !item.isRecord) {
+          keepStartingCost(target, null);
+          await learnCost(t, item, size, buy);
+        }
         if (target) {
           target.buyPrice = buy;
           target.profit = money((target.sellPrice || line.price) - buy);
@@ -139,7 +197,8 @@ export async function saveCheckout(lines, { payments, customer = null, businessD
       // A cost of zero was never typed: it means nobody knew it.
       buy = Number(buy) > 0 ? Number(buy) : null;
       if (line.service) buy = 0; // Delivery: nothing left the shelf.
-      const method = split[index].length > 1 ? "split" : (split[index][0] || payments[0]).method;
+      const parts = split[index];
+      const method = parts.length > 1 ? "split" : (parts[0] || payments[0] || { method: "cash" }).method;
       const sale = {
         itemId: item?.id ?? null,
         itemCode: item?.code || line.code || "",
@@ -153,22 +212,29 @@ export async function saveCheckout(lines, { payments, customer = null, businessD
         actualPrice: line.price,
         overridden: !!line.listPrice && line.listPrice !== line.price,
         revenue: totals[index],
-        profit: buy == null ? null : money(totals[index] - line.qty * buy),
+        ...costOf(totals[index], line.qty, buy == null ? null : money(line.qty * buy)),
         paymentMethod: method,
         soldBy: stockActor(),
         businessDate,
         date,
         receiptId,
       };
-      if (split[index].length > 1) sale.paymentBreakdown = split[index];
-      if (line.discount) sale.discount = line.discount;
+      if (parts.length > 1 || parts.some((part) => part.exchange)) sale.paymentBreakdown = parts;
+      const paidBy = (...methods) => parts.some((part) => methods.includes(part.method) && !part.exchange);
+      if (details.mpesaCode && paidBy("mpesa", "till")) sale.mpesaCode = details.mpesaCode;
+      if (details.dueDate && paidBy("credit")) sale.dueDate = details.dueDate;
+      if (details.cashReceived && index === 0) sale.cashReceived = details.cashReceived;
+      if (details.approval) sale.approvedBy = details.approval.by;
+      if (exchange) sale.exchangeOf = returned.refunds.map((refund) => refund.refundOf);
+      if (line.discount) Object.assign(sale, { discount: line.discount, priceBefore: line.priceBefore });
+      if (quotationId) sale.quotationId = quotationId;
+      if (heldId) sale.heldId = heldId;
       if (customer) Object.assign(sale, { customerId: customer.customerId, customerName: customer.name });
       if (quick) Object.assign(sale, { offStock: true, unaccounted: true });
       sale.fbId = stableSaleFbId(sale);
-      await t.add("sales", sale);
       if (item && !item.isRecord) {
         try {
-          await t.stock({
+          const { moved } = await t.stock({
             item,
             size,
             delta: -line.qty,
@@ -178,10 +244,14 @@ export async function saveCheckout(lines, { payments, customer = null, businessD
             actor: stockActor(),
             extra: { saleFbId: sale.fbId },
           });
+          // The sale carries what its pieces really cost, to the cent, for good.
+          Object.assign(sale, costOf(totals[index], line.qty, moved.noCost ? null : moved.value));
+          buy = sale.buyPrice;
         } catch (error) {
-          throw new Error((item.name || item.code) + ": " + error.message);
+          throw new Error((item.name || item.code) + ": " + error.message, { cause: error });
         }
       }
+      await t.add("sales", sale);
       if (quick && item)
         await t.add("wishlist", {
           monitorId: "sale-monitor:" + sale.fbId,
@@ -201,9 +271,35 @@ export async function saveCheckout(lines, { payments, customer = null, businessD
         });
       sales.push(sale);
     }
-    return { receiptId, total, payments, customer, sales, date };
+    if (details.approval)
+      await logChange(t, {
+        action: "approval",
+        item: sales.map(itemLabel).join(", "),
+        receipt: receiptId,
+        after: { total },
+        reason: details.approval.what,
+        approvedBy: details.approval.by,
+      });
+    return { receiptId, total, payments, customer, sales, date, returned };
   });
 }
+
+/** The cost side of a sale. `cost` is for all pieces; null when nobody knows it. */
+const costOf = (revenue, qty, cost) => ({
+  cost,
+  buyPrice: cost == null ? null : qty ? cost / qty : 0,
+  profit: cost == null ? null : money(revenue - cost),
+});
+
+/** What the pieces of a sale cost together. Older sales saved only the cost of one. */
+function savedCost(sale) {
+  if (sale.cost !== undefined) return sale.cost;
+  const each = _saleBuyPrice(sale);
+  return each == null || (each === 0 && sale.offStock) ? null : money(Math.abs(_saleQuantity(sale)) * each);
+}
+
+/** What a sale's pieces are worth when they come back to the shelf. */
+const worthBack = (qty, cost) => (cost == null ? { value: 0, noCost: qty } : { value: cost, noCost: 0 });
 
 /** Pieces this sale really took out of stock (none for Record Only sales). */
 async function stockTaken(t, sale) {
@@ -235,46 +331,92 @@ const monitorRowsFor = async (t, sale) =>
       (wish.monitorId ? wish.monitorId === "sale-monitor:" + sale.fbId : String(wish.saleId) === String(sale.id)),
   );
 
-/** Remove today's sale and give back exactly the stock it took. */
-export async function voidSaleRecord(saleId) {
-  return commit([...SALE_STORES, "finances"], async (t) => {
-    const sale = await t.get("sales", saleId);
-    if (!sale) throw new Error("Sale not found");
-    if ((await t.all("sales")).some((other) => other.refundOf && other.refundOf === sale.fbId))
-      throw new Error("Part of this sale was refunded. Void the refund first");
-    const { item, size } = await saleStockTarget(t, sale);
-    const restored = item ? await stockTaken(t, sale) : 0;
-    if (restored)
-      await t.stock({
-        item,
-        size,
-        delta: restored,
-        reason: "void",
-        refId: "sale:" + sale.fbId,
-        moveId: _saleStockMoveId("void", sale.fbId),
-        actor: stockActor(),
-        extra: { saleFbId: sale.fbId },
-        allowNegative: true,
-      });
-    for (const row of await monitorRowsFor(t, sale)) await t.remove("wishlist", row);
-    for (const entry of await t.all("finances"))
-      if (entry.type === "revenue" && String(entry.saleId) === String(sale.id))
-        await t.remove("finances", entry);
-    await t.remove("sales", sale);
-    return { sale, restored };
+/** Remove one sale inside a running commit and give back exactly the stock it took. */
+async function removeSale(t, saleId) {
+  const sale = await t.get("sales", saleId);
+  if (!sale) throw new Error("Sale not found");
+  const allSales = await t.all("sales");
+  if (allSales.some((other) => other.refundOf && other.refundOf === sale.fbId))
+    throw new Error("Part of this sale was refunded. Void the refund first");
+  const { item, size } = await saleStockTarget(t, sale);
+  const restored = item ? await stockTaken(t, sale) : 0;
+  if (restored)
+    await t.stock({
+      item,
+      size,
+      delta: restored,
+      reason: "void",
+      refId: "sale:" + sale.fbId,
+      moveId: _saleStockMoveId("void", sale.fbId),
+      actor: stockActor(),
+      extra: { saleFbId: sale.fbId },
+      allowNegative: true,
+      worth: worthBack(Math.abs(restored), sale.costLearned || savedCost(sale) == null ? null : Math.abs(savedCost(sale))),
+    });
+  for (const row of await monitorRowsFor(t, sale)) await t.remove("wishlist", row);
+  for (const entry of await t.all("finances"))
+    if (entry.type === "revenue" && String(entry.saleId) === String(sale.id))
+      await t.remove("finances", entry);
+  await t.remove("sales", sale);
+  // Nothing is left to deliver, so the charge goes too.
+  const delivery = strandedDelivery(sale, allSales);
+  for (const charge of delivery) await t.remove("sales", charge);
+  return { sale, restored, delivery };
+}
+
+/** Void sales of the open day together: all of them or none. One line in the history. */
+export async function voidSalesRecord(saleIds, { reason = "" } = {}) {
+  return commit([...SALE_STORES, "finances", RECORD_STORE], async (t) => {
+    const removed = [];
+    let restored = 0;
+    for (const id of saleIds) {
+      if (removed.some((sale) => sale.id === id)) continue; // A delivery that went with its product.
+      const result = await removeSale(t, id);
+      restored += result.restored;
+      removed.push(result.sale, ...result.delivery);
+    }
+    await logChange(t, {
+      action: removed[0].refundOf ? "refund cancelled" : "void",
+      item: removed.map((sale) => itemLabel(sale) + " x " + Math.abs(_saleQuantity(sale))).join(", "),
+      receipt: removed[0].receiptId || removed[0].fbId,
+      soldBy: removed[0].soldBy || "",
+      saleDate: removed[0].businessDate || "",
+      before: { total: money(removed.reduce((sum, sale) => sum + (Number(sale.revenue) || 0), 0)) },
+      reason,
+    });
+    return { removed, restored };
   });
 }
 
-/** Change a sale's quantity, price or payment. `day` refreshes a past day's totals. */
-export async function editSaleRecord(saleId, { qty, price, paymentMethod, customer, refreshDay }) {
-  return commit(SALE_STORES, async (t) => {
+export async function voidSaleRecord(saleId, options) {
+  const { removed, restored } = await voidSalesRecord([saleId], options);
+  return { sale: removed[0], restored, delivery: removed.slice(1) };
+}
+
+/** Change a sale's quantity, price (null keeps it) or payments. `day` refreshes a past day's totals. */
+export async function editSaleRecord(saleId, { qty, price, payments, customer, details = {}, reason = "", approvedBy = "", refreshDay }) {
+  return commit([...SALE_STORES, RECORD_STORE], async (t) => {
     const sale = await t.get("sales", saleId);
     if (!sale) throw new Error("Sale not found");
+    const before = summary(sale);
+    const amounts = editedAmounts(sale, { qty, price });
+    const conflict = refundConflict(sale, { qty, revenue: amounts.revenue }, await t.all("sales"));
+    if (conflict) throw new Error(conflict);
+    if (money(payments.reduce((sum, part) => sum + part.amount, 0)) !== amounts.revenue)
+      throw new Error("The payments do not add up to the total. Open the sale again");
     const { item, size, itemRecord } = await saleStockTarget(t, sale);
-    const change = _saleQuantity(sale) - qty;
+    const oldQty = _saleQuantity(sale);
+    const change = oldQty - qty;
+    const oldCost = savedCost(sale);
+    let cost = oldCost;
+    if (cost == null) {
+      const known = size?.buyPrice ?? itemRecord?.buyPrice;
+      if (sale.isRecord && Number(known) > 0) cost = money(qty * known);
+    } else if (change) cost = money((oldCost * qty) / oldQty);
     if (change && item && !sale.isRecord) {
       const eventId = _syncUuid();
-      await t.stock({
+      const back = change > 0 ? worthBack(change, sale.costLearned || oldCost == null ? null : money(oldCost - cost)) : null;
+      const { moved } = await t.stock({
         item,
         size,
         delta: change,
@@ -283,25 +425,53 @@ export async function editSaleRecord(saleId, { qty, price, paymentMethod, custom
         moveId: _saleStockMoveId("sale_edit", sale.fbId, eventId),
         actor: stockActor(),
         extra: { saleFbId: sale.fbId },
+        ...(back && { worth: back }),
       });
+      if (change < 0) cost = oldCost == null || moved.noCost ? null : money(oldCost + moved.value);
     }
-    const buy = sale.buyPrice ?? size?.buyPrice ?? itemRecord?.buyPrice ?? null;
+    const buy = cost == null ? null : cost / qty;
     Object.assign(sale, {
       qty,
-      buyPrice: buy,
-      actualPrice: price,
-      priceUsed: price,
-      sellPrice: sale.sellPrice ?? price,
-      revenue: money(qty * price),
-      profit: buy == null ? null : money(qty * (price - buy)),
-      paymentMethod,
+      actualPrice: amounts.price,
+      priceUsed: amounts.price,
+      sellPrice: sale.sellPrice ?? amounts.price,
+      revenue: amounts.revenue,
+      ...costOf(amounts.revenue, qty, cost),
+      paymentMethod: payments.length > 1 ? "split" : payments[0].method,
       updatedAt: new Date().toISOString(),
       updatedBy: stockActor(),
     });
-    sale.overridden = price !== sale.sellPrice;
+    sale.overridden = amounts.price !== sale.sellPrice;
     delete sale.paymentBreakdown;
+    if (payments.length > 1) sale.paymentBreakdown = payments;
+    if (amounts.discount) Object.assign(sale, { discount: amounts.discount, priceBefore: (amounts.revenue + amounts.discount) / qty });
+    else {
+      delete sale.discount;
+      delete sale.priceBefore;
+    }
     if (customer) Object.assign(sale, { customerId: customer.customerId, customerName: customer.name });
+    else if (customer === null) {
+      delete sale.customerId;
+      delete sale.customerName;
+    }
+    for (const field of ["mpesaCode", "dueDate"]) {
+      if (details[field]) sale[field] = details[field];
+      else delete sale[field];
+    }
+    if (approvedBy) sale.approvedBy = approvedBy;
     await t.put("sales", sale);
+    await updateRestOfReceipt(t, sale, { customer, details });
+    await logChange(t, {
+      action: "edit",
+      item: itemLabel(sale),
+      receipt: sale.receiptId || sale.fbId,
+      soldBy: sale.soldBy || "",
+      saleDate: sale.businessDate || "",
+      before,
+      after: summary(sale),
+      reason,
+      ...(approvedBy && { approvedBy }),
+    });
     for (const row of await monitorRowsFor(t, sale))
       await t.put("wishlist", { ...row, qty, estimatedCost: buy });
     if (refreshDay) {
@@ -312,6 +482,29 @@ export async function editSaleRecord(saleId, { qty, price, paymentMethod, custom
     }
     return sale;
   });
+}
+
+/** The customer, M-Pesa code and due date belong to the whole receipt, not to one of its lines. */
+async function updateRestOfReceipt(t, sale, { customer, details }) {
+  if (!sale.receiptId) return;
+  const paidBy = (other, ...methods) => salePayments(other).some((part) => methods.includes(part.method));
+  const allSales = await t.all("sales");
+  for (const other of allSales) {
+    if (other.receiptId !== sale.receiptId || other.id === sale.id || other.refundOf) continue;
+    const before = JSON.stringify(other);
+    if (customer) {
+      if (other.customerId && other.customerId !== customer.customerId && allSales.some((refund) => refund.refundOf === other.fbId))
+        throw new Error("Part of this receipt was refunded to " + (other.customerName || "another customer") + ", so its customer cannot change");
+      Object.assign(other, { customerId: customer.customerId, customerName: customer.name });
+    } else if (customer === null) {
+      if (paidBy(other, "credit", "customer_deposit")) throw new Error("Another product on this receipt was sold on credit or from a deposit, so it needs a customer");
+      delete other.customerId;
+      delete other.customerName;
+    }
+    for (const [field, methods] of [["mpesaCode", ["mpesa", "till"]], ["dueDate", ["credit"]]])
+      if (paidBy(other, ...methods) && field in details) other[field] = details[field];
+    if (JSON.stringify(other) !== before) await t.put("sales", other);
+  }
 }
 
 /** Pieces of a sale not refunded yet. */
@@ -325,23 +518,41 @@ export function refundableQty(sale, allSales) {
 }
 
 /**
- * Take back goods from an earlier sale. The original sale stays as it was; the
- * refund is recorded today, as a negative sale, so past days never change.
+ * Take back goods inside a running commit. The original sales stay as they were;
+ * each refund is recorded today, as a negative sale, so past days never change.
+ * What the customer still owes for them is taken off first.
  */
-export async function refundSaleRecord(saleId, { qty, paymentMethod, returnToStock = true, reason = "" }) {
-  return commit(SALE_STORES, async (t) => {
+async function returnGoods(t, lines, { method, reason = "", returnToStock = true, exchange = 0 }) {
+  const allSales = await t.all("sales");
+  const wanted = [];
+  for (const { saleId, qty } of lines) {
     const sale = await t.get("sales", saleId);
     if (!sale) throw new Error("Sale not found");
     if (sale.refundOf) throw new Error("A refund cannot be refunded");
-    const available = refundableQty(sale, await t.all("sales"));
+    const available = refundableQty(sale, allSales);
     if (!Number.isInteger(qty) || qty < 1 || qty > available)
-      throw new Error("Only " + available + " can still be refunded");
-    const price = _saleUnitPrice(sale);
-    const buy = sale.buyPrice ?? sale.buy ?? null;
+      throw new Error("Only " + available + " of " + itemLabel(sale) + " can still be refunded");
+    wanted.push({ sale, qty });
+  }
+  if (!wanted.length) throw new Error("Choose what came back");
+  const { customerId } = wanted[0].sale;
+  if (["credit", "customer_deposit"].includes(method) && !customerId) throw new Error("This sale has no customer, so choose another way to give the money back");
+  const owes = customerId ? customerStatement({ customerId }, allSales, await t.all("customer_txns")).owes : 0;
+  const plan = refundPlan(wanted, allSales, { method, owes, exchange });
+  const receiptId = "r_" + _syncUuid();
+  const refunds = [];
+  for (const { sale, qty, amount, payments } of plan.lines) {
+    if (!(amount > 0)) throw new Error("Everything paid for " + itemLabel(sale) + " was already given back");
+    // Piece by piece, returns bring back exactly what the sale took out.
+    const all = savedCost(sale);
+    const done = refundedSoFar(sale, [...allSales, ...refunds]).qty;
+    const cost = all == null ? null : money(money((all * (done + qty)) / _saleQuantity(sale)) - money((all * done) / _saleQuantity(sale)));
+    const buy = cost == null ? null : cost / qty;
     const { item, size } = await saleStockTarget(t, sale);
     const refund = {
       refundOf: sale.fbId,
       refundReason: reason,
+      receiptId,
       itemId: sale.itemId,
       itemCode: sale.itemCode,
       itemName: sale.itemName,
@@ -350,19 +561,22 @@ export async function refundSaleRecord(saleId, { qty, paymentMethod, returnToSto
       isRecord: !!sale.isRecord,
       qty: -qty,
       buyPrice: buy,
+      cost: cost == null ? null : returnToStock ? -cost || 0 : 0,
+      ...(sale.costLearned && { costLearned: true }),
       sellPrice: sale.sellPrice,
-      actualPrice: price,
-      revenue: -money(qty * price),
+      actualPrice: amount / qty,
+      revenue: -amount,
       // Goods that cannot be sold again are a loss of their cost.
-      profit: buy == null ? null : -money(qty * (returnToStock ? price - buy : price)),
+      profit: cost == null ? null : -money(returnToStock ? amount - cost : amount),
       returnedToStock: returnToStock,
-      paymentMethod,
+      paymentMethod: payments.length > 1 ? "split" : payments[0].method,
       customerId: sale.customerId,
       customerName: sale.customerName,
       soldBy: stockActor(),
       businessDate: todayDateStr(),
       date: new Date().toISOString(),
     };
+    if (payments.length > 1 || payments[0].exchange) refund.paymentBreakdown = payments;
     refund.fbId = stableSaleFbId(refund);
     await t.add("sales", refund);
     if (returnToStock && item && !sale.isRecord)
@@ -376,7 +590,117 @@ export async function refundSaleRecord(saleId, { qty, paymentMethod, returnToSto
         actor: stockActor(),
         extra: { saleFbId: refund.fbId },
         allowNegative: true,
+        worth: worthBack(qty, sale.costLearned ? null : cost),
       });
-    return refund;
+    refunds.push(refund);
+  }
+  return { ...plan, refunds };
+}
+
+/** Give money back for one or more lines of a sale: all of them or none. */
+export async function refundSalesRecord(lines, options) {
+  return commit([...SALE_STORES, "customer_txns"], (t) => returnGoods(t, lines, options));
+}
+
+export async function refundSaleRecord(saleId, { qty, paymentMethod, returnToStock = true, reason = "" }) {
+  return (await refundSalesRecord([{ saleId, qty }], { method: paymentMethod, returnToStock, reason })).refunds[0];
+}
+
+/** Agree or change when the credit on a receipt has to be paid. */
+export async function setDueDate(saleId, dueDate) {
+  return commit(["sales"], async (t) => {
+    const first = await t.get("sales", saleId);
+    if (!first) throw new Error("Sale not found");
+    for (const sale of await t.all("sales")) {
+      const same = first.receiptId ? sale.receiptId === first.receiptId : sale.id === first.id;
+      if (same && salePayments(sale).some((part) => part.method === "credit")) await t.put("sales", { ...sale, dueDate });
+    }
+  });
+}
+
+/**
+ * Cancel a refund from a day that is already closed. That day stays as it was:
+ * the money and stock come back today. Its ID comes from the refund, so two
+ * phones that do this at once still undo it once.
+ */
+export async function undoRefundRecord(refundId) {
+  return commit(SALE_STORES, async (t) => {
+    const refund = await t.get("sales", refundId);
+    if (!refund?.refundOf || !(Number(refund.qty) < 0)) throw new Error("Refund not found");
+    const { item, size } = await saleStockTarget(t, refund);
+    // Undone, and that undoing voided again: the next one needs an ID of its own,
+    // or its stock movement would replace the first.
+    const moveIds = new Set(item ? (await t.movesFor(item.id)).map((move) => move.id) : []);
+    const first = "sale_undo_" + refund.fbId;
+    let fbId = first;
+    for (let turn = 2; moveIds.has(_saleStockMoveId("void", fbId)); turn++) fbId = first + "_" + turn;
+    if ((await t.all("sales")).some((sale) => sale.undoOf === refund.fbId || sale.fbId === fbId)) throw new Error("This refund was already undone");
+    const back = {};
+    for (const field of ["refundOf", "itemId", "itemCode", "itemName", "itemType", "itemSize", "isRecord", "buyPrice", "sellPrice", "actualPrice", "returnedToStock", "paymentMethod", "customerId", "customerName"])
+      back[field] = refund[field];
+    Object.assign(back, {
+      fbId,
+      undoOf: refund.fbId,
+      refundReason: "Refund undone",
+      qty: -refund.qty,
+      revenue: -refund.revenue,
+      profit: refund.profit == null ? null : -refund.profit,
+      soldBy: stockActor(),
+      businessDate: todayDateStr(),
+      date: new Date().toISOString(),
+    });
+    if (refund.cost !== undefined) back.cost = refund.cost == null ? null : -refund.cost || 0;
+    if (refund.costLearned) back.costLearned = true;
+    if (refund.paymentBreakdown) back.paymentBreakdown = refund.paymentBreakdown.map((part) => ({ ...part, amount: -part.amount }));
+    await t.add("sales", back);
+    if (refund.returnedToStock && item && !refund.isRecord)
+      await t.stock({
+        item,
+        size,
+        delta: refund.qty,
+        reason: "sale",
+        refId: "sale:" + fbId,
+        moveId: _saleStockMoveId("sale", fbId),
+        actor: stockActor(),
+        extra: { saleFbId: fbId },
+        allowNegative: true,
+        worth: worthBack(-refund.qty, refund.costLearned || refund.cost == null ? (refund.cost === undefined && refund.buyPrice != null ? money(-refund.qty * refund.buyPrice) : null) : Math.abs(refund.cost)),
+      });
+    return back;
+  });
+}
+
+/** A person looked at this sale and says it is right as it is. */
+export async function markSaleChecked(saleId) {
+  return commit(["sales"], async (t) => {
+    const sale = await t.get("sales", saleId);
+    if (sale) await t.put("sales", { ...sale, checked: true });
+  });
+}
+
+/** Earlier sales of an item (and size) whose cost nobody knew. */
+export async function salesWithoutCost(itemId, sizeText = "") {
+  return (await dbAll("sales")).filter(
+    (sale) => String(sale.itemId) === String(itemId) && (!sizeText || String(sale.itemSize || "") === String(sizeText)) && !sale.isRecord && _saleProfit(sale) == null,
+  );
+}
+
+/**
+ * Give earlier sales the cost that is known now. Their pieces were never worth
+ * anything in the books, so `costLearned` keeps the stock value as it is.
+ */
+export async function useCostForSales(saleIds, each) {
+  return commit(["sales", RECORD_STORE], async (t) => {
+    let changed = 0;
+    for (const id of saleIds) {
+      const sale = await t.get("sales", id);
+      if (!sale || _saleProfit(sale) != null) continue;
+      const cost = money(_saleQuantity(sale) * each);
+      const back = sale.refundOf && !sale.returnedToStock ? 0 : cost;
+      await t.put("sales", { ...sale, buyPrice: each, cost: back, profit: money(Number(sale.revenue) - back), costLearned: true });
+      changed += 1;
+    }
+    if (changed) await logChange(t, { action: "cost added", item: changed + (changed === 1 ? " sale" : " sales"), reason: "Buying price " + each + " used for earlier sales" });
+    return changed;
   });
 }

@@ -1,17 +1,17 @@
 // Clears or rebuilds local and cloud data.
 
+import { askYesNo } from "../ui/ask.js";
 import { requirePermission } from "../auth/access.js";
 import {
-  DB_VER,
-  KEY_FIREBASE_ENV,
   KEY_SESSION,
   KEY_SHOE_GROUPS,
   _DATA_STORES,
   _FB_COLLECTIONS,
 } from "../core/config.js";
 import { db } from "../db/connection.js";
-import { dbGet } from "../db/store.js";
+import { dbAll, dbGet } from "../db/store.js";
 import { toast } from "../ui/dom.js";
+import { confirmByTyping } from "../ui/form-sheet.js";
 import { updateHeader } from "../ui/refresh.js";
 import { clearAllPhotoCache } from "../photos/photo-store.js";
 import {
@@ -28,11 +28,13 @@ import { renderDashboard } from "../reports/dashboard.js";
 import { setActiveDay } from "../day/business-day.js";
 import { renderDayState } from "../day/reconciliation.js";
 import { fbDb, fbReady } from "../sync/state.js";
-import { fbCol, fbDoc, getFirebaseEnv } from "../sync/environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
+import { fbCol, fbDoc, hasCloud } from "../sync/environment.js";
 import { updateSyncDot } from "../sync/status.js";
 import { _withSyncLease, _withSyncLock } from "../sync/lock.js";
 import { waitForFbImports } from "../sync/connection.js";
 import { swRegistration } from "../pwa/service-worker.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 // ═══════════════════════════════════════════════════════════════
 // FULL SCHEMA REBUILD - clears the LOCAL database only and recreates
@@ -49,24 +51,16 @@ async function resetAndRebuildDB() {
     );
     return;
   }
-  const msg =
-    "FULL SCHEMA REBUILD\n\n" +
-    "This will:\n" +
-    "• Delete ALL local items, sales, finances, shoe sizes\n" +
-    "• Delete ALL local business day records\n" +
-    "• Recreate the local database schema clean (v" +
-    DB_VER +
-    ")\n\n" +
-    "Cloud data is NOT touched - if this environment syncs to Firebase, " +
-    'use "Pull cloud to local" afterward to restore your data.\n\n' +
-    "Your login and preferences are kept.\n" +
-    "This CANNOT be undone. Type RESET to confirm:";
-
-  const input = prompt(msg);
-  if (input !== "RESET") {
-    toast("Reset cancelled", "");
+  if (!(await mayEmptyPhone())) return;
+  if (
+    !(await confirmByTyping({
+      title: "Rebuild this phone's database",
+      note: "Everything on this phone is removed: items, sales, money and days. The cloud is not touched, so use Pull cloud to local afterwards to get it back.",
+      word: "RESET",
+      button: "Rebuild",
+    }))
+  )
     return;
-  }
 
   try {
     toast("Rebuilding database...", "");
@@ -83,7 +77,6 @@ async function resetAndRebuildDB() {
     // 3. Clear relevant localStorage keys (keep session + prefs)
     const keep = {
       [KEY_SESSION]: localStorage.getItem(KEY_SESSION),
-      [KEY_FIREBASE_ENV]: localStorage.getItem(KEY_FIREBASE_ENV),
       [KEY_SHOE_GROUPS]: localStorage.getItem(KEY_SHOE_GROUPS),
     };
     localStorage.clear();
@@ -97,7 +90,6 @@ async function resetAndRebuildDB() {
     updateHeader();
 
     toast("Database rebuilt clean - fresh start!", "ok");
-    console.log("[DB] Rebuild complete v" + DB_VER);
   } catch (e) {
     toast("Error: Rebuild failed: " + e.message, "err");
     console.error("[DB]", e);
@@ -114,35 +106,26 @@ async function resetAllData() {
     );
     return;
   }
-  const confirmed = confirm(
-    "RESET ALL DATA\n\n" +
-      "This will permanently delete:\n" +
-      "• Inventory, stock history, sales, finances, and business days\n" +
-      "• Customers, purchase plans, wishlist, and local sync state\n\n" +
-      "All synced Firebase collections will also be cleared if connected.\n\n" +
-      "This CANNOT be undone. Proceed?",
-  );
-  if (!confirmed) return;
+  const cloud = hasCloud();
+  if (cloud && !(fbReady && fbDb && navigator.onLine))
+    return toast("Connect to the cloud first. Nothing was deleted", "err");
+  if (
+    !(await confirmByTyping({
+      title: "Delete everything, on this phone and in the cloud",
+      note: "All stock, sales, money, days, customers and lists are deleted for every phone. This cannot be undone. Download a backup first.",
+      word: "DELETE EVERYTHING",
+      button: "Delete everything",
+    }))
+  )
+    return;
 
   try {
-    toast("Clearing database...", "");
-
-    await _clearIndexedDbStores();
-    console.log("[RESET] IndexedDB cleared");
-
-    // ── 2. Clear Firebase if connected ────────────────────────────
-    if (fbReady && fbDb) {
-      try {
-        await _deleteFirebaseCollections(_FB_COLLECTIONS);
-        console.log("[RESET] Firebase cleared");
-      } catch (e) {
-        console.warn("[RESET] Firebase partial:", e.message);
-        toast(
-          "Warning: Firebase may not be fully cleared: " + e.message,
-          "err",
-        );
-      }
+    // The cloud first: if it fails, this phone still has its records.
+    if (cloud) {
+      toast("Clearing the cloud...", "");
+      await _deleteFirebaseCollections(_FB_COLLECTIONS);
     }
+    await _clearIndexedDbStores();
 
     // ── 3. Reset in-memory state ──────────────────────────────────
     setAllItems([]);
@@ -152,7 +135,6 @@ async function resetAllData() {
     // ── 4. Reset localStorage (keep session + preferences) ───────
     const keep = {
       [KEY_SESSION]: localStorage.getItem(KEY_SESSION),
-      [KEY_FIREBASE_ENV]: localStorage.getItem(KEY_FIREBASE_ENV),
       [KEY_SHOE_GROUPS]: localStorage.getItem(KEY_SHOE_GROUPS),
     };
     localStorage.clear();
@@ -166,11 +148,7 @@ async function resetAllData() {
     renderList();
     renderDashboard();
     updateHeader();
-    try {
-      renderSellPage();
-    } catch (e) {}
-    try {
-    } catch (e) {}
+    renderSellPage();
 
     toast("All data cleared - fresh start!", "ok");
     console.log("[RESET] Complete");
@@ -186,11 +164,7 @@ export function _clearAllDayReconKeys() {
     const k = localStorage.key(i);
     if (k && k.startsWith("mgs_recon_")) remove.push(k);
   }
-  remove.forEach((k) => {
-    try {
-      localStorage.removeItem(k);
-    } catch (_) {}
-  });
+  for (const key of remove) localStorage.removeItem(key);
 }
 
 /** Empties the database but keeps the staff PINs, so the published starting PINs never work again. */
@@ -282,13 +256,24 @@ async function _deleteFirebaseCollections(cols) {
   );
 }
 
-async function clearLocalData(skipConfirm = false) {
-  if (!requirePermission("cloudTools")) return;
+/** A phone with changes that are nowhere else must not be emptied. */
+export async function mayEmptyPhone() {
+  if (!hasCloud()) return true;
+  const waiting = (await dbAll("sync_queue")).filter((entry) => entry.status !== "done").length + (await dbAll("sync_dead_letters")).length;
+  if (!waiting) return true;
+  toast(waiting + (waiting === 1 ? " change was" : " changes were") + " not uploaded yet and would be lost. Sync first", "err");
+  return false;
+}
+
+async function clearLocalData() {
+  if (!requirePermission("cloudTools") || !(await mayEmptyPhone())) return;
   if (
-    !skipConfirm &&
-    !confirm(
-      "Clear ALL data stored on this device?\n\nCloud data is not affected. Login and settings are kept.",
-    )
+    !(await confirmByTyping({
+      title: "Empty this phone",
+      note: "Everything the app saved on this phone is removed. The cloud keeps its copy. Sign-in and settings stay.",
+      word: "DELETE",
+      button: "Empty this phone",
+    }))
   )
     return;
   try {
@@ -303,19 +288,21 @@ async function clearLocalData(skipConfirm = false) {
   }
 }
 
-async function clearCloudData(skipConfirm = false) {
+async function clearCloudData() {
   if (!requirePermission("cloudTools")) return;
-  if (
-    !skipConfirm &&
-    !confirm(
-      "Delete ALL data in Firebase cloud?\n\nLocal data and pending sync changes are preserved. Pending changes may sync back to Firebase. Other devices will lose cloud copies.",
-    )
-  )
-    return;
   if (!fbReady || !fbDb) {
     toast("Connect to Firebase first (Settings to Reconnect)", "err");
     return;
   }
+  if (
+    !(await confirmByTyping({
+      title: "Delete the cloud copy",
+      note: "Every record in the cloud is deleted, and other phones lose it too. This phone keeps its own copy, and changes still waiting on a phone can upload again. Download a backup first.",
+      word: "DELETE",
+      button: "Delete the cloud copy",
+    }))
+  )
+    return;
   try {
     toast("Clearing cloud data...", "");
     await _deleteFirebaseCollections(_FB_COLLECTIONS);
@@ -326,22 +313,11 @@ async function clearCloudData(skipConfirm = false) {
   }
 }
 
-async function clearBothLocalAndCloud() {
-  if (!requirePermission("cloudTools")) return;
-  if (
-    !confirm(
-      "Permanently delete ALL local AND cloud data?\n\nItems, sales, finances, and day records. Cannot be undone.",
-    )
-  )
-    return;
-  await resetAllData();
-}
-
 async function clearAppCacheAndReload() {
   if (
-    !confirm(
+    !(await askYesNo(
       "Clear cached app files and reload?\n\nFixes outdated screens; does not delete your business data.",
-    )
+    ))
   )
     return;
   try {
@@ -350,9 +326,7 @@ async function clearAppCacheAndReload() {
       await Promise.all(keys.map((k) => caches.delete(k)));
     }
     if (swRegistration) {
-      try {
-        await swRegistration.update();
-      } catch (_) {}
+      await swRegistration.update().catch((error) => console.warn("[PWA] update check failed:", error.message));
     }
     toast("Reloading...", "");
     setTimeout(() => window.location.reload(), 400);
@@ -363,5 +337,5 @@ async function clearAppCacheAndReload() {
 
 window.clearLocalData = clearLocalData;
 window.clearCloudData = clearCloudData;
-window.clearBothLocalAndCloud = clearBothLocalAndCloud;
+window.clearBothLocalAndCloud = resetAllData;
 window.clearAppCacheAndReload = clearAppCacheAndReload;

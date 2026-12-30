@@ -1,9 +1,10 @@
 // Motivation messages.
 
 import { publishSetting } from "./shared-settings.js";
-import { escapeHtml } from "../core/format.js";
+import { escapeHtml, jsArg } from "../core/format.js";
 import { toast } from "../ui/dom.js";
 import { Validate } from "../ui/validation.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 // ===== SPLASH =====
 const MOTIVATION_KEY = "mgs_sale_motivations";
@@ -32,7 +33,9 @@ export function getMotivationMessages() {
   let saved = [];
   try {
     saved = JSON.parse(localStorage.getItem(MOTIVATION_KEY) || "[]");
-  } catch (_) {}
+  } catch (_) {
+    // Nothing usable is saved, so the default is used.
+  }
   if (!Array.isArray(saved) || !saved.length) {
     saved = DEFAULT_SALE_MOTIVATIONS.map((text, index) => {
       const split = text.indexOf(": ");
@@ -112,9 +115,9 @@ export function renderMotivationSettings() {
             '<div class="motivation-message-text">' +
             escapeHtml(m.text) +
             "</div>" +
-            '<button type="button" class="motivation-delete-btn" onclick="removeMotivationMessage(\'' +
-            escapeHtml(m.id) +
-            '\')" aria-label="Remove message" title="Remove message"><i class="fa-solid fa-trash"></i></button>' +
+            '<button type="button" class="motivation-delete-btn" data-click="removeMotivationMessage(' +
+            jsArg(m.id) +
+            ')" aria-label="Remove message" title="Remove message"><i class="fa-solid fa-trash"></i></button>' +
             "</div>",
         )
         .join("") +

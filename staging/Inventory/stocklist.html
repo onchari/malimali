@@ -13,13 +13,13 @@
             aria-label="Search by name, code, type, or size"
             autocomplete="off"
             spellcheck="false"
-            oninput="onInventorySearch(this.value, this)"
-            onkeydown="onSellSearchKeydown(event, this)"
+            data-input="onInventorySearch(this.value, this)"
+            data-keydown="onSellSearchKeydown(event, this)"
           />
           <button
             class="search-clear-btn"
             data-stocklist-search-clear
-            onclick="clearInventorySearch(this)"
+            data-click="clearInventorySearch(this)"
             style="display: none"
             aria-label="Clear"
             type="button"
@@ -27,6 +27,7 @@
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
+        <button type="button" class="btn scan-button" data-stocklist-scan data-click="startScan()" hidden><i class="fa-solid fa-barcode" aria-hidden="true"></i> Scan</button>
         <div
           class="sell-search-results"
           data-stocklist-sell-results

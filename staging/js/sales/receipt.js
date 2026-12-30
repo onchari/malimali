@@ -2,9 +2,10 @@
 
 import { escapeHtml, fmt, money } from "../core/format.js";
 import { dbAll, dbGet } from "../db/store.js";
-import { salePayments } from "../customers/accounts.js";
+import { salePayments } from "../customers/balances.js";
 import { PAYMENT_METHODS } from "./payment-fields.js";
-import { _saleQuantity } from "./sale-values.js";
+import { _saleQuantity, receiptNumber } from "./sale-values.js";
+import { tableDate } from "../ui/data-table.js";
 import { businessDetails, taxInside } from "../settings/business.js";
 import { USERS } from "../auth/users.js";
 
@@ -25,10 +26,15 @@ const beforeDiscount = (sale) => money((Number(sale.revenue) || 0) + (Number(sal
 function details(sales) {
   const paid = new Map();
   for (const sale of sales)
-    for (const part of salePayments(sale)) paid.set(part.method, money((paid.get(part.method) || 0) + part.amount));
+    for (const part of salePayments(sale)) {
+      const name = part.exchange ? "Returned goods" : PAYMENT_METHODS[part.method] || part.method;
+      paid.set(name, money((paid.get(name) || 0) + part.amount));
+    }
   const first = sales[0];
+  const received = Number(first.cashReceived) || 0;
+  const change = received ? money(received - (paid.get(PAYMENT_METHODS.cash) || 0)) : 0;
   return {
-    number: String(first.receiptId || first.fbId || first.id).replace(/[^a-z0-9]/gi, "").slice(-6).toUpperCase(),
+    number: receiptNumber(first),
     when: new Date(first.date).toLocaleString("en-GB", {
       timeZone: "Africa/Nairobi",
       dateStyle: "medium",
@@ -37,7 +43,11 @@ function details(sales) {
     seller: USERS.find((user) => user.username === first.soldBy)?.name || first.soldBy || "",
     customer: first.customerName || "",
     total: money(sales.reduce((sum, sale) => sum + Number(sale.revenue || 0), 0)),
-    paid: [...paid].map(([method, amount]) => [PAYMENT_METHODS[method] || method, amount]),
+    paid: [...paid, ...(change > 0 ? [["Cash received", received], ["Change", change]] : [])],
+    notes: [
+      sales.find((sale) => sale.mpesaCode) && "M-Pesa code " + sales.find((sale) => sale.mpesaCode).mpesaCode,
+      sales.find((sale) => sale.dueDate) && "Pay by " + tableDate(sales.find((sale) => sale.dueDate).dueDate),
+    ].filter(Boolean),
   };
 }
 
@@ -60,10 +70,10 @@ export function openReceipt(sales) {
       )
       .join("") +
     (off ? `<tr><td>Discount</td><td>${fmt(-off)}</td></tr>` : "") +
-    `</tbody><tfoot><tr><th>${sales[0].refundOf ? "Refunded" : "Total"}</th><th>${fmt(info.total)}</th></tr>` +
+    `</tbody><tfoot><tr><th>${sales[0].undoOf ? "Refund undone" : sales[0].refundOf ? "Refunded" : "Total"}</th><th>${fmt(info.total)}</th></tr>` +
     (tax ? `<tr><td>Includes ${escapeHtml(shop.taxName)} ${shop.taxRate}%</td><td>${fmt(tax)}</td></tr>` : "") +
     info.paid.map(([method, amount]) => `<tr><td>${escapeHtml(method)}</td><td>${fmt(amount)}</td></tr>`).join("") +
-    "</tfoot></table>" + (payHereLine() ? `<p>Pay by M-Pesa: ${escapeHtml(payHereLine())}</p>` : "") + `<p>${escapeHtml(shop.receiptNote)}</p>`;
+    "</tfoot></table>" + info.notes.map((note) => `<p>${escapeHtml(note)}</p>`).join("") + (payHereLine() ? `<p>Pay by M-Pesa: ${escapeHtml(payHereLine())}</p>` : "") + `<p>${escapeHtml(shop.receiptNote)}</p>`;
   document.getElementById("receipt-sheet").classList.add("open");
 }
 
@@ -91,10 +101,11 @@ window.shareReceipt = () => {
   const text = [
     "*" + businessDetails().name + "*",
     "Receipt " + info.number + ", " + info.when,
-    ...shown.map((sale) => `${sale.itemName} x ${_saleQuantity(sale)} = ${fmt(beforeDiscount(sale))}`),
+    ...shown.map((sale) => `${sale.itemName}${sale.itemSize ? " size " + sale.itemSize : ""} x ${_saleQuantity(sale)} = ${fmt(beforeDiscount(sale))}`),
     ...(shown.some((sale) => sale.discount) ? ["Discount: " + fmt(shown.reduce((sum, sale) => sum + (Number(sale.discount) || 0), 0))] : []),
     "*Total: " + fmt(info.total) + "*",
     ...info.paid.map(([method, amount]) => method + ": " + fmt(amount)),
+    ...info.notes,
     ...(payHereLine() ? ["Pay by M-Pesa: " + payHereLine()] : []),
   ].join("\n");
   window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank", "noopener");

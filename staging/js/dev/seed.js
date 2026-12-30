@@ -33,7 +33,7 @@ import { renderDashboard } from "../reports/dashboard.js";
 import { loadActiveDay, setActiveDay } from "../day/business-day.js";
 import { renderDaySessionsList } from "../day/past-sessions.js";
 import { renderDayState } from "../day/reconciliation.js";
-import { getFirebaseEnv } from "../sync/environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { updateSyncDot } from "../sync/status.js";
 import { _withSyncLease, _withSyncLock } from "../sync/lock.js";
 import { renderSyncHistory } from "../settings/sync-history.js";
@@ -46,6 +46,7 @@ import {
   STAGING_SEED_WISHLIST_NAMES,
 } from "./seed-data.js";
 import { currentUser } from "../auth/session.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 // Local (not UTC) YYYY-MM-DD, matching todayDateStr()'s convention - avoids
 // the day drifting by the local UTC offset when building past seed dates.

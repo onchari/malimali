@@ -5,7 +5,7 @@ export const BUSINESS_LEDGER_ACCOUNTS = {
   mpesa: "M-Pesa",
   till: "Till",
   bank: "Bank",
-  unassigned: "Unassigned",
+  unassigned: "No account",
 };
 
 export const BUSINESS_LEDGER_LABELS = {
@@ -14,12 +14,12 @@ export const BUSINESS_LEDGER_LABELS = {
   investment: "Additional investment",
   loan_received: "Loan received",
   other_income: "Other",
-  stock_purchase: "Stocking",
+  stock_purchase: "Stock bought",
   expense: "Shop Expenses",
   wages: "Daily Wage",
   withdrawal: "Personal withdrawal",
   rent: "Rent",
-  damages: "Damages",
+  damages: "Paid for damage",
   personal_usage: "Personal Usage",
   loan_repayment: "Loan principal repaid",
   customer_deposit: "Customer deposit received",
@@ -38,7 +38,7 @@ export const BUSINESS_LEDGER_LABELS = {
   stock_donation: "Stock donated / given away",
   owner_stock_withdrawal: "Owner took stock",
   stock_writeoff: "Damaged / lost stock",
-  stock_count_adjustment: "Physical stock-count adjustment",
+  stock_count_adjustment: "Stock corrected",
   stock_transfer: "Stock location transfer",
   bad_debt: "Customer debt written off",
   voucher_sale: "Gift card / voucher sold",
@@ -49,8 +49,12 @@ export const BUSINESS_LEDGER_LABELS = {
   equipment_purchase: "Equipment purchased",
   equipment_contribution: "Owner contributed equipment",
   depreciation: "Equipment depreciation",
-  cash_adjustment: "Cash-count adjustment",
+  cash_adjustment: "Money short or over",
   account_transfer: "Transfer between cash accounts",
+  loan_interest: "Loan interest",
+  opening_stock: "Stock from before version 2.5",
+  goods_used: "Uncounted goods sold or used",
+  old_customer_debt: "Older customer debt",
   sale: "Sale",
   credit_sale: "Credit sale (not collected)",
   deposit_sale: "Sale paid from customer deposit",
@@ -83,58 +87,58 @@ export const BUSINESS_LEDGER_STOCK_OUT_TYPES = new Set([
 
 export const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till"]);
 
+/** Money that is running costs, for profit after costs. */
+export const EXPENSE_TYPES = ["expense", "wages", "rent", "damages", "loan_interest"];
+
 export const BUSINESS_LEDGER_CARD_INFO = Object.freeze({
+  startBalance: {
+    title: "Money at the start",
+    calculation: "Cash + M-Pesa + Till just before the period begins",
+    description: "What the records say was in the shop before the first day shown. Bank money is shown separately.",
+  },
   moneyIn: {
-    title: "Money In",
-    calculation: "Add positive movements into Cash, Till, and M-Pesa.",
-    description:
-      "Shows money received into the shop's available Cash, Till, and M-Pesa pool. Bank-only receipts are excluded.",
+    title: "Money in",
+    calculation: "Everything that came into Cash, M-Pesa and Till",
+    description: "Goods exchanged for other goods are left out, because no money moved. Money moved between your own accounts counts only when it came from the bank.",
   },
   moneyOut: {
-    title: "Money Out",
-    calculation:
-      "Add the absolute value of negative movements from Cash, Till, and M-Pesa.",
-    description:
-      "Shows money paid from the shop's available Cash, Till, and M-Pesa pool. Bank-only payments are excluded.",
+    title: "Money out",
+    calculation: "Everything that left Cash, M-Pesa and Till",
+    description: "Money moved between your own accounts counts only when it went to the bank.",
+  },
+  countDifference: {
+    title: "Short or over at counts",
+    calculation: "Money counted − money expected, at each count",
+    description: "When the counted money is not what the records say, the difference is recorded here with its reason, so nothing disappears.",
   },
   availableFunds: {
-    title: "Available Funds",
-    calculation: "Opening Cash + Till + M-Pesa + pool movements since opening",
-    description:
-      "Combines Cash, Till, and M-Pesa. Transfers between these three accounts do not change the total; transfers to or from Bank change it. Bank funds are excluded. This is not profit.",
+    title: "Available funds",
+    calculation: "Money at the start + Money In − Money Out ± short or over",
+    description: "Cash, M-Pesa and Till together. Bank money is shown separately. This is not profit.",
   },
   trackedStock: {
-    title: "Stock Cost",
-    calculation:
-      "Add (on-hand quantity × recorded buy cost) for each tracked item and footwear size.",
-    description:
-      "Estimates the cost value of current inventory. Record Only items are excluded.",
+    title: "Stock cost",
+    calculation: "What the pieces on the shelf cost you",
+    description: "Pieces without a known buying price are counted beside it, not guessed. Record Only items are left out.",
   },
   customerCredit: {
-    title: "Customer Credit (Deni Letu)",
-    calculation:
-      "Credit sales − customer payments received +/− credit adjustments.",
-    description:
-      "Deni letu is money customers owe the shop. If the card says Customer Credit Held, the shop is holding credit for customers.",
+    title: "Customers owe the shop",
+    calculation: "Credit sales − customer payments − debts written off",
+    description: "Money customers owe the shop. It is the same total as on the Customers page.",
   },
   supplierPayables: {
-    title: "Supplier Payables",
-    calculation:
-      "Supplier-credit purchases − supplier payments − supplier credits/returns.",
-    description:
-      "Shows recorded unpaid balances owed to suppliers.",
+    title: "Owed to suppliers",
+    calculation: "Goods received on credit − payments − goods returned",
+    description: "Money the shop still has to pay for stock it already received.",
   },
   customerDeposits: {
-    title: "Customer Deposits Owed",
-    calculation: "Customer deposits received − deposits applied or refunded.",
-    description:
-      "Shows the remaining customer deposits the shop still owes.",
+    title: "Customer deposits",
+    calculation: "Deposits received and money paid above a debt − deposits used or given back",
+    description: "Money that still belongs to customers.",
   },
   netPosition: {
-    title: "Net Business Position",
-    calculation:
-      "Available Funds + Bank Balance + Tracked Stock + Net Customer Credit + Supplier Advances + Equipment + Stock-Cost Adjustments − Deposits − Vouchers − Supplier Payables − Loans − Taxes",
-    description:
-      "Estimates recorded assets minus liabilities. It is not profit, and it depends on the accuracy of recorded stock costs and balances.",
+    title: "Net business position",
+    calculation: "What the shop has (money, stock, customer credit, equipment) − what it owes (suppliers, deposits, gift cards, loans, tax)",
+    description: "This is not profit. It is only as good as the recorded costs and counts.",
   },
 });

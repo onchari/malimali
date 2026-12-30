@@ -64,7 +64,7 @@ export async function openShoeSizeCard(itemCode, size) {
   const inner = document.getElementById("shoe-size-action-inner");
   inner.innerHTML = `
     <div class="sheet-handle"></div>
-    <button type="button" class="icon-btn detail-sheet-close" onclick="closeShoeSizeActions()" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+    <button type="button" class="icon-btn detail-sheet-close" data-click="closeShoeSizeActions()" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
     <div class="detail-sheet-hero">
       <div class="shoe-size-badge ${isOut ? "out" : isLow ? "low" : ""}">${size}</div>
       <div class="detail-sheet-hero-text">
@@ -74,28 +74,28 @@ export async function openShoeSizeCard(itemCode, size) {
       </div>
     </div>
     <div id="sh-price-cols" class="stat-grid detail-stats">
-      <div class="stat"><span class="stat-label">Buying</span><span class="stat-value">${fmt(buy)}</span></div>
+      <div class="stat cost-only"><span class="stat-label">Buying</span><span class="stat-value">${fmt(buy)}</span></div>
       <div class="stat"><span class="stat-label">Selling</span><span class="stat-value">${fmt(price)}</span></div>
-      <div class="sh-stat-box accent-bg"><div class="sh-stat-lbl">Profit</div><div class="sh-stat-val ${profit > 0 ? "green" : "muted"}">${fmt(profit)}</div></div>
+      <div class="sh-stat-box accent-bg cost-only"><div class="sh-stat-lbl">Profit</div><div class="sh-stat-val ${profit > 0 ? "green" : "muted"}">${fmt(profit)}</div></div>
       <div class="stat"><span class="stat-label">Stock</span><span class="stat-value">${availableQty} pcs</span></div>
     </div>
     <div class="detail-action-row">
-      <button type="button" class="detail-action-btn" onclick="closeShoeSizeActions();openSheet(${item.id})">
+      <button type="button" class="detail-action-btn" data-click="closeShoeSizeActions();openSheet(${item.id})">
         <i class="fa-solid fa-box"></i> Product
       </button>
-      <button type="button" class="detail-action-btn detail-action-restock" onclick="closeShoeSizeActions();openShoeSizeRestock(${item.id},${size})">
+      <button type="button" class="detail-action-btn detail-action-restock" data-click="closeShoeSizeActions();openShoeSizeRestock(${item.id},${size})">
         <i class="fa-solid fa-boxes-stacked"></i> Restock
       </button>
     </div>
     <div class="detail-sell-wrap">
       ${
         !isOut
-          ? `<button type="button" class="detail-sell-btn" onclick="closeShoeSizeActions();closeSheet();openSellShoeModal(${item.id},${size})">Sell size ${size}</button>`
+          ? `<button type="button" class="detail-sell-btn" data-click="closeShoeSizeActions();closeSheet();openSellShoeModal(${item.id},${size})">Sell size ${size}</button>`
           : `<div class="detail-sell-muted">Out of stock - restock first</div>`
       }
     </div>
     <div class="detail-edit-link">
-      <button type="button" class="btn btn-text btn-block" onclick="closeShoeSizeActions();openShoeSizeEdit(${item.id},${size})">Edit prices</button>
+      <button type="button" class="btn btn-text btn-block" data-click="closeShoeSizeActions();openShoeSizeEdit(${item.id},${size})">Edit prices</button>
     </div>`;
 
   sheet.classList.add("open");
@@ -138,7 +138,7 @@ export async function renderShoeDetailGrid(item) {
           '"' +
           ' data-sh-size="' +
           n +
-          '" onclick="toggleDetailShoeSize(' +
+          '" data-click="toggleDetailShoeSize(' +
           item.id +
           "," +
           n +
@@ -187,7 +187,7 @@ function _updateDetailShoeSelectionBar(itemId) {
     '<span style="font-family:var(--font);font-size:var(--text-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' +
     "Chosen: " + selected.join(", ") +
     "</span>" +
-    '<button onclick="restockSelectedShoeSizes(' +
+    '<button data-click="restockSelectedShoeSizes(' +
     itemId +
     ')" class="btn btn-filled">Restock</button>' +
     "</div>";

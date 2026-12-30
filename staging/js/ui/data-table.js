@@ -1,7 +1,7 @@
 // The one table used by every list and report: search, filters, dates, sorting,
 // pages, totals, CSV and printing. On phones each row becomes a card.
 
-import { escapeHtml, fmt, fmtN, todayDateStr } from "../core/format.js";
+import { escapeHtml, fmt, fmtN, todayDateStr, jsArg } from "../core/format.js";
 import { downloadCsv } from "../core/csv.js";
 import { _historyFilterRange } from "../sales/history-range.js";
 import { printDocument } from "./print.js";
@@ -99,27 +99,27 @@ export function renderDataTable(box, key, config) {
   box.innerHTML = `<div class="card table-card">
     <div class="table-tools">
       <div class="search-wrap"><i class="fa-solid fa-magnifying-glass s-icon" aria-hidden="true"></i>
-        <input class="search-input" type="search" placeholder="Search" aria-label="Search this list" value="${escapeHtml(state.search)}" oninput="tableSearch('${key}', this.value)" /></div>
+        <input class="search-input" type="search" placeholder="${escapeHtml(config.searchHint || "Search")}" aria-label="Search this list" value="${escapeHtml(state.search)}" data-input="tableSearch('${key}', this.value)" /></div>
       ${
         config.date || config.ownDates
-          ? `<select aria-label="Dates" onchange="tableChoosePeriod('${key}', this.value)">${PERIODS.map(([value, text]) => `<option value="${value}"${state.period === value ? " selected" : ""}>${text}</option>`).join("")}</select>`
+          ? `<select aria-label="Dates" data-change="tableChoosePeriod('${key}', this.value)">${PERIODS.map(([value, text]) => `<option value="${value}"${state.period === value ? " selected" : ""}>${text}</option>`).join("")}</select>`
           : ""
       }
       ${(config.filters || [])
         .map((filter) => {
           const values = [...new Set(config.rows.map((row) => String(filter.value(row) ?? "")))].filter(Boolean).sort();
-          return `<select aria-label="${escapeHtml(filter.label)}" onchange="tableFilter('${key}', '${filter.key}', this.value)"><option value="">${escapeHtml(filter.label)}: all</option>${values
+          return `<select aria-label="${escapeHtml(filter.label)}" data-change="tableFilter('${key}', '${filter.key}', this.value)"><option value="">${escapeHtml(filter.label)}: all</option>${values
             .map((value) => `<option value="${escapeHtml(value)}"${state.filters[filter.key] === value ? " selected" : ""}>${escapeHtml(filter.text ? filter.text(value) : value)}</option>`)
             .join("")}</select>`;
         })
         .join("")}
       <div class="table-exports">
-        <button type="button" class="icon-btn" onclick="tableCsv('${key}')" aria-label="Download as a spreadsheet file" title="Download (CSV)"><i class="fa-solid fa-file-csv" aria-hidden="true"></i></button>
-        <button type="button" class="icon-btn" onclick="tablePrint('${key}')" aria-label="Print or save as PDF" title="Print or save as PDF"><i class="fa-solid fa-print" aria-hidden="true"></i></button>
+        <button type="button" class="icon-btn" data-click="tableCsv('${key}')" aria-label="Download as a spreadsheet file" title="Download (CSV)"><i class="fa-solid fa-file-csv" aria-hidden="true"></i></button>
+        <button type="button" class="icon-btn" data-click="tablePrint('${key}')" aria-label="Print or save as PDF" title="Print or save as PDF"><i class="fa-solid fa-print" aria-hidden="true"></i></button>
       </div>
       ${
         state.period === "custom" && (config.date || config.ownDates)
-          ? `<div class="table-dates"><label>From <input type="date" value="${state.from}" onchange="tableCustomDates('${key}', 'from', this.value)" /></label><label>To <input type="date" value="${state.to}" onchange="tableCustomDates('${key}', 'to', this.value)" /></label></div>`
+          ? `<div class="table-dates"><label>From <input type="date" value="${state.from}" data-change="tableCustomDates('${key}', 'from', this.value)" /></label><label>To <input type="date" value="${state.to}" data-change="tableCustomDates('${key}', 'to', this.value)" /></label></div>`
           : ""
       }
     </div>
@@ -151,13 +151,13 @@ function drawTable(key) {
     <thead><tr>${config.columns
       .map((column) => {
         const active = state.sort?.key === column.key;
-        return `<th scope="col"${cls(column)} aria-sort="${active ? (state.sort.dir === 1 ? "ascending" : "descending") : "none"}"><button type="button" onclick="tableSort('${key}', '${column.key}')">${escapeHtml(column.label)}<i class="fa-solid fa-${active ? (state.sort.dir === 1 ? "arrow-up" : "arrow-down") : "sort"}" aria-hidden="true"></i></button></th>`;
+        return `<th scope="col"${cls(column)} aria-sort="${active ? (state.sort.dir === 1 ? "ascending" : "descending") : "none"}"><button type="button" data-click="tableSort('${key}', '${column.key}')">${escapeHtml(column.label)}<i class="fa-solid fa-${active ? (state.sort.dir === 1 ? "arrow-up" : "arrow-down") : "sort"}" aria-hidden="true"></i></button></th>`;
       })
       .join("")}${config.actions ? '<th scope="col"><span class="is-screen-reader-only">Actions</span></th>' : ""}</tr></thead>
     <tbody>${shown
       .map(
         (row) =>
-          `<tr${config.open ? ` class="is-link" tabindex="0" role="button" onclick="if(!event.target.closest('button,a'))${config.open}('${escapeHtml(row.id)}')" onkeydown="if(event.key==='Enter'&&event.target===this)${config.open}('${escapeHtml(row.id)}')"` : ""}>${config.columns
+          `<tr${config.open ? ` class="is-link" tabindex="0" data-row="${config.open}(${jsArg(row.id)})" data-enter="${config.open}(${jsArg(row.id)})"` : ""}>${config.columns
             .map((column) => `<td${cls(column)} data-label="${escapeHtml(column.label)}">${column.html ? column.html(row) : escapeHtml(cellText(column, row)) || '<span class="is-blank">-</span>'}</td>`)
             .join("")}${config.actions ? `<td class="row-actions">${config.actions(row)}</td>` : ""}</tr>`,
       )
@@ -170,8 +170,8 @@ function drawTable(key) {
         : ""
     }</table></div>
     <div class="table-pages"><span>${fmtN(start + 1)}–${fmtN(start + shown.length)} of ${fmtN(rows.length)}</span>
-      <button type="button" class="icon-btn" onclick="tablePage('${key}', -1)" aria-label="Previous page"${state.page === 0 ? " disabled" : ""}><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
-      <button type="button" class="icon-btn" onclick="tablePage('${key}', 1)" aria-label="Next page"${state.page >= pages - 1 ? " disabled" : ""}><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button></div>`;
+      <button type="button" class="icon-btn" data-click="tablePage('${key}', -1)" aria-label="Previous page"${state.page === 0 ? " disabled" : ""}><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+      <button type="button" class="icon-btn" data-click="tablePage('${key}', 1)" aria-label="Next page"${state.page >= pages - 1 ? " disabled" : ""}><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button></div>`;
 }
 
 function changeTable(key, change, redraw = false) {

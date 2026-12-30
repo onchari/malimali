@@ -1,89 +1,48 @@
 // Customers and what each one owes the shop or has left as a deposit.
 
-import { money, todayDateStr } from "../core/format.js";
+import { fmt, money, phoneNumber, todayDateStr } from "../core/format.js";
 import { dbAll } from "../db/store.js";
 import { commit } from "../db/commit.js";
 import { _syncUuid } from "../db/sync-clock.js";
 import { currentUser } from "../auth/session.js";
-
-/** What a sale put on each payment method. */
-export function salePayments(sale) {
-  if (Array.isArray(sale.paymentBreakdown) && sale.paymentBreakdown.length)
-    return sale.paymentBreakdown.map((part) => ({ method: part.method, amount: Number(part.amount) || 0 }));
-  return [{ method: sale.paymentMethod || "cash", amount: Number(sale.revenue) || 0 }];
-}
+import { allBalances, customerBalance, txnAmount, txnKey } from "./balances.js";
 
 /** One customer's activity, oldest first, with what they owe and their deposit. */
-export function customerStatement(customer, sales, txns) {
-  const rows = [];
-  for (const sale of sales) {
-    if (sale.customerId !== customer.customerId) continue;
-    for (const part of salePayments(sale)) {
-      const what = (sale.refundOf ? "Refund: " : "") + (sale.itemName || "Item") + " x " + Math.abs(sale.qty);
-      if (part.method === "credit") rows.push({ date: sale.date, what, owes: part.amount, deposit: 0 });
-      if (part.method === "customer_deposit")
-        rows.push({ date: sale.date, what, owes: 0, deposit: -part.amount });
-    }
-  }
-  for (const txn of txns) {
-    if (txn.customerId !== customer.customerId) continue;
-    const amount = Number(txn.amount ?? txn.totalValue) || 0;
-    const date = txn.createdAt || txn.date;
-    const note = txn.note ? " - " + txn.note : "";
-    if (txn.type === "payment") rows.push({ date, what: "Paid" + note, owes: -amount, deposit: 0 });
-    if (txn.type === "deposit") rows.push({ date, what: "Deposit" + note, owes: 0, deposit: amount });
-    if (txn.type === "deposit_refund")
-      rows.push({ date, what: "Deposit returned" + note, owes: 0, deposit: -amount });
-    if (txn.type === "write_off") rows.push({ date, what: "Debt written off" + note, owes: -amount, deposit: 0 });
-    // Records from the older customer screen.
-    const value = Number(txn.totalValue) || 0;
-    if (txn.type === "item") rows.push({ date, what: txn.itemName || "Item", owes: value, deposit: 0 });
-    if (txn.type === "return") rows.push({ date, what: "Return", owes: -value, deposit: 0 });
-  }
-  rows.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
-  const sum = (field) => money(rows.reduce((total, row) => total + row[field], 0));
-  const ledgerOwes = sum("owes");
-  // Money paid above what they owe is theirs: it counts as a deposit, and a
-  // deposit spent above what is left counts as debt.
-  let owes = ledgerOwes;
-  let deposit = sum("deposit");
-  if (owes < 0) [owes, deposit] = [0, money(deposit - owes)];
-  if (deposit < 0) [owes, deposit] = [money(owes - deposit), 0];
-  return { rows, owes, deposit, ledgerOwes };
-}
+export const customerStatement = (customer, sales, txns) => {
+  const own = (row) => row.customerId === customer.customerId;
+  return customerBalance(sales.filter(own), txns.filter(own));
+};
 
 export async function loadCustomers() {
-  const [customers, sales, txns] = await Promise.all([
-    dbAll("customers"),
-    dbAll("sales"),
-    dbAll("customer_txns"),
-  ]);
+  const [customers, sales, txns] = await Promise.all([dbAll("customers"), dbAll("sales"), dbAll("customer_txns")]);
+  const balances = allBalances(sales, txns);
   return customers
-    .map((customer) => ({ ...customer, ...customerStatement(customer, sales, txns) }))
+    .map((customer) => ({ ...customer, ...(balances.get(customer.customerId) || { rows: [], owes: 0, deposit: 0 }) }))
     .sort((a, b) => b.owes - a.owes || String(a.name).localeCompare(String(b.name)));
 }
 
 /** Find a customer by phone or name, or add them. */
 export async function saveCustomer({ name, phone }) {
   const cleanName = String(name || "").trim().replace(/\s+/g, " ");
-  const cleanPhone = String(phone || "").replace(/[^\d+]/g, "");
+  const cleanPhone = phoneNumber(phone);
   if (!cleanName) throw new Error("Enter the customer's name");
   return commit(["customers"], async (t) => {
     const customers = await t.all("customers");
     const sameName = (customer) => String(customer.name).toLowerCase() === cleanName.toLowerCase();
-    const samePhone = cleanPhone && customers.find((customer) => customer.phone === cleanPhone);
+    const samePhone = cleanPhone && customers.find((customer) => phoneNumber(customer.phone) === cleanPhone);
     if (samePhone && !sameName(samePhone))
       throw new Error(cleanPhone + " is " + samePhone.name + "'s number. Choose them from the list, or check the number");
     if (samePhone) return samePhone;
     const known = customers.find((customer) => sameName(customer) && (!cleanPhone || !customer.phone));
     if (known && !cleanPhone) return known;
+    const idFromPhone = "C-" + cleanPhone.replace("+", "00");
     if (known) return t.put("customers", Object.assign(known, { phone: cleanPhone }));
     return t.add("customers", {
       // From the phone number when there is one, so a customer added on two
       // phones is still one customer.
       customerId:
-        cleanPhone && !customers.some((customer) => customer.customerId === "C-" + cleanPhone)
-          ? "C-" + cleanPhone
+        cleanPhone && !customers.some((customer) => customer.customerId === idFromPhone)
+          ? idFromPhone
           : "C-" + _syncUuid().slice(0, 8),
       name: cleanName,
       phone: cleanPhone,
@@ -93,29 +52,60 @@ export async function saveCustomer({ name, phone }) {
   });
 }
 
-/** type: payment | deposit | deposit_refund | write_off */
-export async function saveCustomerMoney(customerId, { type, amount, paymentMethod, note = "" }) {
+const LIMIT_TEXT = { owes: "They only owe ", deposit: "Their deposit is only " };
+const LIMITS = { payment: ["owes"], write_off: ["owes"], deposit_refund: ["deposit"], deposit_used: ["owes", "deposit"] };
+
+/**
+ * type: payment | deposit | deposit_refund | write_off | deposit_used
+ * The limit is checked while saving, so two taps or two tabs cannot both use it.
+ */
+export async function saveCustomerMoney(customerId, { type, amount, paymentMethod, note = "", ...extra }) {
   const value = money(amount);
   if (!(value > 0)) throw new Error("Enter an amount greater than zero");
-  const customer = (await loadCustomers()).find((entry) => entry.customerId === customerId);
-  if (!customer) throw new Error("Customer not found");
-  const limit = { payment: customer.owes, write_off: customer.owes, deposit_refund: customer.deposit }[type];
-  if (limit != null && value > limit)
-    throw new Error(
-      (type === "deposit_refund" ? "Their deposit is only KES " : "They only owe KES ") +
-        Math.max(0, limit).toLocaleString(),
-    );
-  return commit(["customer_txns"], (t) =>
-    t.add("customer_txns", {
+  return commit(["customer_txns", "customers", "sales"], async (t) => {
+    const customer = (await t.all("customers")).find((entry) => entry.customerId === customerId);
+    if (!customer) throw new Error("Customer not found");
+    const now = customerStatement({ customerId }, await t.all("sales"), await t.all("customer_txns"));
+    for (const side of LIMITS[type] || [])
+      if (value > now[side]) throw new Error(LIMIT_TEXT[side] + fmt(now[side]));
+    return t.add("customer_txns", {
       customerId,
       customerName: customer.name,
       type,
       amount: value,
-      paymentMethod,
+      paymentMethod: type === "deposit_used" || type === "write_off" ? "" : paymentMethod,
       note,
       date: todayDateStr(),
       createdAt: new Date().toISOString(),
       createdBy: currentUser ? currentUser.username : "system",
-    }),
-  );
+      ...extra,
+    });
+  });
 }
+
+/** Undo a wrong payment, deposit or write-off. Both lines stay in the statement. */
+export async function cancelCustomerMoney(customerId, key, reason) {
+  return commit(["customer_txns"], async (t) => {
+    const txns = await t.all("customer_txns");
+    const original = txns.find((txn) => txn.customerId === customerId && txnKey(txn) === key);
+    if (!original || !CANCELLABLE.has(original.type)) throw new Error("This line cannot be cancelled here");
+    if (txns.some((txn) => txn.type === "cancelled" && txn.cancels === key)) throw new Error("This was already cancelled");
+    return t.add("customer_txns", {
+      // The same on every phone, so cancelling it on two of them counts once.
+      fbId: "txn_cancel_" + (original.fbId || original.id),
+      customerId,
+      customerName: original.customerName,
+      type: "cancelled",
+      cancels: key,
+      cancelledType: original.type,
+      amount: txnAmount(original),
+      paymentMethod: original.paymentMethod || "",
+      note: reason,
+      date: todayDateStr(),
+      createdAt: new Date().toISOString(),
+      createdBy: currentUser ? currentUser.username : "system",
+    });
+  });
+}
+
+export const CANCELLABLE = new Set(["payment", "deposit", "deposit_refund", "write_off", "deposit_used"]);

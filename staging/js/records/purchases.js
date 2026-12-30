@@ -1,6 +1,7 @@
 // Purchases from suppliers: order, receive into stock, pay and return.
 
-import { escapeHtml, fmt, fmtN, money, todayDateStr } from "../core/format.js";
+import { askYesNo } from "../ui/ask.js";
+import { escapeHtml, fmt, fmtN, money, todayDateStr, jsArg } from "../core/format.js";
 import { commit } from "../db/commit.js";
 import { toast } from "../ui/dom.js";
 import { once } from "../ui/once.js";
@@ -12,7 +13,11 @@ import { requirePermission } from "../auth/access.js";
 import { RECEIVE_STORES, purchaseEntry, receiveInto, stockActor } from "../inventory/stock-transactions.js";
 import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js";
 import { RECORD_STORE, deleteRecord, listRecords, newRecordId, newReference, putRecord, saveRecord } from "./store.js";
-import { PURCHASE_STATUS, loadPurchases, purchaseTotal } from "./purchase-model.js";
+import { PURCHASE_STATUS, landedLines, loadPurchases, purchaseMoney, purchaseTotal, splitReturn } from "./purchase-model.js";
+import { supplierPayment } from "./supplier-payments.js";
+import { agreeToday, enoughMoney } from "../finance/ask-money.js";
+import { businessLedgerEffects } from "../finance/ledger-model.js";
+import { clearDraft } from "./drafts.js";
 import { checkedLines, linesTotal, startLineEditor } from "./line-editor.js";
 import { findProduct, loadProducts } from "./products.js";
 import { addMaster } from "./masters.js";
@@ -58,18 +63,18 @@ export async function renderPurchaseForm(box, param) {
     <section class="card form-grid">
       <div class="form-field"><label class="form-label" for="po-supplier">Supplier <span class="add-required">*</span></label>
         <div class="field-with-btn"><select id="po-supplier"><option value="">Choose a supplier</option>${suppliers.map(option).join("")}</select>
-        <button type="button" class="btn" onclick="addPurchaseSupplier()"><i class="fa-solid fa-plus" aria-hidden="true"></i> New</button></div></div>
+        <button type="button" class="btn" data-click="addPurchaseSupplier()"><i class="fa-solid fa-plus" aria-hidden="true"></i> New</button></div></div>
       <div class="form-field"><label class="form-label" for="po-date">Date</label><input id="po-date" type="date" max="${todayDateStr()}" value="${purchase?.date || todayDateStr()}" /></div>
       <div class="form-field"><label class="form-label" for="po-invoice">Their invoice number</label><input id="po-invoice" maxlength="60" value="${escapeHtml(purchase?.invoice || "")}" /></div>
     </section>
     <section class="card"><h2 class="card-title">Products</h2><div id="po-lines"></div></section>
     <section class="card form-grid">
-      <div class="form-field"><label class="form-label" for="po-discount">Discount</label><input id="po-discount" type="number" min="0" step="0.01" inputmode="decimal" value="${purchase?.discount || ""}" oninput="updatePurchaseTotal()" /></div>
-      <div class="form-field"><label class="form-label" for="po-delivery">Delivery and other costs</label><input id="po-delivery" type="number" min="0" step="0.01" inputmode="decimal" value="${purchase?.delivery || ""}" oninput="updatePurchaseTotal()" /><small class="add-hint">Shared over the products, so their buying price is what you really paid.</small></div>
+      <div class="form-field"><label class="form-label" for="po-discount">Discount</label><input id="po-discount" type="number" min="0" step="0.01" inputmode="decimal" value="${purchase?.discount || ""}" data-input="updatePurchaseTotal()" /></div>
+      <div class="form-field"><label class="form-label" for="po-delivery">Delivery and other costs</label><input id="po-delivery" type="number" min="0" step="0.01" inputmode="decimal" value="${purchase?.delivery || ""}" data-input="updatePurchaseTotal()" /><small class="add-hint">Shared over the products, so their buying price is what you really paid.</small></div>
       <div class="form-field is-wide"><label class="form-label" for="po-note">Notes</label><textarea id="po-note" rows="2" maxlength="300">${escapeHtml(purchase?.note || "")}</textarea></div>
       <div class="doc-total is-wide"><span>Total</span><strong id="po-total"></strong></div>
-      <div class="form-actions is-wide"><button type="button" class="btn" onclick="savePurchase(false)">Save as order</button>
-        <button type="button" class="btn btn-filled" onclick="savePurchase(true)">Save and receive into stock</button></div>
+      <div class="form-actions is-wide"><button type="button" class="btn" data-click="savePurchase(false)">Save as order</button>
+        <button type="button" class="btn btn-filled" data-click="savePurchase(true)">Save and receive into stock</button></div>
     </section></div>`;
   await startLineEditor({
     box: document.getElementById("po-lines"),
@@ -111,6 +116,7 @@ const savePurchase = once(async function (receiveNow) {
     if (purchaseTotal(values).total < 0) throw new Error("The discount is more than the products cost");
     if (!id) values.ref = newReference("PO");
     const saved = await saveRecord("purchase", values, id);
+    clearDraft();
     toast("Purchase " + saved.ref + " saved", "ok");
     await openModule("purchase", saved.id);
     if (receiveNow) receivePurchase(saved.id);
@@ -118,12 +124,6 @@ const savePurchase = once(async function (receiveNow) {
     toast(error.message, "err");
   }
 });
-
-/** Each line's real cost per piece, with the discount and delivery shared by value. */
-export function landedLines(purchase) {
-  const { goods, total } = purchaseTotal(purchase);
-  return purchase.lines.map((line) => ({ ...line, unitCost: goods > 0 ? money((line.price * total) / goods) : line.price }));
-}
 
 function receivePurchase(id) {
   if (!requirePermission("purchases")) return;
@@ -146,6 +146,9 @@ function receivePurchase(id) {
 async function receiveIntoStock(purchase, { paid, account }) {
   const paying = money(paid || 0);
   if (paying > purchase.total) throw new Error("That is more than the total of " + fmt(purchase.total));
+  if (paying > 0 && !(await enoughMoney(account, paying))) throw new Error("Not saved. Pay less now, or pay from another account");
+  const extra = await agreeToday();
+  if (!extra) return toast("Not saved", "");
   const products = await loadProducts();
   const lines = landedLines(purchase).map((line) => {
     const product = findProduct(products, line);
@@ -158,13 +161,13 @@ async function receiveIntoStock(purchase, { paid, account }) {
     if (current?.status !== "ordered") throw new Error("This purchase was already received");
     let pieces = 0;
     for (const line of lines) {
-      await receiveInto(t, line.product.itemId, [{ sizeId: line.product.sizeId, qty: line.qty, unitBuy: line.unitCost }], purchase.id.replace(/:/g, "_"));
+      await receiveInto(t, line.product.itemId, [{ sizeId: line.product.sizeId, qty: line.qty, unitBuy: line.unitCost, value: line.value }], purchase.id.replace(/:/g, "_"));
       pieces += line.qty;
     }
     const link = purchase.id.replace(/:/g, "_");
     const entry = purchaseEntry({ name: purchase.ref + " from " + purchase.supplierName }, purchase.total, pieces, "Purchase", "credit");
-    if (entry) await t.add("finances", { ...entry, fbId: "fin_" + link, purchaseId: purchase.id, party: purchase.supplierName });
-    if (paying > 0) await t.add("finances", supplierPayment(purchase, paying, account, "fin_first_" + link));
+    if (entry) await t.add("finances", { ...entry, ...extra, fbId: "fin_" + link, purchaseId: purchase.id, party: purchase.supplierName });
+    if (paying > 0) await t.add("finances", supplierPayment(purchase, paying, account, { ...extra, fbId: "fin_first_" + link }));
     await putRecord(t, { ...current, id: purchase.id, status: "received", receivedAt: new Date().toISOString(), receivedBy: stockActor() });
   });
   toast(purchase.ref + " is in stock", "ok");
@@ -172,43 +175,11 @@ async function receiveIntoStock(purchase, { paid, account }) {
   await showModule();
 }
 
-const supplierPayment = (purchase, amount, account, fbId) => ({
-  ...moneyEntry("supplier_payment", { amount, account, description: "Paid " + purchase.supplierName + " for " + purchase.ref }),
-  ...(fbId && { fbId }),
-  purchaseId: purchase.id,
-  party: purchase.supplierName,
-});
-
-function payPurchase(id) {
-  if (!requirePermission("purchases")) return;
-  loadPurchases().then((purchases) => {
-    const purchase = purchases.find((entry) => entry.id === id);
-    if (!(purchase?.due > 0)) return toast("Nothing is owed on this purchase", "");
-    showFormSheet({
-      title: "Pay " + purchase.supplierName,
-      note: "Still owed on " + purchase.ref + ": " + fmt(purchase.due),
-      button: "Save payment",
-      fields: [
-        { name: "amount", label: "Amount", type: "money", required: true, value: purchase.due },
-        { name: "account", label: "Pay from", type: "select", options: MONEY_ACCOUNTS },
-      ],
-      async save({ amount, account }) {
-        const fresh = (await loadPurchases()).find((entry) => entry.id === id);
-        if (money(amount) > fresh.due) throw new Error("Only " + fmt(fresh.due) + " is still owed");
-        await commit(["finances"], (t) => t.add("finances", supplierPayment(purchase, amount, account)));
-        toast("Payment saved", "ok");
-        await refreshUI({ list: false });
-        await showModule();
-      },
-    });
-  });
-}
-
 /** One purchase: its products, payments and what can be done next. */
 export async function renderPurchase(box, id) {
   const purchase = (await loadPurchases()).find((entry) => entry.id === id);
   if (!purchase) return openModule("purchases");
-  const button = (label, call, style = "") => `<button type="button" class="btn ${style}" onclick="${call}('${escapeHtml(id)}')">${label}</button>`;
+  const button = (label, call, style = "") => `<button type="button" class="btn ${style}" data-click="${call}(${jsArg(id)})">${label}</button>`;
   const ordered = purchase.status === "ordered";
   const supplier = (await listRecords("supplier")).find((entry) => entry.id === purchase.supplierId);
   box.innerHTML = `<div class="doc-actions">
@@ -220,9 +191,10 @@ export async function renderPurchase(box, id) {
     <div class="stat-grid">
       <div class="stat"><span class="stat-label">Total</span><span class="stat-value">${fmt(purchase.total)}</span></div>
       <div class="stat"><span class="stat-label">Paid</span><span class="stat-value">${fmt(purchase.paid)}</span></div>
-      ${purchase.returned ? `<div class="stat"><span class="stat-label">Taken off for returns</span><span class="stat-value">${fmt(purchase.returned)}</span></div>` : ""}
+      ${purchase.returned ? `<div class="stat"><span class="stat-label">Returned goods</span><span class="stat-value">${fmt(purchase.returned)}</span></div>` : ""}
+      ${purchase.refunded ? `<div class="stat"><span class="stat-label">Refunded to you</span><span class="stat-value">${fmt(purchase.refunded)}</span></div>` : ""}
       <div class="stat${purchase.due > 0 ? " is-error" : ""}"><span class="stat-label">You owe</span><span class="stat-value">${fmt(purchase.due)}</span></div></div>
-    ${purchase.over > 0 ? `<div class="card" role="alert"><strong>Paid ${fmt(purchase.over)} too much</strong><p class="page-desc">This can happen when two phones record the same payment before they sync. If the money was paid only once, open Operations, then Business Ledger, and reverse the extra payment.</p></div>` : ""}
+    ${purchase.over > 0 ? `<div class="card" role="alert"><strong>Paid ${fmt(purchase.over)} too much</strong><p class="page-desc">This can happen when two phones record the same payment before they sync. If the money was paid only once, reverse the extra payment under Finances, Business Ledger.</p></div>` : ""}
     <section class="card" id="purchase-paper">${purchasePaper(purchase, supplier)}</section>
     ${
       purchase.payments.length
@@ -252,24 +224,72 @@ function returnPurchase(id) {
   if (requirePermission("purchases")) openModule("new-purchase-return", id);
 }
 
-/** Pieces of each line that have not gone back yet. */
-async function returnableLines(purchase) {
-  const back = (await listRecords("purchase_return")).filter((entry) => entry.purchaseId === purchase.id);
+const sameLine = (a, b) => a.itemFbId === b.itemFbId && (a.sizeFbId || null) === (b.sizeFbId || null);
+
+/** Pieces of each line that have not gone back yet, and what they cost together. */
+function returnableLines(purchase, returns) {
+  const back = returns.filter((entry) => entry.purchaseId === purchase.id).flatMap((entry) => entry.lines.map((line) => ({ ...line })));
   return landedLines(purchase).map((line) => {
-    const returned = back.flatMap((entry) => entry.lines).filter((other) => other.itemFbId === line.itemFbId && (other.sizeFbId || null) === (line.sizeFbId || null));
-    return { ...line, left: line.qty - returned.reduce((sum, other) => sum + other.qty, 0) };
+    let left = line.qty;
+    let value = line.value;
+    for (const other of back) {
+      if (!sameLine(other, line)) continue;
+      const taken = Math.min(left, other.qty);
+      const cost = taken === other.qty ? other.value ?? money(taken * other.unitCost) : money(taken * other.unitCost);
+      other.qty -= taken;
+      other.value = money((other.value ?? 0) - cost);
+      left -= taken;
+      value = money(value - cost);
+    }
+    return { ...line, left, leftValue: left ? Math.max(0, value) : 0 };
   });
 }
+
+const returnValue = (line, qty) => (qty === line.left ? line.leftValue : money((line.leftValue * qty) / line.left));
 
 export async function renderPurchaseReturnForm(box, id) {
   const purchase = (await loadPurchases()).find((entry) => entry.id === id);
   if (purchase?.status !== "received") return openModule("purchases");
-  const lines = await returnableLines(purchase);
+  const lines = returnableLines(purchase, await listRecords("purchase_return"));
   box.innerHTML = `<section class="card" data-return="${escapeHtml(id)}"><h2 class="card-title">Return products to ${escapeHtml(purchase.supplierName)}</h2>
-    ${lines.map((line, i) => `<div class="edit-line"><div class="edit-line-name"><strong>${escapeHtml(line.name)}</strong><small>Up to ${fmtN(line.left)} at ${fmt(line.unitCost)}</small></div><label>Returning<input type="number" min="0" max="${line.left}" step="1" value="0" inputmode="numeric" data-return-line="${i}"${line.left ? "" : " disabled"} /></label></div>`).join("")}
-    <div class="form-grid"><div class="form-field"><label class="form-label" for="pr-settle">The supplier will</label><select id="pr-settle">${purchase.due > 0 ? '<option value="credit">Take it off what I owe</option>' : ""}${MONEY_ACCOUNTS.map(([key, name]) => `<option value="${key}">Refund to ${name}</option>`).join("")}</select></div>
+    ${lines.map((line, i) => `<div class="edit-line"><div class="edit-line-name"><strong>${escapeHtml(line.name)}</strong><small>Up to ${fmtN(line.left)} at ${fmt(line.unitCost)}</small></div><label>Returning<input type="number" min="0" max="${line.left}" step="1" value="0" inputmode="numeric" data-return-line="${i}" data-input="showReturnSplit()"${line.left ? "" : " disabled"} /></label></div>`).join("")}
+    <p class="page-desc" id="pr-split" role="status"></p>
+    <div class="form-grid"><div class="form-field"><label class="form-label" for="pr-settle">Money comes back to</label><select id="pr-settle">${MONEY_ACCOUNTS.map(([key, name]) => `<option value="${key}">${name}</option>`).join("")}</select><small class="add-hint">Used only for the part you already paid.</small></div>
       <div class="form-field"><label class="form-label" for="pr-reason">Reason</label><input id="pr-reason" maxlength="120" /></div>
-      <div class="form-actions is-wide"><button type="button" class="btn" onclick="openModule('purchase', '${escapeHtml(id)}')">Cancel</button><button type="button" class="btn btn-filled" onclick="savePurchaseReturn()">Save return</button></div></div></section>`;
+      <div class="form-actions is-wide"><button type="button" class="btn" data-click="openModule('purchase', ${jsArg(id)})">Cancel</button><button type="button" class="btn btn-filled" data-click="savePurchaseReturn()">Save return</button></div></div></section>`;
+  returnForm = { purchase, lines };
+  showReturnSplit();
+}
+
+let returnForm = null;
+
+/** The lines typed so far, each with its cost. */
+function typedReturn(lines) {
+  return [...document.querySelectorAll("[data-return-line]")]
+    .map((input) => ({ ...lines[input.dataset.returnLine], qty: Number(input.value || 0) }))
+    .filter((line) => line.qty !== 0)
+    .map((line) => {
+      if (!Number.isInteger(line.qty) || line.qty < 0 || line.qty > line.left) throw new Error(line.name + ": enter up to " + line.left);
+      return { ...line, value: returnValue(line, line.qty) };
+    });
+}
+
+const linesValue = (lines) => money(lines.reduce((sum, line) => sum + line.value, 0));
+
+function showReturnSplit() {
+  const box = document.getElementById("pr-split");
+  if (!box || !returnForm) return;
+  let text = returnForm.purchase.due > 0 ? "You still owe " + fmt(returnForm.purchase.due) + ". Returned goods come off that first." : "";
+  try {
+    const amount = linesValue(typedReturn(returnForm.lines));
+    if (amount) {
+      const { offDebt, back } = splitReturn(amount, returnForm.purchase);
+      text = [offDebt && fmt(offDebt) + " comes off what you owe", back && fmt(back) + " comes back as money"].filter(Boolean).join(", and ") + ".";
+    }
+  } catch (error) {
+    text = error.message;
+  }
+  box.textContent = text;
 }
 
 const savePurchaseReturn = once(async function () {
@@ -277,22 +297,17 @@ const savePurchaseReturn = once(async function () {
   try {
     const id = document.querySelector("[data-return]").dataset.return;
     const purchase = (await loadPurchases()).find((entry) => entry.id === id);
-    const all = await returnableLines(purchase);
     const products = await loadProducts();
-    const lines = [...document.querySelectorAll("[data-return-line]")]
-      .map((input) => ({ ...all[input.dataset.returnLine], qty: Number(input.value || 0) }))
-      .filter((line) => line.qty !== 0);
-    if (!lines.length) throw new Error("Enter how many are going back");
-    for (const line of lines) {
-      if (!Number.isInteger(line.qty) || line.qty < 0 || line.qty > line.left) throw new Error(line.name + ": enter up to " + line.left);
-      line.product = findProduct(products, line);
-      if (!line.product) throw new Error(line.name + " is not in the stock list any more");
-    }
-    const settle = document.getElementById("pr-settle").value;
-    const amount = money(lines.reduce((sum, line) => sum + money(line.qty * line.unitCost), 0));
-    if (settle === "credit" && amount > purchase.due)
-      throw new Error("You only owe " + fmt(purchase.due) + ". Choose a refund, or return less");
+    const wanted = typedReturn(returnForm.lines).map((line) => {
+      const product = findProduct(products, line);
+      if (!product) throw new Error(line.name + " is not in the stock list any more");
+      return { ...line, product };
+    });
+    if (!wanted.length) throw new Error("Enter how many are going back");
+    const account = document.getElementById("pr-settle").value;
     const reason = document.getElementById("pr-reason").value.trim();
+    const extra = await agreeToday();
+    if (!extra) return;
     const record = {
       id: newRecordId("purchase_return"),
       ref: newReference("PR"),
@@ -301,32 +316,51 @@ const savePurchaseReturn = once(async function () {
       supplierId: purchase.supplierId,
       supplierName: purchase.supplierName,
       date: todayDateStr(),
-      settle,
-      amount,
       reason,
-      lines: lines.map(({ product: _product, left: _left, ...line }) => line),
     };
     await commit(PURCHASE_STORES, async (t) => {
+      // Looked up again while saving: another tab may have returned or paid meanwhile.
+      const rows = await t.all(RECORD_STORE);
+      const returns = rows.filter((row) => String(row.id).startsWith("rec:purchase_return:")).map((row) => JSON.parse(row.json));
+      const now = returnableLines(purchase, returns);
+      const lines = wanted.map((line) => {
+        const fresh = now.find((other) => sameLine(other, line) && other.price === line.price) || line;
+        if (line.qty > fresh.left) throw new Error(line.name + ": only " + fresh.left + " can still go back");
+        return { ...line, value: returnValue(fresh, line.qty) };
+      });
+      const amount = linesValue(lines);
+      const { offDebt, back } = splitReturn(amount, purchaseMoney(purchase, await t.all("finances")));
+      let stock = 0;
       for (const line of lines) {
         const item = await t.get("items", line.product.itemId);
         const size = line.product.sizeId == null ? null : await t.get("shoe_sizes", line.product.sizeId);
         try {
-          await t.stock({ item, size, delta: -line.qty, reason: "supplier_return", refId: record.id, actor: stockActor() });
+          const { moved } = await t.stock({ item, size, delta: -line.qty, reason: "supplier_return", refId: record.id, actor: stockActor() });
+          stock = money(stock + moved.value);
         } catch (error) {
-          throw new Error(line.name + ": " + error.message);
+          throw new Error(line.name + ": " + error.message, { cause: error });
         }
       }
-      if (amount > 0)
+      // The pieces left at today's average cost; the supplier pays what they cost then.
+      const entries = [
+        offDebt > 0 && ["supplier_return_credit", offDebt, "unassigned"],
+        back > 0 && ["supplier_return_refund", back, account],
+      ].filter(Boolean);
+      const difference = money(offDebt + back - stock);
+      for (const [index, [type, part, where]] of entries.entries()) {
+        const effects = businessLedgerEffects(type, part);
+        Object.assign(effects, index ? { stock: 0 } : { stock: -stock, income: Math.max(0, difference), expenses: Math.max(0, -difference) });
         await t.add("finances", {
-          ...moneyEntry(settle === "credit" ? "supplier_return_credit" : "supplier_return_refund", {
-            amount,
-            account: settle === "credit" ? "unassigned" : settle,
-            description: record.ref + ": returned to " + purchase.supplierName,
-          }),
+          ...moneyEntry(type, { amount: part, account: where, description: record.ref + ": returned to " + purchase.supplierName, ...extra }),
+          accountingEffects: effects,
           purchaseId: id,
+          supplierId: purchase.supplierId,
           party: purchase.supplierName,
         });
-      await putRecord(t, record);
+      }
+      if (!entries.length && stock > 0) await t.add("finances", moneyEntry("stock_writeoff", { amount: stock, account: "unassigned", description: record.ref + ": returned without money back", ...extra }));
+      const kept = lines.map(({ product: _product, left: _left, leftValue: _value, ...line }) => line);
+      await putRecord(t, { ...record, amount, offDebt, back, settle: back > 0 ? account : "credit", lines: kept });
     });
     toast("Return " + record.ref + " saved", "ok");
     await refreshUI();
@@ -349,7 +383,7 @@ export async function renderPurchaseReturns(box) {
       { key: "supplier", label: "Supplier", value: (row) => row.supplierName },
       { key: "purchase", label: "Purchase", value: (row) => row.purchaseRef },
       { key: "products", label: "Products", value: (row) => row.lines.map((line) => line.name + " x " + line.qty).join(", ") },
-      { key: "settle", label: "Settled by", value: (row) => (row.settle === "credit" ? "Less owed" : "Refund to " + Object.fromEntries(MONEY_ACCOUNTS)[row.settle]) },
+      { key: "settle", label: "Settled by", value: (row) => [(row.offDebt ?? (row.settle === "credit")) && "Less owed" + (row.back ? " " + fmt(row.offDebt) : ""), row.settle !== "credit" && "Refund to " + Object.fromEntries(MONEY_ACCOUNTS)[row.settle] + (row.offDebt ? " " + fmt(row.back) : "")].filter(Boolean).join(", ") },
       { key: "amount", label: "Amount", type: "money", total: true, value: (row) => row.amount },
     ],
     empty: { icon: "rotate-left", title: "No returns to suppliers", note: "Open a received purchase and choose Return products." },
@@ -358,7 +392,7 @@ export async function renderPurchaseReturns(box) {
 
 Object.assign(window, {
   receivePurchase,
-  payPurchase,
+  showReturnSplit,
   returnPurchase,
   savePurchase,
   savePurchaseReturn,
@@ -371,7 +405,7 @@ Object.assign(window, {
       select.add(new Option(supplier.name, supplier.id, true, true));
     }),
   async deletePurchase(id) {
-    if (!requirePermission("purchases") || !confirm("Delete this order? Nothing in it has reached your stock.")) return;
+    if (!requirePermission("purchases") || !(await askYesNo("Delete this order? Nothing in it has reached your stock."))) return;
     await deleteRecord(id);
     toast("Order deleted", "ok");
     openModule("purchases");

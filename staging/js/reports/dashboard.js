@@ -17,9 +17,8 @@ import {
   _historySaleDate,
 } from "../sales/history-range.js";
 import { setHistFocusedDate } from "../sales/history-state.js";
-import { _saleQuantity } from "../sales/sale-values.js";
-import { buildBusinessLedgerData } from "../finance/ledger-data.js";
-import { businessLedgerAccountFunds } from "../finance/ledger-model.js";
+import { _saleQuantity, countSales } from "../sales/sale-values.js";
+import { entriesBetween, loadBooks, profitOf } from "../finance/books.js";
 import { BUSINESS_LEDGER_ACCOUNTS } from "../finance/ledger-config.js";
 import {
   _businessDaySalesTotals,
@@ -51,7 +50,7 @@ function _dashDateRange() {
 
 function _dashPeriodLabel() {
   return (
-    { today: "Today", week: "This Week", month: "This Month", all: "All Time" }[
+    { today: "Today", week: "This week", month: "This month", all: "All time" }[
       _dashPeriod
     ] || "Period"
   );
@@ -119,7 +118,7 @@ window.openCalendarDay = (date) => {
 /** One summary figure. Every figure on the dashboard uses this. */
 function statTile({ icon, label, value, note, tone, target }) {
   const tag = target ? "button" : "div";
-  return `<${tag} class="stat${tone ? " is-" + tone : ""}"${target ? ` type="button" onclick="goDashNav('${target}')"` : ""}>
+  return `<${tag} class="stat${tone ? " is-" + tone : ""}"${target ? ` type="button" data-click="goDashNav('${target}')"` : ""}>
     <span class="stat-label"><i class="fa-solid fa-${icon}" aria-hidden="true"></i>${escapeHtml(label)}</span>
     <span class="stat-value">${escapeHtml(value)}</span>
     ${note ? `<span class="stat-note">${escapeHtml(note)}</span>` : ""}
@@ -142,7 +141,7 @@ const ACCOUNT_LOOK = {
   bank: ["building-columns", "Bank"],
 };
 
-function renderMoney(ledger, businessDays) {
+function renderMoney(ledger) {
   const tiles = [
     statTile({
       icon: "wallet",
@@ -156,7 +155,7 @@ function renderMoney(ledger, businessDays) {
   for (const account of Object.keys(BUSINESS_LEDGER_ACCOUNTS)) {
     const look = ACCOUNT_LOOK[account];
     if (!look) continue;
-    const amount = businessLedgerAccountFunds(ledger.entries, businessDays, account);
+    const amount = ledger.accountBalances[account];
     tiles.push(
       statTile({
         icon: look[0],
@@ -182,7 +181,7 @@ function salesTrend(allSales, totals) {
   );
 }
 
-function renderSales(allSales, sales, today) {
+function renderSales(allSales, sales, today, profit) {
   const totals = _businessDaySalesTotals(sales);
   const todaySales = allSales.filter((sale) => _historySaleDate(sale) === today);
   const todayTotals = _businessDaySalesTotals(todaySales);
@@ -191,7 +190,7 @@ function renderSales(allSales, sales, today) {
   const margin =
     totals.unknownRevenue || totals.unknownProfit || !(totals.revenue > 0)
       ? ""
-      : ((totals.profit / totals.revenue) * 100).toFixed(1) + "% margin";
+      : ((totals.profit / totals.revenue) * 100).toFixed(1).replace("-", "−") + "% margin";
   const period = _dashPeriodLabel();
   setHtml(
     "dash-sales",
@@ -200,22 +199,29 @@ function renderSales(allSales, sales, today) {
         icon: "chart-line",
         label: "Total sales · " + period.toLowerCase(),
         value: revenue(totals),
-        note: [salesTrend(allSales, totals), fmtN(sales.length) + " sales"].filter(Boolean).join(" · "),
+        note: [salesTrend(allSales, totals), fmtN(countSales(sales)) + " sales"].filter(Boolean).join(" · "),
         target: "itemsSold",
       }),
-      statTile({
+      _dashPeriod === "today" ? "" : statTile({
         icon: "calendar-day",
         label: "Today's sales",
         value: revenue(todayTotals),
         note:
-          fmtN(todaySales.length) + " sales" +
-          (todaySales.length ? " · " + _profitLabel(todayTotals, fmt) + " profit" : ""),
+          fmtN(countSales(todaySales)) + " sales" +
+          (todaySales.length ? " · " + _profitLabel(todayTotals, fmt) + " on sales" : ""),
       }),
       statTile({
         icon: "arrow-trend-up",
-        label: "Profit · " + period.toLowerCase(),
+        label: "Profit on sales · " + period.toLowerCase(),
         value: _profitLabel(totals, fmt),
         note: margin,
+      }),
+      statTile({
+        icon: "scale-balanced",
+        label: "Profit after costs · " + period.toLowerCase(),
+        value: _profitLabel({ ...totals, profit: profit.afterCosts }, fmt),
+        note: "Less expenses, lost stock and money short",
+        target: "finances",
       }),
       statTile({
         icon: "bag-shopping",
@@ -240,7 +246,7 @@ function renderStock(levels, ledger, elsewhere, wishes) {
         label: "Stock cost",
         value: fmt(ledger.stockValue),
         note: ledger.unknownStockCostCount
-          ? fmtN(ledger.unknownStockCostCount) + " without a buying price"
+          ? fmtN(ledger.unknownStockCostCount) + " pieces without a buying price"
           : elsewhere
             ? "Includes " + fmt(elsewhere) + " at other stores"
             : "Buying cost of stock on hand",
@@ -285,7 +291,7 @@ function renderStock(levels, ledger, elsewhere, wishes) {
   );
 }
 
-/** Bars for the chart: 7 days, 30 days, or 12 months for "All Time". */
+/** Bars for the chart: 7 days, 30 days, or 12 months for "All time". */
 function chartBuckets(today) {
   if (_dashPeriod === "all") {
     const [year, month] = today.split("-").map(Number);
@@ -376,14 +382,14 @@ const shortDate = (value) => {
 
 function listRow({ title, note, amount, tone, action }) {
   const tag = action ? "button" : "div";
-  return `<${tag} class="list-row"${action ? ` type="button" onclick="${action}"` : ""}>
+  return `<${tag} class="list-row"${action ? ` type="button" data-click="${action}"` : ""}>
     <span class="list-main"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(note)}</small></span>
     <span class="list-amount${tone ? " is-" + tone : ""}">${escapeHtml(amount)}</span></${tag}>`;
 }
 
 function renderRecent(allSales, ledger) {
-  const newest = (a, b) => new Date(b.date || 0) - new Date(a.date || 0) || (b.id || 0) - (a.id || 0);
-  const sales = [...allSales].sort(newest).slice(0, 6);
+  const newest = (a, b) => b.at - a.at || (b.sale.id || 0) - (a.sale.id || 0);
+  const sales = allSales.map((sale) => ({ sale, at: Date.parse(sale.date) || 0 })).sort(newest).slice(0, 6).map(({ sale }) => sale);
   setHtml(
     "dash-recent-sales",
     sales.length
@@ -421,31 +427,14 @@ function renderRecent(allSales, ledger) {
 export async function renderDashboard() {
   await renderPurchaseBudget();
   try {
-    const [allSales, finances, customerTransactions, items, sizes, businessDays, levels, elsewhere, wishlist] =
-      await Promise.all([
-        dbAll("sales"),
-        dbAll("finances"),
-        dbAll("customer_txns"),
-        dbAll("items"),
-        dbAll("shoe_sizes"),
-        dbAll("business_days"),
-        loadStockLevels(),
-        stockElsewhere(),
-        dbAll("wishlist"),
-      ]);
+    const [ledger, levels, elsewhere, wishlist] = await Promise.all([loadBooks(), loadStockLevels(), stockElsewhere(), dbAll("wishlist")]);
+    const allSales = ledger.sales;
     const today = todayDateStr();
-    const sales = _filterSalesByRange(allSales, _dashDateRange());
-    const ledger = buildBusinessLedgerData(
-      finances,
-      allSales,
-      customerTransactions,
-      items,
-      sizes,
-      businessDays,
-      elsewhere,
-    );
-    renderMoney(ledger, businessDays);
-    renderSales(allSales, sales, today);
+    const range = _dashDateRange();
+    const sales = _filterSalesByRange(allSales, range);
+    const profit = profitOf(entriesBetween(ledger.entries, range));
+    renderMoney(ledger);
+    renderSales(allSales, sales, today, profit);
     renderStock(levels, ledger, elsewhere, wishlist.filter((wish) => wish.status !== "stocked").length);
     renderSalesChart(allSales, today);
     renderTopSellers(sales);
@@ -455,7 +444,7 @@ export async function renderDashboard() {
     console.error("[dashboard]", error);
     setHtml(
       "dash-money",
-      `<div class="error-state" role="alert"><strong>The dashboard could not load</strong><span>${escapeHtml(error.message || "Unknown error")}</span><button type="button" class="btn" onclick="showPage('dash')">Try again</button></div>`,
+      `<div class="error-state" role="alert"><strong>The dashboard could not load</strong><span>${escapeHtml(error.message || "Unknown error")}</span><button type="button" class="btn" data-click="showPage('dash')">Try again</button></div>`,
     );
   }
 }

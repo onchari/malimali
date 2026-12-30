@@ -1,35 +1,38 @@
 <!-- Sales-owned page and sheet markup, mounted by the shared shell. -->
 <template id="sales-page-template">
-<div class="page" id="page-sell">
+<div role="main" class="page" id="page-sell">
     <div id="sales-main-view">
-      <header class="page-head">
+      <div class="page-head">
         <div>
           <h1 class="page-title">Sales</h1>
           <p class="page-desc" id="sales-sub">Record sales and view history</p>
         </div>
-        <button type="button" class="btn" onclick="openModule('held')">
+        <button type="button" class="btn" data-click="openModule('invoices')">
+          <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Find a sale
+        </button>
+        <button type="button" class="btn" data-click="openModule('held')">
           <i class="fa-solid fa-pause" aria-hidden="true"></i> Held orders
         </button>
-      </header>
+      </div>
 
       <div class="ops-tabs sales-tabs">
         <button
           class="ops-tab active"
           id="sales-tab-sell"
-          onclick="showSalesTab('sell')"
+          data-click="showSalesTab('sell')"
         >
           <i class="fa-solid fa-cash-register"></i> Sell
         </button>
         <button
           class="ops-tab"
           id="sales-tab-history"
-          onclick="showSalesTab('history')"
+          data-click="showSalesTab('history')"
         >
           <i class="fa-solid fa-clock-rotate-left"></i> History
         </button>
       </div>
 
-      <button type="button" class="cart-bar" data-cart-bar onclick="openCart()" hidden></button>
+      <button type="button" class="cart-bar" data-cart-bar data-click="openCart()" hidden></button>
       <!-- One shared stock-list search filters inventory and finds sale items. -->
       <div id="sales-slot-sell" class="ops-slot active">
         <div id="stocklist-sales-mount"></div>
@@ -46,7 +49,7 @@
             <button
               id="hist-home-button"
               class="hist-focused-today"
-              onclick="showTodaySalesHistory()"
+              data-click="showTodaySalesHistory()"
               hidden
               aria-label="Home — today's sales"
               title="Today's sales"
@@ -56,7 +59,7 @@
             <button
               id="hist-back-button"
               class="hist-drill-back"
-              onclick="historyBack()"
+              data-click="historyBack()"
               hidden
             >
               <i class="fa-solid fa-arrow-left"></i> Back
@@ -65,15 +68,16 @@
           <span class="sec-label" id="hist-range-label">Records</span>
           <select
             id="hist-period-filter"
+            aria-label="Period"
             class="add-select"
-            onchange="changeSalesHistoryFilter(this.value)"
+            data-change="changeSalesHistoryFilter(this.value)"
           >
             <option value="today" selected>Today</option>
             <option value="yesterday">Yesterday</option>
-            <option value="week">This Week</option>
-            <option value="prev_week">Last Week</option>
-            <option value="month">This Month</option>
-            <option value="prev_month">Last Month</option>
+            <option value="week">This week</option>
+            <option value="prev_week">Last week</option>
+            <option value="month">This month</option>
+            <option value="prev_month">Last month</option>
             <option value="custom">Custom range</option>
             <option value="all">All</option>
           </select>
@@ -89,7 +93,7 @@
               id="hist-custom-from"
               class="add-input"
               type="date"
-              onchange="changeSalesCustomRange()"
+              data-change="changeSalesCustomRange()"
           /></label>
           <label
             >To
@@ -97,7 +101,7 @@
               id="hist-custom-to"
               class="add-input"
               type="date"
-              onchange="changeSalesCustomRange()"
+              data-change="changeSalesCustomRange()"
           /></label>
         </div>
         <div id="hist-records-list" style="padding: 0 0 80px"></div>
@@ -105,34 +109,37 @@
     </div>
     <section id="sales-cart-page" class="quick-sell-page cart-page" aria-labelledby="sales-cart-title" hidden>
       <header class="add-hero quick-sell-page-header cart-head">
-        <button type="button" class="btn cart-back" onclick="closeCart()"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Add more</button>
+        <button type="button" class="btn cart-back" data-click="closeCart()"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Add more</button>
         <h1 class="add-hero-title" id="sales-cart-title">Cart</h1>
-        <button type="button" class="icon-btn" onclick="clearCart()" aria-label="Empty the cart" title="Empty the cart"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+        <button type="button" class="icon-btn" data-click="clearCart()" aria-label="Empty the cart" title="Empty the cart"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
       </header>
       <section class="add-card add-entry-card quick-sell-card">
+        <div id="sales-cart-exchange" class="cart-exchange" hidden></div>
         <ul id="sales-cart-lines" class="cart-lines"></ul>
         <div id="sales-cart-form" class="cart-form" hidden>
           <div class="cart-extras">
             <label class="add-field"><span class="add-label">Discount</span>
-              <input class="add-input" id="sales-cart-discount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" onchange="changeCartExtra('discount', this.value)" /></label>
+              <span class="unit-input"><input class="add-input" id="sales-cart-discount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" data-change="changeCartExtra('discount', this.value)" />
+              <select class="add-select" id="sales-cart-discount-unit" aria-label="Discount as an amount or a percentage" data-change="changeCartExtra('discount', #sales-cart-discount)"><option value="amount">KES</option><option value="percent">%</option></select></span></label>
             <label class="add-field"><span class="add-label">Delivery</span>
-              <input class="add-input" id="sales-cart-delivery" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" onchange="changeCartExtra('delivery', this.value)" /></label>
+              <input class="add-input" id="sales-cart-delivery" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" data-change="changeCartExtra('delivery', this.value)" /></label>
           </div>
           <div id="sales-cart-sums" class="cart-sums"></div>
-          <div class="cart-total"><span>Total</span><strong id="sales-cart-total"></strong></div>
-          <label class="add-field"><span class="add-label">Payment method</span>
-            <select class="add-select" id="sales-cart-payment" onchange="updateCartPayment()"></select></label>
-          <label class="app-check"><input id="sales-cart-split" type="checkbox" onchange="updateCartPayment()" /> Pay in two ways</label>
+          <div class="cart-total"><span id="sales-cart-total-label">Total</span><strong id="sales-cart-total"></strong></div>
+          <label class="add-field"><span class="add-label" id="sales-cart-payment-label">Payment method</span>
+            <select class="add-select" id="sales-cart-payment" data-change="updateCartPayment()"></select></label>
+          <label class="app-check" id="sales-cart-split-box"><input id="sales-cart-split" type="checkbox" data-change="updateCartPayment()" /> Pay in two ways</label>
           <div id="sales-cart-split-fields" class="customer-form" hidden>
-            <select class="add-select" id="sales-cart-payment-2" onchange="updateCartPayment()" aria-label="Second payment method"></select>
-            <input class="add-input" id="sales-cart-amount-2" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Amount" aria-label="Second payment amount" oninput="updateCartPayment()" />
+            <select class="add-select" id="sales-cart-payment-2" data-change="updateCartPayment()" aria-label="Second payment method"></select>
+            <input class="add-input" id="sales-cart-amount-2" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Amount" aria-label="Second payment amount" data-input="updateCartPayment()" />
             <p id="sales-cart-split-hint" class="settings-hint"></p>
           </div>
+          <div id="sales-cart-details" class="payment-details" hidden></div>
           <div id="sales-cart-customer" class="customer-fields" hidden></div>
-          <button type="button" class="quick-sell-submit app-wide" id="sales-cart-complete" onclick="completeCart()">Complete sale</button>
+          <button type="button" class="quick-sell-submit app-wide" id="sales-cart-complete" data-click="completeCart()">Complete sale</button>
           <div class="cart-side-actions">
-            <button type="button" class="btn" onclick="holdCart()"><i class="fa-solid fa-pause" aria-hidden="true"></i> Hold</button>
-            <button type="button" class="btn" onclick="quoteCart()"><i class="fa-solid fa-file-lines" aria-hidden="true"></i> Quotation</button>
+            <button type="button" class="btn" data-click="holdCart()"><i class="fa-solid fa-pause" aria-hidden="true"></i> Hold</button>
+            <button type="button" class="btn" data-click="quoteCart()"><i class="fa-solid fa-file-lines" aria-hidden="true"></i> Quotation</button>
           </div>
         </div>
       </section>
@@ -145,7 +152,7 @@
             This sale will be recorded without adding the item to inventory.
           </p>
         </div>
-        <button type="button" class="add-cancel-btn" onclick="closeQuickSell()">Back</button>
+        <button type="button" class="add-cancel-btn" data-click="leaveQuickSell()">Back</button>
       </header>
       <input id="quick-sell-item-id" type="hidden" />
       <input id="quick-sell-item-incomplete" type="hidden" />
@@ -154,13 +161,13 @@
         <div class="add-entry-toolbar quick-sell-mode-toolbar">
           <div class="add-entry-mode">
             <div id="quick-sell-item-mode" class="add-mode-bar record-mode">
-              <div class="mode-opt mode-opt-active" id="quick-sell-mode-record">Record Only</div>
+              <div class="mode-opt mode-opt-active" id="quick-sell-mode-record">Record only</div>
               <label class="ios-toggle" for="quick-sell-mode-toggle" title="Record Only / Track Stock">
-                <input type="checkbox" id="quick-sell-mode-toggle" onchange="setQuickSellMode(!this.checked)" />
+                <input type="checkbox" id="quick-sell-mode-toggle" data-change="setQuickSellMode(!this.checked)" />
                 <span class="ios-toggle-track"><span class="ios-toggle-on-label">ON</span></span>
                 <span class="ios-toggle-thumb"></span>
               </label>
-              <div class="mode-opt" id="quick-sell-mode-track">Track Stock</div>
+              <div class="mode-opt" id="quick-sell-mode-track">Track stock</div>
             </div>
           </div>
           <div id="quick-sell-mode-note" class="record-mode-note" role="status" aria-live="polite">
@@ -190,7 +197,7 @@
             <input
               type="checkbox"
               id="quick-sell-add-to-inventory"
-              onchange="toggleQuickSellAddToInventory()"
+              data-change="toggleQuickSellAddToInventory()"
             />
             <span>
               <strong>Add to inventory</strong>
@@ -199,7 +206,7 @@
           </label>
           <label class="add-field">
             <span class="add-label">Quantity to sell <span class="add-required">*</span></span>
-            <input class="add-input" id="quick-sell-qty" type="number" min="1" max="999999" step="1" inputmode="numeric" value="1" required />
+            <input class="add-input" id="quick-sell-qty" data-input="updateQuickSellPayment()" type="number" min="1" max="999999" step="1" inputmode="numeric" value="1" required />
           </label>
           <label class="add-field quick-sell-stock-field" id="quick-sell-stock-field" hidden>
             <span class="add-label">Stock quantity <span class="add-hint" id="quick-sell-stock-hint">(starts at 0)</span></span>
@@ -207,11 +214,11 @@
           </label>
           <label class="add-field">
             <span class="add-label">Sell price <span class="add-required">*</span></span>
-            <input class="add-input" id="quick-sell-price" type="number" min="0" step="0.01" inputmode="decimal" required />
+            <input class="add-input" id="quick-sell-price" data-input="updateQuickSellPayment()" type="number" min="0" step="0.01" inputmode="decimal" required />
           </label>
           <label class="add-field">
             <span class="add-label">Payment method</span>
-            <select class="add-select" id="quick-sell-payment" onchange="updateQuickSellPayment()">
+            <select class="add-select" id="quick-sell-payment" data-change="updateQuickSellPayment()">
               <option value="cash">Cash</option>
               <option value="mpesa">M-Pesa</option>
               <option value="till">Till</option>
@@ -220,12 +227,13 @@
               <option value="voucher">Gift card / voucher</option>
             </select>
           </label>
+          <div id="quick-sell-details" class="payment-details quick-sell-field-wide" hidden></div>
           <div id="quick-sell-customer" class="customer-fields quick-sell-field-wide" hidden></div>
           <div class="add-field">
             <label class="add-label" for="quick-sell-buy">Buy price</label>
             <input class="add-input" id="quick-sell-buy" type="number" min="0" step="0.01" inputmode="decimal" placeholder="What did it cost you?" />
             <label class="add-hint" id="quick-sell-buy-unknown-label" for="quick-sell-buy-unknown">
-              <input id="quick-sell-buy-unknown" type="checkbox" onchange="toggleQuickSellBuyUnknown(this.checked)" />
+              <input id="quick-sell-buy-unknown" type="checkbox" data-change="toggleQuickSellBuyUnknown(this.checked)" />
               Buy price is unknown
             </label>
           </div>
@@ -236,11 +244,11 @@
         </div>
         <div id="quick-sell-error" class="quick-sell-error" role="alert" hidden></div>
         <div class="quick-sell-actions">
-          <button type="button" class="quick-sell-cancel" onclick="closeQuickSell()">Cancel</button>
-          <button type="button" class="quick-sell-cart" id="quick-sell-add-cart" onclick="addQuickSellToCart()">
+          <button type="button" class="quick-sell-cancel" data-click="leaveQuickSell()">Cancel</button>
+          <button type="button" class="quick-sell-cart" id="quick-sell-add-cart" data-click="addQuickSellToCart()">
             <i class="fa-solid fa-cart-plus"></i> Add to cart
           </button>
-          <button type="button" class="quick-sell-submit" id="quick-sell-submit" onclick="submitQuickSell()">
+          <button type="button" class="quick-sell-submit" id="quick-sell-submit" data-click="submitQuickSell()">
             <i class="fa-solid fa-check"></i> Sell item
           </button>
         </div>
@@ -264,9 +272,9 @@
             margin-bottom: 16px;
           "
         >
-          <div class="sheet-title" style="margin: 0">Sale Record</div>
+          <div class="sheet-title" style="margin: 0">Sale record</div>
           <button
-            onclick="closeSaleDetailSheet()"
+            data-click="closeSaleDetailSheet()"
             aria-label="Close"
             style="
               width: 32px;
@@ -310,7 +318,7 @@
               <div class="sds-stat-val" id="sds-revenue"></div>
               <div class="sds-stat-lbl">Revenue</div>
             </div>
-            <div class="sds-stat">
+            <div class="sds-stat cost-only">
               <div class="sds-stat-val" id="sds-profit"></div>
               <div class="sds-stat-lbl">Profit</div>
             </div>
@@ -324,7 +332,7 @@
 
         <!-- ── Edit form (hidden by default) ────────────────── -->
         <div id="sds-edit-form" style="display: none; margin-bottom: 12px">
-          <div class="sds-edit-title">Edit Sale</div>
+          <div class="sds-edit-title">Edit sale</div>
           <div
             style="
               display: grid;
@@ -339,7 +347,7 @@
                 <button
                   type="button"
                   class="qty-btn"
-                  onclick="adjEditedSaleQty(-1)"
+                  data-click="adjEditedSaleQty(-1)"
                   aria-label="Decrease quantity"
                 >
                   −
@@ -347,6 +355,7 @@
                 <input
                   type="number"
                   id="sds-edit-qty"
+                  data-input="updateSaleEditPayment()"
                   class="qty-input"
                   min="1"
                   max="999999"
@@ -357,7 +366,7 @@
                 <button
                   type="button"
                   class="qty-btn"
-                  onclick="adjEditedSaleQty(1)"
+                  data-click="adjEditedSaleQty(1)"
                   aria-label="Increase quantity"
                 >
                   +
@@ -369,6 +378,7 @@
               <input
                 type="number"
                 id="sds-edit-price"
+                data-input="updateSaleEditPayment()"
                 class="add-input add-center"
                 min="0"
                 step="0.01"
@@ -381,7 +391,7 @@
             <label class="add-field-lbl">Payment method</label>
             <select
               id="sds-edit-payment"
-              onchange="updateSaleEditPayment()"
+              data-change="updateSaleEditPayment()"
               class="add-select"
               style="width: 100%; margin-top: 4px"
             >
@@ -392,18 +402,23 @@
               <option value="customer_deposit">Customer deposit</option>
               <option value="voucher">Gift card / voucher</option>
             </select>
+            <label id="sds-edit-difference-box" class="add-field sds-difference" hidden><span class="add-label" id="sds-edit-difference-label"></span>
+              <select id="sds-edit-difference" class="add-select" data-change="updateSaleEditPayment()"></select></label>
+            <div id="sds-edit-details" class="payment-details" hidden></div>
             <div id="sds-edit-customer" class="customer-fields" hidden></div>
+            <label class="add-field sds-difference"><span class="add-label">Reason for the change <span class="add-required">*</span></span>
+              <input id="sds-edit-reason" class="add-input" maxlength="120" /></label>
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
             <button
               class="btn-primary"
-              onclick="saveSaleEdit()"
+              data-click="saveSaleEdit()"
               style="padding: 12px"
             >
               <i class="fa-solid fa-floppy-disk"></i> Save
             </button>
             <button
-              onclick="discardSaleEdit()"
+              data-click="discardSaleEdit()"
               style="
                 padding: 12px;
                 border: 1px solid var(--outline-variant);
@@ -434,31 +449,34 @@
             <button
               id="sds-edit-btn"
               class="sds-btn sds-btn-edit"
-              onclick="toggleSaleEditForm()"
+              data-click="toggleSaleEditForm()"
             >
               <i class="fa-solid fa-pen"></i> Edit
             </button>
             <button
               id="sds-add-btn"
               class="sds-btn sds-btn-add"
-              onclick="saleAddToInventoryFromDetail()"
+              data-click="saleAddToInventoryFromDetail()"
             >
-              <i class="fa-solid fa-box-archive"></i> Add to Inventory
+              <i class="fa-solid fa-box-archive"></i> Add to inventory
             </button>
           </div>
           <button
             type="button"
             class="sds-btn sds-btn-edit"
-            onclick="openReceiptForSale(document.getElementById('sds-id').value)"
+            data-click="openReceiptForSale(#sds-id)"
           >
             <i class="fa-solid fa-receipt"></i> Receipt
+          </button>
+          <button type="button" id="sds-return-btn" class="sds-btn sds-btn-edit" data-click="openRefund(#sds-id)">
+            <i class="fa-solid fa-rotate-left"></i> Return or exchange
           </button>
           <button
             id="sds-delete-btn"
             class="sds-btn sds-btn-del"
-            onclick="deleteSaleFromDetail()"
+            data-click="deleteSaleFromDetail()"
           >
-            <i class="fa-solid fa-ban"></i> Delete / Void Sale
+            <i class="fa-solid fa-ban"></i> Delete / void sale
           </button>
         </div>
       </div>

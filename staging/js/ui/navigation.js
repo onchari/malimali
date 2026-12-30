@@ -28,10 +28,16 @@ import { renderUnitsSettings } from "../settings/units.js";
 import { navAccessKey, userCanAccessNav } from "../auth/access.js";
 import { showModule } from "../records/pages.js";
 import { currentUser } from "../auth/session.js";
+import { businessDetails } from "../settings/business.js";
+import { notePage } from "./back-button.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 // ===== PAGES =====
 let _operationsMounted = false;
 let shownPageId = "";
+let leftAt = 0;
+/** How far down the page before this one was. */
+export const placeBefore = () => leftAt;
 export let _activeSalesTab = "sell";
 
 export function saveLastView() {
@@ -47,7 +53,9 @@ export function saveLastView() {
         salesTab: _activeSalesTab,
       }),
     );
-  } catch (_) {}
+  } catch (_) {
+    // Nothing usable is saved, so the default is used.
+  }
 }
 
 export function restoreLastView() {
@@ -71,7 +79,9 @@ export function restoreLastView() {
     if (saved.wishlistSection === "list") setActiveWishlistSection("list");
     if (["sell", "history"].includes(saved.salesTab))
       _activeSalesTab = saved.salesTab;
-  } catch (_) {}
+  } catch (_) {
+    // Nothing usable is saved, so the default is used.
+  }
 }
 
 function mountOperationsPage() {
@@ -120,10 +130,20 @@ function resolvePageRoute(id) {
   return id;
 }
 
-export function showPage(id) {
+const PAGE_TITLES = { dash: "Dashboard", inventory: "Inventory", sell: "Sales", operations: "Finances", settings: "Settings", "item-detail": "Product" };
+/** The name of the page in the browser tab, and for people who hear the screen. */
+export function setPageTitle(name) {
+  document.title = [name, businessDetails().name].filter(Boolean).join(" · ");
+}
+
+/** Draw a page without asking who is signed in. Only the app itself uses this. */
+export function _origShowPage(id) {
   id = resolvePageRoute(id);
   // A new page starts at its top; the same page keeps its place.
-  if (id !== shownPageId) window.scrollTo(0, 0);
+  if (id !== shownPageId) {
+    leftAt = window.scrollY;
+    window.scrollTo(0, 0);
+  }
   shownPageId = id;
   document
     .querySelectorAll(".page")
@@ -137,6 +157,7 @@ export function showPage(id) {
       : "page-" + id,
   );
   if (pageEl) pageEl.classList.add("active");
+  if (id !== "more") setPageTitle(PAGE_TITLES[id]);
   const tabId =
     id === "item-detail"
       ? navAccessKey(window._detailReturnPage || "inventory")
@@ -166,10 +187,16 @@ export function showPage(id) {
   if (id === "add") setTimeout(() => setItemMode(_addFormIsRecord), 0);
 }
 
-// Guard: wrap showPage to enforce tab access by role
-// Defined immediately after showPage so _origShowPage is available at startup
-export const _origShowPage = showPage;
-showPage = function (id) {
+window.skipToContent = (event) => {
+  event.preventDefault();
+  const heading = document.querySelector(".page.active :is(h1, h2)") || document.querySelector(".page.active");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus();
+};
+
+/** Open a page, if this person may. */
+export function showPage(id) {
   if (!currentUser) return;
   if (!userCanAccessNav(id, currentUser)) {
     toast("Access denied", "err");
@@ -178,7 +205,8 @@ showPage = function (id) {
   if (currentUser) localStorage.setItem(KEY_LAST_PAGE, navAccessKey(id));
   clearDayTabLocks();
   _origShowPage(id);
-};
+  if (id !== "more") notePage(id === "list" || id === "wishlist" || id === "add" || id === "monitor" || id === "history" ? id : resolvePageRoute(id));
+}
 
 // Imported variables are read-only, so other modules change these through setters.
 export function setActiveSalesTab(value) {

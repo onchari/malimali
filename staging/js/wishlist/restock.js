@@ -22,7 +22,7 @@ import {
   clearAddFormPhoto,
 } from "../inventory/item-photo.js";
 import {
-  setRestockBanner,
+  hideRestockBanner,
   showRestockView,
 } from "../inventory/restock-view.js";
 import { openShoeSizeRestock } from "../inventory/shoe-restock.js";
@@ -154,7 +154,7 @@ export async function startWishlistRestock(wishId) {
           ? _purchaseProcessing.unitBuy
           : wish.estimatedCost || existing.buyPrice || "";
       UI.el("f-sell").value = existing.sellPrice || "";
-      setRestockBanner(false);
+      hideRestockBanner();
       showRestockView({
         code: existing.code,
         name: existing.name,

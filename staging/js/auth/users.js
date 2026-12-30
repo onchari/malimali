@@ -10,7 +10,7 @@ export const USERS = [
     pinResetAt: "",
     name: "Onchari",
     role: "super",
-    roleLabel: "Super User",
+    roleLabel: "Super user",
     // Super: access to everything
     tabs: ["dash", "inventory", "sell", "operations", "settings"],
   },
@@ -37,16 +37,6 @@ export const USERS = [
 ];
 
 export async function hashPin(pin) {
-  try {
-    if (window.crypto && crypto.subtle) {
-      const buf = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(String(pin)),
-      );
-      return Array.from(new Uint8Array(buf))
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("");
-    }
-  } catch (e) {}
-  return null;
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(pin)));
+  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }

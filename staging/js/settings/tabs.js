@@ -1,7 +1,9 @@
 // Settings tabs.
 
+import { APP_VERSION } from "../core/config.js";
 import { renderArchived } from "./stock-tools.js";
 import { renderStaff } from "./staff.js";
+import { renderErrorLog } from "../app/error-log.js";
 import { updateFirebaseEnvUI } from "../sync/environment.js";
 import { updateSyncDot } from "../sync/status.js";
 import { renderBundledPluginManager } from "./plugin-manager.js";
@@ -30,7 +32,10 @@ export function showSettingsTab(tab) {
     updateSyncDot();
   }
   if (_activeSettingsTab === "sync-logs") renderSyncHistory();
-  if (_activeSettingsTab === "general") renderStaff();
+  if (_activeSettingsTab === "general") {
+    renderStaff();
+    renderErrorLog();
+  }
   if (_activeSettingsTab === "stock") renderArchived();
 }
 
@@ -56,6 +61,8 @@ window.showSettingsTab = showSettingsTab;
 window.handleSettingsTabKey = handleSettingsTabKey;
 
 export function tidySettingsPage() {
+  const appVersion = document.getElementById("app-version");
+  if (appVersion) appVersion.textContent = APP_VERSION;
   updateFirebaseEnvUI();
   updateUpgradeStepUI(
     document.getElementById("update-state-available")?.style.display !== "none"

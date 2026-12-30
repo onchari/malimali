@@ -3,10 +3,12 @@
 
 import { dbGet, dbPut } from "../db/store.js";
 import { KEY_SESSION } from "../core/config.js";
+import { pinSetAt } from "./pins.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 /** Sign in again after this long without using the app. */
 const MAX_IDLE = 12 * 60 * 60 * 1000;
-const text = (session) => new TextEncoder().encode(session.username + "|" + session.ts);
+const text = (session) => new TextEncoder().encode([session.username, session.ts, ...(session.pin == null ? [] : [session.pin])].join("|"));
 const base64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 
 async function sealKey() {
@@ -18,7 +20,8 @@ async function sealKey() {
 }
 
 export async function saveSession(username) {
-  const session = { username, ts: Date.now() };
+  // Which PIN this sign-in belongs to: it ends when the PIN is changed.
+  const session = { username, ts: Date.now(), pin: await pinSetAt(username) };
   try {
     session.seal = base64(await crypto.subtle.sign("HMAC", await sealKey(), text(session)));
     localStorage.setItem(KEY_SESSION, JSON.stringify(session));
@@ -36,7 +39,9 @@ export async function readSession() {
     if (!session?.seal || Date.now() - session.ts > MAX_IDLE) return null;
     const seal = Uint8Array.from(atob(session.seal), (letter) => letter.charCodeAt(0));
     const valid = await crypto.subtle.verify("HMAC", await sealKey(), seal, text(session));
-    return valid ? session.username : null;
+    if (!valid) return null;
+    // Sign-ins from before version 2.5.2 do not say which PIN they used.
+    return session.pin == null || session.pin === (await pinSetAt(session.username)) ? session.username : null;
   } catch (_) {
     return null;
   }

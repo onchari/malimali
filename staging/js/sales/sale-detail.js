@@ -1,12 +1,17 @@
 // Sale detail sheet, editing and deletion.
 
 import { can } from "../auth/access.js";
-import { salePayments } from "../customers/accounts.js";
+import { editedAmounts, editedPayments, refundConflict, saleRevenue } from "./sale-amounts.js";
+import { salePayments } from "../customers/balances.js";
 import {
-  approvePrice,
+  PAYMENT_METHODS,
   checkPayments,
+  mpesaCodeIsNew,
   readCustomer,
+  readPaymentDetails,
+  resetPaymentBoxes,
   showCustomerFields,
+  showPaymentDetails,
 } from "./payment-fields.js";
 import { once } from "../ui/once.js";
 import { fmt, fmtN, money } from "../core/format.js";
@@ -22,8 +27,10 @@ import {
   _saleQuantity,
   _saleUnitPrice,
   _saleProfit,
+  countSales,
 } from "./sale-values.js";
-import { editSaleRecord, refundableQty } from "./transactions.js";
+import { approveEdit } from "./approval.js";
+import { editSaleRecord } from "./transactions.js";
 import { canMutateSale, voidSale } from "./void-sale.js";
 import { refreshSalesAfterSave } from "./sell-page.js";
 import { _historySaleDate } from "./history-range.js";
@@ -50,9 +57,16 @@ async function openSaleDetail(saleId) {
   const price = _saleUnitPrice(sale);
   const hasProfit = _saleProfit(sale) != null;
   const profit = hasProfit ? Number(sale.profit) : null;
-  document.getElementById("sds-customer").textContent = sale.customerName
-    ? "Customer: " + sale.customerName
-    : "";
+  document.getElementById("sds-customer").textContent = [
+    sale.customerName && "Customer: " + sale.customerName,
+    sale.mpesaCode && "M-Pesa code: " + sale.mpesaCode,
+    sale.dueDate && "Pay by: " + sale.dueDate,
+    sale.discount && "Discount: " + fmt(sale.discount),
+    sale.approvedBy && "Approved by: " + sale.approvedBy,
+    sale.refundReason && "Reason: " + sale.refundReason,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const dateStr = sale.date
     ? new Date(sale.date).toLocaleString("en-GB", {
         timeZone: "Africa/Nairobi",
@@ -64,11 +78,11 @@ async function openSaleDetail(saleId) {
       })
     : sale.businessDate || "—";
 
-  document.getElementById("sds-name").textContent = (sale.refundOf ? "Refund: " : "") + (sale.itemName || "—");
+  document.getElementById("sds-name").textContent = (sale.undoOf ? "Refund undone: " : sale.refundOf ? "Refund: " : "") + (sale.itemName || "—");
   document.getElementById("sds-code").textContent = sale.itemCode || "";
   document.getElementById("sds-qty").textContent = fmtN(qty);
   document.getElementById("sds-price").textContent = fmt(price);
-  document.getElementById("sds-revenue").textContent = fmt(qty * price);
+  document.getElementById("sds-revenue").textContent = fmt(saleRevenue(sale));
   const profEl = document.getElementById("sds-profit");
   profEl.textContent = hasProfit
     ? (profit >= 0 ? "+" : "") + fmt(profit)
@@ -88,13 +102,21 @@ async function openSaleDetail(saleId) {
 
   // Pre-fill edit form
   document.getElementById("sds-edit-qty").value = qty;
-  document.getElementById("sds-edit-price").value = price;
+  document.getElementById("sds-edit-price").value = money(price);
   const pmSel = document.getElementById("sds-edit-payment");
-  if (pmSel) pmSel.value = sale.paymentMethod === "split" ? "cash" : sale.paymentMethod || "cash";
-  showCustomerFields("sds-edit-customer", [pmSel?.value || "cash"]).then(() => {
-    const picker = document.querySelector("#sds-edit-customer select");
-    if (picker && sale.customerId) picker.value = sale.customerId;
-  });
+  const parts = salePayments(sale);
+  pmSel.querySelector('[value="split"]')?.remove();
+  if (parts.length > 1) {
+    const kept = parts.map((part) => (PAYMENT_METHODS[part.method] || part.method) + " " + fmt(part.amount)).join(" + ");
+    pmSel.add(new Option(kept, "split"), 0);
+  }
+  pmSel.value = parts.length > 1 ? "split" : parts[0].method;
+  document.getElementById("sds-edit-difference").innerHTML = Object.entries(PAYMENT_METHODS)
+    .map(([value, text]) => `<option value="${value}">${text}</option>`)
+    .join("");
+  document.getElementById("sds-edit-reason").value = "";
+  resetPaymentBoxes("sds-edit-customer", "sds-edit-details");
+  await updateSaleEditPayment();
 
   const canMutate = canMutateSale(sale);
   const canEdit = _canEditSale(currentUser, canMutate);
@@ -107,13 +129,13 @@ async function openSaleDetail(saleId) {
     deleteButton.innerHTML = canMutate
       ? '<i class="fa-solid fa-trash"></i> Void'
       : '<i class="fa-solid fa-rotate-left"></i> Refund';
+    // An older sale can only be returned, so one button is enough.
+    if (!canMutate) deleteButton.hidden = true;
   }
+  document.getElementById("sds-return-btn").hidden = !can("voidSale") || !!sale.refundOf;
   if (addButton) {
-    addButton.style.display = "flex";
+    addButton.style.display = linkedItem || sale.refundOf ? "none" : "flex";
     addButton.disabled = false;
-    addButton.title = linkedItem
-      ? "This sale is already linked to inventory"
-      : "Add this sale to inventory";
   }
 
   // Reset to view mode
@@ -143,7 +165,7 @@ export function _refreshDayTotals(businessDay, allSales) {
   const totals = _businessDaySalesTotals(sales);
   return {
     ...businessDay,
-    salesCount: sales.length,
+    salesCount: countSales(sales),
     revenue: totals.revenue,
     profit: totals.profit,
     itemsSold: totals.itemsSold,
@@ -205,6 +227,7 @@ function adjEditedSaleQty(delta) {
   if (!input) return;
   const current = parseInt(input.value, 10) || 1;
   input.value = String(Math.max(1, Math.min(999999, current + delta)));
+  updateSaleEditPayment();
 }
 window.adjEditedSaleQty = adjEditedSaleQty;
 
@@ -213,6 +236,7 @@ const saveSaleEdit = once(async function () {
     const id = Number(document.getElementById("sds-id")?.value);
     const sale = await dbGet("sales", id);
     if (!sale) return toast("Sale not found", "err");
+    const reason = document.getElementById("sds-edit-reason").value.trim();
     if (sale.refundOf) return toast("Void the refund and record it again instead", "err");
     const openSale = canMutateSale(sale);
     if (!_canEditSale(currentUser, openSale))
@@ -223,31 +247,34 @@ const saveSaleEdit = once(async function () {
     if (!Number.isInteger(qty) || qty < 1 || qty > 999999)
       return toast("Quantity must be a whole number from 1 to 999,999", "err");
     if (!(price > 0)) return toast("Price must be greater than zero", "err");
-    const refunded = _saleQuantity(sale) - refundableQty(sale, await dbAll("sales"));
-    if (qty < refunded) return toast(refunded + " of these were already refunded", "err");
+    if (!reason) {
+      document.getElementById("sds-edit-reason").focus();
+      return toast("Say why the sale is changed", "err");
+    }
+    const amounts = editedAmounts(sale, { qty, price });
+    const conflict = refundConflict(sale, { qty, revenue: amounts.revenue }, await dbAll("sales"));
+    if (conflict) return toast(conflict, "err");
+    const payments = editedPayments(sale, amounts.revenue, method, document.getElementById("sds-edit-difference").value);
     const item = sale.itemId == null ? null : await dbGet("items", sale.itemId);
-    if (
-      !approvePrice({
-        name: sale.itemName || "This item",
-        qty,
-        price,
-        buyPrice: _saleBuyPrice(sale) ?? item?.buyPrice,
-        minPrice: item?.sellPriceMin,
-      })
-    )
-      return;
-    const customer = await readCustomer("sds-edit-customer", [method]);
+    const approved = await approveEdit(sale, { qty, price, item });
+    if (!approved) return;
+    const details = readPaymentDetails("sds-edit-details");
+    const customer = await readCustomer("sds-edit-customer", payments.map((part) => part.method));
     const used = Object.fromEntries(
       salePayments(sale)
-        .filter((part) => !customer || !sale.customerId || sale.customerId === customer.customerId)
+        .filter(() => !customer || !sale.customerId || sale.customerId === customer.customerId)
         .map((part) => [part.method, part.amount]),
     );
-    await checkPayments([{ method, amount: money(qty * price) }], customer, used);
+    await checkPayments(payments, customer, used);
+    if (!(await mpesaCodeIsNew(details.mpesaCode, sale.receiptId || sale.fbId))) return;
     await editSaleRecord(id, {
       qty,
       price,
-      paymentMethod: method,
+      payments,
       customer,
+      details,
+      reason,
+      approvedBy: approved.by,
       refreshDay: openSale ? null : _refreshDayTotals,
     });
     closeSaleDetailSheet();
@@ -258,8 +285,24 @@ const saveSaleEdit = once(async function () {
     toast("Sale was not updated: " + error.message, "err");
   }
 });
-window.updateSaleEditPayment = () =>
-  showCustomerFields("sds-edit-customer", [document.getElementById("sds-edit-payment").value]);
+/** Ask how a changed total was paid when a split payment is kept. */
+async function updateSaleEditPayment() {
+  const sale = await dbGet("sales", Number(document.getElementById("sds-id").value));
+  if (!sale) return;
+  const method = document.getElementById("sds-edit-payment").value;
+  const difference = document.getElementById("sds-edit-difference").value;
+  const qty = Number(document.getElementById("sds-edit-qty").value) || 1;
+  const price = Number(document.getElementById("sds-edit-price").value) || 0;
+  const total = editedAmounts(sale, { qty, price }).revenue;
+  const change = method === "split" ? money(total - saleRevenue(sale)) : 0;
+  document.getElementById("sds-edit-difference-box").hidden = !change;
+  document.getElementById("sds-edit-difference-label").textContent =
+    change > 0 ? fmt(change) + " more was paid by" : "Give back " + fmt(-change) + " by";
+  const payments = editedPayments(sale, total, method, difference);
+  showPaymentDetails("sds-edit-details", payments, { change: false, preset: sale });
+  await showCustomerFields("sds-edit-customer", payments.map((part) => part.method), sale.customerId || "");
+}
+window.updateSaleEditPayment = updateSaleEditPayment;
 window.saveSaleEdit = saveSaleEdit;
 
 async function deleteSaleFromDetail() {

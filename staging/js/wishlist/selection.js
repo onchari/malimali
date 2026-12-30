@@ -1,5 +1,6 @@
 // Bulk selection and bulk editing.
 
+import { askYesNo } from "../ui/ask.js";
 import { dbGet, dbPut } from "../db/store.js";
 import { toast } from "../ui/dom.js";
 import { Input } from "../ui/validation.js";
@@ -252,7 +253,7 @@ async function moveSelectedStockedItemsToList(targetListId) {
       " item" +
       (wishes.length === 1 ? "" : "s") +
       " moved to " +
-      (target ? target.name : "General List"),
+      (target ? target.name : "General list"),
     "ok",
   );
 }
@@ -267,13 +268,13 @@ async function discardSelectedWishlistItems() {
   const stocked = wishes.filter((wish) => wishStatus(wish) === "stocked");
   if (!stocked.length) return toast("Select stocked items to discard", "info");
   if (
-    !confirm(
+    !(await askYesNo(
       "Discard " +
         stocked.length +
         " stocked item" +
         (stocked.length === 1 ? "" : "s") +
         "?",
-    )
+    ))
   )
     return;
   const now = new Date().toISOString();
@@ -304,13 +305,13 @@ async function deleteSelectedWishlistItems() {
   const ids = getSelectedWishlistIds();
   if (!ids.length) return toast("Select wishlist items first", "info");
   if (
-    !confirm(
+    !(await askYesNo(
       "Delete " +
         ids.length +
         " selected wishlist item" +
         (ids.length === 1 ? "" : "s") +
         "?",
-    )
+    ))
   )
     return;
   for (const id of ids) await deleteWishlistItem(id, true);

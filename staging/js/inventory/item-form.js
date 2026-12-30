@@ -1,7 +1,7 @@
 // The add and edit item form.
 
 import { showItemExtras } from "./item-extras.js";
-import { STOCK_SOURCES } from "./stock-transactions.js";
+import { CHANGE_REASONS, STOCK_SOURCES } from "./stock-transactions.js";
 import { readableStockQty } from "./stock-ledger.js";
 import { escapeHtml, fmt } from "../core/format.js";
 import { dbGet } from "../db/store.js";
@@ -40,7 +40,7 @@ import { renderItemUnitOptions } from "./item-units.js";
 import {
   hideRestockView,
   resetShoeUiPanels,
-  setRestockBanner,
+  hideRestockBanner,
 } from "./restock-view.js";
 import {
   _shoeState,
@@ -95,13 +95,12 @@ export function renderStockSource(mode) {
     mode === "add"
       ? '<option value="">Choose one *</option>'
       : mode === "edit"
-        ? '<option value="correction">Correcting the count (no money)</option>'
+        ? Object.entries(CHANGE_REASONS).map(([value, text]) => `<option value="${value}">${text}</option>`).join("")
         : "";
-  select.innerHTML =
-    first +
-    Object.entries(STOCK_SOURCES)
-      .map(([value, text]) => `<option value="${value}">${text}</option>`)
-      .join("");
+  const sources = Object.entries(STOCK_SOURCES)
+    .map(([value, text]) => `<option value="${value}">${text}</option>`)
+    .join("");
+  select.innerHTML = mode === "edit" ? `<optgroup label="Nothing was bought">${first}</optgroup><optgroup label="More pieces came in">${sources}</optgroup>` : first + sources;
   // "Save & Add New" keeps the last answer, so a delivery is quick to enter.
   if (mode === "add") select.value = lastStockSource;
 }
@@ -176,7 +175,7 @@ export function clearForm() {
     if (el) el.value = "";
   });
 
-  setRestockBanner(false);
+  hideRestockBanner();
   hideRestockView();
   setWishStockingFromId(null);
   onTypeChange();

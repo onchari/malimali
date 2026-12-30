@@ -5,6 +5,7 @@ import { money } from "../core/format.js";
 import { UI, toast } from "../ui/dom.js";
 import { Validate } from "../ui/validation.js";
 import { setItemPhoto } from "../photos/photo-store.js";
+import { agreeToReceive } from "./stock-questions.js";
 import { saveFootwear } from "./stock-transactions.js";
 import { readProductNotes, readStockSource } from "./item-form.js";
 import { _addFormPhotoData } from "./item-photo.js";
@@ -95,6 +96,8 @@ export async function saveShoeItems(baseCode, baseName, type) {
   const pieces = sizeRows.reduce((total, row) => total + row.qty, 0);
   const source = pieces ? readStockSource() : "owned";
   if (!source) return false;
+  const agreed = pieces ? await agreeToReceive(source, sizeRows.reduce((total, row) => total + row.qty * row.buy, 0)) : {};
+  if (!agreed) return false;
   const shared = !_shoeState.perSizeMode;
   const { item } = await saveFootwear({
     product: {
@@ -110,6 +113,7 @@ export async function saveShoeItems(baseCode, baseName, type) {
     },
     rows: sizeRows,
     source,
+    ...agreed,
   });
   if (_addFormPhotoData) await setItemPhoto(item.id, _addFormPhotoData);
   const cost = sizeRows.reduce((total, row) => total + row.qty * row.buy, 0);

@@ -8,9 +8,10 @@ import { once } from "../ui/once.js";
 import { refreshUI } from "../ui/refresh.js";
 import { renderDataTable } from "../ui/data-table.js";
 import { requirePermission } from "../auth/access.js";
-import { stockActor } from "../inventory/stock-transactions.js";
+import { saveAverageCost, stockActor } from "../inventory/stock-transactions.js";
 import { businessDetails } from "../settings/business.js";
 import { RECORD_STORE, listRecords, newRecordId, newReference, putRecord } from "./store.js";
+import { clearDraft } from "./drafts.js";
 import { checkedLines, startLineEditor } from "./line-editor.js";
 import { findProduct, loadProducts } from "./products.js";
 import { openModule } from "./pages.js";
@@ -27,10 +28,11 @@ export async function storeHoldings() {
     const held = stores.get(store);
     const known = held.lines.get(lineKey(line)) || { ...line, qty: 0, value: 0 };
     known.qty += sign * line.qty;
-    known.value = money(known.value + sign * line.qty * line.unitCost);
+    const value = line.value ?? line.qty * line.unitCost;
+    known.value = money(known.value + sign * value);
     held.lines.set(lineKey(line), known);
     held.pieces += sign * line.qty;
-    held.value = money(held.value + sign * line.qty * line.unitCost);
+    held.value = money(held.value + sign * value);
   };
   for (const transfer of await listRecords("transfer"))
     for (const line of transfer.lines) {
@@ -62,7 +64,7 @@ export async function renderTransfers(box) {
       { key: "to", label: "To", value: (row) => names.get(row.to) || "Deleted store" },
       { key: "products", label: "Products", value: (row) => row.lines.map((line) => line.name + " x " + line.qty).join(", ") },
       { key: "pieces", label: "Pieces", type: "number", total: true, value: (row) => row.lines.reduce((sum, line) => sum + line.qty, 0) },
-      { key: "value", label: "Stock cost", type: "money", total: true, value: (row) => money(row.lines.reduce((sum, line) => sum + line.qty * line.unitCost, 0)) },
+      { key: "value", label: "Stock cost", type: "money", total: true, value: (row) => money(row.lines.reduce((sum, line) => sum + (line.value ?? line.qty * line.unitCost), 0)) },
       { key: "by", label: "By", value: (row) => row.createdBy },
     ],
     empty: { icon: "right-left", title: "No transfers yet", note: "Add your other stores first, then move stock between them." },
@@ -72,7 +74,7 @@ export async function renderTransfers(box) {
 export async function renderTransferForm(box) {
   const names = [...(await storeNames())];
   if (names.length < 2) {
-    box.innerHTML = '<div class="card empty-state"><i class="fa-solid fa-store" aria-hidden="true"></i><strong>Add a store first</strong><span>You need somewhere to move the stock to.</span><button type="button" class="btn btn-filled" onclick="openModule(\'stores\')">Open Stores</button></div>';
+    box.innerHTML = '<div class="card empty-state"><i class="fa-solid fa-store" aria-hidden="true"></i><strong>Add a store first</strong><span>You need somewhere to move the stock to.</span><button type="button" class="btn btn-filled" data-click="openModule(\'stores\')">Open Stores</button></div>';
     return;
   }
   const options = (chosen) => names.map(([id, name], i) => `<option value="${escapeHtml(id)}"${i === chosen ? " selected" : ""}>${escapeHtml(name)}</option>`).join("");
@@ -80,7 +82,7 @@ export async function renderTransferForm(box) {
       <div class="form-field"><label class="form-label" for="tr-to">To</label><select id="tr-to">${options(1)}</select></div></section>
     <section class="card"><h2 class="card-title">Products</h2><div id="tr-lines"></div></section>
     <section class="card form-grid"><div class="form-field is-wide"><label class="form-label" for="tr-note">Notes</label><input id="tr-note" maxlength="200" /></div>
-      <div class="form-actions is-wide"><button type="button" class="btn btn-filled" onclick="saveTransfer()">Move stock</button></div></section>`;
+      <div class="form-actions is-wide"><button type="button" class="btn btn-filled" data-click="saveTransfer()">Move stock</button></div></section>`;
   await startLineEditor({ box: document.getElementById("tr-lines"), trackedOnly: true });
 }
 
@@ -101,7 +103,10 @@ const saveTransfer = once(async function () {
         if (line.qty > (there?.qty || 0)) throw new Error(line.name + ": that store has only " + (there?.qty || 0));
         unitCost = there.value / there.qty;
       }
-      return { itemFbId: line.itemFbId, sizeFbId: line.sizeFbId || null, name: line.name, code: line.code, qty: line.qty, unitCost, product };
+      // The last pieces to leave a store take what is left of its value.
+      const all = from !== HERE && line.qty === held.lines.get(lineKey(line)).qty;
+      const value = all ? held.lines.get(lineKey(line)).value : money(line.qty * unitCost);
+      return { itemFbId: line.itemFbId, sizeFbId: line.sizeFbId || null, name: line.name, code: line.code, qty: line.qty, unitCost, value, product };
     });
     const record = {
       id: newRecordId("transfer"),
@@ -110,7 +115,6 @@ const saveTransfer = once(async function () {
       from,
       to,
       note: document.getElementById("tr-note").value.trim(),
-      lines: lines.map(({ product: _product, ...line }) => line),
     };
     await commit([...STOCK_STORES, RECORD_STORE], async (t) => {
       const sign = from === HERE ? -1 : to === HERE ? 1 : 0;
@@ -118,13 +122,25 @@ const saveTransfer = once(async function () {
         const item = await t.get("items", line.product.itemId);
         const size = line.product.sizeId == null ? null : await t.get("shoe_sizes", line.product.sizeId);
         try {
-          await t.stock({ item, size, delta: sign * line.qty, reason: "transfer", refId: record.id, actor: stockActor() });
+          const { moved, now } = await t.stock({
+            item,
+            size,
+            delta: sign * line.qty,
+            reason: "transfer",
+            refId: record.id,
+            actor: stockActor(),
+            ...(sign > 0 && { worth: { value: line.value, noCost: line.value ? 0 : line.qty } }),
+          });
+          // What leaves here is exactly what arrives there.
+          if (sign < 0) line.value = moved.value;
+          else await saveAverageCost(t, item, size, now);
         } catch (error) {
-          throw new Error(line.name + ": " + error.message);
+          throw new Error(line.name + ": " + error.message, { cause: error });
         }
       }
-      await putRecord(t, record);
+      await putRecord(t, { ...record, lines: lines.map(({ product: _product, ...line }) => line) });
     });
+    clearDraft();
     toast("Transfer " + record.ref + " saved", "ok");
     await refreshUI();
     await openModule("transfers");

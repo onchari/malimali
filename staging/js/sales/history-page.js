@@ -8,7 +8,7 @@ import {
   setAllItems,
   activeItems,
 } from "../inventory/catalog-state.js";
-import { _saleQuantity } from "./sale-values.js";
+import { _saleQuantity, countSales } from "./sale-values.js";
 import {
   _captureHistoryState,
   _histFocusedDate,
@@ -36,6 +36,93 @@ import {
   _histTable,
   setHistSort,
 } from "./history-table.js";
+
+/** What earned and sold most in the chosen period. */
+function historyInsights(byDate, unknownProfit) {
+  const itemTotals = {};
+  Object.values(byDate).forEach((day) =>
+    day.sales.forEach((s) => {
+      const key = s.itemCode || s.itemName || "Item";
+      if (!itemTotals[key])
+        itemTotals[key] = {
+          name: s.itemName || s.itemCode || "Item",
+          qty: 0,
+          profit: 0,
+        };
+      itemTotals[key].qty += _saleQuantity(s);
+      itemTotals[key].profit += s.profit || 0;
+    }),
+  );
+  const itemStats = Object.values(itemTotals);
+  const bestEarning = itemStats.reduce(
+    (best, item) => (item.profit > (best?.profit || -Infinity) ? item : best),
+    null,
+  );
+  const completeBestEarning =
+    unknownProfit === 0 ? bestEarning : null;
+  const bestSold = itemStats.reduce(
+    (best, item) => (item.qty > (best?.qty || 0) ? item : best),
+    null,
+  );
+  const earningInsight =
+    unknownProfit > 0
+      ? `<div class="pr-insight-line pr-insight-earning cost-only"><span class="pr-insight-label">Top earning</span><strong>Unavailable</strong><span>${_histUnavailableLabel(unknownProfit)}</span></div>`
+      : completeBestEarning
+        ? `<div class="pr-insight-line pr-insight-earning cost-only"><span class="pr-insight-label">Top earning</span><strong>${escapeHtml(completeBestEarning.name)}</strong><span>${_fmtNum(completeBestEarning.profit)}</span></div>`
+        : '<div class="pr-insight-line pr-insight-earning cost-only">No item earnings in this period.</div>';
+  const bestSoldInsight = bestSold
+    ? `<div class="pr-insight-line pr-insight-sold"><span class="pr-insight-label">Best seller</span><strong>${escapeHtml(bestSold.name)}</strong><span>${fmtN(bestSold.qty)} sold</span></div>`
+    : '<div class="pr-insight-line pr-insight-sold">No item sales in this period.</div>';
+  return earningInsight + bestSoldInsight;
+}
+
+/** One day in the list of days. */
+function historyDayRow(date, day, { isBest, isToday }) {
+  const safeId = date.replace(/\D/g, "");
+  const dt = new Date(date + "T12:00:00Z");
+  const label = dt.toLocaleDateString("en-GB", {
+    timeZone: "Africa/Nairobi",
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+  const earningColor = day.unknownProfit
+    ? "var(--on-surface-variant)"
+    : day.profit >= 0
+      ? "var(--success)"
+      : "var(--error)";
+  const costTotal = _histPartialTotal(_fmtNum(day.cost), day.unknownCost);
+  const profitTotal = _histPartialTotal(_fmtNum(day.profit), day.unknownProfit);
+  const rowCls = isToday
+    ? " hist-row-today"
+    : isBest
+      ? " hist-row-best"
+      : "";
+  return `<tr class="hist-day-tr${rowCls}" data-click="expandHistDay('${safeId}')" role="button" tabindex="0" data-enter="expandHistDay('${safeId}')" style="cursor:pointer;">
+  <td class="hdt-date">${label}${isBest ? " ★" : ""}</td>
+  <td class="hdt-num">${countSales(day.sales)}</td>
+  <td class="hdt-num">${fmtN(day.qty)}</td>
+  <td class="hdt-num cost-only">${costTotal}</td>
+  <td class="hdt-num">${_fmtNum(day.revenue)}</td>
+  <td class="hdt-num cost-only" style="color:${earningColor};font-weight:600;">${profitTotal}</td>
+  <td class="hdt-chev"><i class="fa-solid fa-chevron-right"></i></td>
+</tr>`;
+}
+
+function periodTotalsRow(periodTotals) {
+  const periodCost = _histPartialTotal(_fmtNum(periodTotals.buy), periodTotals.unknownCost);
+  const periodProfit = _histPartialTotal(_fmtNum(periodTotals.profit), periodTotals.unknownProfit);
+  return `<tr class="hist-totals-top hist-days-total-row">
+      <td><strong class="hist-total-label">Totals</strong></td>
+      <td>${fmtN(periodTotals.transactions)}</td>
+      <td><span class="hist-total-meta">${fmtN(periodTotals.qty)} items sold</span></td>
+      <td class="cost-only">${periodCost}</td>
+      <td>${_fmtNum(periodTotals.sale)}</td>
+      <td class="cost-only ${periodTotals.unknownProfit ? "" : periodTotals.profit >= 0 ? "hp-pos" : "hp-neg"}">${periodProfit}</td>
+      <td></td>
+    </tr>`;
+}
 
 async function _renderHistoryPage(generation) {
   const today = todayDateStr();
@@ -138,105 +225,26 @@ async function _renderHistoryPage(generation) {
     (best, d) => (byDate[d].revenue > (byDate[best]?.revenue || 0) ? d : best),
     datesSorted[0],
   );
-  const itemTotals = {};
-  Object.values(byDate).forEach((day) =>
-    day.sales.forEach((s) => {
-      const key = s.itemCode || s.itemName || "Item";
-      if (!itemTotals[key])
-        itemTotals[key] = {
-          name: s.itemName || s.itemCode || "Item",
-          qty: 0,
-          profit: 0,
-        };
-      itemTotals[key].qty += _saleQuantity(s);
-      itemTotals[key].profit += s.profit || 0;
-    }),
-  );
-  const itemStats = Object.values(itemTotals);
-  const bestEarning = itemStats.reduce(
-    (best, item) => (item.profit > (best?.profit || -Infinity) ? item : best),
-    null,
-  );
-  const completeBestEarning =
-    periodTotals.unknownProfit === 0 ? bestEarning : null;
-  const bestSold = itemStats.reduce(
-    (best, item) => (item.qty > (best?.qty || 0) ? item : best),
-    null,
-  );
-  const earningInsight =
-    periodTotals.unknownProfit > 0
-      ? `<div class="pr-insight-line pr-insight-earning"><span class="pr-insight-label">Top earning</span><strong>Unavailable</strong><span>${_histUnavailableLabel(periodTotals.unknownProfit)}</span></div>`
-      : completeBestEarning
-        ? `<div class="pr-insight-line pr-insight-earning"><span class="pr-insight-label">Top earning</span><strong>${escapeHtml(completeBestEarning.name)}</strong><span>${_fmtNum(completeBestEarning.profit)}</span></div>`
-        : '<div class="pr-insight-line pr-insight-earning">No item earnings in this period.</div>';
-  const bestSoldInsight = bestSold
-    ? `<div class="pr-insight-line pr-insight-sold"><span class="pr-insight-label">Best seller</span><strong>${escapeHtml(bestSold.name)}</strong><span>${fmtN(bestSold.qty)} sold</span></div>`
-    : '<div class="pr-insight-line pr-insight-sold">No item sales in this period.</div>';
-  const insightText = earningInsight + bestSoldInsight;
+  const insightText = historyInsights(byDate, periodTotals.unknownProfit);
 
   // Store byDate for click access
   window._histByDate = byDate;
 
   // Day table rows, newest first
   const dayRows = datesSorted
-    .map((date) => {
-      const day = byDate[date];
-      const safeId = date.replace(/-/g, "");
-      const dt = new Date(date + "T12:00:00Z");
-      const label = dt.toLocaleDateString("en-GB", {
-        timeZone: "Africa/Nairobi",
-        weekday: "short",
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      });
-      const earningColor = day.unknownProfit
-        ? "var(--on-surface-variant)"
-        : day.profit >= 0
-          ? "var(--success)"
-          : "var(--error)";
-      const costTotal = _histPartialTotal(_fmtNum(day.cost), day.unknownCost);
-      const profitTotal = _histPartialTotal(_fmtNum(day.profit), day.unknownProfit);
-      const isBest = date === bestRevDay && datesSorted.length > 1;
-      const isToday = date === today;
-      const rowCls = isToday
-        ? " hist-row-today"
-        : isBest
-          ? " hist-row-best"
-          : "";
-      return `<tr class="hist-day-tr${rowCls}" onclick="expandHistDay('${safeId}')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();expandHistDay('${safeId}');}" style="cursor:pointer;">
-      <td class="hdt-date">${label}${isBest ? " ★" : ""}</td>
-      <td class="hdt-num">${day.sales.length}</td>
-      <td class="hdt-num">${fmtN(day.qty)}</td>
-      <td class="hdt-num">${costTotal}</td>
-      <td class="hdt-num">${_fmtNum(day.revenue)}</td>
-      <td class="hdt-num" style="color:${earningColor};font-weight:600;">${profitTotal}</td>
-      <td class="hdt-chev"><i class="fa-solid fa-chevron-right"></i></td>
-    </tr>`;
-    })
+    .map((date) => historyDayRow(date, byDate[date], { isBest: date === bestRevDay && datesSorted.length > 1, isToday: date === today }))
     .join("");
-  const periodCost = _histPartialTotal(_fmtNum(periodTotals.buy), periodTotals.unknownCost);
-  const periodProfit = _histPartialTotal(_fmtNum(periodTotals.profit), periodTotals.unknownProfit);
-  const periodTotalsRow = `<tr class="hist-totals-top hist-days-total-row">
-      <td><strong class="hist-total-label">Totals</strong></td>
-      <td>${fmtN(periodTotals.transactions)}</td>
-      <td><span class="hist-total-meta">${fmtN(periodTotals.qty)} items sold</span></td>
-      <td>${periodCost}</td>
-      <td>${_fmtNum(periodTotals.sale)}</td>
-      <td class="${periodTotals.unknownProfit ? "" : periodTotals.profit >= 0 ? "hp-pos" : "hp-neg"}">${periodProfit}</td>
-      <td></td>
-    </tr>`;
   const dayCards = `<div class="hist-days-table-wrap"><table class="hist-days-table">
     <thead><tr>
       <th class="hdt-date">Date</th>
-      <th class="hdt-num">Transactions</th>
+      <th class="hdt-num">Sales</th>
       <th class="hdt-num">Items</th>
-      <th class="hdt-num">Buy</th>
+      <th class="hdt-num cost-only">Buy</th>
       <th class="hdt-num">Sale</th>
-      <th class="hdt-num">Profit</th>
-      <th class="hdt-chev"></th>
+      <th class="hdt-num cost-only">Profit</th>
+      <th class="hdt-chev"><span class="is-screen-reader-only">Open</span></th>
     </tr></thead>
-    <tbody>${periodTotalsRow}${dayRows}</tbody>
+    <tbody>${periodTotalsRow(periodTotals)}${dayRows}</tbody>
   </table></div>`;
   recList.innerHTML = `
   <!-- Day list rows -->
@@ -252,7 +260,7 @@ async function _renderHistoryPage(generation) {
         <div class="pr-insights-title">Insights</div>
         <div class="pr-insights-text">${insightText}</div>
       </div>
-      <button class="pr-export-btn" onclick="exportSalesReport()">
+      <button class="pr-export-btn" data-click="exportSalesReport()">
         <i class="fa-solid fa-download"></i> Export Report
       </button>
     </div>
@@ -282,7 +290,7 @@ export async function renderHistoryPage() {
       recList.innerHTML = `
         <div class="hist-error-state" role="alert">
           <span>Sales could not be loaded. Check your connection and try again.</span>
-          <button type="button" onclick="renderHistoryPage()">Retry</button>
+          <button type="button" data-click="renderHistoryPage()">Retry</button>
         </div>`;
   }
 }

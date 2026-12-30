@@ -33,16 +33,16 @@ export function showUserProfile() {
     clerk: "var(--primary)",
   };
   const roleLabels = {
-    super: "Super User - Full Access",
-    user: "User - Standard Access",
-    clerk: "Clerk - Limited Access",
+    super: "Super user, full access",
+    user: "User, standard access",
+    clerk: "Clerk, limited access",
   };
   const tabLabels = {
     dash: "Dashboard",
     inventory: "Inventory",
     list: "Stock",
     wishlist: "Wishlist",
-    add: "Add Item",
+    add: "Add item",
     sell: "Sale",
     operations: "Finances",
     settings: "Settings",

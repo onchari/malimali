@@ -1,5 +1,8 @@
 // Validates and saves the item form: new items, edits and restocks.
 
+import { askYesNo } from "../ui/ask.js";
+import { agreeToReceive, askCostChange, offerCostToSales } from "./stock-questions.js";
+import { agreeToday } from "../finance/ask-money.js";
 import { readItemExtras } from "./item-extras.js";
 import { fmt, money, sanitiseCode } from "../core/format.js";
 import { dbGet } from "../db/store.js";
@@ -15,6 +18,7 @@ import { activeItems, allItems, setAllItems, types } from "./catalog-state.js";
 import { isCategoryActive, isFootwearType } from "./category-tree.js";
 import { enrichShoeItems, ensureShoeSizeRecord } from "./shoe-sizes.js";
 import {
+  STOCK_SOURCES,
   createItem,
   receiveStock,
   saveEditedStock,
@@ -75,11 +79,11 @@ async function finishWish(itemId, qty, unitBuy) {
   return true;
 }
 
-function readQtyToAdd() {
+async function readQtyToAdd() {
   const raw = UI.el("f-qty")?.value || "";
   const qty = Number(raw);
   if (!Validate.restockQty(Number.isInteger(qty) ? qty : NaN, "f-qty")) return null;
-  if (qty > CODE_MAX_QTY && !confirm("Adding " + qty + " units - confirm?")) return null;
+  if (qty > CODE_MAX_QTY && !(await askYesNo("Adding " + qty + " units at once. Is that right?"))) return null;
   return qty;
 }
 
@@ -100,7 +104,7 @@ async function restockFromForm(editId) {
   }
   const size = footwear ? await ensureShoeSizeRecord(item, sizeValue) : null;
   const target = size || item;
-  const qty = readQtyToAdd();
+  const qty = await readQtyToAdd();
   if (qty == null) return;
   const typedBuy = parsePriceInput(UI.el("f-buy")?.value);
   const typedSell = parsePriceInput(UI.el("f-sell")?.value);
@@ -109,10 +113,13 @@ async function restockFromForm(editId) {
   if (!Validate.price(buy, sell, "f-buy", "f-sell")) return;
   const source = readStockSource();
   if (!source) return;
+  const agreed = await agreeToReceive(source, qty * buy);
+  if (!agreed) return;
   const { saved } = await receiveStock({
     itemId,
     lines: [{ sizeId: size?.id, qty, unitBuy: buy, sell }],
     source,
+    ...agreed,
     label: footwear ? "Shoe restock" : "Restock",
   });
   await finishWish(itemId, qty, buy);
@@ -122,6 +129,20 @@ async function restockFromForm(editId) {
   await refreshAfterSave();
   toast((footwear ? "Size " + sizeValue : item.code || item.name) + ": +" + qty + " to " + total, "ok");
   if (footwear) showPage("list");
+}
+
+/** The questions an edit raises. Null when it should not be saved. */
+async function agreeToEdit({ name, oldBuy, buy, shownQty, qty, source }) {
+  const costChange = await askCostChange({ name, before: oldBuy, after: buy, qty: shownQty });
+  if (!costChange) return null;
+  if (qty === shownQty) return { costChange };
+  const bought = qty > shownQty && STOCK_SOURCES[source];
+  if (bought) {
+    const agreed = await agreeToReceive(source, (qty - shownQty) * buy);
+    return agreed && { costChange, ...agreed };
+  }
+  const extra = await agreeToday();
+  return extra && { costChange, extra };
 }
 
 async function saveShoeSizeEdit(editId) {
@@ -140,18 +161,24 @@ async function saveShoeSizeEdit(editId) {
   if (!Validate.price(buy, sell, "f-buy", "f-sell")) return;
   const source = readStockSource();
   if (!source) return;
-  await saveEditedStock({
+  const shownQty = _editShownQty ?? Number(size.qty || 0);
+  const oldBuy = Number(size.buyPrice || item.buyPrice || 0);
+  const answers = await agreeToEdit({ name: (item.name || item.code) + ", size " + sizeValue, oldBuy, buy, shownQty, qty, source });
+  if (!answers) return;
+  const { learned } = await saveEditedStock({
     itemId,
     sizeId: size.id,
-    shownQty: _editShownQty ?? Number(size.qty || 0),
+    shownQty,
     newQty: qty,
     source,
+    ...answers,
     apply(target, parent) {
       Object.assign(target, { buyPrice: buy, sellPrice: sell, profit: money(sell - buy) });
       parent.notes = notes;
       Object.assign(parent, readItemExtras());
     },
   });
+  if (learned) await offerCostToSales(item, buy, String(size.size));
   clearForm();
   await refreshAfterSave();
   toast("Size " + sizeValue + " updated - " + fmt(sell), "ok");
@@ -283,7 +310,7 @@ async function _saveItem(addNew = false) {
     if (
       !isRecord &&
       qty > CODE_MAX_QTY &&
-      !confirm("Adding " + qty + " units - confirm?")
+      !(await askYesNo("Adding " + qty + " units at once. Is that right?"))
     )
       return;
     if (isIncompleteEdit) {
@@ -339,13 +366,13 @@ async function _saveItem(addNew = false) {
     }
     if (sellPriceMin > 0 && buy > 0 && sellPriceMin < buy) {
       if (
-        !confirm(
+        !(await askYesNo(
           "Min sell price (" +
             fmt(sellPriceMin) +
             ") is below buy price (" +
             fmt(buy) +
             "). Confirm?",
-        )
+        ))
       )
         return;
     }
@@ -366,37 +393,18 @@ async function _saveItem(addNew = false) {
       ...readItemExtras(),
     };
 
-    if (editIdNumber) {
-      const { item: saved } = await saveEditedStock({
-        itemId: editIdNumber,
-        shownQty: _editShownQty ?? Number(originalForEdit.qty || 0),
-        newQty: qty,
-        source,
-        newCode: code,
-        apply(item) {
-          Object.assign(item, fields);
-          delete item.buy;
-          delete item.sell;
-          if (isIncompleteEdit) markMissingDetails(item, buyRaw, sellRaw);
-        },
-      });
-      if (_addFormPhotoData) await setItemPhoto(saved.id, _addFormPhotoData);
-      await _backfillSalesForItem(saved); // keep itemId in sync with any code changes
-      clearForm();
-      await refreshAfterSave();
-      renderHistoryPage().catch(() => {});
-      toast("Item updated!", "ok");
-      showPage("list");
-      return;
-    }
+    if (editIdNumber)
+      return await saveItemEdit(originalForEdit, { fields, qty, source, incomplete: isIncompleteEdit, typed: [buyRaw, sellRaw] });
 
     const paidPrice =
       _purchaseProcessing && _purchaseProcessing.wishId === _wishStockingFromId
         ? _purchaseProcessing.unitBuy
         : buy;
+    const agreed = !isRecord && qty ? await agreeToReceive(source, qty * paidPrice) : {};
+    if (!agreed) return;
     const item = await createItem(
       { ...fields, createdAt: new Date().toISOString() },
-      { qty, source, unitBuy: paidPrice },
+      { qty, source, unitBuy: paidPrice, ...agreed },
     );
     if (_addFormPhotoData) await setItemPhoto(item.id, _addFormPhotoData);
     if (!(await finishWish(item.id, qty, paidPrice))) await markWishlistStockedForItem(item, qty);
@@ -421,6 +429,38 @@ async function _saveItem(addNew = false) {
   } finally {
     _overlay.hide();
   }
+}
+
+/** Save the form over an existing item, after the questions the change raises. */
+async function saveItemEdit(original, { fields, qty, source, incomplete, typed }) {
+  const shownQty = _editShownQty ?? Number(original.qty || 0);
+  const oldBuy = Number(original.buyPrice ?? original.buy ?? 0);
+  const { buyPrice: buy, name, isRecord } = fields;
+  const answers = isRecord ? {} : await agreeToEdit({ name, oldBuy, buy, shownQty: original.isRecord ? 0 : shownQty, qty, source });
+  if (!answers) return;
+  const { item: saved, learned } = await saveEditedStock({
+    itemId: original.id,
+    shownQty,
+    newQty: qty,
+    source,
+    ...answers,
+    newCode: fields.code,
+    apply(item) {
+      Object.assign(item, fields);
+      delete item.buy;
+      delete item.sell;
+      if (incomplete) markMissingDetails(item, ...typed);
+    },
+  });
+  if (_addFormPhotoData) await setItemPhoto(saved.id, _addFormPhotoData);
+  if (learned) await offerCostToSales(saved, buy);
+  await _backfillSalesForItem(saved); // keep itemId in sync with any code changes
+  clearForm();
+  await refreshAfterSave();
+  renderHistoryPage().catch(() => {});
+  toast("Item updated!", "ok");
+  showPage("list");
+  return;
 }
 
 /** Items first recorded during a sale can be saved before every detail is known. */

@@ -147,8 +147,8 @@ export async function repairShoeSizeRecords() {
     }
     const range = String(item.name || "").match(/(\d{1,3})\s*[-–]\s*(\d{1,3})/);
     if (range) {
-      let low = Number(range[1]);
-      let high = Number(range[2]);
+      const low = Number(range[1]);
+      const high = Number(range[2]);
       if (low <= high && high - low <= 40) {
         for (let size = low; size <= high; size++) derived.add(String(size));
       }

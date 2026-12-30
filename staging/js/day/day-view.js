@@ -7,17 +7,9 @@ import {
   fmtTime,
   todayDateStr,
 } from "../core/format.js";
-import { dbAll } from "../db/store.js";
 import { _historySaleDate } from "../sales/history-range.js";
-import {
-  businessLedgerAccountEffect,
-  businessLedgerStockPurchaseSummary,
-} from "../finance/ledger-model.js";
-import { buildBusinessLedgerData } from "../finance/ledger-data.js";
-import {
-  businessLedgerCashMovementTotals,
-  businessLedgerCashMovementsForDay,
-} from "../finance/day-cash-flow.js";
+import { businessLedgerStockPurchaseSummary, entryDate } from "../finance/ledger-model.js";
+import { loadBooks, moneyBetween } from "../finance/books.js";
 import {
   _businessDayPaymentTotals,
   _businessDaySalesTotals,
@@ -26,7 +18,8 @@ import {
   _profitLabel,
 } from "./day-totals.js";
 import { activeDay, clearDayTabLocks, isDayOpen } from "./business-day.js";
-import { _getDayRecon } from "./reconciliation.js";
+import { EXPENSE_TYPES } from "../finance/ledger-config.js";
+import { countSales } from "../sales/sale-values.js";
 
 // ── DAY BANNER ───────────────────────────────────────────────────────
 export function updateDayBanner() {
@@ -119,27 +112,15 @@ export async function updateDayLiveStats() {
   // so these live figures never drift out of sync with it. (activeDay.businessDate
   // can lag behind if the app stays open across midnight without a reload.)
   const today = todayDateStr();
-  const [sales, fins, customerTransactions] = await Promise.all([
-    dbAll("sales"),
-    dbAll("finances"),
-    dbAll("customer_txns"),
-  ]);
-  const ledgerEntries = buildBusinessLedgerData(
-    fins,
-    sales,
-    customerTransactions,
-  ).entries;
-  const dayLedgerEntries = ledgerEntries.filter(
-    (entry) => (entry.date || "").slice(0, 10) === today,
-  );
-  const cashFlows = businessLedgerCashMovementTotals(
-    businessLedgerCashMovementsForDay(ledgerEntries, today),
-  );
+  const books = await loadBooks();
+  const { sales, finances: fins } = books;
+  const dayLedgerEntries = books.entries.filter((entry) => entry.date === today);
+  const cashFlows = moneyBetween(books.entries, { from: today, to: today });
 
   // Filter to today
   const daySales = sales.filter((s) => _historySaleDate(s) === today);
   const dayFins = fins.filter(
-    (e) => (e.date || (e.createdAt || "").split("T")[0]).slice(0, 10) === today,
+    (e) => entryDate(e) === today,
   );
 
   // ── Sales split by payment method ──────────────────────────
@@ -163,7 +144,7 @@ export async function updateDayLiveStats() {
       : totalRev > 0
         ? (totalProf / totalRev) * 100
         : 0;
-  const salesCount = daySales.length;
+  const salesCount = countSales(daySales);
 
   // ── Finance entries today ──────────────────────────────────
   const sumDayTypes = (types) =>
@@ -171,32 +152,18 @@ export async function updateDayLiveStats() {
       .filter((entry) => types.includes(entry.ledgerType))
       .reduce((total, entry) => total + (entry.reversalOf ? -1 : 1) * Math.abs(entry.amount || 0), 0);
   const injected = sumDayTypes(["injection", "investment"]);
-  const purchases = businessLedgerStockPurchaseSummary(fins, today);
+  const purchases = businessLedgerStockPurchaseSummary(books.entries, today);
   const stockBought = purchases.value;
-  const expenses = sumDayTypes(["expense", "wages", "rent", "damages"]);
+  const expenses = sumDayTypes(EXPENSE_TYPES);
   const withdrawn = sumDayTypes(["withdrawal", "personal_usage"]);
 
   // ── Cash position ──────────────────────────────────────────
-  const opening = _getDayRecon(today)?.opening;
-  const cashAtHand =
-    opening == null
-      ? null
-      : Number(opening.cash || 0) +
-        dayLedgerEntries.reduce(
-          (total, entry) => total + businessLedgerAccountEffect(entry, "cash"),
-          0,
-        );
-  const mpesaBal =
-    opening == null
-      ? null
-      : Number(opening.mpesa || 0) +
-        dayLedgerEntries.reduce(
-          (total, entry) => total + businessLedgerAccountEffect(entry, "mpesa"),
-          0,
-        );
-  const netFlow = cashFlows.net;
-  const totalIn = cashFlows.moneyIn;
-  const totalOut = cashFlows.moneyOut;
+  const counted = books.counts.length > 0;
+  const cashAtHand = counted ? books.accountBalances.cash : null;
+  const mpesaBal = counted ? books.accountBalances.mpesa : null;
+  const totalIn = cashFlows.in;
+  const totalOut = cashFlows.out;
+  const netFlow = totalIn - totalOut;
 
   // ── Populate UI ────────────────────────────────────────────
   const set = (id, v) => {
@@ -267,7 +234,7 @@ export async function updateDayLiveStats() {
   );
   set("day-expenses", fmt(expenses));
   const expEntries = dayLedgerEntries.filter((entry) =>
-    ["expense", "wages", "rent", "damages"].includes(entry.ledgerType),
+    EXPENSE_TYPES.includes(entry.ledgerType),
   );
   set(
     "day-expenses-desc",
@@ -402,7 +369,7 @@ export async function updateDayLiveStats() {
             <div class="day-txn-sub">${t.time ? fmtTime(t.time) : ""} - ${escapeHtml(t.sub)}</div>
           </div>
           <div class="day-txn-amt" style="color:${t.color};">${t.sign}${fmt(t.amt)}</div>
-          ${t.canVoid && isDayOpen() ? `<button onclick="voidSale(${t.id})" style="font-size:var(--text-xs);padding:4px 8px;background:var(--error-container);color:var(--error);border:1px solid var(--error);border-radius:var(--radius-xs);cursor:pointer;font-weight:600;flex-shrink:0;">Void</button>` : ""}
+          ${t.canVoid && isDayOpen() ? `<button data-click="voidSale(${t.id})" style="font-size:var(--text-xs);padding:4px 8px;background:var(--error-container);color:var(--error);border:1px solid var(--error);border-radius:var(--radius-xs);cursor:pointer;font-weight:600;flex-shrink:0;">Void</button>` : ""}
         </div>`,
         )
         .join("");

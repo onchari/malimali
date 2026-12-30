@@ -5,7 +5,7 @@ import { refreshUI } from "../ui/refresh.js";
 import { showPage } from "../ui/navigation.js";
 import { toggleNotifPanel } from "../ui/notifications.js";
 import { SYNC_PULL_ORDER, fbDb, fbReady, setLastSyncError, setPushFailCount } from "./state.js";
-import { getFirebaseEnv } from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { _settleCursors } from "./meta.js";
 import { setFbStatus, updateSyncDot } from "./status.js";
 import { _refreshAllViews } from "./refresh-views.js";
@@ -202,9 +202,7 @@ window.runForceSync = runForceSync;
 /** Called when device comes back online — check version and pull if behind. */
 async function _onComeOnline() {
   if (!fbReady || !fbDb) {
-    try {
-      await initFirebase();
-    } catch (_) {}
+    await initFirebase(); // It reports its own problems.
     return;
   }
   setFbStatus("syncing");

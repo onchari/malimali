@@ -1,23 +1,266 @@
-// Builds ledger entries from sales, finances and customer payments.
+// Builds the one list of ledger entries that every page reads.
+//
+// Entries come from sales, money records, customer payments, stock movements and
+// money counts. Every balance is the sum of these entries and nothing else, so a
+// total can always be traced to the lines behind it.
 
-import { todayDateStr } from "../core/format.js";
+import { kenyaDate, kenyaDayStart, money } from "../core/format.js";
+import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_LABELS } from "./ledger-config.js";
 import {
-  BUSINESS_LEDGER_ACCOUNTS,
-  BUSINESS_LEDGER_LABELS,
-} from "./ledger-config.js";
-import {
-  businessLedgerAvailableFunds,
-  businessLedgerBalanceAnchors,
-  businessLedgerEffects,
-  businessLedgerLatestBalanceAnchor,
+  EFFECT_FIELDS,
+  businessLedgerAccountEffect,
   businessLedgerPoolEffect,
   businessLedgerStockValue,
+  effectsOf,
+  entryDate,
   isLedgerEntryReversed,
   normalizeBusinessLedgerAccount,
+  savedEffects,
+  twoSides,
 } from "./ledger-model.js";
 import { _historySaleDate } from "../sales/history-range.js";
 import { _businessDaySalesTotals } from "../day/day-totals.js";
+import { allBalances, saleKey, salePayments, txnAmount, txnKey } from "../customers/balances.js";
+import { worthReader } from "../inventory/stock-worth.js";
+import { moneyCounts } from "./money-counts.js";
 
+const ONE_DAY = 86400000;
+export const COUNTED_ACCOUNTS = ["cash", "mpesa", "till"];
+
+/**
+ * When the money really moved, in milliseconds. A date typed later than the day
+ * itself means the money was already gone then, unless `movedAt` says otherwise.
+ */
+export function movedAt(entry) {
+  const saved = Date.parse(entry.movedAt || entry.createdAt || "");
+  if (entry.movedAt && Number.isFinite(saved)) return saved;
+  const date = entryDate(entry);
+  if (Number.isFinite(saved) && (!date || kenyaDate(saved) === date)) return saved;
+  return date ? kenyaDayStart(date) + ONE_DAY - 1 : 0;
+}
+
+const SALE_TYPE = { credit: "credit_sale", customer_deposit: "deposit_sale", voucher: "voucher_redemption_sale" };
+
+/** Cost of what was sold, or null when nobody knows it. Damaged returns bring nothing back. */
+export function saleCost(sale, totals = _businessDaySalesTotals([sale])) {
+  return totals.unknownProfit || totals.unknownRevenue ? null : money(totals.revenue - totals.profit);
+}
+
+function saleEntries(sale, itemById, balances) {
+  const totals = _businessDaySalesTotals([sale]);
+  if (totals.unknownRevenue) return [];
+  const cost = saleCost(sale, totals) ?? 0;
+  const isRecord = sale.isRecord ?? itemById.get(String(sale.itemId))?.isRecord ?? false;
+  const rows = balances.get(sale.customerId)?.byKey;
+  return salePayments({ ...sale, revenue: totals.revenue }).map((part, index) => {
+    const method = String(part.method || "cash").toLowerCase();
+    const effects = effectsOf();
+    if (method === "credit" || method === "customer_deposit") {
+      const row = rows?.get(saleKey(sale, index));
+      effects.customerReceivables = row ? row.owes : method === "credit" ? part.amount : 0;
+      effects.customerDeposits = row ? row.deposit : method === "credit" ? 0 : -part.amount;
+    } else if (method === "voucher") effects.vouchers = -part.amount;
+    else effects.cash = part.amount;
+    if (index === 0) {
+      effects.income = totals.revenue;
+      effects.expenses = cost;
+      // Goods that were never counted, or whose cost was only learned later,
+      // took nothing out of the counted stock.
+      if (sale.costLearned) effects.ownerEquity = cost;
+      else effects[isRecord ? "goods" : "stock"] = -cost || 0;
+    }
+    const ledgerType = SALE_TYPE[method] || "sale";
+    return {
+      id: "sale_" + sale.id + (index ? "_" + index : ""),
+      source: "sale",
+      sourceId: sale.id,
+      ledgerType,
+      label: BUSINESS_LEDGER_LABELS[ledgerType],
+      description: (sale.refundOf ? "Refund: " : "") + (sale.itemName || sale.itemCode || "Item") + " x " + Math.abs(sale.qty || 1) + (part.exchange ? " (exchanged)" : ""),
+      amount: part.amount,
+      exchange: !!part.exchange,
+      party: sale.customerName || "",
+      costOfGoodsSold: index ? 0 : cost,
+      date: _historySaleDate(sale) || "",
+      createdAt: sale.date || sale.createdAt || "",
+      createdBy: sale.soldBy || "",
+      account: normalizeBusinessLedgerAccount(SALE_TYPE[method] ? method : sale.moneyAccount || method),
+      paymentMethod: method,
+      accountingEffects: effects,
+    };
+  });
+}
+
+const TXN_TYPE = { payment: "customer_payment", deposit: "customer_deposit", deposit_refund: "customer_deposit_refund", write_off: "bad_debt", deposit_used: "customer_deposit_applied", item: "old_customer_debt", return: "old_customer_debt" };
+const TXN_CASH = { payment: 1, deposit: 1, deposit_refund: -1 };
+
+function customerEntry(txn, balances) {
+  const cancelled = txn.type === "cancelled";
+  const type = cancelled ? txn.cancelledType : txn.type;
+  const ledgerType = TXN_TYPE[type];
+  const amount = txn.type === "item" || txn.type === "return" ? Number(txn.totalValue) || 0 : txnAmount(txn);
+  if (!ledgerType || !(amount > 0)) return null;
+  const sign = cancelled ? -1 : 1;
+  const row = balances.get(txn.customerId)?.byKey.get(txnKey(txn));
+  if (cancelled && !row) return null;
+  const effects = effectsOf({ cash: sign * (TXN_CASH[type] || 0) * amount || 0 });
+  // Without a customer record nothing says how the money split, so it is taken as it was typed.
+  effects.customerReceivables = row ? row.owes : { payment: -amount, write_off: -amount, item: amount, return: -amount }[type] || 0;
+  effects.customerDeposits = row ? row.deposit : { deposit: amount, deposit_refund: -amount }[type] || 0;
+  if (type === "write_off") effects.expenses = sign * amount;
+  // The sale behind it was never in the sales list, so it is no profit of today.
+  if (ledgerType === "old_customer_debt") effects.ownerEquity = money(effects.customerReceivables - effects.customerDeposits);
+  return {
+    id: "customer_payment_" + txn.id,
+    source: "customer_payment",
+    sourceId: txn.id,
+    ledgerType,
+    label: (cancelled ? "Cancelled: " : "") + BUSINESS_LEDGER_LABELS[ledgerType],
+    description: (txn.customerName || "Customer") + (txn.note ? ": " + txn.note : ""),
+    amount,
+    reversalOf: cancelled ? txn.cancels : null,
+    party: txn.customerName || "",
+    createdAt: txn.createdAt || "",
+    createdBy: txn.createdBy || "",
+    date: entryDate(txn),
+    account: normalizeBusinessLedgerAccount(txn.paymentMethod || "cash"),
+    paymentMethod: txn.paymentMethod || (TXN_CASH[type] ? "cash" : ""),
+    accountingEffects: effects,
+  };
+}
+
+const OLD_TYPES = { injection: "injection", investment: "investment", stock_purchase: "stock_purchase", expense: "expense", other: "expense", withdrawal: "withdrawal" };
+
+/** The ledger type of a finance record, or undefined when it is no money entry. */
+export const ledgerTypeOf = (entry) => (entry.type === "ledger_entry" ? entry.ledgerType : OLD_TYPES[entry.type]);
+
+function financeEntry(entry, reversed) {
+  const ledgerType = ledgerTypeOf(entry);
+  const amount = Number(entry.amount);
+  if (!ledgerType || !Number.isFinite(amount) || amount < 0) return null;
+  const effects = savedEffects(entry, ledgerType);
+  if (!effects) return null;
+  const label = BUSINESS_LEDGER_LABELS[ledgerType] || "Business transaction";
+  return {
+    id: "finance_" + entry.id,
+    source: entry.type === "ledger_entry" ? "ledger" : "finance",
+    sourceId: entry.id,
+    ledgerType,
+    label,
+    cashFlowType: entry.cashFlowType || "",
+    description: entry.description || label,
+    amount,
+    date: entryDate(entry),
+    movedAt: entry.movedAt || "",
+    createdAt: entry.createdAt || "",
+    createdBy: entry.createdBy || "",
+    account: normalizeBusinessLedgerAccount(entry.moneyAccount || entry.account || entry.paymentMethod || "cash"),
+    paymentMethod: entry.paymentMethod || entry.account || "",
+    reference: entry.reference || "",
+    party: entry.party || "",
+    purchaseId: entry.purchaseId || "",
+    reason: entry.reversalReason || entry.afterClose || "",
+    afterClose: entry.afterClose || "",
+    reversalOf: entry.reversalOf ?? null,
+    reversed,
+    fromAccount: entry.fromAccount || "",
+    toAccount: entry.toAccount || "",
+    locationFrom: entry.locationFrom || "",
+    locationTo: entry.locationTo || "",
+    stockQty: Number(entry.stockQty || 0),
+    accountingEffects: effects,
+  };
+}
+
+/** Why stock changed without a sale or a purchase, as shown in the ledger. */
+export const STOCK_REASONS = {
+  count: "Counted",
+  adjust: "Quantity corrected",
+  mistake: "Typing mistake corrected",
+  damaged: "Damaged",
+  lost: "Lost or stolen",
+  used: "Used by the shop",
+  cost: "Buying price corrected",
+  archived: "Item archived",
+  restored: "Item restored",
+  uncounted: "No longer counted",
+};
+
+/** A movement with a value that no sale, purchase or ledger entry stands for. */
+function stockEntry(move, nameOf) {
+  const reason = STOCK_REASONS[move.reason];
+  const value = Number(move.value) || 0;
+  if (!reason || !value) return null;
+  const learned = Number(move.learned) || 0;
+  const change = money(value - learned);
+  const effects = effectsOf({ stock: value, ownerEquity: learned, income: Math.max(0, change), expenses: Math.max(0, -change) });
+  // Kept as goods the shop does not count any more.
+  if (move.reason === "uncounted") Object.assign(effects, { goods: -value, income: 0, expenses: 0 });
+  const pieces = Number(move.delta) || 0;
+  return {
+    id: "stock_" + move.id,
+    source: "stock",
+    sourceId: move.id,
+    ledgerType: "stock_count_adjustment",
+    label: BUSINESS_LEDGER_LABELS.stock_count_adjustment,
+    description: nameOf(move) + (pieces ? " " + (pieces > 0 ? "+" : "−") + Math.abs(pieces) : "") + ": " + reason.toLowerCase(),
+    amount: Math.abs(value),
+    date: kenyaDate(move.createdAt),
+    createdAt: move.createdAt,
+    createdBy: move.actor || "",
+    account: "unassigned",
+    paymentMethod: "",
+    reason: move.note || "",
+    accountingEffects: effects,
+  };
+}
+
+/** Money that a count found missing or extra, one entry for each account. */
+function countEntries(counts, entries) {
+  const made = [];
+  let next = 0;
+  const have = Object.fromEntries(COUNTED_ACCOUNTS.map((account) => [account, 0]));
+  const take = (entry) => {
+    for (const account of COUNTED_ACCOUNTS) have[account] += businessLedgerAccountEffect(entry, account);
+  };
+  counts.forEach((count, order) => {
+    while (next < entries.length && entries[next].at < count.at) take(entries[next++]);
+    count.expected = {};
+    for (const account of COUNTED_ACCOUNTS) {
+      count.expected[account] = money(have[account]);
+      const difference = money(count[account] - have[account]);
+      have[account] = count[account];
+      if (!difference) continue;
+      // The first count is what the shop started with. Before version 2.5 nobody
+      // was asked for a reason, so older differences are not called a loss.
+      const first = order === 0;
+      count.first = first;
+      const old = first || count.old;
+      made.push({
+        id: "count_" + count.id + "_" + account,
+        source: "count",
+        sourceId: count.id,
+        ledgerType: first ? "opening_balance" : "cash_adjustment",
+        label: first ? "Money in the shop at the first count" : difference < 0 ? "Money short" : "Money over",
+        description: first ? "" : count.reason || (count.old ? "Opening count, no reason recorded" : "No reason recorded"),
+        amount: Math.abs(difference),
+        date: count.date,
+        at: count.at,
+        createdAt: count.createdAt || "",
+        createdBy: count.createdBy || "",
+        account,
+        paymentMethod: account,
+        accountingEffects: effectsOf({ cash: difference, ownerEquity: old ? difference : 0, income: old ? 0 : Math.max(0, difference), expenses: old ? 0 : Math.max(0, -difference) }),
+      });
+    }
+  });
+  return made;
+}
+
+/**
+ * `more`: { moves, counts, start }: stock movements, saved money counts, and the
+ * record of what the stock was worth when the books started.
+ */
 export function buildBusinessLedgerData(
   finances,
   sales,
@@ -26,343 +269,104 @@ export function buildBusinessLedgerData(
   shoeSizes = [],
   businessDays = [],
   elsewhereValue = 0, // stock cost held at the business's other stores
+  { moves = [], counts: savedCounts = [], start = null } = {},
 ) {
-  const entries = [];
-  const totals = {
-    customerDeposits: 0,
-    supplierAdvances: 0,
-    supplierPayables: 0,
-    customerReceivables: 0,
-    vouchers: 0,
-    loans: 0,
-    taxesPayable: 0,
-    equipment: 0,
-    ownerEquity: 0,
-    income: 0,
-    expenses: 0,
-    stockCostAdjustments: 0,
-  };
   const itemById = new Map(items.map((item) => [String(item.id), item]));
-  const addEntry = (entry, effects) => {
-    entry.accountingEffects = effects;
-    entry.cashEffect = Number(effects.cash || 0);
-    entry.poolEffect = businessLedgerPoolEffect(entry);
-    entry.direction =
-      entry.ledgerType === "account_transfer"
-        ? "transfer"
-        : entry.cashEffect > 0
-          ? "in"
-          : entry.cashEffect < 0
-            ? "out"
-            : "memo";
-    entries.push(entry);
-  };
+  const balances = allBalances(sales, customerTransactions);
+  for (const balance of balances.values()) balance.byKey = new Map(balance.rows.map((row) => [row.key, row]));
 
-  for (const sale of sales) {
-    const saleTotals = _businessDaySalesTotals([sale]);
-    if (saleTotals.unknownRevenue > 0) continue;
-    const revenue = saleTotals.revenue;
-    const rawQty = sale.qty == null || sale.qty === "" ? 1 : Number(sale.qty);
-    const qty = Number.isFinite(rawQty) && (rawQty >= 0 || sale.refundOf) ? rawQty : 0;
-    const item = itemById.get(String(sale.itemId));
-    const isRecord =
-      sale.isRecord === undefined || sale.isRecord === null
-        ? Boolean(item?.isRecord)
-        : Boolean(sale.isRecord);
-    const rawBuyPrice = sale.buyPrice ?? item?.buyPrice ?? item?.buy;
-    const buyPrice =
-      rawBuyPrice == null || rawBuyPrice === "" ? NaN : Number(rawBuyPrice);
-    const cogs =
-      isRecord || (sale.refundOf && !sale.returnedToStock) || !Number.isFinite(buyPrice) || buyPrice < 0
-        ? 0
-        : buyPrice * qty;
-    const defaultMethod = String(sale.paymentMethod || "cash").toLowerCase();
-    const savedTenders = Array.isArray(sale.paymentBreakdown)
-      ? sale.paymentBreakdown
-          .filter(
-            (tender) =>
-              tender &&
-              Number.isFinite(Number(tender.amount)) &&
-              Number(tender.amount) > 0,
-          )
-          .map((tender) => ({
-            method: String(tender.method || defaultMethod).toLowerCase(),
-            amount: Number(tender.amount),
-          }))
-      : [];
-    const tenders = savedTenders.length
-      ? savedTenders
-      : [{ method: defaultMethod, amount: revenue }];
-    tenders.forEach((tender, index) => {
-      const isCredit = tender.method === "credit";
-      const isDeposit = tender.method === "customer_deposit";
-      const isVoucher = tender.method === "voucher";
-      const effects = businessLedgerEffects("other_income", Math.abs(tender.amount));
-      if (!effects) return;
-      effects.cash =
-        isCredit || isDeposit || isVoucher ? 0 : tender.amount;
-      effects.income = index === 0 ? revenue : 0;
-      effects.customerReceivables = isCredit ? tender.amount : 0;
-      effects.customerDeposits = isDeposit ? -tender.amount : 0;
-      effects.vouchers = isVoucher ? -tender.amount : 0;
-      effects.expenses = index === 0 ? cogs : 0;
-      const ledgerType = isCredit
-        ? "credit_sale"
-        : isDeposit
-          ? "deposit_sale"
-          : isVoucher
-            ? "voucher_redemption_sale"
-            : "sale";
-      addEntry(
-        {
-          id:
-            "sale_" +
-            sale.id +
-            (tenders.length > 1 ? "_tender_" + index : ""),
-          source: "sale",
-          sourceId: sale.id,
-          ledgerType,
-          label: BUSINESS_LEDGER_LABELS[ledgerType],
-          description:
-            (sale.refundOf ? "Refund: " : "") +
-            (sale.itemName || sale.itemCode || "Item") +
-            " x " +
-            Math.abs(sale.qty || 1),
-          amount: tender.amount,
-          party: sale.customerName || "",
-          costOfGoodsSold: index === 0 ? cogs : 0,
-          date: _historySaleDate(sale) || "",
-          createdAt: sale.date || sale.createdAt || "",
-          createdBy: sale.soldBy || "",
-          account: normalizeBusinessLedgerAccount(tender.method),
-          paymentMethod: tender.method,
-        },
-        effects,
-      );
-    });
-  }
-
-  for (const transaction of customerTransactions) {
-    const amount = Number(transaction.amount);
-    // [cash, owed by customers, held as deposits]
-    const [cash, owed, held] =
-      {
-        payment: [1, -1, 0],
-        deposit: [1, 0, 1],
-        deposit_refund: [-1, 0, -1],
-        write_off: [0, -1, 0],
-      }[transaction.type] || [];
-    if (cash == null || !Number.isFinite(amount) || amount <= 0) continue;
-    const ledgerType = {
-      payment: "customer_payment",
-      deposit: "customer_deposit",
-      deposit_refund: "customer_deposit_refund",
-      write_off: "bad_debt",
-    }[transaction.type];
-    const effects = {
-      cash: amount * cash,
-      customerDeposits: amount * held,
-      supplierAdvances: 0,
-      supplierPayables: 0,
-      customerReceivables: amount * owed,
-      vouchers: 0,
-      loans: 0,
-      taxesPayable: 0,
-      equipment: 0,
-      ownerEquity: 0,
-      income: 0,
-      expenses: transaction.type === "write_off" ? amount : 0,
-      stockCostAdjustments: 0,
-    };
-    addEntry(
-      {
-        id: "customer_payment_" + transaction.id,
-        source: "customer_payment",
-        sourceId: transaction.id,
-        ledgerType,
-        label: BUSINESS_LEDGER_LABELS[ledgerType],
-        description:
-          (transaction.customerName || "Customer") +
-          ": " +
-          BUSINESS_LEDGER_LABELS[ledgerType] +
-          (transaction.note ? ": " + transaction.note : ""),
-        amount,
-        createdAt: transaction.createdAt || "",
-        createdBy: transaction.createdBy || "",
-        date: transaction.date || (transaction.createdAt || "").split("T")[0],
-        account: normalizeBusinessLedgerAccount(
-          transaction.paymentMethod || "cash",
-        ),
-        paymentMethod: transaction.paymentMethod || "cash",
-      },
-      effects,
-    );
-  }
-
-  const legacyTypes = {
-    injection: "injection",
-    investment: "investment",
-    stock_purchase: "stock_purchase",
-    expense: "expense",
-    other: "expense",
-    withdrawal: "withdrawal",
-  };
+  const entries = [];
+  for (const sale of sales) entries.push(...saleEntries(sale, itemById, balances));
+  for (const txn of customerTransactions) entries.push(customerEntry(txn, balances));
   const hasReversals = finances.some((entry) => entry.reversalOf != null);
-  for (const entry of finances) {
-    const ledgerType =
-      entry.type === "ledger_entry"
-        ? entry.ledgerType
-        : legacyTypes[entry.type];
-    if (!ledgerType) continue;
-    const amount = Number(entry.amount);
-    if (!Number.isFinite(amount) || amount < 0) continue;
-    let effects =
-      entry.accountingEffects ||
-      (ledgerType === "stock_purchase"
-        ? {
-            cash: -amount,
-            customerDeposits: 0,
-            supplierAdvances: 0,
-            supplierPayables: 0,
-            customerReceivables: 0,
-            vouchers: 0,
-            loans: 0,
-            taxesPayable: 0,
-            equipment: 0,
-            ownerEquity: 0,
-            income: 0,
-            expenses: 0,
-            stockCostAdjustments: 0,
-          }
-        : businessLedgerEffects(ledgerType, amount, entry.adjustmentDirection));
-    if (!effects) continue;
-    const label = BUSINESS_LEDGER_LABELS[ledgerType] || "Business transaction";
-    addEntry(
-      {
-        id: "finance_" + entry.id,
-        source: entry.type === "ledger_entry" ? "ledger" : "finance",
-        sourceId: entry.id,
-        ledgerType,
-        label,
-        cashFlowType: entry.cashFlowType || "",
-        description: entry.description || label,
-        amount,
-        date: entry.date || (entry.createdAt || "").split("T")[0],
-        createdAt: entry.createdAt || "",
-        createdBy: entry.createdBy || "",
-        account: normalizeBusinessLedgerAccount(
-          entry.account || entry.paymentMethod || "cash",
-        ),
-        paymentMethod: entry.paymentMethod || entry.account || "",
-        reference: entry.reference || "",
-        party: entry.party || "",
-        reversalOf: entry.reversalOf || null,
-        reversed: !entry.reversalOf && hasReversals && isLedgerEntryReversed(entry, finances),
-        fromAccount: entry.fromAccount || "",
-        toAccount: entry.toAccount || "",
-        locationFrom: entry.locationFrom || "",
-        locationTo: entry.locationTo || "",
-        stockQty: Number(entry.stockQty || 0),
-      },
-      effects,
-    );
-  }
+  for (const entry of finances)
+    entries.push(financeEntry(entry, entry.reversalOf == null && hasReversals && isLedgerEntryReversed(entry, finances)));
+  const sizeById = new Map(shoeSizes.map((size) => [String(size.id), size]));
+  const nameOf = (move) => {
+    const item = itemById.get(String(move.itemId));
+    const size = move.sizeId ? sizeById.get(String(move.sizeId)) : null;
+    return (item?.name || item?.code || "Item") + (size ? ", size " + size.size : "");
+  };
+  for (const move of moves) entries.push(stockEntry(move, nameOf));
 
-  entries.sort(
-    (a, b) =>
-      new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime() ||
-      String(a.createdAt || "").localeCompare(String(b.createdAt || "")),
-  );
-  const accountBalances = Object.fromEntries(
-    Object.keys(BUSINESS_LEDGER_ACCOUNTS).map((account) => [account, 0]),
-  );
-  for (const entry of entries) {
-    const effect = entry.accountingEffects;
-    if (entry.ledgerType === "account_transfer") {
-      const fromAccount = normalizeBusinessLedgerAccount(entry.fromAccount);
-      const toAccount = normalizeBusinessLedgerAccount(entry.toAccount);
-      accountBalances[fromAccount] -= entry.amount;
-      accountBalances[toAccount] += entry.amount;
-    } else {
-      accountBalances[entry.account] += entry.cashEffect;
-    }
-    for (const key of Object.keys(totals))
-      totals[key] += Number(effect[key] || 0);
-    entry.balance = Object.values(accountBalances).reduce(
-      (total, value) => total + value,
-      0,
-    );
+  let list = entries.filter(Boolean);
+  for (const entry of list) {
+    entry.cashEffect = Number(entry.accountingEffects.cash) || 0;
+    entry.at = movedAt(entry);
   }
-  let openingBalance = entries.reduce(
-    (total, entry) =>
-      entry.ledgerType === "opening_balance"
-        ? total + businessLedgerPoolEffect(entry)
-        : total,
-    0,
-  );
-  const moneyIn = entries.reduce(
-    (total, entry) =>
-      total +
-      (entry.ledgerType === "opening_balance"
-        ? 0
-        : Math.max(0, businessLedgerPoolEffect(entry))),
-    0,
-  );
-  const moneyOut = entries.reduce(
-    (total, entry) =>
-      total +
-      (entry.ledgerType === "opening_balance"
-        ? 0
-        : Math.max(0, -businessLedgerPoolEffect(entry))),
-    0,
-  );
-  const balanceAnchors = businessLedgerBalanceAnchors(businessDays);
-  const currentAsOfDate =
-    typeof todayDateStr === "function" ? todayDateStr() : undefined;
-  const latestAnchor = businessLedgerLatestBalanceAnchor(
-    balanceAnchors,
-    currentAsOfDate,
-  );
-  openingBalance = latestAnchor ? latestAnchor.total : openingBalance;
-  const netCashMovement = moneyIn - moneyOut;
-  const currentBalance = businessLedgerAvailableFunds(
-    entries,
-    balanceAnchors,
-    currentAsOfDate,
-  );
-  entries.sort(
-    (a, b) =>
-      new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime() ||
-      String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
-  );
-  const stock = businessLedgerStockValue(items, shoeSizes);
-  stock.value += elsewhereValue;
-  const netBusinessPosition =
-    currentBalance +
-    accountBalances.bank +
-    stock.value +
-    totals.customerReceivables +
-    totals.supplierAdvances +
-    totals.equipment +
-    totals.stockCostAdjustments -
-    totals.customerDeposits -
-    totals.vouchers -
-    totals.supplierPayables -
-    totals.loans -
-    totals.taxesPayable;
+  const counts = moneyCounts(businessDays, savedCounts);
+  // An older "opening balance" typed on the day of a count is what was counted.
+  const oldCount = new Map(counts.filter((count) => count.old).map((count) => [count.date, count.at]));
+  for (const entry of list) if (entry.ledgerType === "opening_balance" && oldCount.has(entry.date)) entry.at = oldCount.get(entry.date) - 1;
+  const byTime = (a, b) => a.at - b.at || String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
+  list.sort(byTime);
+  const differences = countEntries(counts, list);
+  for (const entry of differences) entry.cashEffect = entry.accountingEffects.cash;
+  if (differences.length) list = [...list, ...differences].sort(byTime);
+
+  // What nothing on record explains is the stock from before the books started.
+  const stock = businessLedgerStockValue(items, shoeSizes, worthReader(moves, items));
+  stock.value = money(stock.value + elsewhereValue);
+  const explained = money(list.reduce((sum, entry) => sum + entry.accountingEffects.stock, 0));
+  const before = money(stock.value - explained);
+  const startValue = start ? money(start.stock) : before;
+  if (startValue)
+    list.unshift({
+      id: "opening_stock",
+      source: "stock",
+      sourceId: null,
+      ledgerType: "opening_stock",
+      label: BUSINESS_LEDGER_LABELS.opening_stock,
+      description: "",
+      amount: Math.abs(startValue),
+      date: "",
+      at: 0,
+      createdAt: "",
+      createdBy: "",
+      account: "unassigned",
+      paymentMethod: "",
+      cashEffect: 0,
+      accountingEffects: effectsOf({ stock: startValue, ownerEquity: startValue }),
+    });
+
+  const accountBalances = Object.fromEntries(Object.keys(BUSINESS_LEDGER_ACCOUNTS).map((account) => [account, 0]));
+  const totals = effectsOf();
+  let moneyIn = 0;
+  let moneyOut = 0;
+  let countDifference = 0;
+  for (const entry of list) {
+    entry.direction = entry.ledgerType === "account_transfer" ? "transfer" : entry.cashEffect > 0 ? "in" : entry.cashEffect < 0 ? "out" : "memo";
+    entry.poolEffect = businessLedgerPoolEffect(entry);
+    // The date the money moved; for everything else, the date it belongs to.
+    entry.moneyDate = entry.source === "count" ? entry.date : entry.at ? kenyaDate(entry.at) : entry.date;
+    for (const account of Object.keys(accountBalances)) accountBalances[account] += businessLedgerAccountEffect(entry, account);
+    for (const field of EFFECT_FIELDS) totals[field] += entry.accountingEffects[field] || 0;
+    if (entry.source === "count") countDifference += entry.ledgerType === "opening_balance" ? 0 : entry.poolEffect;
+    else if (entry.poolEffect > 0 || entry.exchange) moneyIn += entry.poolEffect; // Goods for goods cancel out.
+    else moneyOut -= entry.poolEffect;
+  }
+  for (const account of Object.keys(accountBalances)) accountBalances[account] = money(accountBalances[account]);
+  for (const field of EFFECT_FIELDS) totals[field] = money(totals[field]);
+  const currentBalance = money(COUNTED_ACCOUNTS.reduce((sum, account) => sum + accountBalances[account], 0));
+  const sides = twoSides(totals);
+  list.reverse();
   return {
-    entries,
-    openingBalance,
-    moneyIn,
-    moneyOut,
-    netCashMovement,
+    entries: list,
+    counts,
+    moneyIn: money(moneyIn),
+    moneyOut: money(moneyOut),
+    countDifference: money(countDifference),
     currentBalance,
-    balanceAnchors,
-    availableFundsOpening: openingBalance,
     accountBalances,
     stockValue: stock.value,
     unknownStockCostCount: stock.unknownCostCount,
-    netBusinessPosition,
+    /** Stock value that changed since the books started, with nothing on record behind it. */
+    unexplainedStock: money(before - startValue) || 0,
+    stockAtStart: before,
+    sides,
+    // Goods that were never counted may be sold already, so they are not relied on here.
+    netBusinessPosition: money(sides.has - sides.owes - totals.goods),
+    balances,
     ...totals,
   };
 }

@@ -6,13 +6,13 @@ import { dbAll } from "../db/store.js";
 import { renderDataTable, tableDate, tablePeriod } from "../ui/data-table.js";
 import { LOW_STOCK_LEVEL } from "../inventory/catalog-state.js";
 import { _historySaleDate } from "../sales/history-range.js";
-import { _saleProfit, _saleQuantity } from "../sales/sale-values.js";
+import { _saleProfit, _saleQuantity, countSales } from "../sales/sale-values.js";
 import { loadCustomers } from "../customers/accounts.js";
 import { loadInvoices, renderInvoices } from "./invoices.js";
 import { loadProducts } from "./products.js";
-import { loadPurchases } from "./purchase-model.js";
 import { listRecords } from "./store.js";
-import { landedLines, statusBadge } from "./purchases.js";
+import { landedLines, loadPurchases } from "./purchase-model.js";
+import { statusBadge } from "./purchases.js";
 import { showModule } from "./pages.js";
 
 const inPeriod = (date, { from, to }) => date >= from && date <= to;
@@ -48,7 +48,7 @@ export async function reportSales(box) {
     { key: "brand", label: "Brand", value: (row) => row.brand },
     { key: "qty", label: "Sold", type: "number", total: true, value: (row) => row.qty },
     { key: "amount", label: "Sales", type: "money", total: true, value: (row) => row.amount },
-    { key: "profit", label: "Profit", type: "money", total: true, value: (row) => row.profit, html: (row) => (row.unknown ? `${fmt(row.profit)} <small>+ ${fmtN(row.unknown)} without a cost</small>` : fmt(row.profit)) },
+    { key: "profit", label: "Profit on sales", type: "money", total: true, value: (row) => row.profit, html: (row) => (row.unknown ? `${fmt(row.profit)} <small>+ ${fmtN(row.unknown)} without a cost</small>` : fmt(row.profit)) },
     { key: "left", label: "In stock", type: "number", value: (row) => row.left },
   ], {
     sort: { key: "amount", dir: -1 },
@@ -77,7 +77,7 @@ export async function reportStock(box) {
       { key: "min", label: "Minimum", type: "number", value: (row) => row.item.minQty },
       { key: "buy", label: "Buying", type: "money", value: (row) => row.buy },
       { key: "sell", label: "Selling", type: "money", value: (row) => row.sell },
-      { key: "cost", label: "Stock cost", type: "money", total: true, value: (row) => money(Math.max(0, row.qty || 0) * row.buy) },
+      { key: "cost", label: "Stock cost", type: "money", total: true, value: (row) => row.worth },
       { key: "worth", label: "Worth when sold", type: "money", total: true, value: (row) => money(Math.max(0, row.qty || 0) * row.sell) },
       { key: "state", label: "Status", value: (row) => state(row)[0], html: (row) => statusBadge(...state(row)) },
     ],
@@ -105,7 +105,7 @@ export async function reportExpiry(box) {
       { key: "qty", label: "In stock", type: "number", value: (row) => row.qty },
       { key: "date", label: "Expires", type: "date", value: (row) => row.item.expiryDate },
       { key: "state", label: "Status", value: (row) => state(row)[0], html: (row) => statusBadge(...state(row)) },
-      { key: "cost", label: "Stock cost", type: "money", total: true, value: (row) => money((row.qty || 0) * row.buy) },
+      { key: "cost", label: "Stock cost", type: "money", total: true, value: (row) => row.worth },
     ],
     filters: [{ key: "state", label: "Status", value: (row) => state(row)[0] }],
     empty: { icon: "calendar-xmark", title: "No expiry dates", note: "Add an expiry date on an item to see it here." },
@@ -125,7 +125,7 @@ export async function reportPurchases(box) {
       if (!rows.has(key)) rows.set(key, { id: key, name: line.name, code: line.code, qty: 0, amount: 0, suppliers: new Set(), left: products.find((product) => product.itemFbId === line.itemFbId && (product.sizeFbId || null) === (line.sizeFbId || null))?.qty });
       const row = rows.get(key);
       row.qty += line.qty;
-      row.amount = money(row.amount + line.qty * line.unitCost);
+      row.amount = money(row.amount + line.value);
       row.suppliers.add(purchase.supplierName);
     }
   }
@@ -153,7 +153,7 @@ export async function reportSuppliers(box) {
     { key: "count", label: "Purchases", type: "number", total: true, value: (row) => row.count },
     { key: "total", label: "Bought", type: "money", total: true, value: (row) => row.total },
     { key: "paid", label: "Paid", type: "money", total: true, value: (row) => row.paid },
-    { key: "returned", label: "Off for returns", type: "money", total: true, value: (row) => row.returned },
+    { key: "returned", label: "Returned", type: "money", total: true, value: (row) => row.returned },
     { key: "due", label: "You owe", type: "money", total: true, value: (row) => row.due },
   ], { sort: { key: "total", dir: -1 }, empty: { icon: "truck-field", title: "No purchases in these dates", note: "Choose other dates above." } });
 }
@@ -193,9 +193,9 @@ export async function reportCalendar(box) {
   for (const sale of await dbAll("sales")) {
     const date = _historySaleDate(sale) || "";
     if (!date.startsWith(calendarMonth)) continue;
-    const day = days.get(date) || { total: 0, count: 0 };
+    const day = days.get(date) || { total: 0, lines: [] };
     day.total = money(day.total + (Number(sale.revenue) || 0));
-    day.count += 1;
+    day.lines.push(sale);
     days.set(date, day);
   }
   const first = new Date(Date.UTC(year, month - 1, 1));
@@ -205,13 +205,13 @@ export async function reportCalendar(box) {
   const cells = Array.from({ length }, (_, i) => {
     const date = calendarMonth + "-" + String(i + 1).padStart(2, "0");
     const day = days.get(date);
-    const text = tableDate(date) + ": " + (day ? fmt(day.total) + " from " + day.count + " sales" : "no sales");
-    return `<button type="button" class="calendar-day${date === today ? " is-today" : ""}${day ? "" : " is-quiet"}" ${day ? `onclick="openCalendarDay('${date}')"` : "disabled"} aria-label="${escapeHtml(text)}" title="${escapeHtml(text)}"><span>${i + 1}</span>${day ? `<strong>${fmtN(Math.round(day.total))}</strong><i style="width:${Math.max(6, (day.total / highest) * 100).toFixed(0)}%"></i>` : ""}</button>`;
+    const text = tableDate(date) + ": " + (day ? fmt(day.total) + " from " + countSales(day.lines) + " sales" : "no sales");
+    return `<button type="button" class="calendar-day${date === today ? " is-today" : ""}${day ? "" : " is-quiet"}" ${day ? `data-click="openCalendarDay('${date}')"` : "disabled"} aria-label="${escapeHtml(text)}" title="${escapeHtml(text)}"><span>${i + 1}</span>${day ? `<strong>${fmtN(Math.round(day.total))}</strong><i style="width:${Math.max(6, (day.total / highest) * 100).toFixed(0)}%"></i>` : ""}</button>`;
   });
   const total = [...days.values()].reduce((sum, day) => sum + day.total, 0);
-  box.innerHTML = `<section class="card"><div class="panel-head"><button type="button" class="icon-btn" onclick="moveCalendar(-1)" aria-label="Month before"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+  box.innerHTML = `<section class="card"><div class="panel-head"><button type="button" class="icon-btn" data-click="moveCalendar(-1)" aria-label="Month before"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
       <h2>${first.toLocaleDateString("en-GB", { timeZone: "UTC", month: "long", year: "numeric" })} · ${fmt(total)}</h2>
-      <button type="button" class="icon-btn" onclick="moveCalendar(1)" aria-label="Month after"${calendarMonth >= today.slice(0, 7) ? " disabled" : ""}><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button></div>
+      <button type="button" class="icon-btn" data-click="moveCalendar(1)" aria-label="Month after"${calendarMonth >= today.slice(0, 7) ? " disabled" : ""}><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button></div>
     <div class="calendar"><b>Mon</b><b>Tue</b><b>Wed</b><b>Thu</b><b>Fri</b><b>Sat</b><b>Sun</b>${"<span></span>".repeat(lead)}${cells.join("")}</div></section>`;
 }
 

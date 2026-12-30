@@ -2,6 +2,7 @@
 
 import { activeItems } from "./catalog-state.js";
 import { escapeHtml, fmt } from "../core/format.js";
+import { can } from "../auth/access.js";
 import { db } from "../db/connection.js";
 import { dbAll } from "../db/store.js";
 import { enrichShoeItems } from "./shoe-sizes.js";
@@ -124,14 +125,16 @@ export async function renderStockMonitor() {
               : "openWishlistDetail(" + row.wishId + ")";
           const deleteBtn =
             row.kind !== "out"
-              ? '<button class="icon-btn" onclick="event.stopPropagation();deleteWishlistItem(' +
+              ? '<button class="icon-btn" data-click="event.stopPropagation();deleteWishlistItem(' +
                 row.wishId +
                 ')" title="Remove"><i class="fa-solid fa-trash"></i></button>'
               : "";
           return (
             '<div class="stock-monitor-row ' +
             cls +
-            '" onclick="' +
+            '" data-click="' +
+            restockAction +
+            '" data-enter="' +
             restockAction +
             '" role="button" tabindex="0">' +
             '<div class="stock-monitor-body">' +
@@ -142,7 +145,7 @@ export async function renderStockMonitor() {
             escapeHtml(row.code || "No code") +
             (row.type ? " - " + escapeHtml(row.type) : "") +
             (row.qty ? " - target " + row.qty : "") +
-            (row.buyPrice ? " - " + fmt(row.buyPrice) : "") +
+            (row.buyPrice && can("seeCost") ? " - " + fmt(row.buyPrice) : "") +
             "</div>" +
             '<div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap;">' +
             status +
@@ -152,7 +155,7 @@ export async function renderStockMonitor() {
             "</div>" +
             "</div>" +
             '<div class="stock-monitor-actions">' +
-            '<button class="btn btn-tonal" onclick="event.stopPropagation();' +
+            '<button class="btn btn-tonal" data-click="event.stopPropagation();' +
             restockAction +
             '" title="Restock"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Restock</button>' +
             deleteBtn +

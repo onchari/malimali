@@ -1,7 +1,7 @@
 // Read, add, update and delete records. Every ordinary write goes through here.
 
 import { STORES, _SYNCABLE_STORES } from "../core/config.js";
-import { _dbReady, db } from "./connection.js";
+import { _dbReady, db, keptInMemory, storeVersion } from "./connection.js";
 import {
   _syncClient,
   _syncClock,
@@ -16,7 +16,7 @@ import {
 } from "./outbox.js";
 import { enrichShoeItems } from "../inventory/shoe-sizes.js";
 import { _stockMovesForItem } from "../inventory/stock-ledger.js";
-import { getFirebaseEnv } from "../sync/environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { stableWishFbId } from "../sync/identity.js";
 import { _notifySyncLocalChange } from "../sync/notify.js";
 import { _localDataValue } from "../sync/documents.js";
@@ -162,7 +162,48 @@ export function _writeLocal(
     }
   });
 }
-export function dbAll(store) {
+const inMemory = new Map(); // store -> { version, handle, rows: a promise }
+
+/**
+ * Every record of a store. Sales and stock movements are read from the database
+ * once and kept until one of them changes. Each caller gets its own copies, so
+ * changing one never changes what the next caller sees.
+ */
+export async function dbAll(store) {
+  if (!keptInMemory(store)) return readAll(store);
+  const version = storeVersion(store);
+  let kept = inMemory.get(store);
+  if (!kept || kept.version !== version || kept.handle !== db) {
+    const fresh = { version, handle: db, rows: readAll(store), list: null };
+    kept = fresh;
+    inMemory.set(store, fresh);
+    fresh.rows.then((list) => (fresh.list = list)).catch(() => inMemory.delete(store));
+  }
+  return (await kept.rows).map((row) => ({ ...row }));
+}
+
+/**
+ * After commit() saved something: put just those records in the copy in memory,
+ * so one more sale does not mean reading them all again. `before` is the store's
+ * version when that transaction started; anything else in between means no.
+ */
+export function updateMemory(store, before, saved, removed) {
+  const kept = inMemory.get(store);
+  // The transaction itself counts twice: when it starts and when it is done.
+  if (!kept?.list || kept.handle !== db || kept.version !== before || storeVersion(store) !== before + 2) return;
+  const gone = new Set(removed.map((record) => record.id));
+  const list = gone.size ? kept.list.filter((row) => !gone.has(row.id)) : [...kept.list];
+  for (const record of saved) {
+    // The database keeps them in the order of their IDs.
+    let at = list.length;
+    while (at > 0 && list[at - 1].id > record.id) at -= 1;
+    if (at > 0 && list[at - 1].id === record.id) list[at - 1] = structuredClone(record);
+    else list.splice(at, 0, structuredClone(record));
+  }
+  inMemory.set(store, { version: storeVersion(store), handle: db, rows: Promise.resolve(list), list });
+}
+
+function readAll(store) {
   return new Promise((res, rej) => {
     if (!_dbReady(rej)) return;
     // Guard: return [] for stores that don't exist yet (e.g. new stores not yet migrated)

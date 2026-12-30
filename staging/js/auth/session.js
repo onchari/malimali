@@ -1,27 +1,36 @@
 // Login, session restore and logout.
 
+import { askYesNo, refuseQuestion } from "../ui/ask.js";
 import { drawSidebar } from "../records/pages.js";
 import { loadStaff } from "./staff-accounts.js";
-import { openPinForm } from "../settings/staff.js";
+import { askFirstPin } from "../settings/staff.js";
+import { signInToCloud } from "../sync/cloud-account.js";
+import { initFirebase } from "../sync/connection.js";
+import { hasShopData } from "../sync/meta.js";
 import { readSession, saveSession } from "./session-seal.js";
 import {
   clearWrongPins,
   loginWait,
   noteWrongPin,
   pinMatches,
+  pinSetAt,
+  pinStillValid,
+  usePin,
   usesStartingPin,
 } from "./pins.js";
 import { escapeHtml } from "../core/format.js";
 import { once } from "../ui/once.js";
-import { KEY_LAST_PAGE, KEY_SESSION } from "../core/config.js";
+import { KEY_LAST_PAGE, KEY_LEFT, KEY_SESSION } from "../core/config.js";
 import { toast } from "../ui/dom.js";
+import { startTrail } from "../ui/back-button.js";
 import { _origShowPage, restoreLastView } from "../ui/navigation.js";
 import { setActiveInventoryTab } from "../inventory/navigation.js";
 import { clearDayTabLocks } from "../day/business-day.js";
 import { tidySettingsPage } from "../settings/tabs.js";
-import { permissionsOf, resolveLandingPage, userCanAccessNav } from "./access.js";
+import { can, permissionsOf, resolveLandingPage, userCanAccessNav } from "./access.js";
 import { USERS } from "./users.js";
 import { bootstrapAppData, waitForAppDb } from "../app/bootstrap.js";
+import { phoneStorage as localStorage } from "../core/phone-storage.js";
 
 export let currentUser = null;
 
@@ -50,6 +59,8 @@ function shakeLogin() {
 function finishAuthUI(user) {
   document.getElementById("login-screen").style.display = "none";
   applyRoleRestrictions(user);
+  // Each person has their own cart.
+  window.restoreSalesCartDraft?.().catch((error) => console.warn("[cart] not restored:", error.message));
   clearDayTabLocks();
   const pill = document.getElementById("user-pill");
   if (pill) {
@@ -63,6 +74,8 @@ function finishAuthUI(user) {
 }
 
 function applyRoleRestrictions(user) {
+  // Elements marked cost-only show what the shop paid or earned.
+  document.body.classList.toggle("hide-costs", !can("seeCost", user));
   tidySettingsPage();
   const allTabs = [
     "dash",
@@ -104,8 +117,8 @@ function applyRoleRestrictions(user) {
   }
 }
 
-export function confirmLogout() {
-  if (confirm("Sign out of Mandela General Stores?")) {
+export async function confirmLogout() {
+  if (await askYesNo("Sign out of Mandela General Stores?")) {
     logout();
   }
 }
@@ -127,6 +140,7 @@ document.addEventListener("shop-records-changed", async () => {
   await loadStaff();
   if (!currentUser) return;
   if (currentUser.disabled) return logout();
+  if (!(await pinStillValid(currentUser.username))) return lockApp("The PIN was changed. Enter the new one to go on");
   if (access() === before) return;
   finishAuthUI(currentUser);
   _origShowPage(resolveLandingPage(currentUser, localStorage.getItem(KEY_LAST_PAGE)));
@@ -145,6 +159,10 @@ export const attemptLogin = once(async function () {
   const pinField = document.getElementById("login-pin");
   const pin = pinField.value.trim();
   if (!username || !pin) return showLoginError("Enter your username and PIN");
+  if (localStorage.getItem(KEY_LEFT)) {
+    document.getElementById("login-setup").open = true;
+    return showLoginError("The shop was removed from this phone. Connect it below to use it again");
+  }
   if (!window.crypto?.subtle) return showLoginError("Open the app with https:// to sign in");
   const wait = loginWait();
   if (wait)
@@ -167,20 +185,87 @@ export const attemptLogin = once(async function () {
     pinField.focus();
     return showLoginError("Wrong username or PIN");
   }
-  clearWrongPins();
+  if (await usesStartingPin(user.username)) {
+    // The PINs of this shop may not have reached this phone yet, and choosing
+    // one now would replace the PIN this person already uses elsewhere.
+    if (!(await hasShopData())) {
+      document.getElementById("login-setup").open = navigator.onLine;
+      return showLoginError(
+        navigator.onLine
+          ? "This phone is still getting the shop's data. Wait a minute and try again, or connect it below"
+          : "Connect this phone to the internet first, so it gets the shop's data and PINs",
+      );
+    }
+    pinField.value = "";
+    document.getElementById("login-error").style.display = "none";
+    return askFirstPin(user, () => enterApp(user));
+  }
   pinField.value = "";
+  await enterApp(user);
+});
+
+let lockedUser = null; // whose page waits behind the sign-in page
+
+/** Cover the app with the sign-in page. The page behind it stays as it was. */
+export function lockApp(why = "Locked, because nobody used the app for a while. Enter your PIN to go on") {
+  if (!currentUser) return;
+  refuseQuestion(); // A question stays above everything, so the PIN could not be typed.
+  lockedUser = currentUser;
+  currentUser = null;
+  localStorage.removeItem(KEY_SESSION);
+  coverApp(true);
+  document.getElementById("login-user").value = lockedUser.username;
+  document.getElementById("login-screen").style.display = "flex";
+  showLoginError(why);
+}
+
+/** Nothing behind the sign-in page can be reached, also not with the keyboard. */
+function coverApp(covered) {
+  document.body.toggleAttribute("data-locked", covered);
+  for (const element of document.body.children) if (!["login-screen", "pin-sheet", "toast"].includes(element.id)) element.inert = covered;
+}
+
+async function enterApp(user) {
+  usePin(user.username, await pinSetAt(user.username));
+  clearWrongPins();
   document.getElementById("login-error").style.display = "none";
+  if (lockedUser) {
+    const same = lockedUser.username === user.username;
+    lockedUser = null;
+    await saveSession(user.username);
+    // Somebody else starts from a clean page, not from the one left open.
+    if (!same) return location.reload();
+    currentUser = user;
+    coverApp(false);
+    document.getElementById("login-screen").style.display = "none";
+    return;
+  }
   currentUser = user;
   await saveSession(user.username);
   await bootstrapAppData();
   finishAuthUI(user);
   restoreLastView();
   _origShowPage(resolveLandingPage(user, localStorage.getItem(KEY_LAST_PAGE)));
+  startTrail(resolveLandingPage(user, localStorage.getItem(KEY_LAST_PAGE)));
   toast("Welcome, " + user.name + "!", "ok");
-  if (await usesStartingPin(user.username)) {
-    openPinForm();
-    document.getElementById("pin-error").textContent =
-      "You still use the PIN the app came with, which others can look up. Please choose your own.";
+}
+
+/** A phone that never synced needs the shop's cloud account before anyone can sign in. */
+window.connectNewPhone = once(async function () {
+  const value = (id) => document.getElementById(id).value;
+  try {
+    await waitForAppDb();
+    if (localStorage.getItem(KEY_LEFT)) {
+      localStorage.removeItem(KEY_LEFT);
+      await initFirebase();
+    }
+    await signInToCloud(value("setup-email").trim(), value("setup-password"));
+    document.getElementById("setup-password").value = "";
+    showLoginError("Connected. Getting the shop's data...");
+    await initFirebase();
+    showLoginError((await hasShopData()) ? "This phone is ready. Sign in with your own PIN" : "The shop's data did not arrive. Check the internet and try again");
+  } catch (error) {
+    showLoginError("Not connected: " + error.message);
   }
 });
 
@@ -189,12 +274,13 @@ export async function checkSession() {
   await loadStaff();
   const username = await readSession();
   const user = USERS.find((entry) => entry.username === username);
-  if (!user || user.disabled) {
+  if (!user || user.disabled || (await usesStartingPin(user.username))) {
     localStorage.removeItem(KEY_SESSION);
     document.getElementById("login-screen").style.display = "flex";
     return false;
   }
   currentUser = user;
+  usePin(user.username, await pinSetAt(user.username));
   await saveSession(user.username);
   finishAuthUI(user);
   return true;

@@ -15,6 +15,7 @@ import {
   findShoeSizeRecord,
   getShoeSizes,
 } from "./shoe-sizes.js";
+import { agreeToReceive } from "./stock-questions.js";
 import { receiveStock, STOCK_SOURCES } from "./stock-transactions.js";
 import { setAddFormType, setAddTypeLocked } from "./category-picker.js";
 import {
@@ -153,8 +154,8 @@ export function openBulkShoeRestockSheet(itemId, sizes) {
       .join("") +
     "</select>" +
     '<div class="detail-restock-actions">' +
-    '<button onclick="confirmBulkShoeRestock()" class="detail-restock-confirm">RESTOCK</button>' +
-    '<button onclick="closeBulkShoeRestock()" class="detail-restock-cancel">Cancel</button>' +
+    '<button data-click="confirmBulkShoeRestock()" class="detail-restock-confirm">RESTOCK</button>' +
+    '<button data-click="closeBulkShoeRestock()" class="detail-restock-cancel">Cancel</button>' +
     "</div>";
 
   sheet.classList.add("open");
@@ -182,10 +183,14 @@ const confirmBulkShoeRestock = once(async function () {
     const records = sizesOfItem(item, await dbAll("shoe_sizes")).filter((record) =>
       wanted.has(Number(record.size)),
     );
+    const source = document.getElementById("bulk-shoe-restock-source")?.value || "cash";
+    const agreed = await agreeToReceive(source, records.reduce((sum, record) => sum + qty * Number(record.buyPrice || item.buyPrice || 0), 0));
+    if (!agreed) return;
     await receiveStock({
       itemId,
       lines: records.map((record) => ({ sizeId: record.id, qty })),
-      source: document.getElementById("bulk-shoe-restock-source")?.value || "cash",
+      source,
+      ...agreed,
       label: "Shoe restock",
     });
     closeBulkShoeRestock();

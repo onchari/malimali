@@ -4,6 +4,10 @@ export function _normaliseSellName(value) {
   return String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+/** The short number on a receipt. */
+export const receiptNumber = (sale) =>
+  String(sale.receiptId || sale.fbId || sale.id).replace(/[^a-z0-9]/gi, "").slice(-6).toUpperCase();
+
 export function _saleQuantity(sale) {
   if (sale.qty == null || sale.qty === "") return 1;
   const quantity = Number(sale.qty);
@@ -37,3 +41,7 @@ export function _saleProfit(sale) {
   if (sale.offStock && Number(sale.profit) === 0 && _saleBuyPrice(sale) == null) return null;
   return Number(sale.profit);
 }
+
+/** How many sales these lines are: one receipt with three products is one sale, and a refund is none. */
+export const countSales = (lines) =>
+  new Set(lines.filter((sale) => !sale.refundOf).map((sale) => sale.receiptId || sale.fbId || "id" + sale.id)).size;

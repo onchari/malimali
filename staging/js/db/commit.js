@@ -1,7 +1,8 @@
 // One transaction for a change that touches several records: stock, sales,
 // money and their sync entries are saved together or not at all.
 
-import { db } from "./connection.js";
+import { db, keptInMemory, storeVersion } from "./connection.js";
+import { updateMemory } from "./store.js";
 import {
   _nextHlc,
   _syncClient,
@@ -18,6 +19,7 @@ import {
 import { noteFieldChanges } from "./shared-parts.js";
 import { _SYNCABLE_STORES } from "../core/config.js";
 import { _stockMoveItemKeys, stockFromMoves } from "../inventory/stock-ledger.js";
+import { putBack, stockWorth, takeOut } from "../inventory/stock-worth.js";
 import { _notifySyncLocalChange } from "../sync/notify.js";
 import { scheduleSync } from "../sync/scheduler.js";
 import { _appDbReady } from "../app/bootstrap.js";
@@ -46,6 +48,7 @@ export async function commit(stores, work) {
   const syncable = _appDbReady && _syncOutboxEnabled();
   const names = [...new Set(stores)].filter((name) => db.objectStoreNames.contains(name));
   if (syncable) names.push("sync_queue", "sync_meta");
+  const versions = new Map(names.filter(keptInMemory).map((store) => [store, storeVersion(store)]));
   const tx = db.transaction(names, "readwrite");
   const finished = new Promise((resolve, reject) => {
     tx.oncomplete = resolve;
@@ -64,7 +67,7 @@ export async function commit(stores, work) {
       if (_SYNCABLE_STORES.includes(store)) _prepareSyncRecord(store, record);
       // The ID comes from the code, and an archived or renamed item may still have it.
       if (
-        (store === "items" || store === "shoe_sizes") &&
+        ["items", "shoe_sizes", "customers"].includes(store) &&
         (await ask(tx.objectStore(store).getAll())).some((other) => other.fbId === record.fbId)
       )
         record.fbId += "_" + _syncUuid().replace(/-/g, "").slice(0, 8);
@@ -105,85 +108,111 @@ export async function commit(stores, work) {
       return [...byId.values()];
     },
 
+    /** An item's or a size's own movements, and what its pieces are worth. */
+    async worth(item, size = null) {
+      const target = size || item;
+      const moves = (await t.movesFor(item.id)).filter((move) =>
+        size ? String(move.sizeId) === String(size.id) : move.sizeId == null || move.sizeId === "",
+      );
+      const itemCost = item.buyPrice ?? item.buy ?? item.defaultBuy;
+      return { moves, itemCost, unit: target.buyPrice ?? target.buy ?? itemCost, now: stockWorth(target, moves, itemCost) };
+    },
+
+    async addMove({ item, size, id = "mv_" + _syncUuid(), reason, refId = null, actor, ...rest }) {
+      const now = new Date().toISOString();
+      const move = {
+        id,
+        itemId: String(item.id),
+        sizeId: size ? String(size.id) : null,
+        reason: String(reason || "adjust"),
+        refId: refId == null ? null : String(refId),
+        actor: String(actor || _syncClient()),
+        source: "app",
+        createdAt: now,
+        at: _nextHlc(),
+        _hlc: _nextHlc(),
+        _serverUpdatedAt: now,
+        fbId: id,
+        ...rest,
+      };
+      if (!move.noCost) delete move.noCost;
+      await t.put("stock_moves", move);
+      return move;
+    },
+
     /**
      * The only way stock changes. Records the movement, then works the quantity
      * out again from the item's own history, so a stale copy of the item held by
      * a screen or another tab can never overwrite the real count.
+     * `worth` is what the pieces cost, when the caller knows it better than the
+     * average: { value, noCost }, both without a sign.
      */
-    async stock({ item, size = null, delta, reason, refId = null, moveId, actor, extra = {}, allowNegative = false }) {
+    async stock({ item, size = null, delta, reason, refId = null, moveId, actor, worth = null, extra = {}, allowNegative = false }) {
       const target = size || item;
       const store = size ? "shoe_sizes" : "items";
       const current = target.id == null ? null : await t.get(store, target.id);
-      const moves = (await t.movesFor(item.id)).filter((move) =>
-        size ? String(move.sizeId) === String(size.id) : move.sizeId == null || move.sizeId === "",
-      );
       const counted = !!current?.stockBase;
+      const { moves, unit } = await t.worth(item, size);
       target.stockBase = current?.stockBase || {
         qty: stockFromMoves(current || target, moves),
         at: _nextHlc(),
       };
+      const now = stockWorth(target, moves, item.buyPrice ?? item.buy ?? item.defaultBuy);
       const change = Number(delta) || 0;
       const before = stockFromMoves(target, moves);
       if (change < 0 && before + change < 0 && !allowNegative)
         throw new Error("Only " + Math.max(0, before) + " in stock");
+      let moved = { value: 0, noCost: 0 };
       if (change) {
-        const now = new Date().toISOString();
-        const id = moveId || "mv_" + _syncUuid();
-        const move = {
-          id,
-          itemId: String(item.id),
-          sizeId: size ? String(size.id) : null,
+        moved = worth || (change < 0 ? takeOut(now, -change, unit) : putBack(now, change, unit));
+        const sign = Math.sign(change);
+        const move = await t.addMove({
+          item, size, reason, refId, actor,
+          ...(moveId && { id: moveId }),
           delta: change,
-          reason: String(reason || "adjust"),
-          refId: refId == null ? null : String(refId),
-          actor: String(actor || _syncClient()),
-          source: "app",
-          createdAt: now,
-          at: _nextHlc(),
-          _hlc: _nextHlc(),
-          _serverUpdatedAt: now,
-          fbId: id,
+          value: sign * moved.value || 0,
+          noCost: sign * (moved.noCost || 0),
           ...extra,
-        };
-        await t.put("stock_moves", move);
-        const index = moves.findIndex((existing) => existing.id === id);
+        });
+        const index = moves.findIndex((existing) => existing.id === move.id);
         if (index >= 0) moves[index] = move;
         else moves.push(move);
       }
       target.qty = target.qtyCache = stockFromMoves(target, moves);
       await (counted ? t.keepQty : t.put)(store, target);
       if (size) await t.sumSizes(item);
-      return { before, after: target.qty };
+      return { before, after: target.qty, moved, now: stockWorth(target, moves, item.buyPrice ?? item.buy ?? item.defaultBuy) };
     },
 
     /** Set the counted quantity: earlier movements stop counting from here. */
-    async count({ item, size = null, qty, reason = "count", actor }) {
+    async count({ item, size = null, qty, reason = "count", actor, worth = null, extra = {} }) {
       const { before } = await t.stock({ item, size, delta: 0 });
       const target = size || item;
       const difference = Number(qty) - before;
+      const { now, unit } = await t.worth(item, size);
+      let value = now.value;
+      let noCost = now.noCost;
+      let moved = { value: 0, noCost: 0 };
       if (difference) {
-        const id = "mv_" + _syncUuid();
-        const now = new Date().toISOString();
-        await t.put("stock_moves", {
-          id, fbId: id,
-          itemId: String(item.id),
-          sizeId: size ? String(size.id) : null,
-          delta: difference,
-          reason,
-          refId: null,
-          actor: String(actor || _syncClient()),
-          source: "app",
-          createdAt: now,
-          at: _nextHlc(),
-          _hlc: _nextHlc(),
-          _serverUpdatedAt: now,
-        });
+        moved = worth || (difference < 0 ? takeOut(now, -difference, unit) : putBack(now, difference, unit));
+        const sign = Math.sign(difference);
+        value += sign * moved.value;
+        noCost += sign * (moved.noCost || 0);
+        await t.addMove({ item, size, reason, actor, delta: difference, value: sign * moved.value || 0, noCost: sign * (moved.noCost || 0), ...extra });
       }
-      target.stockBase = { qty: Number(qty), at: _nextHlc() };
+      target.stockBase = { qty: Number(qty), at: _nextHlc(), value: Math.round(value * 100) / 100, noCost };
       target.qty = target.qtyCache = Number(qty);
       await t.put(size ? "shoe_sizes" : "items", target);
       if (size) await t.sumSizes(item);
-      return { before, after: target.qty };
+      return { before, after: target.qty, moved };
+    },
+
+    /** Change what the pieces are worth, not how many there are. `learned` is value nobody had recorded. */
+    async revalue({ item, size = null, value, noCost = 0, learned = 0, reason, actor }) {
+      const { now } = await t.worth(item, size);
+      const change = Math.round((value - now.value) * 100) / 100;
+      if (!change && noCost === now.noCost) return null;
+      return t.addMove({ item, size, reason, actor, delta: 0, value: change, noCost: noCost - now.noCost, ...(learned && { learned }) });
     },
 
     /** A footwear item's quantity is always the sum of its sizes. */
@@ -242,6 +271,10 @@ export async function commit(stores, work) {
     throw error;
   }
   await finished;
+  for (const [store, before] of versions) {
+    const own = (entries) => entries.filter((entry) => entry.store === store).map((entry) => entry.record);
+    updateMemory(store, before, own([...saved.values()]), own(removed));
+  }
   for (const store of new Set([...saved.values(), ...removed].map((entry) => entry.store)))
     _notifySyncLocalChange(store);
   scheduleSync();

@@ -67,7 +67,7 @@ export function _businessDaySalesTotals(sales) {
 export function _saleHasPaymentMethod(sale, method) {
   if (Array.isArray(sale.paymentBreakdown))
     return sale.paymentBreakdown.some(
-      (entry) => entry.method === method && Number(entry.amount) > 0,
+      (entry) => entry.method === method && Number(entry.amount) !== 0,
     );
   return (sale.paymentMethod || "cash") === method;
 }
@@ -80,7 +80,7 @@ export function _businessDayPaymentTotals(sales, method) {
         .filter((entry) => entry && entry.method === method)
         .reduce((sum, entry) => {
           const value = Number(entry.amount);
-          return Number.isFinite(value) && value >= 0 ? sum + value : sum;
+          return Number.isFinite(value) ? sum + value : sum;
         }, 0);
       totals.revenue += amount;
       continue;

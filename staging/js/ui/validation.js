@@ -103,7 +103,7 @@ export const Validate = {
     return true;
   },
   // Sale price check
-  salePrice(priceUsed, buyPrice, sellPrice) {
+  salePrice(priceUsed) {
     if (!priceUsed || priceUsed <= 0)
       return this.fail("Enter a selling price", null);
     // The saved sell price is only the projected/default price. The actual

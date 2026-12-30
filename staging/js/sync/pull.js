@@ -20,7 +20,8 @@ import {
   setPushFailCount,
   setSyncState,
 } from "./state.js";
-import { fbCol, getFirebaseEnv } from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
+import { fbCol } from "./environment.js";
 import { noteCloudUse, pauseIfOverLimit } from "./usage.js";
 import { _remoteStockQtyReference } from "./identity.js";
 import { _indexDrop, _localDelete, _withPullIndex } from "./pull-index.js";

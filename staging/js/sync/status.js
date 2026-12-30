@@ -12,7 +12,8 @@ import {
   fbReady,
   setLastSyncError,
 } from "./state.js";
-import { FIREBASE_ENVIRONMENTS, getFirebaseEnv } from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
+import { FIREBASE_ENVIRONMENTS, hasCloud } from "./environment.js";
 import { _scheduleClearSyncProgress, _setSyncProgress } from "./progress.js";
 import { liveProblem } from "./live.js";
 import { _readDeadLetters } from "./dead-letters.js";
@@ -50,7 +51,7 @@ export async function updateSyncDot() {
       btnOffline.style.display = state === "offline" ? "flex" : "none";
     if (btnSync)
       btnSync.style.borderColor = state === "error" ? "var(--error)" : "";
-    const localOnly = getFirebaseEnv() === "development";
+    const localOnly = !hasCloud();
     const connection =
       localOnly
         ? "disabled"
@@ -65,7 +66,7 @@ export async function updateSyncDot() {
       connection,
       connectionMessage:
         connection === "disabled"
-          ? "Cloud sync is disabled in Development; data remains on this device."
+          ? "Cloud sync is off here. Records stay on this device."
           : connection === "connected"
             ? ""
             : barMsg,
@@ -235,7 +236,7 @@ export function setFbStatus(status) {
   });
   const envLabel = FIREBASE_ENVIRONMENTS[getFirebaseEnv()]?.label || "";
   const labels = {
-    off: "Not connected",
+    off: hasCloud() ? "Not connected" : "This device only",
     connecting: "Connecting to Firebase...",
     on: "Synced (" + envLabel + ") · " + now,
     error: _lastSyncError || "Pending changes will retry automatically",
@@ -243,7 +244,7 @@ export function setFbStatus(status) {
   };
   const previousStatus = _lastPluginFirebaseStatus;
   const pluginConnection =
-    getFirebaseEnv() === "development"
+    !hasCloud()
       ? "disabled"
       : status === "error"
         ? "error"

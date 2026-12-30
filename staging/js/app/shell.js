@@ -36,6 +36,7 @@ function configureSalesStocklist(stocklist) {
   search.setAttribute("aria-describedby", "sell-search-status");
   results.id = "sell-results";
   status.id = "sell-search-status";
+  stocklist.querySelector("[data-stocklist-scan]").id = "scan-button";
 }
 
 export async function mountShell() {

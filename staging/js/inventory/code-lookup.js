@@ -135,7 +135,7 @@ export function showCodeDropdown(items, typedCode) {
   dd.innerHTML = items
     .map((item) => {
       const isExact = item.code === typedCode;
-      return `<div class="code-dd-item${isExact ? " code-dd-exact" : ""}" onclick="selectExistingItem(${item.id})">
+      return `<div class="code-dd-item${isExact ? " code-dd-exact" : ""}" data-click="selectExistingItem(${item.id})">
       <div class="code-dd-code">${escapeHtml(item.code)}</div>
     </div>`;
     })

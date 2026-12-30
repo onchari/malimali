@@ -2,7 +2,8 @@
 
 import { dbAll, dbDelete, dbGet, dbPut } from "../db/store.js";
 import { SYNC_PULL_PAGE, SYNC_SERVER_FIELD, SYNC_SERVER_OVERLAP_MS } from "./state.js";
-import { fbCol } from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
+import { fbCol, hasCloud } from "./environment.js";
 import { _remoteTimestamp } from "./documents.js";
 
 export function _hasServerCursor() {
@@ -161,4 +162,10 @@ export function _legacySinceQuery(collectionName, sinceIso) {
     orderBy("_syncUpdatedAt"),
     orderBy(documentId()),
   );
+}
+
+/** True once this phone has the shop's records, so its PINs are the real ones. */
+export async function hasShopData() {
+  const env = getFirebaseEnv();
+  return !hasCloud() || (await _getCursor(env, "app_settings", "server")) !== null || (await dbAll("items")).length > 0;
 }

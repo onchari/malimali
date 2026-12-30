@@ -142,6 +142,13 @@ export function stableCustomerFbId(customer) {
   return "cust_" + _fbSlug(customer && (customer.phone || customer.name), "x");
 }
 
+/** For a customer whose usual cloud ID belongs to another one. The same on every phone. */
+export function ownCustomerFbId(customerId) {
+  let hash = 5381;
+  for (const letter of String(customerId)) hash = ((hash * 33) ^ letter.codePointAt(0)) >>> 0;
+  return "cust_" + _fbSlug(customerId, "x") + "_" + hash.toString(36);
+}
+
 export function stableCustomerTxnFbId(txn) {
   if (txn && txn.fbId) return txn.fbId;
   const ts =

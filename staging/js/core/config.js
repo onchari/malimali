@@ -3,7 +3,7 @@
 // ===================================================================
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
-export const APP_VERSION = "2.1.0";
+export const APP_VERSION = "2.6.0";
 export const DEV_SEED_DATA_VERSION = "1.1";
 export const DEV_SEED_STATE_KEY = "dev_seed_state";
 export function _devSeedReleaseId() {
@@ -12,6 +12,8 @@ export function _devSeedReleaseId() {
 
 export const DB_VER = 20;
 
+export const KEY_LEFT = "mg_shop_removed"; // The shop was taken off this phone
+export const KEY_DRAFT = "mg_draft:"; // + username + ":" + page
 export const KEY_SESSION = "mg_session";
 export const KEY_LAST_PAGE = "mg_last_page";
 export const KEY_LAST_VIEW = "mg_last_view";

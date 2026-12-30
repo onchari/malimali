@@ -1,4 +1,5 @@
 // Entry point: mounts the page fragments, then loads the features that use them.
+import "./ui/actions.js"; // First, so a tap runs its action before anything else sees it.
 import { mountShell } from "./app/shell.js";
 
 try {

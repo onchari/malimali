@@ -138,7 +138,7 @@ async function _gscSearch(raw) {
           ? fmt(sell)
           : "—";
 
-    html += `<div class="gsc-item" onclick="gscOpenItem(${item.id})" role="button" tabindex="0">
+    html += `<div class="gsc-item" data-click="gscOpenItem(${item.id})" data-enter="gscOpenItem(${item.id})" role="button" tabindex="0">
       <div class="gsc-item-icon">${t.emoji}</div>
       <div class="gsc-item-body">
         <div class="gsc-item-name">${_gscHighlight(item.name || item.code, raw)}</div>
@@ -157,7 +157,7 @@ async function _gscSearch(raw) {
 
   // Footer action
   html += `<div class="gsc-footer">
-    <button class="gsc-view-all" onclick="gscViewAll()">
+    <button class="gsc-view-all" data-click="gscViewAll()">
       <i class="fa-solid fa-list"></i>
       View all ${scored.length === 12 ? "12+" : scored.length} results in Inventory
     </button>

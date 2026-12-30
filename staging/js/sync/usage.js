@@ -16,7 +16,9 @@ export function cloudUsageToday() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY_USAGE) || "null");
     if (saved?.day === today()) return { ...empty(), ...saved };
-  } catch (_) {}
+  } catch (_) {
+    // Nothing usable is saved, so the default is used.
+  }
   return empty();
 }
 
@@ -27,7 +29,9 @@ export function noteCloudUse(kind, amount = 1) {
   usage[kind] += amount;
   try {
     localStorage.setItem(KEY_USAGE, JSON.stringify(usage));
-  } catch (_) {} // Only a count: a full phone must not stop a sync.
+  } catch (_) {
+    // Only a count: a full phone must not stop a sync.
+  }
 }
 
 /** When syncing may try again after the daily limit, or 0 when it is not paused. */

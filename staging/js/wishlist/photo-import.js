@@ -8,6 +8,7 @@ import {
   receiveStock,
   STOCK_SOURCES,
 } from "../inventory/stock-transactions.js";
+import { agreeToImport } from "../inventory/stock-questions.js";
 import { escapeHtml, money, sanitiseCode } from "../core/format.js";
 import { toast } from "../ui/dom.js";
 import { updateHeader } from "../ui/refresh.js";
@@ -28,49 +29,49 @@ import { scheduleSync } from "../sync/scheduler.js";
 // Open a dedicated size detail sheet from the stock list
 
 /* ===== photo-import.js ===== */
-var _piExtractedRows = [];
-var _piImageDataUrl = "";
+let _piExtractedRows = [];
+let _piImageDataUrl = "";
 function openPhotoImport() {
   _piExtractedRows = [];
   _piImageDataUrl = "";
-  var sheet = document.getElementById("photo-import-sheet");
+  const sheet = document.getElementById("photo-import-sheet");
   if (!sheet) return;
   _piShowStep("capture");
-  var prevWrap = document.getElementById("pi-preview-wrap");
+  const prevWrap = document.getElementById("pi-preview-wrap");
   if (prevWrap) prevWrap.style.display = "none";
-  var img = document.getElementById("pi-image-preview");
+  const img = document.getElementById("pi-image-preview");
   if (img) img.src = "";
   sheet.classList.add("active");
 }
 
 function closePhotoImport() {
-  var sheet = document.getElementById("photo-import-sheet");
+  const sheet = document.getElementById("photo-import-sheet");
   if (sheet) sheet.classList.remove("active");
 }
 
 function _piShowStep(step) {
-  var sourceEl = document.getElementById("pi-stock-source");
+  const sourceEl = document.getElementById("pi-stock-source");
   if (sourceEl && !sourceEl.options.length)
     sourceEl.innerHTML =
       '<option value="">Choose one *</option>' +
       Object.entries(STOCK_SOURCES)
         .map(([value, text]) => '<option value="' + value + '">' + text + "</option>")
         .join("");
-  var steps = ["capture", "loading", "preview", "importing"];
-  for (var i = 0; i < steps.length; i++) {
-    var el = document.getElementById("pi-step-" + steps[i]);
+  const steps = ["capture", "loading", "preview", "importing"];
+  for (let i = 0; i < steps.length; i++) {
+    const el = document.getElementById("pi-step-" + steps[i]);
     if (el) el.style.display = steps[i] === step ? "" : "none";
   }
 }
 
 function onPhotoImportFileSelected(input) {
   if (!input || !input.files || !input.files[0]) return;
-  var file = input.files[0];
-  var reader = new FileReader();
+  const file = input.files[0];
+  const reader = new FileReader();
   reader.onload = function (e) {
     _piImageDataUrl = e.target.result;
     // Show thumbnail briefly on capture step
-    var img = document.getElementById("pi-image-preview");
+    const img = document.getElementById("pi-image-preview");
     if (img) {
       img.src = _piImageDataUrl;
       img.style.display = "block";
@@ -86,7 +87,7 @@ async function extractFromPhoto() {
     toast("Please select an image first", "err");
     return;
   }
-  var key = getGeminiKey();
+  const key = getGeminiKey();
   if (!key) {
     toast("Add your Gemini API key in Settings first", "err");
     return;
@@ -94,19 +95,19 @@ async function extractFromPhoto() {
 
   _piShowStep("loading");
   // Show photo thumbnail in loading screen for context
-  var thumb = document.getElementById("pi-loading-thumb");
+  const thumb = document.getElementById("pi-loading-thumb");
   if (thumb && _piImageDataUrl) {
     thumb.src = _piImageDataUrl;
     thumb.style.display = "block";
   }
 
   try {
-    var base64Match = _piImageDataUrl.match(/^data:([^;]+);base64,(.+)$/);
+    const base64Match = _piImageDataUrl.match(/^data:([^;]+);base64,(.+)$/);
     if (!base64Match) throw new Error("Invalid image format");
-    var mimeType = base64Match[1];
-    var base64Data = base64Match[2];
+    const mimeType = base64Match[1];
+    const base64Data = base64Match[2];
 
-    var prompt =
+    const prompt =
       "Look at this handwritten stock list image. Extract all inventory items you can see. " +
       "Return ONLY a valid JSON array (no markdown, no code fences, no explanation) where each element has these fields: " +
       '"name" (string, product name), "code" (string, short product code or abbreviation, uppercase, max 12 chars), ' +
@@ -117,7 +118,7 @@ async function extractFromPhoto() {
       "Never omit the selling price field. " +
       "Return an empty array [] if no items are found. Output only the JSON array.";
 
-    var rawText = await askGemini(key, {
+    let rawText = await askGemini(key, {
       contents: [
         {
           parts: [
@@ -136,7 +137,7 @@ async function extractFromPhoto() {
       .replace(/\s*```\s*$/, "")
       .trim();
 
-    var parsed = JSON.parse(rawText);
+    const parsed = JSON.parse(rawText);
     if (!Array.isArray(parsed)) throw new Error("AI did not return an array");
 
     _piExtractedRows = parsed.map(function (r) {
@@ -168,10 +169,10 @@ async function extractFromPhoto() {
 }
 
 function _piRenderPreviewTable() {
-  var tbody = document.getElementById("pi-preview-tbody");
+  const tbody = document.getElementById("pi-preview-tbody");
   if (!tbody) return;
 
-  var badge = document.getElementById("pi-count-badge");
+  const badge = document.getElementById("pi-count-badge");
   if (badge)
     badge.textContent =
       _piExtractedRows.length +
@@ -179,12 +180,12 @@ function _piRenderPreviewTable() {
       (_piExtractedRows.length !== 1 ? "s" : "");
 
   // Build category options from global types array
-  var catOptions = '<option value="">— None —</option>';
-  var sortedTypes = (types || []).slice().sort(function (a, b) {
+  let catOptions = '<option value="">— None —</option>';
+  const sortedTypes = (types || []).slice().sort(function (a, b) {
     return (a.name || "").localeCompare(b.name || "");
   });
-  for (var ti = 0; ti < sortedTypes.length; ti++) {
-    var t = sortedTypes[ti];
+  for (let ti = 0; ti < sortedTypes.length; ti++) {
+    const t = sortedTypes[ti];
     catOptions +=
       '<option value="' +
       escapeHtml(t.name) +
@@ -193,10 +194,10 @@ function _piRenderPreviewTable() {
       "</option>";
   }
 
-  var html = "";
-  for (var i = 0; i < _piExtractedRows.length; i++) {
-    var row = _piExtractedRows[i];
-    var catSel = catOptions.replace(
+  let html = "";
+  for (let i = 0; i < _piExtractedRows.length; i++) {
+    const row = _piExtractedRows[i];
+    const catSel = catOptions.replace(
       'value="' + escapeHtml(row.category) + '"',
       'value="' + escapeHtml(row.category) + '" selected',
     );
@@ -207,16 +208,16 @@ function _piRenderPreviewTable() {
       '<td><input class="pi-cell" type="text" value="' +
       escapeHtml(row.name) +
       '"' +
-      ' onchange="_piUpdateRow(' +
+      ' data-change="_piUpdateRow(' +
       i +
       ',\'name\',this.value)" placeholder="Item name"></td>' +
       '<td><input class="pi-cell pi-mono" type="text" value="' +
       escapeHtml(row.code) +
       '"' +
-      ' onchange="_piUpdateRow(' +
+      ' data-change="_piUpdateRow(' +
       i +
       ',\'code\',this.value)" placeholder="CODE" style="text-transform:none;"></td>' +
-      '<td><select class="pi-select" onchange="_piUpdateRow(' +
+      '<td><select class="pi-select" data-change="_piUpdateRow(' +
       i +
       ",'category',this.value)\">" +
       catSel +
@@ -224,22 +225,22 @@ function _piRenderPreviewTable() {
       '<td class="pi-num"><input class="pi-cell pi-num" type="number" value="' +
       row.qty +
       '" min="0"' +
-      ' onchange="_piUpdateRow(' +
+      ' data-change="_piUpdateRow(' +
       i +
       ",'qty',this.value)\"></td>" +
       '<td class="pi-num"><input class="pi-cell pi-num" type="number" value="' +
       row.buyPrice +
       '" min="0"' +
-      ' onchange="_piUpdateRow(' +
+      ' data-change="_piUpdateRow(' +
       i +
       ",'buyPrice',this.value)\"></td>" +
       '<td class="pi-num"><input class="pi-cell pi-num" type="number" value="' +
       row.sellPrice +
       '" min="1" required placeholder="Required"' +
-      ' onchange="_piUpdateRow(' +
+      ' data-change="_piUpdateRow(' +
       i +
       ",'sellPrice',this.value)\"></td>" +
-      '<td><button class="pi-del-btn" onclick="_piDeleteRow(' +
+      '<td><button class="pi-del-btn" data-click="_piDeleteRow(' +
       i +
       ')" title="Remove row">' +
       '<i class="fa-solid fa-trash-can"></i></button></td>' +
@@ -273,9 +274,9 @@ function piAddRow() {
   });
   _piRenderPreviewTable();
   // Scroll to new row
-  var tbody = document.getElementById("pi-preview-tbody");
+  const tbody = document.getElementById("pi-preview-tbody");
   if (tbody) {
-    var rows = tbody.querySelectorAll("tr");
+    const rows = tbody.querySelectorAll("tr");
     if (rows.length)
       rows[rows.length - 1].scrollIntoView({
         behavior: "smooth",
@@ -286,23 +287,23 @@ function piAddRow() {
 
 async function _importPhotoItems() {
   if (!requirePermission("addStock")) return;
-  var source = document.getElementById("pi-stock-source")?.value || "";
+  const source = document.getElementById("pi-stock-source")?.value || "";
   if (!source) {
     Validate.fail("Choose how you got this stock", "pi-stock-source");
     return;
   }
   // Collect current input values from DOM (user may have typed without triggering onchange)
-  var tbody = document.getElementById("pi-preview-tbody");
+  const tbody = document.getElementById("pi-preview-tbody");
   if (tbody) {
-    var domRows = tbody.querySelectorAll('tr[id^="pi-row-"]');
-    for (var di = 0; di < domRows.length; di++) {
-      var inputs = domRows[di].querySelectorAll("input, select");
-      var idx = parseInt(domRows[di].id.replace("pi-row-", ""), 10);
+    const domRows = tbody.querySelectorAll('tr[id^="pi-row-"]');
+    for (let di = 0; di < domRows.length; di++) {
+      const inputs = domRows[di].querySelectorAll("input, select");
+      const idx = parseInt(domRows[di].id.replace("pi-row-", ""), 10);
       if (isNaN(idx) || !_piExtractedRows[idx]) continue;
-      var fields = ["name", "code", "category", "qty", "buyPrice", "sellPrice"];
-      for (var fi = 0; fi < inputs.length && fi < fields.length; fi++) {
-        var val = inputs[fi].value;
-        var fld = fields[fi];
+      const fields = ["name", "code", "category", "qty", "buyPrice", "sellPrice"];
+      for (let fi = 0; fi < inputs.length && fi < fields.length; fi++) {
+        const val = inputs[fi].value;
+        const fld = fields[fi];
         if (fld === "qty" || fld === "buyPrice" || fld === "sellPrice") {
           _piExtractedRows[idx][fld] = parseFloat(val) || 0;
         } else {
@@ -313,10 +314,10 @@ async function _importPhotoItems() {
   }
 
   // Validate rows
-  var valid = [];
-  var skipped = 0;
-  for (var vi = 0; vi < _piExtractedRows.length; vi++) {
-    var r = _piExtractedRows[vi];
+  const valid = [];
+  let skipped = 0;
+  for (let vi = 0; vi < _piExtractedRows.length; vi++) {
+    const r = _piExtractedRows[vi];
     if (!r.name || !r.code) {
       skipped++;
       continue;
@@ -329,11 +330,11 @@ async function _importPhotoItems() {
     return;
   }
 
-  var invalidPrices = [];
-  for (var pi = 0; pi < valid.length; pi++) {
-    var priceRow = valid[pi];
-    var sellPrice = Number(priceRow.sellPrice);
-    var buyPrice = Number(priceRow.buyPrice) || 0;
+  const invalidPrices = [];
+  for (let pi = 0; pi < valid.length; pi++) {
+    const priceRow = valid[pi];
+    const sellPrice = Number(priceRow.sellPrice);
+    const buyPrice = Number(priceRow.buyPrice) || 0;
     if (!Number.isFinite(sellPrice) || sellPrice <= 0) {
       invalidPrices.push(priceRow.name + " (enter a selling price)");
     } else if (buyPrice > 0 && sellPrice < buyPrice) {
@@ -349,19 +350,22 @@ async function _importPhotoItems() {
     return;
   }
 
+  const cost = money(valid.reduce((sum, row) => sum + (Number(row.qty) || 0) * (Number(row.buyPrice) || 0), 0));
+  const agreed = await agreeToImport(source, cost);
+  if (!agreed) return;
   _piShowStep("importing");
 
-  var imported = 0;
-  var restocked = 0;
-  var errors = 0;
+  let imported = 0;
+  let restocked = 0;
+  let errors = 0;
 
-  for (var ii = 0; ii < valid.length; ii++) {
-    var row = valid[ii];
+  for (let ii = 0; ii < valid.length; ii++) {
+    const row = valid[ii];
 
     // Update progress UI
-    var pct = Math.round(((ii + 1) / valid.length) * 100);
-    var fill = document.getElementById("pi-progress-fill");
-    var label = document.getElementById("pi-progress-label");
+    const pct = Math.round(((ii + 1) / valid.length) * 100);
+    const fill = document.getElementById("pi-progress-fill");
+    const label = document.getElementById("pi-progress-label");
     if (fill) fill.style.width = pct + "%";
     if (label)
       label.textContent =
@@ -373,29 +377,30 @@ async function _importPhotoItems() {
         escapeHtml(row.name);
 
     try {
-      var buy = money(row.buyPrice) || 0;
-      var sell = money(row.sellPrice) || 0;
-      var qty = Number(row.qty) || 0;
+      const buy = money(row.buyPrice) || 0;
+      const sell = money(row.sellPrice) || 0;
+      const qty = Number(row.qty) || 0;
       if (!Number.isInteger(qty) || qty < 0) throw new Error("Quantity must be a whole number");
-      var code = sanitiseCode(row.code);
-      var existing = (await activeItems()).find(function (item) {
+      const code = sanitiseCode(row.code);
+      const existing = (await activeItems()).find(function (item) {
         return String(item.code || "").toUpperCase() === code;
       });
       if (existing) {
         if (existing.isShoe) throw new Error("Restock footwear by size instead");
         if (qty > 0) {
-          var result = await receiveStock({
+          const result = await receiveStock({
             itemId: existing.id,
             lines: [{ qty: qty, unitBuy: buy || undefined, sell: sell || undefined }],
             source: source,
+            ...agreed,
             label: "Photo import restock",
           });
           await markWishlistStockedForItem(result.item, qty);
         }
         restocked++;
       } else {
-        var now = new Date().toISOString();
-        var newItem = await createItem(
+        const now = new Date().toISOString();
+        const newItem = await createItem(
           {
             code: code,
             name: row.name,
@@ -413,7 +418,7 @@ async function _importPhotoItems() {
             createdAt: now,
             updatedAt: now,
           },
-          { qty: qty, source: source, label: "Photo import" },
+          { qty: qty, source: source, ...agreed, label: "Photo import" },
         );
         await markWishlistStockedForItem(newItem, qty);
         imported++;
@@ -434,7 +439,7 @@ async function _importPhotoItems() {
 
   closePhotoImport();
 
-  var msg = "";
+  let msg = "";
   if (imported > 0)
     msg += imported + " new item" + (imported !== 1 ? "s" : "") + " added. ";
   if (restocked > 0)

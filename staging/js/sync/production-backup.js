@@ -1,5 +1,8 @@
 // Production JSON backup, validation and restore.
 
+import { askYesNo } from "../ui/ask.js";
+import { askText, confirmByTyping, showFormSheet } from "../ui/form-sheet.js";
+import { isLocked, lockBackup, unlockBackup } from "./backup-lock.js";
 import { requirePermission } from "../auth/access.js";
 import {
   _PRODUCTION_JSON_BACKUP_FORMAT,
@@ -9,20 +12,19 @@ import { _syncUuid } from "../db/sync-clock.js";
 import { toast } from "../ui/dom.js";
 import { _overlay } from "../ui/saving-overlay.js";
 import { refreshUI } from "../ui/refresh.js";
+import { commit } from "../db/commit.js";
+import { RECORD_STORE, putRecord } from "../records/store.js";
 import { fbDb, fbReady } from "./state.js";
-import {
-  FIREBASE_ENVIRONMENTS,
-  _authoritativeCopy,
-  _tombstoneFor,
-  fbCol,
-  fbDoc,
-  getFirebaseEnv,
-} from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
+import { FIREBASE_ENVIRONMENTS, _authoritativeCopy, _tombstoneFor, fbCol, fbDoc } from "./environment.js";
 import { updateSyncDot } from "./status.js";
 import { _acquireSyncLease, _releaseSyncLease, _withSyncLock } from "./lock.js";
 import { pullFromFirebase } from "./pull.js";
 import { _clearLocalSyncForRestore } from "./recovery.js";
 import { waitForFbImports } from "./connection.js";
+
+/** When somebody last downloaded a backup, from any phone. */
+export const BACKUP_ID = "rec:shop:backup";
 
 function _encodeProductionBackupValue(value) {
   if (value instanceof Date)
@@ -200,10 +202,33 @@ function _requireProductionFirebase() {
     throw new Error("Connect to Production Firebase before continuing.");
 }
 
+/** The password for a new backup file, "" for none, or null when cancelled. */
+function askBackupPassword() {
+  return new Promise((resolve) =>
+    showFormSheet({
+      title: "Protect the backup",
+      note: "The file holds your customers, sales and money. With a password only you can open it. Write the password down: without it nobody can open the file, also not us.",
+      button: "Download backup",
+      fields: [
+        { name: "password", label: "Password", type: "password", max: 100, hint: "At least 8 characters. Leave both empty for a file without a password" },
+        { name: "again", label: "Password again", type: "password", max: 100 },
+      ],
+      async save({ password, again }) {
+        if (password !== again) throw new Error("The two passwords are not the same");
+        if (password && password.length < 8) throw new Error("Use at least 8 characters");
+        resolve(password);
+      },
+      cancel: () => resolve(null),
+    }),
+  );
+}
+
 async function downloadProductionJsonBackup() {
   if (!requirePermission("cloudTools")) return;
   try {
     _requireProductionFirebase();
+    const password = await askBackupPassword();
+    if (password === null) return;
     _overlay.show("Downloading Production JSON backup...");
     const backup = await _withSyncLock(async () => {
       if (!(await _acquireSyncLease()))
@@ -227,7 +252,7 @@ async function downloadProductionJsonBackup() {
           format: _PRODUCTION_JSON_BACKUP_FORMAT,
           formatVersion: 1,
           environment: "production",
-          projectId: FIREBASE_ENVIRONMENTS.production.projectId,
+          projectId: FIREBASE_ENVIRONMENTS.production.project.projectId,
           createdAt: new Date().toISOString(),
           collections,
         };
@@ -235,7 +260,8 @@ async function downloadProductionJsonBackup() {
         await _releaseSyncLease();
       }
     });
-    const blob = new Blob([JSON.stringify(backup, null, 2)], {
+    const file = password ? JSON.stringify(await lockBackup(backup, password)) : JSON.stringify(backup, null, 2);
+    const blob = new Blob([file], {
       type: "application/json;charset=utf-8",
     });
     const url = URL.createObjectURL(blob);
@@ -253,7 +279,8 @@ async function downloadProductionJsonBackup() {
       (count, store) => count + (backup.collections[store]?.length || 0),
       0,
     );
-    toast("Production JSON backup downloaded (" + total + " records)", "ok");
+    await commit([RECORD_STORE], (t) => putRecord(t, { id: BACKUP_ID, at: backup.createdAt, records: total }));
+    toast("Backup downloaded (" + total + " records). " + (password ? "It opens only with your password" : "Keep the file private"), "ok");
   } catch (error) {
     console.error("[PRODUCTION JSON BACKUP]", error);
     toast("Backup failed: " + error.message, "err");
@@ -262,6 +289,7 @@ async function downloadProductionJsonBackup() {
   }
 }
 window.downloadProductionJsonBackup = downloadProductionJsonBackup;
+window.chooseBackupFile = () => document.getElementById("production-json-restore-file").click();
 
 async function restoreProductionJsonBackup(input) {
   if (!requirePermission("cloudTools")) return;
@@ -272,29 +300,37 @@ async function restoreProductionJsonBackup(input) {
   try {
     _requireProductionFirebase();
     const file = input.files[0];
-    const parsed = JSON.parse(await file.text());
+    let parsed = JSON.parse(await file.text());
+    if (isLocked(parsed)) {
+      const password = await askText({ title: "Open the backup", label: "Password", type: "password", button: "Open", note: "The one you chose when you downloaded it." });
+      if (password === null) return;
+      parsed = await unlockBackup(parsed, password);
+    }
     const backup = validateProductionJsonBackup(
       parsed,
       _SYNCABLE_STORES,
-      FIREBASE_ENVIRONMENTS.production.projectId,
+      FIREBASE_ENVIRONMENTS.production.project.projectId,
     );
     const total = _SYNCABLE_STORES.reduce(
       (count, store) => count + (backup.collections[store]?.length || 0),
       0,
     );
     if (
-      !confirm(
+      !(await askYesNo(
         "Replace ALL Production Firebase data with this backup?\n\n" +
           total +
           " records will be restored. Cloud records created after the backup " +
           "that are not in the file will be marked deleted on every device.",
-      )
+      ))
     )
       return;
     if (
-      prompt(
-        'Type "RESTORE PRODUCTION" to confirm replacing the live cloud data:',
-      ) !== "RESTORE PRODUCTION"
+      !(await confirmByTyping({
+        title: "Replace the live cloud data",
+        note: "This changes the data of every phone.",
+        word: "RESTORE PRODUCTION",
+        button: "Replace it",
+      }))
     )
       return;
 

@@ -1,6 +1,6 @@
 // Merges downloaded records into the local database.
 
-import { giveOwnCloudId, isDifferentItem } from "./cloud-ids.js";
+import { giveOwnCloudId, isDifferentCustomer, isDifferentItem } from "./cloud-ids.js";
 import { db } from "../db/connection.js";
 import {
   _hlcCompare,
@@ -17,7 +17,7 @@ import {
   legacyStockBase,
 } from "../inventory/stock-ledger.js";
 import { SYNC_REF_STORES, SYNC_SERVER_FIELD } from "./state.js";
-import { getFirebaseEnv } from "./environment.js";
+import { getFirebaseEnv } from "../core/app-environment.js";
 import { stableWishFbId } from "./identity.js";
 import {
   _forgetQueueEntry,
@@ -460,7 +460,7 @@ export async function _applyRemoteRecord(store, data, fbId) {
   let existing = await _findLocalByFbId(store, fbId);
   if (existing && store === "sales" && !_sameSaleTimestamp(existing, remote)) existing = undefined;
   if (existing) existing = (await dbGet(store, existing.id)) || existing;
-  if (existing && store === "items" && isDifferentItem(existing, remote)) {
+  if (existing && ((store === "items" && isDifferentItem(existing, remote)) || (store === "customers" && isDifferentCustomer(existing, remote)))) {
     await giveOwnCloudId(store, existing);
     existing = undefined;
   }

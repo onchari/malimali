@@ -1,16 +1,17 @@
 // The first card on the Sync page: is this phone up to date, what is waiting,
 // what went wrong, what the cloud was used for today, and the other phones.
 
+import { askYesNo } from "../ui/ask.js";
 import { APP_VERSION } from "../core/config.js";
-import { escapeHtml, fmtN } from "../core/format.js";
+import { escapeHtml, fmtN, jsArg } from "../core/format.js";
 import { dbAll } from "../db/store.js";
 import { deleteRecord } from "../records/store.js";
 import { can, requirePermission } from "../auth/access.js";
 import { toast } from "../ui/dom.js";
 import { cloudLimitUntil, cloudUsageToday } from "../sync/usage.js";
 import { listPhones } from "../sync/phones.js";
-import { getFirebaseEnv } from "../sync/environment.js";
 import { collectionName, plainSyncError, syncStatusNow } from "./sync-status.js";
+import { hasCloud } from "../sync/environment.js";
 
 const LATE = 24 * 60 * 60 * 1000;
 const clock = (time) =>
@@ -18,7 +19,7 @@ const clock = (time) =>
 
 /** How long this phone has gone without syncing, when that is over a day. */
 export function lateSync() {
-  if (getFirebaseEnv() === "development") return null;
+  if (!hasCloud()) return null;
   const status = syncStatusNow();
   if (status.lastSync ? Date.now() - status.lastSync < LATE : !status.waiting) return null;
   return {
@@ -61,7 +62,7 @@ export async function renderSyncOverview() {
     const notes = [phone.user, "version " + phone.version, "last synced " + clock(time)].filter(Boolean).join(" · ");
     return `<div class="list-row"><span class="list-main"><strong>${escapeHtml(phone.device)}${phone.mine ? " (this phone)" : ""}</strong><small>${escapeHtml(notes)}</small></span>
       ${phone.version !== APP_VERSION ? '<span class="badge badge-warning">Different version</span>' : ""}${old ? '<span class="badge badge-error">Over a day ago</span>' : ""}
-      ${!phone.mine && can("staff") ? `<button type="button" class="icon-btn" onclick="removePhone('${escapeHtml(phone.id)}')" aria-label="Remove ${escapeHtml(phone.device)} from this list"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>` : ""}</div>`;
+      ${!phone.mine && can("staff") ? `<button type="button" class="icon-btn" data-click="removePhone(${jsArg(phone.id)})" aria-label="Remove ${escapeHtml(phone.device)} from this list"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>` : ""}</div>`;
   };
   const html = `<section class="card">
       <h2 class="card-title">This phone <span class="badge${tone ? " badge-" + tone : ""}">${escapeHtml(status.title)}</span></h2>
@@ -71,14 +72,14 @@ export async function renderSyncOverview() {
       ${
         status.connected
           ? `<div class="stat-grid">${stat("Waiting to upload", fmtN(status.waiting))}${stat("Last synced", status.lastSyncWords)}${stat("Sent today", fmtN(usage.sent))}${stat("Received today", fmtN(usage.received))}</div>
-      <div class="form-actions"><button type="button" class="btn btn-filled" onclick="runForceSync()">Sync now</button></div>`
+      <div class="form-actions"><button type="button" class="btn btn-filled" data-click="runForceSync()">Sync now</button></div>`
           : ""
       }</section>
     ${
       problems.length
         ? `<section class="card" role="alert"><h2 class="card-title">Did not sync</h2>${problems
             .map((group) => `<div class="list-row"><span class="list-main"><strong>${fmtN(group.count)} ${group.count === 1 ? "change" : "changes"}: ${escapeHtml([...group.stores].join(", "))}</strong><small>${escapeHtml(group.reason)}</small></span></div>`)
-            .join("")}<div class="form-actions"><button type="button" class="btn btn-tonal" onclick="retryFailedSync()">Try again</button></div></section>`
+            .join("")}<div class="form-actions"><button type="button" class="btn btn-tonal" data-click="retryFailedSync()">Try again</button></div></section>`
         : ""
     }
     ${
@@ -111,7 +112,7 @@ async function retryFailedSync() {
 }
 
 async function removePhone(id) {
-  if (!requirePermission("staff") || !confirm("Remove this phone from the list? It comes back if it syncs again.")) return;
+  if (!requirePermission("staff") || !(await askYesNo("Remove this phone from the list? It comes back if it syncs again."))) return;
   await deleteRecord(id);
   toast("Phone removed", "ok");
   await renderSyncOverview();
