@@ -59,21 +59,36 @@ export function openReceipt(sales) {
   const off = money(sales.reduce((sum, sale) => sum + (Number(sale.discount) || 0), 0));
   const tax = taxInside(Math.abs(info.total));
   document.getElementById("receipt-body").innerHTML =
-    `<h2>${escapeHtml(shop.name)}</h2>${contact ? `<p>${escapeHtml(contact)}</p>` : ""}<p>Receipt ${info.number}<br>${escapeHtml(info.when)}<br>Served by ${escapeHtml(info.seller)}` +
-    (info.customer ? "<br>Customer: " + escapeHtml(info.customer) : "") +
-    "</p><table><tbody>" +
+    `<article class="receipt-slip">` +
+    `<header class="receipt-header"><p class="receipt-kicker">Sales receipt</p><h2 class="receipt-shop-name">${escapeHtml(shop.name)}</h2>` +
+    (contact ? `<p class="receipt-contact">${escapeHtml(contact)}</p>` : "") +
+    `</header><dl class="receipt-meta">` +
+    `<div class="receipt-meta-row"><dt>Receipt</dt><dd>${escapeHtml(info.number)}</dd></div>` +
+    `<div class="receipt-meta-row"><dt>Date</dt><dd>${escapeHtml(info.when)}</dd></div>` +
+    `<div class="receipt-meta-row"><dt>Served by</dt><dd>${escapeHtml(info.seller)}</dd></div>` +
+    (info.customer ? `<div class="receipt-meta-row"><dt>Customer</dt><dd>${escapeHtml(info.customer)}</dd></div>` : "") +
+    `</dl><table class="receipt-items" aria-label="Items sold"><thead><tr><th>Item</th><th>Amount</th></tr></thead><tbody>` +
     sales
       .map(
         (sale) =>
-          `<tr><td>${escapeHtml(sale.itemName || "Item")}${sale.itemSize ? " · " + escapeHtml(sale.itemSize) : ""}` +
-          `<br><small>${_saleQuantity(sale)} x ${fmt(beforeDiscount(sale) / (_saleQuantity(sale) || 1))}</small></td><td>${fmt(beforeDiscount(sale))}</td></tr>`,
+          `<tr><td><span class="receipt-item-name">${escapeHtml((sale.itemName || "Item") + (sale.itemSize ? " · " + sale.itemSize : ""))}</span>` +
+          `<span class="receipt-item-detail">${escapeHtml(_saleQuantity(sale))} × ${fmt(beforeDiscount(sale) / (_saleQuantity(sale) || 1))} each</span></td>` +
+          `<td>${fmt(beforeDiscount(sale))}</td></tr>`,
       )
       .join("") +
-    (off ? `<tr><td>Discount</td><td>${fmt(-off)}</td></tr>` : "") +
-    `</tbody><tfoot><tr><th>${sales[0].undoOf ? "Refund undone" : sales[0].refundOf ? "Refunded" : "Total"}</th><th>${fmt(info.total)}</th></tr>` +
-    (tax ? `<tr><td>Includes ${escapeHtml(shop.taxName)} ${shop.taxRate}%</td><td>${fmt(tax)}</td></tr>` : "") +
-    info.paid.map(([method, amount]) => `<tr><td>${escapeHtml(method)}</td><td>${fmt(amount)}</td></tr>`).join("") +
-    "</tfoot></table>" + info.notes.map((note) => `<p>${escapeHtml(note)}</p>`).join("") + (payHereLine() ? `<p>Pay by M-Pesa: ${escapeHtml(payHereLine())}</p>` : "") + `<p>${escapeHtml(shop.receiptNote)}</p>`;
+    `</tbody><tfoot>` +
+    (off ? `<tr class="receipt-adjustment"><td>Discount</td><td>${fmt(-off)}</td></tr>` : "") +
+    `<tr class="receipt-total"><th>${sales[0].undoOf ? "Refund undone" : sales[0].refundOf ? "Refunded" : "Total"}</th><th>${fmt(info.total)}</th></tr>` +
+    (tax ? `<tr class="receipt-tax"><td>Includes ${escapeHtml(shop.taxName)} ${shop.taxRate}%</td><td>${fmt(tax)}</td></tr>` : "") +
+    (info.paid.length ? `<tr class="receipt-payment-label"><th colspan="2">Payment</th></tr>` : "") +
+    info.paid.map(([method, amount]) => `<tr class="receipt-payment"><td>${escapeHtml(method)}</td><td>${fmt(amount)}</td></tr>`).join("") +
+    `</tfoot></table>` +
+    (info.notes.length || payHereLine()
+      ? `<section class="receipt-notes" aria-label="Payment details">${info.notes.map((note) => `<p>${escapeHtml(note)}</p>`).join("")}` +
+        (payHereLine() ? `<p>Pay by M-Pesa: ${escapeHtml(payHereLine())}</p>` : "") +
+        `</section>`
+      : "") +
+    `<footer class="receipt-footer"><p>${escapeHtml(shop.receiptNote)}</p></footer></article>`;
   document.getElementById("receipt-sheet").classList.add("open");
 }
 
