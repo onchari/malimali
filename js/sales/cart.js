@@ -506,10 +506,11 @@ function cartPayments() {
 function updateCartPayment() {
   const first = document.getElementById("sales-cart-payment");
   const second = document.getElementById("sales-cart-payment-2");
-  if (!first.options.length)
-    first.innerHTML = second.innerHTML = Object.entries(PAYMENT_METHODS)
-      .map(([value, text]) => `<option value="${value}">${text}</option>`)
-      .join("");
+  const options = Object.entries(PAYMENT_METHODS)
+    .map(([value, text]) => `<option value="${value}">${text}</option>`)
+    .join("");
+  if (!first.options.length) first.innerHTML = options;
+  if (!second.options.length) second.innerHTML = options;
   const due = cartDue();
   document.getElementById("sales-cart-payment-label").textContent = due < 0 ? "Give the difference back by" : "Payment method";
   document.getElementById("sales-cart-split-box").hidden = due <= 0;

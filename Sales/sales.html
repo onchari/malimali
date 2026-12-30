@@ -127,10 +127,24 @@
           <div id="sales-cart-sums" class="cart-sums"></div>
           <div class="cart-total"><span id="sales-cart-total-label">Total</span><strong id="sales-cart-total"></strong></div>
           <label class="add-field"><span class="add-label" id="sales-cart-payment-label">Payment method</span>
-            <select class="add-select" id="sales-cart-payment" data-change="updateCartPayment()"></select></label>
+            <select class="add-select" id="sales-cart-payment" data-change="updateCartPayment()">
+              <option value="cash" selected>Cash</option>
+              <option value="mpesa">M-Pesa</option>
+              <option value="till">Till</option>
+              <option value="credit">Credit (pay later)</option>
+              <option value="customer_deposit">Customer deposit</option>
+              <option value="voucher">Gift card / voucher</option>
+            </select></label>
           <label class="app-check" id="sales-cart-split-box"><input id="sales-cart-split" type="checkbox" data-change="updateCartPayment()" /> Pay in two ways</label>
           <div id="sales-cart-split-fields" class="customer-form" hidden>
-            <select class="add-select" id="sales-cart-payment-2" data-change="updateCartPayment()" aria-label="Second payment method"></select>
+            <select class="add-select" id="sales-cart-payment-2" data-change="updateCartPayment()" aria-label="Second payment method">
+              <option value="cash" selected>Cash</option>
+              <option value="mpesa">M-Pesa</option>
+              <option value="till">Till</option>
+              <option value="credit">Credit (pay later)</option>
+              <option value="customer_deposit">Customer deposit</option>
+              <option value="voucher">Gift card / voucher</option>
+            </select>
             <input class="add-input" id="sales-cart-amount-2" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Amount" aria-label="Second payment amount" data-input="updateCartPayment()" />
             <p id="sales-cart-split-hint" class="settings-hint"></p>
           </div>

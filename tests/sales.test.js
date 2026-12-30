@@ -238,6 +238,31 @@ test("sale quantity fields default to one", () => {
   }
 });
 
+test("cart payment methods are available before checkout initialization", () => {
+  const expected = [
+    "cash",
+    "mpesa",
+    "till",
+    "credit",
+    "customer_deposit",
+    "voucher",
+  ];
+
+  for (const id of ["sales-cart-payment", "sales-cart-payment-2"]) {
+    const select = new RegExp(
+      `<select[^>]*id="${id}"[^>]*>([\\s\\S]*?)</select>`,
+    ).exec(salesHtml);
+    assert.ok(select, `Expected ${id} in sales.html`);
+    const options = Array.from(
+      select[1].matchAll(/<option\s+value="([^"]+)"([^>]*)>([^<]*)<\/option>/g),
+      (match) => ({ value: match[1], attributes: match[2], label: match[3] }),
+    );
+    assert.deepEqual(options.map((option) => option.value), expected);
+    assert.equal(options[0].label, "Cash");
+    assert.match(options[0].attributes, /\bselected\b/);
+  }
+});
+
 test("history totals count missing costs and profits as unavailable", () => {
   const context = createContext(
     [

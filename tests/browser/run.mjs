@@ -13,7 +13,8 @@ import { root } from "../../scripts/app-files.mjs";
 
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 const server = http.createServer(async (request, response) => {
-  const file = path.join(root, path.normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname)).replace(/\/$/, "/index.html"));
+  const requestedPath = decodeURIComponent(new URL(request.url, "http://localhost").pathname).replace(/^\/+/, "");
+  const file = path.resolve(root, requestedPath || "index.html");
   try {
     if (!file.startsWith(root + path.sep)) throw new Error("outside the project");
     const content = await readFile(file);
@@ -84,6 +85,9 @@ const steps = {
     await pause(600);
     await inApp(() => openCart());
     assert.equal(await lines(), 1);
+    const paymentMethods = ["cash", "mpesa", "till", "credit", "customer_deposit", "voucher"];
+    assert.deepEqual(await page.locator("#sales-cart-payment option").evaluateAll((options) => options.map((option) => option.value)), paymentMethods);
+    assert.deepEqual(await page.locator("#sales-cart-payment-2 option").evaluateAll((options) => options.map((option) => option.value)), paymentMethods);
     await page.selectOption("#sales-cart-payment", "cash");
     await inApp(() => completeCart());
     await pause(600);
