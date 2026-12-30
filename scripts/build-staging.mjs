@@ -36,6 +36,28 @@ cpSync(
 );
 
 const id = buildId.replace(/[^\w.-]/g, "").slice(0, 12);
+const projectSource = readFileSync(
+  path.join(target, "js/core/firebase-projects.js"),
+  "utf8",
+);
+const projectIds = Array.from(
+  projectSource.matchAll(/projectId:\s*"([^"]*)"/g),
+  (match) => match[1],
+);
+const apiKeys = Array.from(
+  projectSource.matchAll(/apiKey:\s*"([^"]*)"/g),
+  (match) => match[1],
+);
+const hasDedicatedStagingProject = Boolean(
+  projectIds[1] && apiKeys[1] && projectIds[1] !== projectIds[0],
+);
+if (!hasDedicatedStagingProject) {
+  replaceOnce(
+    "index.html",
+    /connect-src[^;"]+/,
+    "connect-src 'self' https://generativelanguage.googleapis.com",
+  );
+}
 for (const file of readdirSync(target, { recursive: true })) {
   const relative = String(file);
   const fullPath = path.join(target, relative);

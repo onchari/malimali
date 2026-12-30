@@ -29,6 +29,8 @@ test("staging build gives app assets build-specific URLs", () => {
 
     assert.match(index, new RegExp(`src="js/main\\.js\\?build=${buildId}"`));
     assert.match(index, new RegExp(`href="app\\.css\\?build=${buildId}"`));
+    assert.doesNotMatch(index, /firestore\.googleapis\.com/);
+    assert.doesNotMatch(index, /identitytoolkit\.googleapis\.com/);
     assert.match(
       main,
       new RegExp(`import "\\./ui/actions\\.js\\?build=${buildId}"`),
