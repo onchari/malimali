@@ -1,22 +1,22 @@
 // Quotations and held orders: both keep a list of products until they are sold.
 
-import { askYesNo } from "../ui/ask.js?build=bd037c5a621a";
-import { escapeHtml, fmt, fmtTime, money, todayDateStr, jsArg } from "../core/format.js?build=bd037c5a621a";
-import { dbAll } from "../db/store.js?build=bd037c5a621a";
-import { toast } from "../ui/dom.js?build=bd037c5a621a";
-import { once } from "../ui/once.js?build=bd037c5a621a";
-import { renderDataTable, tableDate } from "../ui/data-table.js?build=bd037c5a621a";
-import { printDocument } from "../ui/print.js?build=bd037c5a621a";
-import { requirePermission } from "../auth/access.js?build=bd037c5a621a";
-import { loadCustomers, saveCustomer } from "../customers/accounts.js?build=bd037c5a621a";
-import { businessDetails, taxInside } from "../settings/business.js?build=bd037c5a621a";
-import { payHereLine } from "../sales/receipt.js?build=bd037c5a621a";
-import { fillCart } from "../sales/cart.js?build=bd037c5a621a";
-import { deleteRecord, getRecord, listRecords, newReference, saveRecord } from "./store.js?build=bd037c5a621a";
-import { clearDraft } from "./drafts.js?build=bd037c5a621a";
-import { checkedLines, linesTotal, startLineEditor } from "./line-editor.js?build=bd037c5a621a";
-import { docLinesTable, docTotals, statusBadge } from "./purchases.js?build=bd037c5a621a";
-import { openModule, showModule } from "./pages.js?build=bd037c5a621a";
+import { askYesNo } from "../ui/ask.js?build=b260b2199a62";
+import { escapeHtml, fmt, fmtTime, money, todayDateStr, jsArg } from "../core/format.js?build=b260b2199a62";
+import { dbAll } from "../db/store.js?build=b260b2199a62";
+import { toast } from "../ui/dom.js?build=b260b2199a62";
+import { once } from "../ui/once.js?build=b260b2199a62";
+import { renderDataTable, tableDate } from "../ui/data-table.js?build=b260b2199a62";
+import { printDocument } from "../ui/print.js?build=b260b2199a62";
+import { requirePermission } from "../auth/access.js?build=b260b2199a62";
+import { loadCustomers, saveCustomer } from "../customers/accounts.js?build=b260b2199a62";
+import { businessDetails, taxInside } from "../settings/business.js?build=b260b2199a62";
+import { payHereLine } from "../sales/receipt.js?build=b260b2199a62";
+import { fillCart } from "../sales/cart.js?build=b260b2199a62";
+import { deleteRecord, getRecord, listRecords, newReference, saveRecord } from "./store.js?build=b260b2199a62";
+import { clearDraft } from "./drafts.js?build=b260b2199a62";
+import { checkedLines, linesTotal, startLineEditor } from "./line-editor.js?build=b260b2199a62";
+import { docLinesTable, docTotals, statusBadge } from "./purchases.js?build=b260b2199a62";
+import { openModule, showModule } from "./pages.js?build=b260b2199a62";
 
 const QUOTE_STATUS = { open: ["Open", "info"], accepted: ["Accepted", "success"], declined: ["Declined", ""], sold: ["Sold", "success"], expired: ["Expired", "warning"], voided: ["Sale voided", "warning"] };
 

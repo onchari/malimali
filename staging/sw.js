@@ -7,7 +7,7 @@
 //
 // CACHE_VERSION and APP_FILES are maintained by: node scripts/release.mjs
 
-const CACHE_VERSION = "staging-bd037c5a621a";
+const CACHE_VERSION = "staging-b260b2199a62";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";

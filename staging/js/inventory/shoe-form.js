@@ -1,19 +1,19 @@
 // Footwear size grid and pricing on the item form.
 
-import { UI } from "../ui/dom.js?build=bd037c5a621a";
-import { SHOE_SIZE_RANGE_DEFAULTS } from "./catalog-state.js?build=bd037c5a621a";
+import { UI } from "../ui/dom.js?build=b260b2199a62";
+import { SHOE_SIZE_RANGE_DEFAULTS } from "./catalog-state.js?build=b260b2199a62";
 import {
   categoryRecordIsFootwear,
   getTypeById,
   isFootwearType,
-} from "./category-tree.js?build=bd037c5a621a";
+} from "./category-tree.js?build=b260b2199a62";
 import {
   _addTypeBreadcrumbIndicatesFootwear,
   _getAddCascadePathIds,
   getAddCascadePathRecords,
-} from "./category-picker.js?build=bd037c5a621a";
-import { _addFormIsRecord } from "./form-state.js?build=bd037c5a621a";
-import { setSaveBtnLabel } from "./item-form.js?build=bd037c5a621a";
+} from "./category-picker.js?build=b260b2199a62";
+import { _addFormIsRecord } from "./form-state.js?build=b260b2199a62";
+import { setSaveBtnLabel } from "./item-form.js?build=b260b2199a62";
 
 // ═══════════════════════════════════════════════════════════
 // LOW STOCK BADGE IN HEADER

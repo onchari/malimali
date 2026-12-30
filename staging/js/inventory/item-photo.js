@@ -1,8 +1,8 @@
 // Photo controls on the item form and detail sheet.
 
-import { toast } from "../ui/dom.js?build=bd037c5a621a";
-import { showImagePickerSheet } from "../ui/image-picker.js?build=bd037c5a621a";
-import { _photoViewerRegistry } from "../ui/photo-viewer.js?build=bd037c5a621a";
+import { toast } from "../ui/dom.js?build=b260b2199a62";
+import { showImagePickerSheet } from "../ui/image-picker.js?build=b260b2199a62";
+import { _photoViewerRegistry } from "../ui/photo-viewer.js?build=b260b2199a62";
 
 export function triggerAddPhotoUpload() {
   showImagePickerSheet({

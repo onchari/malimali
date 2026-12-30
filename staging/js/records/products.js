@@ -1,10 +1,10 @@
 // Products as purchases, quotations, transfers and labels need them: one line
 // per item, or per footwear size, with today's quantity and prices.
 
-import { dbAll } from "../db/store.js?build=bd037c5a621a";
-import { activeItems } from "../inventory/catalog-state.js?build=bd037c5a621a";
-import { loadStockQuantities, sizesOfItem } from "../inventory/stock-ledger.js?build=bd037c5a621a";
-import { worthReader } from "../inventory/stock-worth.js?build=bd037c5a621a";
+import { dbAll } from "../db/store.js?build=b260b2199a62";
+import { activeItems } from "../inventory/catalog-state.js?build=b260b2199a62";
+import { loadStockQuantities, sizesOfItem } from "../inventory/stock-ledger.js?build=b260b2199a62";
+import { worthReader } from "../inventory/stock-worth.js?build=b260b2199a62";
 
 const price = (...values) => values.map(Number).find((value) => Number.isFinite(value) && value > 0) || 0;
 

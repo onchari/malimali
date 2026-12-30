@@ -1,6 +1,6 @@
 // Pan, zoom and full-screen photo viewer.
 
-import { _addFormPhotoData } from "../inventory/item-photo.js?build=bd037c5a621a";
+import { _addFormPhotoData } from "../inventory/item-photo.js?build=b260b2199a62";
 
 // ===== PHOTO VIEWER - pan, pinch-zoom, double-tap fullscreen =====
 export const _photoViewerRegistry = new Map();

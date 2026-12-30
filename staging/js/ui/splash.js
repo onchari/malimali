@@ -1,6 +1,6 @@
 // Success splash after saving an item or a sale.
 
-import { fmt, fmtN } from "../core/format.js?build=bd037c5a621a";
+import { fmt, fmtN } from "../core/format.js?build=b260b2199a62";
 
 export function showSplash(name, sell, profit, persist) {
   const splash = document.getElementById("splash");

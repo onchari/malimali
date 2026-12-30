@@ -1,17 +1,17 @@
 // Business details and what each role may do.
 
-import { escapeHtml } from "../core/format.js?build=bd037c5a621a";
-import { toast } from "../ui/dom.js?build=bd037c5a621a";
-import { once } from "../ui/once.js?build=bd037c5a621a";
-import { refreshUI } from "../ui/refresh.js?build=bd037c5a621a";
-import { PERMISSION_NAMES, permissionsOf, requirePermission } from "../auth/access.js?build=bd037c5a621a";
-import { ROLE_NAMES, savePermissions } from "../auth/staff-accounts.js?build=bd037c5a621a";
-import { LOCK_ID, lockMinutes } from "../auth/idle-lock.js?build=bd037c5a621a";
-import { MONEY_LIMITS_ID, moneyLimits } from "../finance/ask-money.js?build=bd037c5a621a";
-import { LIMITS_ID, discountLimits, limitFields } from "../sales/approval.js?build=bd037c5a621a";
-import { commit } from "../db/commit.js?build=bd037c5a621a";
-import { RECORD_STORE, putRecord } from "./store.js?build=bd037c5a621a";
-import { businessDetails, saveBusinessDetails } from "../settings/business.js?build=bd037c5a621a";
+import { escapeHtml } from "../core/format.js?build=b260b2199a62";
+import { toast } from "../ui/dom.js?build=b260b2199a62";
+import { once } from "../ui/once.js?build=b260b2199a62";
+import { refreshUI } from "../ui/refresh.js?build=b260b2199a62";
+import { PERMISSION_NAMES, permissionsOf, requirePermission } from "../auth/access.js?build=b260b2199a62";
+import { ROLE_NAMES, savePermissions } from "../auth/staff-accounts.js?build=b260b2199a62";
+import { LOCK_ID, lockMinutes } from "../auth/idle-lock.js?build=b260b2199a62";
+import { MONEY_LIMITS_ID, moneyLimits } from "../finance/ask-money.js?build=b260b2199a62";
+import { LIMITS_ID, discountLimits, limitFields } from "../sales/approval.js?build=b260b2199a62";
+import { commit } from "../db/commit.js?build=b260b2199a62";
+import { RECORD_STORE, putRecord } from "./store.js?build=b260b2199a62";
+import { businessDetails, saveBusinessDetails } from "../settings/business.js?build=b260b2199a62";
 
 const GROUPS = [
   ["Shop", [["name", "Shop name"], ["phone", "Phone", "tel"], ["email", "Email", "email"], ["address", "Address or town"], ["taxPin", "KRA PIN"], ["receiptNote", "Words at the end of a receipt"]]],

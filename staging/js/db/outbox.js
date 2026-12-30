@@ -1,9 +1,9 @@
 // Builds the sync queue records written alongside every local change.
 
-import { _SYNCABLE_STORES } from "../core/config.js?build=bd037c5a621a";
-import { db } from "./connection.js?build=bd037c5a621a";
-import { _nextHlc, _syncClient, _syncUuid } from "./sync-clock.js?build=bd037c5a621a";
-import { getFirebaseEnv } from "../core/app-environment.js?build=bd037c5a621a";
+import { _SYNCABLE_STORES } from "../core/config.js?build=b260b2199a62";
+import { db } from "./connection.js?build=b260b2199a62";
+import { _nextHlc, _syncClient, _syncUuid } from "./sync-clock.js?build=b260b2199a62";
+import { getFirebaseEnv } from "../core/app-environment.js?build=b260b2199a62";
 import {
   _itemNaturalKey,
   stableBusinessDayFbId,
@@ -15,8 +15,8 @@ import {
   stableSaleFbId,
   stableShoeSizeFbId,
   stableWishFbId,
-} from "../sync/identity.js?build=bd037c5a621a";
-import { sanitiseForFirestore } from "../sync/record-sync.js?build=bd037c5a621a";
+} from "../sync/identity.js?build=b260b2199a62";
+import { sanitiseForFirestore } from "../sync/record-sync.js?build=b260b2199a62";
 
 export function _syncOutboxEnabled() {
   return (

@@ -1,13 +1,13 @@
 // Installs, loads and removes bundled plugins.
 
-import { askYesNo } from "../ui/ask.js?build=bd037c5a621a";
-import { KEY_INSTALLED_PLUGINS } from "../core/config.js?build=bd037c5a621a";
-import { toast } from "../ui/dom.js?build=bd037c5a621a";
-import { showPage } from "../ui/navigation.js?build=bd037c5a621a";
-import { toggleNotifPanel } from "../ui/notifications.js?build=bd037c5a621a";
-import { updateSyncDot } from "../sync/status.js?build=bd037c5a621a";
-import { showSettingsTab } from "./tabs.js?build=bd037c5a621a";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=bd037c5a621a";
+import { askYesNo } from "../ui/ask.js?build=b260b2199a62";
+import { KEY_INSTALLED_PLUGINS } from "../core/config.js?build=b260b2199a62";
+import { toast } from "../ui/dom.js?build=b260b2199a62";
+import { showPage } from "../ui/navigation.js?build=b260b2199a62";
+import { toggleNotifPanel } from "../ui/notifications.js?build=b260b2199a62";
+import { updateSyncDot } from "../sync/status.js?build=b260b2199a62";
+import { showSettingsTab } from "./tabs.js?build=b260b2199a62";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=b260b2199a62";
 
 const BUNDLED_PLUGIN_CATALOG = Object.freeze([
   Object.freeze({

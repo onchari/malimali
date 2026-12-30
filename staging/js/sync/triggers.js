@@ -1,24 +1,24 @@
 // Manual, online and visibility sync triggers.
 
-import { toast } from "../ui/dom.js?build=bd037c5a621a";
-import { refreshUI } from "../ui/refresh.js?build=bd037c5a621a";
-import { showPage } from "../ui/navigation.js?build=bd037c5a621a";
-import { toggleNotifPanel } from "../ui/notifications.js?build=bd037c5a621a";
-import { SYNC_PULL_ORDER, fbDb, fbReady, setLastSyncError, setPushFailCount } from "./state.js?build=bd037c5a621a";
-import { getFirebaseEnv } from "../core/app-environment.js?build=bd037c5a621a";
-import { _settleCursors } from "./meta.js?build=bd037c5a621a";
-import { setFbStatus, updateSyncDot } from "./status.js?build=bd037c5a621a";
-import { _refreshAllViews } from "./refresh-views.js?build=bd037c5a621a";
-import { deduplicateItems, deduplicateSales } from "./deduplicate.js?build=bd037c5a621a";
-import { forcePushToFirebase, makeQueueDue, processSyncQueue } from "./push.js?build=bd037c5a621a";
-import { dbAll } from "../db/store.js?build=bd037c5a621a";
-import { announcePhone } from "./phones.js?build=bd037c5a621a";
-import { catchUp, isLive, markSynced, stopLive, untilLive } from "./live.js?build=bd037c5a621a";
-import { clearCloudLimit, cloudLimitUntil } from "./usage.js?build=bd037c5a621a";
-import { scheduleSync } from "./scheduler.js?build=bd037c5a621a";
-import { pullFromFirebase } from "./pull.js?build=bd037c5a621a";
-import { initFirebase } from "./connection.js?build=bd037c5a621a";
-import { showSettingsTab } from "../settings/tabs.js?build=bd037c5a621a";
+import { toast } from "../ui/dom.js?build=b260b2199a62";
+import { refreshUI } from "../ui/refresh.js?build=b260b2199a62";
+import { showPage } from "../ui/navigation.js?build=b260b2199a62";
+import { toggleNotifPanel } from "../ui/notifications.js?build=b260b2199a62";
+import { SYNC_PULL_ORDER, fbDb, fbReady, setLastSyncError, setPushFailCount } from "./state.js?build=b260b2199a62";
+import { getFirebaseEnv } from "../core/app-environment.js?build=b260b2199a62";
+import { _settleCursors } from "./meta.js?build=b260b2199a62";
+import { setFbStatus, updateSyncDot } from "./status.js?build=b260b2199a62";
+import { _refreshAllViews } from "./refresh-views.js?build=b260b2199a62";
+import { deduplicateItems, deduplicateSales } from "./deduplicate.js?build=b260b2199a62";
+import { forcePushToFirebase, makeQueueDue, processSyncQueue } from "./push.js?build=b260b2199a62";
+import { dbAll } from "../db/store.js?build=b260b2199a62";
+import { announcePhone } from "./phones.js?build=b260b2199a62";
+import { catchUp, isLive, markSynced, stopLive, untilLive } from "./live.js?build=b260b2199a62";
+import { clearCloudLimit, cloudLimitUntil } from "./usage.js?build=b260b2199a62";
+import { scheduleSync } from "./scheduler.js?build=b260b2199a62";
+import { pullFromFirebase } from "./pull.js?build=b260b2199a62";
+import { initFirebase } from "./connection.js?build=b260b2199a62";
+import { showSettingsTab } from "../settings/tabs.js?build=b260b2199a62";
 
 const PAUSE_AFTER = 3 * 60 * 1000;
 const FALLBACK_LONGEST = 6; // times 5 minutes

@@ -1,30 +1,30 @@
 // Wishlist detail sheet.
 
-import { askYesNo } from "../ui/ask.js?build=bd037c5a621a";
-import { escapeHtml, fmt } from "../core/format.js?build=bd037c5a621a";
-import { dbGet, dbPut } from "../db/store.js?build=bd037c5a621a";
-import { toast } from "../ui/dom.js?build=bd037c5a621a";
-import { Input, Validate } from "../ui/validation.js?build=bd037c5a621a";
-import { _photoViewerRegistry } from "../ui/photo-viewer.js?build=bd037c5a621a";
-import { getWishPhoto } from "../photos/photo-store.js?build=bd037c5a621a";
-import { renderStockMonitorSummary } from "../inventory/stock-monitor.js?build=bd037c5a621a";
-import { _currentWishDetailId, setCurrentWishDetailId } from "./state.js?build=bd037c5a621a";
+import { askYesNo } from "../ui/ask.js?build=b260b2199a62";
+import { escapeHtml, fmt } from "../core/format.js?build=b260b2199a62";
+import { dbGet, dbPut } from "../db/store.js?build=b260b2199a62";
+import { toast } from "../ui/dom.js?build=b260b2199a62";
+import { Input, Validate } from "../ui/validation.js?build=b260b2199a62";
+import { _photoViewerRegistry } from "../ui/photo-viewer.js?build=b260b2199a62";
+import { getWishPhoto } from "../photos/photo-store.js?build=b260b2199a62";
+import { renderStockMonitorSummary } from "../inventory/stock-monitor.js?build=b260b2199a62";
+import { _currentWishDetailId, setCurrentWishDetailId } from "./state.js?build=b260b2199a62";
 import {
   buildWishVendorDetailHtml,
   normalizeWishVendorQuotes,
   renderWishShoeOverlay,
   wantAgain,
   wishStatus,
-} from "./wish-model.js?build=bd037c5a621a";
+} from "./wish-model.js?build=b260b2199a62";
 import {
   moveWishlistItemsToGeneralList,
   runAtomicWishlistOperation,
-} from "./saved-lists.js?build=bd037c5a621a";
-import { renderWishlistPage } from "./page.js?build=bd037c5a621a";
-import { deleteWishlistItem, openEditWishlistItem } from "./form.js?build=bd037c5a621a";
-import { startWishlistRestock } from "./restock.js?build=bd037c5a621a";
-import { renderPurchaseListOptions } from "./purchase-list.js?build=bd037c5a621a";
-import { scheduleSync } from "../sync/scheduler.js?build=bd037c5a621a";
+} from "./saved-lists.js?build=b260b2199a62";
+import { renderWishlistPage } from "./page.js?build=b260b2199a62";
+import { deleteWishlistItem, openEditWishlistItem } from "./form.js?build=b260b2199a62";
+import { startWishlistRestock } from "./restock.js?build=b260b2199a62";
+import { renderPurchaseListOptions } from "./purchase-list.js?build=b260b2199a62";
+import { scheduleSync } from "../sync/scheduler.js?build=b260b2199a62";
 
 function renderWishDetailItemInfo(wish) {
   const el = document.getElementById("wd-item-details");

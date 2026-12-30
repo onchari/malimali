@@ -1,13 +1,13 @@
 // Inventory page mounting and tabs.
 
-import { saveLastView } from "../ui/navigation.js?build=bd037c5a621a";
-import { renderTypeSelect } from "./category-picker.js?build=bd037c5a621a";
-import { onTypeChange, updateProfitPreview } from "./item-form.js?build=bd037c5a621a";
-import { renderList } from "./stock-list.js?build=bd037c5a621a";
-import { setActiveTypeFilter } from "./stock-filters.js?build=bd037c5a621a";
-import { renderStockMonitor } from "./stock-monitor.js?build=bd037c5a621a";
-import { showWishlistSection } from "../wishlist/page.js?build=bd037c5a621a";
-import { goDashNav } from "../reports/dashboard.js?build=bd037c5a621a";
+import { saveLastView } from "../ui/navigation.js?build=b260b2199a62";
+import { renderTypeSelect } from "./category-picker.js?build=b260b2199a62";
+import { onTypeChange, updateProfitPreview } from "./item-form.js?build=b260b2199a62";
+import { renderList } from "./stock-list.js?build=b260b2199a62";
+import { setActiveTypeFilter } from "./stock-filters.js?build=b260b2199a62";
+import { renderStockMonitor } from "./stock-monitor.js?build=b260b2199a62";
+import { showWishlistSection } from "../wishlist/page.js?build=b260b2199a62";
+import { goDashNav } from "../reports/dashboard.js?build=b260b2199a62";
 
 function mountInventoryPage() {
   if (_inventoryMounted) return;

@@ -1,10 +1,10 @@
 // Queues individual records and cleans data for Firestore.
 
-import { dbPut } from "../db/store.js?build=bd037c5a621a";
-import { setLastSyncError } from "./state.js?build=bd037c5a621a";
-import { _uniqueFbId, stableSaleFbId, stableShoeSizeFbId } from "./identity.js?build=bd037c5a621a";
-import { updateSyncDot } from "./status.js?build=bd037c5a621a";
-import { _queueSync } from "./queue.js?build=bd037c5a621a";
+import { dbPut } from "../db/store.js?build=b260b2199a62";
+import { setLastSyncError } from "./state.js?build=b260b2199a62";
+import { _uniqueFbId, stableSaleFbId, stableShoeSizeFbId } from "./identity.js?build=b260b2199a62";
+import { updateSyncDot } from "./status.js?build=b260b2199a62";
+import { _queueSync } from "./queue.js?build=b260b2199a62";
 
 export async function fbSyncShoeSize(sizeRec) {
   try {

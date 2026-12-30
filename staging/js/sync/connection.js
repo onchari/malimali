@@ -1,33 +1,33 @@
 // Connects to Firebase and listens for remote changes.
 
-import { KEY_LEFT } from "../core/config.js?build=bd037c5a621a";
-import { separateSharedCloudIds } from "./cloud-ids.js?build=bd037c5a621a";
-import { prepareCloudAuth } from "./cloud-account.js?build=bd037c5a621a";
-import { shareLocalSettingsOnce } from "../settings/shared-settings.js?build=bd037c5a621a";
-import { dbDelete, dbPut } from "../db/store.js?build=bd037c5a621a";
-import { toast } from "../ui/dom.js?build=bd037c5a621a";
-import { fbApp, fbReady, setFbApp, setFbDb, setFbReady, setLastSyncError } from "./state.js?build=bd037c5a621a";
-import { getFirebaseEnv } from "../core/app-environment.js?build=bd037c5a621a";
-import { cloudProject, getFirebaseEnvConfig, updateFirebaseEnvUI } from "./environment.js?build=bd037c5a621a";
-import { normalizeSyncIds } from "./identity.js?build=bd037c5a621a";
-import { _notifySyncLocalChange } from "./notify.js?build=bd037c5a621a";
-import { _reconcileInterruptedSync } from "./progress.js?build=bd037c5a621a";
+import { KEY_LEFT } from "../core/config.js?build=b260b2199a62";
+import { separateSharedCloudIds } from "./cloud-ids.js?build=b260b2199a62";
+import { prepareCloudAuth } from "./cloud-account.js?build=b260b2199a62";
+import { shareLocalSettingsOnce } from "../settings/shared-settings.js?build=b260b2199a62";
+import { dbDelete, dbPut } from "../db/store.js?build=b260b2199a62";
+import { toast } from "../ui/dom.js?build=b260b2199a62";
+import { fbApp, fbReady, setFbApp, setFbDb, setFbReady, setLastSyncError } from "./state.js?build=b260b2199a62";
+import { getFirebaseEnv } from "../core/app-environment.js?build=b260b2199a62";
+import { cloudProject, getFirebaseEnvConfig, updateFirebaseEnvUI } from "./environment.js?build=b260b2199a62";
+import { normalizeSyncIds } from "./identity.js?build=b260b2199a62";
+import { _notifySyncLocalChange } from "./notify.js?build=b260b2199a62";
+import { _reconcileInterruptedSync } from "./progress.js?build=b260b2199a62";
 import {
   _clearDevelopmentSyncOutbox,
   _retryDeadLettersOncePerDay,
-} from "./dead-letters.js?build=bd037c5a621a";
-import { setFbStatus, updateSyncDot } from "./status.js?build=bd037c5a621a";
-import { _onVisibilityChange, startSyncTimers, stopSyncTimers } from "./triggers.js?build=bd037c5a621a";
-import { _withSyncLock } from "./lock.js?build=bd037c5a621a";
-import { _migrateLegacySaleStockMoves } from "./legacy-sales.js?build=bd037c5a621a";
-import { restoreMissingCustomers } from "../customers/restore-missing.js?build=bd037c5a621a";
-import { _backfillStableForeignIds } from "./apply-remote.js?build=bd037c5a621a";
-import { forcePushToFirebase } from "./push.js?build=bd037c5a621a";
-import { queueUnsentRecords } from "./queue.js?build=bd037c5a621a";
-import { catchUp, stopLive } from "./live.js?build=bd037c5a621a";
-import { cloudLimitUntil } from "./usage.js?build=bd037c5a621a";
-import { waitForAppDb } from "../app/bootstrap.js?build=bd037c5a621a";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=bd037c5a621a";
+} from "./dead-letters.js?build=b260b2199a62";
+import { setFbStatus, updateSyncDot } from "./status.js?build=b260b2199a62";
+import { _onVisibilityChange, startSyncTimers, stopSyncTimers } from "./triggers.js?build=b260b2199a62";
+import { _withSyncLock } from "./lock.js?build=b260b2199a62";
+import { _migrateLegacySaleStockMoves } from "./legacy-sales.js?build=b260b2199a62";
+import { restoreMissingCustomers } from "../customers/restore-missing.js?build=b260b2199a62";
+import { _backfillStableForeignIds } from "./apply-remote.js?build=b260b2199a62";
+import { forcePushToFirebase } from "./push.js?build=b260b2199a62";
+import { queueUnsentRecords } from "./queue.js?build=b260b2199a62";
+import { catchUp, stopLive } from "./live.js?build=b260b2199a62";
+import { cloudLimitUntil } from "./usage.js?build=b260b2199a62";
+import { waitForAppDb } from "../app/bootstrap.js?build=b260b2199a62";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=b260b2199a62";
 
 export async function initFirebase() {
   try {

@@ -1,8 +1,8 @@
 // Turns cart lines into something another phone can open, and back, and shares
 // a discount over the lines so every sale records what was really paid.
 
-import { money } from "../core/format.js?build=bd037c5a621a";
-import { findProduct, loadProducts } from "../records/products.js?build=bd037c5a621a";
+import { money } from "../core/format.js?build=b260b2199a62";
+import { findProduct, loadProducts } from "../records/products.js?build=b260b2199a62";
 
 /** Lines for a quotation or held order: linked by cloud ID, not by this phone's numbers. */
 export async function portableLines(lines) {

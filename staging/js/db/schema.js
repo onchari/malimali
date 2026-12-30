@@ -1,25 +1,25 @@
 // Opens the database, creates or upgrades its stores, then starts the app.
 
-import { applyBusinessDetails } from "../settings/business.js?build=bd037c5a621a";
-import { DB_VER, KEY_LAST_PAGE } from "../core/config.js?build=bd037c5a621a";
-import { DB_NAME, db, setDb, setDbName, watchChanges } from "./connection.js?build=bd037c5a621a";
-import { migrateData } from "./migrations.js?build=bd037c5a621a";
-import { toast } from "../ui/dom.js?build=bd037c5a621a";
-import { updateCurrencyUI } from "../ui/refresh.js?build=bd037c5a621a";
-import { _origShowPage, restoreLastView } from "../ui/navigation.js?build=bd037c5a621a";
-import { initPhotoStore } from "../photos/photo-store.js?build=bd037c5a621a";
+import { applyBusinessDetails } from "../settings/business.js?build=b260b2199a62";
+import { DB_VER, KEY_LAST_PAGE } from "../core/config.js?build=b260b2199a62";
+import { DB_NAME, db, setDb, setDbName, watchChanges } from "./connection.js?build=b260b2199a62";
+import { migrateData } from "./migrations.js?build=b260b2199a62";
+import { toast } from "../ui/dom.js?build=b260b2199a62";
+import { updateCurrencyUI } from "../ui/refresh.js?build=b260b2199a62";
+import { _origShowPage, restoreLastView } from "../ui/navigation.js?build=b260b2199a62";
+import { initPhotoStore } from "../photos/photo-store.js?build=b260b2199a62";
 import {
   runStockLedgerMigrationCutover,
-} from "../inventory/stock-ledger-migration.js?build=bd037c5a621a";
-import { loadTypes } from "../inventory/category-store.js?build=bd037c5a621a";
-import { backfillWishlistSyncOutbox } from "../wishlist/sync-backfill.js?build=bd037c5a621a";
-import { getFirebaseEnv } from "../core/app-environment.js?build=bd037c5a621a";
-import { _reconcileInterruptedSync } from "../sync/progress.js?build=bd037c5a621a";
-import { resolveLandingPage } from "../auth/access.js?build=bd037c5a621a";
-import { startTrail } from "../ui/back-button.js?build=bd037c5a621a";
-import { checkSession, currentUser, setLoginReady } from "../auth/session.js?build=bd037c5a621a";
-import { bootstrapAppData, setAppDbReady } from "../app/bootstrap.js?build=bd037c5a621a";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=bd037c5a621a";
+} from "../inventory/stock-ledger-migration.js?build=b260b2199a62";
+import { loadTypes } from "../inventory/category-store.js?build=b260b2199a62";
+import { backfillWishlistSyncOutbox } from "../wishlist/sync-backfill.js?build=b260b2199a62";
+import { getFirebaseEnv } from "../core/app-environment.js?build=b260b2199a62";
+import { _reconcileInterruptedSync } from "../sync/progress.js?build=b260b2199a62";
+import { resolveLandingPage } from "../auth/access.js?build=b260b2199a62";
+import { startTrail } from "../ui/back-button.js?build=b260b2199a62";
+import { checkSession, currentUser, setLoginReady } from "../auth/session.js?build=b260b2199a62";
+import { bootstrapAppData, setAppDbReady } from "../app/bootstrap.js?build=b260b2199a62";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=b260b2199a62";
 
 const OPEN_TRIES = 3;
 
@@ -365,7 +365,7 @@ export function initDB(attempt = 1) {
         }
         if (getFirebaseEnv() === "development") {
           try {
-            const { _ensureDevSeedDataCurrent } = await import("../dev/seed.js?build=bd037c5a621a");
+            const { _ensureDevSeedDataCurrent } = await import("../dev/seed.js?build=b260b2199a62");
             await _ensureDevSeedDataCurrent();
           } catch (seedError) {
             console.warn(
