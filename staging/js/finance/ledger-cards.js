@@ -1,14 +1,14 @@
 // Ledger summary cards and their breakdowns.
 
-import { stockElsewhere } from "../records/transfers.js?build=8a9d7e993974";
-import { escapeHtml, fmtN, money, todayDateStr } from "../core/format.js?build=8a9d7e993974";
-import { dbAll } from "../db/store.js?build=8a9d7e993974";
-import { toast } from "../ui/dom.js?build=8a9d7e993974";
-import { worthReader } from "../inventory/stock-worth.js?build=8a9d7e993974";
-import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_CARD_INFO } from "./ledger-config.js?build=8a9d7e993974";
-import { twoSides } from "./ledger-model.js?build=8a9d7e993974";
-import { isFirstMoney, loadBooks } from "./books.js?build=8a9d7e993974";
-import { businessLedgerDateParts, businessLedgerFilters } from "./ledger-summary.js?build=8a9d7e993974";
+import { stockElsewhere } from "../records/transfers.js?build=80e509788720";
+import { escapeHtml, fmtN, money, todayDateStr } from "../core/format.js?build=80e509788720";
+import { dbAll } from "../db/store.js?build=80e509788720";
+import { toast } from "../ui/dom.js?build=80e509788720";
+import { worthReader } from "../inventory/stock-worth.js?build=80e509788720";
+import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_CARD_INFO } from "./ledger-config.js?build=80e509788720";
+import { twoSides } from "./ledger-model.js?build=80e509788720";
+import { isFirstMoney, loadBooks } from "./books.js?build=80e509788720";
+import { businessLedgerDateParts, businessLedgerFilters } from "./ledger-summary.js?build=80e509788720";
 
 export function showBusinessLedgerCardInfo(cardKey) {
   const info = BUSINESS_LEDGER_CARD_INFO[cardKey];

@@ -1,23 +1,23 @@
 // Returns: one piece, chosen lines or a whole receipt, given back as money, off
 // a debt, to a deposit or voucher, or used at once for other products.
 
-import { escapeHtml, fmt, money, todayDateStr } from "../core/format.js?build=8a9d7e993974";
-import { dbAll, dbGet } from "../db/store.js?build=8a9d7e993974";
-import { toast } from "../ui/dom.js?build=8a9d7e993974";
-import { once } from "../ui/once.js?build=8a9d7e993974";
-import { tableDate } from "../ui/data-table.js?build=8a9d7e993974";
-import { requirePermission } from "../auth/access.js?build=8a9d7e993974";
-import { requireCurrentOpenDay } from "../day/business-day.js?build=8a9d7e993974";
-import { loadCustomers } from "../customers/accounts.js?build=8a9d7e993974";
-import { salePayments } from "../customers/balances.js?build=8a9d7e993974";
-import { PAYMENT_METHODS } from "./payment-fields.js?build=8a9d7e993974";
-import { refundPlan } from "./sale-amounts.js?build=8a9d7e993974";
-import { _saleUnitPrice, receiptNumber } from "./sale-values.js?build=8a9d7e993974";
-import { refundSalesRecord, refundableQty } from "./transactions.js?build=8a9d7e993974";
-import { closeSaleDetailSheet } from "./sale-detail.js?build=8a9d7e993974";
-import { startExchange } from "./cart.js?build=8a9d7e993974";
-import { refreshSalesAfterSave } from "./sell-page.js?build=8a9d7e993974";
-import { showModule } from "../records/pages.js?build=8a9d7e993974";
+import { escapeHtml, fmt, money, todayDateStr } from "../core/format.js?build=80e509788720";
+import { dbAll, dbGet } from "../db/store.js?build=80e509788720";
+import { toast } from "../ui/dom.js?build=80e509788720";
+import { once } from "../ui/once.js?build=80e509788720";
+import { tableDate } from "../ui/data-table.js?build=80e509788720";
+import { requirePermission } from "../auth/access.js?build=80e509788720";
+import { requireCurrentOpenDay } from "../day/business-day.js?build=80e509788720";
+import { loadCustomers } from "../customers/accounts.js?build=80e509788720";
+import { salePayments } from "../customers/balances.js?build=80e509788720";
+import { PAYMENT_METHODS } from "./payment-fields.js?build=80e509788720";
+import { refundPlan } from "./sale-amounts.js?build=80e509788720";
+import { _saleUnitPrice, receiptNumber } from "./sale-values.js?build=80e509788720";
+import { refundSalesRecord, refundableQty } from "./transactions.js?build=80e509788720";
+import { closeSaleDetailSheet } from "./sale-detail.js?build=80e509788720";
+import { startExchange } from "./cart.js?build=80e509788720";
+import { refreshSalesAfterSave } from "./sell-page.js?build=80e509788720";
+import { showModule } from "../records/pages.js?build=80e509788720";
 
 let returning = []; // the sales on the receipt that is open
 

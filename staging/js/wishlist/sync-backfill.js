@@ -1,9 +1,9 @@
 // Queues older wishlist records for sync.
 
-import { db } from "../db/connection.js?build=8a9d7e993974";
-import { dbAll, dbGet, dbPut } from "../db/store.js?build=8a9d7e993974";
-import { getFirebaseEnv } from "../core/app-environment.js?build=8a9d7e993974";
-import { _queueSync } from "../sync/queue.js?build=8a9d7e993974";
+import { db } from "../db/connection.js?build=80e509788720";
+import { dbAll, dbGet, dbPut } from "../db/store.js?build=80e509788720";
+import { getFirebaseEnv } from "../core/app-environment.js?build=80e509788720";
+import { _queueSync } from "../sync/queue.js?build=80e509788720";
 
 export async function backfillWishlistSyncOutbox() {
   if (getFirebaseEnv() === "development") return 0;

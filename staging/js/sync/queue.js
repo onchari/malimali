@@ -1,19 +1,19 @@
 // Queues local changes for upload.
 
-import { db } from "../db/connection.js?build=8a9d7e993974";
+import { db } from "../db/connection.js?build=80e509788720";
 import {
   _syncClient,
   _syncClock,
   _syncUuid,
   setSyncClock,
-} from "../db/sync-clock.js?build=8a9d7e993974";
-import { _prepareSyncRecord, _queueRecord } from "../db/outbox.js?build=8a9d7e993974";
-import { dbAll, dbDelete, dbGet, dbPut, quietPut } from "../db/store.js?build=8a9d7e993974";
-import { getFirebaseEnv } from "../core/app-environment.js?build=8a9d7e993974";
-import { _attachStableForeignIds, _syncRecordKey } from "./identity.js?build=8a9d7e993974";
-import { requestFirebaseBackgroundSync } from "./notify.js?build=8a9d7e993974";
-import { _withSyncLock } from "./lock.js?build=8a9d7e993974";
-import { scheduleSync } from "./scheduler.js?build=8a9d7e993974";
+} from "../db/sync-clock.js?build=80e509788720";
+import { _prepareSyncRecord, _queueRecord } from "../db/outbox.js?build=80e509788720";
+import { dbAll, dbDelete, dbGet, dbPut, quietPut } from "../db/store.js?build=80e509788720";
+import { getFirebaseEnv } from "../core/app-environment.js?build=80e509788720";
+import { _attachStableForeignIds, _syncRecordKey } from "./identity.js?build=80e509788720";
+import { requestFirebaseBackgroundSync } from "./notify.js?build=80e509788720";
+import { _withSyncLock } from "./lock.js?build=80e509788720";
+import { scheduleSync } from "./scheduler.js?build=80e509788720";
 
 export async function _queueSyncUnlocked(collection, record, operation = "upsert") {
   if (

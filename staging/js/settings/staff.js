@@ -1,16 +1,16 @@
 // Changing PINs, and the shop's cloud account.
 
-import { askYesNo } from "../ui/ask.js?build=8a9d7e993974";
-import { escapeHtml, jsArg } from "../core/format.js?build=8a9d7e993974";
-import { toast } from "../ui/dom.js?build=8a9d7e993974";
-import { once } from "../ui/once.js?build=8a9d7e993974";
-import { USERS } from "../auth/users.js?build=8a9d7e993974";
-import { clearWrongPins, loginWait, noteWrongPin, pinMatches, savePin, usesStartingPin } from "../auth/pins.js?build=8a9d7e993974";
-import { currentUser } from "../auth/session.js?build=8a9d7e993974";
-import { saveSession } from "../auth/session-seal.js?build=8a9d7e993974";
-import { closeUserMenu } from "../auth/user-menu.js?build=8a9d7e993974";
-import { signInToCloud, signOutOfCloud, cloudUser } from "../sync/cloud-account.js?build=8a9d7e993974";
-import { initFirebase } from "../sync/connection.js?build=8a9d7e993974";
+import { askYesNo } from "../ui/ask.js?build=80e509788720";
+import { escapeHtml, jsArg } from "../core/format.js?build=80e509788720";
+import { toast } from "../ui/dom.js?build=80e509788720";
+import { once } from "../ui/once.js?build=80e509788720";
+import { USERS } from "../auth/users.js?build=80e509788720";
+import { clearWrongPins, loginWait, noteWrongPin, pinMatches, savePin, usesStartingPin } from "../auth/pins.js?build=80e509788720";
+import { currentUser } from "../auth/session.js?build=80e509788720";
+import { saveSession } from "../auth/session-seal.js?build=80e509788720";
+import { closeUserMenu } from "../auth/user-menu.js?build=80e509788720";
+import { signInToCloud, signOutOfCloud, cloudUser } from "../sync/cloud-account.js?build=80e509788720";
+import { initFirebase } from "../sync/connection.js?build=80e509788720";
 
 let firstPin = null; // { user, done } while someone replaces a starting PIN
 

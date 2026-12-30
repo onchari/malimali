@@ -1,6 +1,6 @@
 // Wishlist status, dates, vendor quotes and footwear sizes.
 
-import { escapeHtml, fmt } from "../core/format.js?build=8a9d7e993974";
+import { escapeHtml, fmt } from "../core/format.js?build=80e509788720";
 
 export function normalizeWishlistStatus(value) {
   const status = String(value || "")

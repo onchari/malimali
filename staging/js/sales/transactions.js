@@ -1,28 +1,28 @@
 // Saves sales, edits, voids and refunds. Stock, the sale and its sync entries
 // are always saved together, and stock is checked inside the same transaction.
 
-import { money, todayDateStr } from "../core/format.js?build=8a9d7e993974";
-import { commit } from "../db/commit.js?build=8a9d7e993974";
-import { dbAll } from "../db/store.js?build=8a9d7e993974";
-import { _syncUuid } from "../db/sync-clock.js?build=8a9d7e993974";
-import { types } from "../inventory/catalog-state.js?build=8a9d7e993974";
+import { money, todayDateStr } from "../core/format.js?build=80e509788720";
+import { commit } from "../db/commit.js?build=80e509788720";
+import { dbAll } from "../db/store.js?build=80e509788720";
+import { _syncUuid } from "../db/sync-clock.js?build=80e509788720";
+import { types } from "../inventory/catalog-state.js?build=80e509788720";
 import {
   _categoryHasActiveChildren,
   isCategoryActive,
-} from "../inventory/category-tree.js?build=8a9d7e993974";
-import { _saleStockMoveId } from "../inventory/stock-ledger.js?build=8a9d7e993974";
-import { _saleBuyPrice, _saleProfit, _saleQuantity } from "./sale-values.js?build=8a9d7e993974";
+} from "../inventory/category-tree.js?build=80e509788720";
+import { _saleStockMoveId } from "../inventory/stock-ledger.js?build=80e509788720";
+import { _saleBuyPrice, _saleProfit, _saleQuantity } from "./sale-values.js?build=80e509788720";
 import {
   _itemNaturalKey,
   stableItemFbId,
   stableSaleFbId,
-} from "../sync/identity.js?build=8a9d7e993974";
-import { purchaseEntry, stockActor } from "../inventory/stock-transactions.js?build=8a9d7e993974";
-import { keepStartingCost } from "../inventory/stock-worth.js?build=8a9d7e993974";
-import { customerStatement } from "../customers/accounts.js?build=8a9d7e993974";
-import { salePayments } from "../customers/balances.js?build=8a9d7e993974";
-import { RECORD_STORE, newRecordId, putRecord } from "../records/store.js?build=8a9d7e993974";
-import { editedAmounts, refundConflict, refundedSoFar, refundPlan, strandedDelivery } from "./sale-amounts.js?build=8a9d7e993974";
+} from "../sync/identity.js?build=80e509788720";
+import { purchaseEntry, stockActor } from "../inventory/stock-transactions.js?build=80e509788720";
+import { keepStartingCost } from "../inventory/stock-worth.js?build=80e509788720";
+import { customerStatement } from "../customers/accounts.js?build=80e509788720";
+import { salePayments } from "../customers/balances.js?build=80e509788720";
+import { RECORD_STORE, newRecordId, putRecord } from "../records/store.js?build=80e509788720";
+import { editedAmounts, refundConflict, refundedSoFar, refundPlan, strandedDelivery } from "./sale-amounts.js?build=80e509788720";
 
 const SALE_STORES = ["items", "shoe_sizes", "stock_moves", "sales", "wishlist", "business_days"];
 /** Stock found on the shelf while selling is recorded as money too. */

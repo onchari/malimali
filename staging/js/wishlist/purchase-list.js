@@ -1,21 +1,21 @@
 // Items planned within a purchase list.
 
-import { escapeHtml, fmt } from "../core/format.js?build=8a9d7e993974";
-import { db } from "../db/connection.js?build=8a9d7e993974";
-import { dbAll, dbGet, dbPut } from "../db/store.js?build=8a9d7e993974";
-import { toast } from "../ui/dom.js?build=8a9d7e993974";
-import { askYesNo } from "../ui/ask.js?build=8a9d7e993974";
-import { requirePermission } from "../auth/access.js?build=8a9d7e993974";
+import { escapeHtml, fmt } from "../core/format.js?build=80e509788720";
+import { db } from "../db/connection.js?build=80e509788720";
+import { dbAll, dbGet, dbPut } from "../db/store.js?build=80e509788720";
+import { toast } from "../ui/dom.js?build=80e509788720";
+import { askYesNo } from "../ui/ask.js?build=80e509788720";
+import { requirePermission } from "../auth/access.js?build=80e509788720";
 import {
   _selectedPurchaseBudgetId,
   setPurchaseProcessing,
   setSelectedPurchaseBudgetId,
-} from "./state.js?build=8a9d7e993974";
-import { wishStatus } from "./wish-model.js?build=8a9d7e993974";
-import { renderWishlistPage } from "./page.js?build=8a9d7e993974";
-import { markWishlistStockedById, startWishlistRestock } from "./restock.js?build=8a9d7e993974";
-import { renderPurchaseBudget } from "./purchase-budget.js?build=8a9d7e993974";
-import { scheduleSync } from "../sync/scheduler.js?build=8a9d7e993974";
+} from "./state.js?build=80e509788720";
+import { wishStatus } from "./wish-model.js?build=80e509788720";
+import { renderWishlistPage } from "./page.js?build=80e509788720";
+import { markWishlistStockedById, startWishlistRestock } from "./restock.js?build=80e509788720";
+import { renderPurchaseBudget } from "./purchase-budget.js?build=80e509788720";
+import { scheduleSync } from "../sync/scheduler.js?build=80e509788720";
 
 export async function getActivePurchaseBudget() {
   if (!db || !db.objectStoreNames.contains("purchase_budgets")) return null;

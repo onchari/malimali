@@ -1,31 +1,31 @@
 // The active business day: load, open, close and lock.
 
-import { requirePermission } from "../auth/access.js?build=8a9d7e993974";
-import { once } from "../ui/once.js?build=8a9d7e993974";
+import { requirePermission } from "../auth/access.js?build=80e509788720";
+import { once } from "../ui/once.js?build=80e509788720";
 import {
   fmt,
   fmtFullDate,
   fmtTime,
   todayDateStr,
   money,
-} from "../core/format.js?build=8a9d7e993974";
-import { dbAdd, dbAll, dbGet, dbPut } from "../db/store.js?build=8a9d7e993974";
-import { toast } from "../ui/dom.js?build=8a9d7e993974";
-import { _historySaleDate } from "../sales/history-range.js?build=8a9d7e993974";
-import { businessLedgerStockPurchaseSummary, businessLedgerStockRetailValue } from "../finance/ledger-model.js?build=8a9d7e993974";
-import { loadBooks } from "../finance/books.js?build=8a9d7e993974";
-import { commit } from "../db/commit.js?build=8a9d7e993974";
-import { renderDashboard } from "../reports/dashboard.js?build=8a9d7e993974";
+} from "../core/format.js?build=80e509788720";
+import { dbAdd, dbAll, dbGet, dbPut } from "../db/store.js?build=80e509788720";
+import { toast } from "../ui/dom.js?build=80e509788720";
+import { _historySaleDate } from "../sales/history-range.js?build=80e509788720";
+import { businessLedgerStockPurchaseSummary, businessLedgerStockRetailValue } from "../finance/ledger-model.js?build=80e509788720";
+import { loadBooks } from "../finance/books.js?build=80e509788720";
+import { commit } from "../db/commit.js?build=80e509788720";
+import { renderDashboard } from "../reports/dashboard.js?build=80e509788720";
 import {
   _businessDaySalesTotals,
   _unknownSalesLabel,
   _profitLabel,
-} from "./day-totals.js?build=8a9d7e993974";
-import { updateDayBanner, updateDayLiveStats } from "./day-view.js?build=8a9d7e993974";
-import { renderDaySessionsList } from "./past-sessions.js?build=8a9d7e993974";
-import { closeMoneyForms, dayProfitText, renderDayState, sinceClosingCount } from "./reconciliation.js?build=8a9d7e993974";
-import { showUnfinished } from "./close-checks.js?build=8a9d7e993974";
-import { countSales } from "../sales/sale-values.js?build=8a9d7e993974";
+} from "./day-totals.js?build=80e509788720";
+import { updateDayBanner, updateDayLiveStats } from "./day-view.js?build=80e509788720";
+import { renderDaySessionsList } from "./past-sessions.js?build=80e509788720";
+import { closeMoneyForms, dayProfitText, renderDayState, sinceClosingCount } from "./reconciliation.js?build=80e509788720";
+import { showUnfinished } from "./close-checks.js?build=80e509788720";
+import { countSales } from "../sales/sale-values.js?build=80e509788720";
 
 // Firebase sync engine is provided by Sync_Core_plugin/src/sync-engine.js.
 

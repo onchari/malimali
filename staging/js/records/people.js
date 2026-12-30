@@ -1,20 +1,20 @@
 // The full customer list and staff accounts.
 
-import { escapeHtml, jsArg, phoneNumber } from "../core/format.js?build=8a9d7e993974";
-import { commit } from "../db/commit.js?build=8a9d7e993974";
-import { dbAll } from "../db/store.js?build=8a9d7e993974";
-import { toast } from "../ui/dom.js?build=8a9d7e993974";
-import { renderDataTable, tableDate } from "../ui/data-table.js?build=8a9d7e993974";
-import { showFormSheet } from "../ui/form-sheet.js?build=8a9d7e993974";
-import { requirePermission } from "../auth/access.js?build=8a9d7e993974";
-import { currentUser } from "../auth/session.js?build=8a9d7e993974";
-import { USERS } from "../auth/users.js?build=8a9d7e993974";
-import { ROLE_NAMES, loadStaff, saveStaff } from "../auth/staff-accounts.js?build=8a9d7e993974";
-import { savePin, usesStartingPin } from "../auth/pins.js?build=8a9d7e993974";
-import { loadCustomers, saveCustomer } from "../customers/accounts.js?build=8a9d7e993974";
-import { renderCustomers } from "../customers/page.js?build=8a9d7e993974";
-import { statusBadge } from "./purchases.js?build=8a9d7e993974";
-import { showModule } from "./pages.js?build=8a9d7e993974";
+import { escapeHtml, jsArg, phoneNumber } from "../core/format.js?build=80e509788720";
+import { commit } from "../db/commit.js?build=80e509788720";
+import { dbAll } from "../db/store.js?build=80e509788720";
+import { toast } from "../ui/dom.js?build=80e509788720";
+import { renderDataTable, tableDate } from "../ui/data-table.js?build=80e509788720";
+import { showFormSheet } from "../ui/form-sheet.js?build=80e509788720";
+import { requirePermission } from "../auth/access.js?build=80e509788720";
+import { currentUser } from "../auth/session.js?build=80e509788720";
+import { USERS } from "../auth/users.js?build=80e509788720";
+import { ROLE_NAMES, loadStaff, saveStaff } from "../auth/staff-accounts.js?build=80e509788720";
+import { savePin, usesStartingPin } from "../auth/pins.js?build=80e509788720";
+import { loadCustomers, saveCustomer } from "../customers/accounts.js?build=80e509788720";
+import { renderCustomers } from "../customers/page.js?build=80e509788720";
+import { statusBadge } from "./purchases.js?build=80e509788720";
+import { showModule } from "./pages.js?build=80e509788720";
 
 export async function renderCustomerList(box) {
   const customers = await loadCustomers();

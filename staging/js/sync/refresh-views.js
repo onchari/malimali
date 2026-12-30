@@ -1,22 +1,22 @@
 // Refreshes screens after remote changes.
 
-import { currentUser } from "../auth/session.js?build=8a9d7e993974";
-import { updateHeader } from "../ui/refresh.js?build=8a9d7e993974";
+import { currentUser } from "../auth/session.js?build=80e509788720";
+import { updateHeader } from "../ui/refresh.js?build=80e509788720";
 import {
   allItems,
   setAllItems,
   activeItems,
-} from "../inventory/catalog-state.js?build=8a9d7e993974";
-import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=8a9d7e993974";
-import { _activeInventoryTab } from "../inventory/navigation.js?build=8a9d7e993974";
-import { renderList } from "../inventory/stock-list.js?build=8a9d7e993974";
-import { renderStockMonitor } from "../inventory/stock-monitor.js?build=8a9d7e993974";
-import { renderWishlistPage } from "../wishlist/page.js?build=8a9d7e993974";
-import { refreshSalesViews } from "../sales/sell-page.js?build=8a9d7e993974";
-import { renderDashboard } from "../reports/dashboard.js?build=8a9d7e993974";
-import { renderDaySessionsList } from "../day/past-sessions.js?build=8a9d7e993974";
-import { renderDayState } from "../day/reconciliation.js?build=8a9d7e993974";
-import { updateSyncDot } from "./status.js?build=8a9d7e993974";
+} from "../inventory/catalog-state.js?build=80e509788720";
+import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=80e509788720";
+import { _activeInventoryTab } from "../inventory/navigation.js?build=80e509788720";
+import { renderList } from "../inventory/stock-list.js?build=80e509788720";
+import { renderStockMonitor } from "../inventory/stock-monitor.js?build=80e509788720";
+import { renderWishlistPage } from "../wishlist/page.js?build=80e509788720";
+import { refreshSalesViews } from "../sales/sell-page.js?build=80e509788720";
+import { renderDashboard } from "../reports/dashboard.js?build=80e509788720";
+import { renderDaySessionsList } from "../day/past-sessions.js?build=80e509788720";
+import { renderDayState } from "../day/reconciliation.js?build=80e509788720";
+import { updateSyncDot } from "./status.js?build=80e509788720";
 
 // Debounce timer — prevents rapid-fire re-renders from multiple listener events
 let _refreshTimer = null;

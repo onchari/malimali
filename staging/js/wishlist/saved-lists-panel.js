@@ -1,7 +1,7 @@
 // Saved list panel and adding items to lists.
 
-import { escapeHtml, fmtN, jsArg } from "../core/format.js?build=8a9d7e993974";
-import { toast } from "../ui/dom.js?build=8a9d7e993974";
+import { escapeHtml, fmtN, jsArg } from "../core/format.js?build=80e509788720";
+import { toast } from "../ui/dom.js?build=80e509788720";
 import {
   _activeWishlistSavedList,
   _selectedSavedWishlistListId,
@@ -11,15 +11,15 @@ import {
   setActiveWishlistSection,
   setActiveWishlistView,
   setWishlistAddToSavedListId,
-} from "./state.js?build=8a9d7e993974";
-import { wishStatus } from "./wish-model.js?build=8a9d7e993974";
+} from "./state.js?build=80e509788720";
+import { wishStatus } from "./wish-model.js?build=80e509788720";
 import {
   getSavedWishlistLists,
   getWishlistListMetrics,
   moveWishlistItemsToSavedList,
-} from "./saved-lists.js?build=8a9d7e993974";
-import { getSelectedWishlistIds } from "./selection.js?build=8a9d7e993974";
-import { renderWishlistPage } from "./page.js?build=8a9d7e993974";
+} from "./saved-lists.js?build=80e509788720";
+import { getSelectedWishlistIds } from "./selection.js?build=80e509788720";
+import { renderWishlistPage } from "./page.js?build=80e509788720";
 
 export function renderSavedWishlistListsPanel(savedLists, allWishes) {
   const wishesById = new Map(allWishes.map((wish) => [wish.id, wish]));

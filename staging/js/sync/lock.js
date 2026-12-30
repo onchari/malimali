@@ -1,13 +1,13 @@
 // Stops two tabs from syncing at once.
 
-import { db } from "../db/connection.js?build=8a9d7e993974";
-import { _syncUuid } from "../db/sync-clock.js?build=8a9d7e993974";
+import { db } from "../db/connection.js?build=80e509788720";
+import { _syncUuid } from "../db/sync-clock.js?build=80e509788720";
 import {
   _syncLeaseOwner,
   _syncLock,
   setSyncLeaseOwner,
   setSyncLock,
-} from "./state.js?build=8a9d7e993974";
+} from "./state.js?build=80e509788720";
 
 export async function _withSyncLock(fn) {
   const run = async () => {

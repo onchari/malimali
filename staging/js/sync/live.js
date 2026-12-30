@@ -4,30 +4,30 @@
 // at the saved cursor, so it also delivers whatever changed while the app was
 // closed, and moves the cursor on, so nothing is downloaded twice.
 
-import { SYNC_PULL_ORDER, SYNC_SERVER_FIELD, _syncState, fbDb, fbReady, setLastSyncError, setSyncState } from "./state.js?build=8a9d7e993974";
-import { getFirebaseEnv } from "../core/app-environment.js?build=8a9d7e993974";
-import { db } from "../db/connection.js?build=8a9d7e993974";
-import { _getCursor, _getServerStart, _hasServerCursor, _legacySinceQuery, _setCursor, _syncSinceQuery, _tsKey } from "./meta.js?build=8a9d7e993974";
-import { _finishSyncLog, _startSyncLog } from "./log.js?build=8a9d7e993974";
-import { _withSyncLock } from "./lock.js?build=8a9d7e993974";
-import { _localDelete, _withPullIndex } from "./pull-index.js?build=8a9d7e993974";
+import { SYNC_PULL_ORDER, SYNC_SERVER_FIELD, _syncState, fbDb, fbReady, setLastSyncError, setSyncState } from "./state.js?build=80e509788720";
+import { getFirebaseEnv } from "../core/app-environment.js?build=80e509788720";
+import { db } from "../db/connection.js?build=80e509788720";
+import { _getCursor, _getServerStart, _hasServerCursor, _legacySinceQuery, _setCursor, _syncSinceQuery, _tsKey } from "./meta.js?build=80e509788720";
+import { _finishSyncLog, _startSyncLog } from "./log.js?build=80e509788720";
+import { _withSyncLock } from "./lock.js?build=80e509788720";
+import { _localDelete, _withPullIndex } from "./pull-index.js?build=80e509788720";
 import {
   _findLocalByFbId,
   _hasPendingSync,
   _recomputeRemoteStockMoveQty,
   _retryFailedDownloads,
   _retryUnresolvedReferences,
-} from "./apply-remote.js?build=8a9d7e993974";
-import { _remoteStockQtyReference } from "./identity.js?build=8a9d7e993974";
-import { _deduplicateItemsUnlocked } from "./deduplicate.js?build=8a9d7e993974";
-import { mergeDuplicateFootwear } from "../inventory/stock-ledger-migration.js?build=8a9d7e993974";
-import { applySharedSettings } from "../settings/shared-settings.js?build=8a9d7e993974";
-import { refreshDayTab } from "../day/business-day.js?build=8a9d7e993974";
-import { _refreshAllViews } from "./refresh-views.js?build=8a9d7e993974";
-import { _consumeCloudClearRemoval } from "./recovery.js?build=8a9d7e993974";
-import { _saveDownloaded, pullFromFirebase, safetyCheckDue } from "./pull.js?build=8a9d7e993974";
-import { cloudLimitUntil, noteCloudUse, pauseIfOverLimit } from "./usage.js?build=8a9d7e993974";
-import { setFbStatus, updateSyncDot } from "./status.js?build=8a9d7e993974";
+} from "./apply-remote.js?build=80e509788720";
+import { _remoteStockQtyReference } from "./identity.js?build=80e509788720";
+import { _deduplicateItemsUnlocked } from "./deduplicate.js?build=80e509788720";
+import { mergeDuplicateFootwear } from "../inventory/stock-ledger-migration.js?build=80e509788720";
+import { applySharedSettings } from "../settings/shared-settings.js?build=80e509788720";
+import { refreshDayTab } from "../day/business-day.js?build=80e509788720";
+import { _refreshAllViews } from "./refresh-views.js?build=80e509788720";
+import { _consumeCloudClearRemoval } from "./recovery.js?build=80e509788720";
+import { _saveDownloaded, pullFromFirebase, safetyCheckDue } from "./pull.js?build=80e509788720";
+import { cloudLimitUntil, noteCloudUse, pauseIfOverLimit } from "./usage.js?build=80e509788720";
+import { setFbStatus, updateSyncDot } from "./status.js?build=80e509788720";
 
 const FIRST_ANSWER = 15000;
 const RETRY_FIRST = 5000;

@@ -1,11 +1,11 @@
 // Sync diagnostics.
 
-import { dbAll } from "../db/store.js?build=8a9d7e993974";
-import { fbDb, fbReady } from "./state.js?build=8a9d7e993974";
-import { fbCol, fbColName, getFirebaseEnvConfig } from "./environment.js?build=8a9d7e993974";
-import { forcePushToFirebase } from "./push.js?build=8a9d7e993974";
-import { pullFromFirebase } from "./pull.js?build=8a9d7e993974";
-import { initFirebase, waitForFbImports } from "./connection.js?build=8a9d7e993974";
+import { dbAll } from "../db/store.js?build=80e509788720";
+import { fbDb, fbReady } from "./state.js?build=80e509788720";
+import { fbCol, fbColName, getFirebaseEnvConfig } from "./environment.js?build=80e509788720";
+import { forcePushToFirebase } from "./push.js?build=80e509788720";
+import { pullFromFirebase } from "./pull.js?build=80e509788720";
+import { initFirebase, waitForFbImports } from "./connection.js?build=80e509788720";
 
 export async function runSyncDebug() {
   const log = document.getElementById("debug-log");

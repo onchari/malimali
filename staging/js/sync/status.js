@@ -1,7 +1,7 @@
 // Connection status shown in the app.
 
-import { db } from "../db/connection.js?build=8a9d7e993974";
-import { dbAll } from "../db/store.js?build=8a9d7e993974";
+import { db } from "../db/connection.js?build=80e509788720";
+import { dbAll } from "../db/store.js?build=80e509788720";
 import {
   _lastSyncError,
   _pushFailCount,
@@ -11,17 +11,17 @@ import {
   fbDb,
   fbReady,
   setLastSyncError,
-} from "./state.js?build=8a9d7e993974";
-import { getFirebaseEnv } from "../core/app-environment.js?build=8a9d7e993974";
-import { FIREBASE_ENVIRONMENTS, hasCloud } from "./environment.js?build=8a9d7e993974";
-import { _scheduleClearSyncProgress, _setSyncProgress } from "./progress.js?build=8a9d7e993974";
-import { liveProblem } from "./live.js?build=8a9d7e993974";
-import { _readDeadLetters } from "./dead-letters.js?build=8a9d7e993974";
+} from "./state.js?build=80e509788720";
+import { getFirebaseEnv } from "../core/app-environment.js?build=80e509788720";
+import { FIREBASE_ENVIRONMENTS, hasCloud } from "./environment.js?build=80e509788720";
+import { _scheduleClearSyncProgress, _setSyncProgress } from "./progress.js?build=80e509788720";
+import { liveProblem } from "./live.js?build=80e509788720";
+import { _readDeadLetters } from "./dead-letters.js?build=80e509788720";
 import {
   _lastPluginFirebaseStatus,
   _publishSyncPluginState,
   setLastPluginFirebaseStatus,
-} from "../settings/sync-status.js?build=8a9d7e993974";
+} from "../settings/sync-status.js?build=80e509788720";
 
 // ══════════════════════════════════════════════════════════════════
 // SYNC VERSION SYSTEM

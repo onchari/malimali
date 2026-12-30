@@ -1,11 +1,11 @@
 // Saved lists: create, edit, move items and drag and drop.
 
-import { askYesNo } from "../ui/ask.js?build=8a9d7e993974";
-import { publishSetting } from "../settings/shared-settings.js?build=8a9d7e993974";
-import { db } from "../db/connection.js?build=8a9d7e993974";
-import { dbAll, dbGet, dbPut } from "../db/store.js?build=8a9d7e993974";
-import { toast } from "../ui/dom.js?build=8a9d7e993974";
-import { askText } from "../ui/form-sheet.js?build=8a9d7e993974";
+import { askYesNo } from "../ui/ask.js?build=80e509788720";
+import { publishSetting } from "../settings/shared-settings.js?build=80e509788720";
+import { db } from "../db/connection.js?build=80e509788720";
+import { dbAll, dbGet, dbPut } from "../db/store.js?build=80e509788720";
+import { toast } from "../ui/dom.js?build=80e509788720";
+import { askText } from "../ui/form-sheet.js?build=80e509788720";
 import {
   KEY_WISHLIST_SAVED_LISTS,
   _activeWishlistSavedList,
@@ -14,10 +14,10 @@ import {
   setActiveWishlistSavedList,
   setActiveWishlistView,
   setSelectedSavedWishlistListId,
-} from "./state.js?build=8a9d7e993974";
-import { isWishlistSaleMonitorEntry, wishStatus } from "./wish-model.js?build=8a9d7e993974";
-import { renderWishlistPage } from "./page.js?build=8a9d7e993974";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=8a9d7e993974";
+} from "./state.js?build=80e509788720";
+import { isWishlistSaleMonitorEntry, wishStatus } from "./wish-model.js?build=80e509788720";
+import { renderWishlistPage } from "./page.js?build=80e509788720";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=80e509788720";
 
 /* ===== wishlist.js ===== */
 export function getSavedWishlistLists() {

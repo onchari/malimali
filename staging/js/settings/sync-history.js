@@ -1,10 +1,10 @@
 // Sync history table.
 
-import { askYesNo } from "../ui/ask.js?build=8a9d7e993974";
-import { fmtN } from "../core/format.js?build=8a9d7e993974";
-import { dbAll, dbDelete } from "../db/store.js?build=8a9d7e993974";
-import { toast } from "../ui/dom.js?build=8a9d7e993974";
-import { _activeSettingsTab } from "./tabs.js?build=8a9d7e993974";
+import { askYesNo } from "../ui/ask.js?build=80e509788720";
+import { fmtN } from "../core/format.js?build=80e509788720";
+import { dbAll, dbDelete } from "../db/store.js?build=80e509788720";
+import { toast } from "../ui/dom.js?build=80e509788720";
+import { _activeSettingsTab } from "./tabs.js?build=80e509788720";
 
 function _formatSyncHistoryTime(value) {
   const date = new Date(value);

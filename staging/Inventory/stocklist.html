@@ -41,7 +41,17 @@
         >Search by name, code, type, size</div>
       </div>
 
-      <div class="chips" data-stocklist-chips></div>
+      <div class="stocklist-toolbar">
+        <div class="chips" data-stocklist-chips></div>
+        <div class="stocklist-view-toggle" role="group" aria-label="Item view">
+          <button type="button" data-stocklist-view="list" data-click="setStockListView(this, 'list')" aria-pressed="false">
+            <i class="fa-solid fa-list" aria-hidden="true"></i> List
+          </button>
+          <button type="button" data-stocklist-view="cards" data-click="setStockListView(this, 'cards')" aria-pressed="false">
+            <i class="fa-solid fa-grip" aria-hidden="true"></i> Cards
+          </button>
+        </div>
+      </div>
     </div>
 
     <div data-stocklist-items></div>

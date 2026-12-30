@@ -2,20 +2,20 @@
 // discounts above the limit of the seller's role. A manager approves with
 // their own PIN on the seller's phone, also without internet.
 
-import { askYesNo } from "../ui/ask.js?build=8a9d7e993974";
-import { escapeHtml, fmt, money, todayDateStr } from "../core/format.js?build=8a9d7e993974";
-import { dbGet } from "../db/store.js?build=8a9d7e993974";
-import { toast } from "../ui/dom.js?build=8a9d7e993974";
-import { showFormSheet } from "../ui/form-sheet.js?build=8a9d7e993974";
-import { can } from "../auth/access.js?build=8a9d7e993974";
-import { currentUser } from "../auth/session.js?build=8a9d7e993974";
-import { USERS } from "../auth/users.js?build=8a9d7e993974";
-import { loadStaff } from "../auth/staff-accounts.js?build=8a9d7e993974";
-import { clearWrongPins, loginWait, noteWrongPin, pinMatches, usesStartingPin } from "../auth/pins.js?build=8a9d7e993974";
-import { loadCustomers } from "../customers/accounts.js?build=8a9d7e993974";
-import { tableDate } from "../ui/data-table.js?build=8a9d7e993974";
-import { getRecord } from "../records/store.js?build=8a9d7e993974";
-import { _saleBuyPrice, _saleUnitPrice } from "./sale-values.js?build=8a9d7e993974";
+import { askYesNo } from "../ui/ask.js?build=80e509788720";
+import { escapeHtml, fmt, money, todayDateStr } from "../core/format.js?build=80e509788720";
+import { dbGet } from "../db/store.js?build=80e509788720";
+import { toast } from "../ui/dom.js?build=80e509788720";
+import { showFormSheet } from "../ui/form-sheet.js?build=80e509788720";
+import { can } from "../auth/access.js?build=80e509788720";
+import { currentUser } from "../auth/session.js?build=80e509788720";
+import { USERS } from "../auth/users.js?build=80e509788720";
+import { loadStaff } from "../auth/staff-accounts.js?build=80e509788720";
+import { clearWrongPins, loginWait, noteWrongPin, pinMatches, usesStartingPin } from "../auth/pins.js?build=80e509788720";
+import { loadCustomers } from "../customers/accounts.js?build=80e509788720";
+import { tableDate } from "../ui/data-table.js?build=80e509788720";
+import { getRecord } from "../records/store.js?build=80e509788720";
+import { _saleBuyPrice, _saleUnitPrice } from "./sale-values.js?build=80e509788720";
 
 export const LIMITS_ID = "rec:limits:discount";
 

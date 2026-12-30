@@ -1,16 +1,16 @@
 // Sales history table, sorting and totals.
 
-import { amountText, escapeHtml } from "../core/format.js?build=8a9d7e993974";
-import { allItems } from "../inventory/catalog-state.js?build=8a9d7e993974";
+import { amountText, escapeHtml } from "../core/format.js?build=80e509788720";
+import { allItems } from "../inventory/catalog-state.js?build=80e509788720";
 import {
   _saleBuyPrice,
   _saleQuantity,
   _saleUnitPrice,
   _saleProfit,
   countSales,
-} from "./sale-values.js?build=8a9d7e993974";
-import { _histCountLabel, _histPartialTotal } from "./history-range.js?build=8a9d7e993974";
-import { renderHistoryPage } from "./history-page.js?build=8a9d7e993974";
+} from "./sale-values.js?build=80e509788720";
+import { _histCountLabel, _histPartialTotal } from "./history-range.js?build=80e509788720";
+import { renderHistoryPage } from "./history-page.js?build=80e509788720";
 
 // Money formatted for a table cell (no currency prefix - shown once in the header instead)
 export function _fmtNum(n) {

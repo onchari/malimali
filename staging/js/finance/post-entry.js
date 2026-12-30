@@ -1,10 +1,10 @@
 // Builds money records for screens other than the ledger form, with the same
 // accounting rules.
 
-import { money, todayDateStr } from "../core/format.js?build=8a9d7e993974";
-import { currentUser } from "../auth/session.js?build=8a9d7e993974";
-import { BUSINESS_LEDGER_LABELS } from "./ledger-config.js?build=8a9d7e993974";
-import { businessLedgerEffects } from "./ledger-model.js?build=8a9d7e993974";
+import { money, todayDateStr } from "../core/format.js?build=80e509788720";
+import { currentUser } from "../auth/session.js?build=80e509788720";
+import { BUSINESS_LEDGER_LABELS } from "./ledger-config.js?build=80e509788720";
+import { businessLedgerEffects } from "./ledger-model.js?build=80e509788720";
 
 /** One ledger entry, ready for t.add("finances", entry). */
 export function moneyEntry(ledgerType, { amount, account = "cash", description, date = todayDateStr(), ...extra }) {
