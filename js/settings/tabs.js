@@ -1,5 +1,6 @@
 // Settings tabs.
 
+import { APP_VERSION } from "../core/config.js";
 import { renderArchived } from "./stock-tools.js";
 import { renderStaff } from "./staff.js";
 import { renderErrorLog } from "../app/error-log.js";
@@ -60,6 +61,8 @@ window.showSettingsTab = showSettingsTab;
 window.handleSettingsTabKey = handleSettingsTabKey;
 
 export function tidySettingsPage() {
+  const appVersion = document.getElementById("app-version");
+  if (appVersion) appVersion.textContent = APP_VERSION;
   updateFirebaseEnvUI();
   updateUpgradeStepUI(
     document.getElementById("update-state-available")?.style.display !== "none"

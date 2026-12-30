@@ -38,6 +38,7 @@ function extractFunction(source, name) {
 function createSettingsContext() {
   const tabs = ["general", "stock", "plugins"];
   const elements = new Map();
+  elements.set("app-version", { textContent: "" });
   for (const name of tabs) {
     elements.set(`settings-tab-${name}`, {
       attributes: {},
@@ -53,6 +54,7 @@ function createSettingsContext() {
 
   const context = vm.createContext({
     SETTINGS_TABS: tabs,
+    APP_VERSION: "2.6.0",
     _activeSettingsTab: "general",
     document: { getElementById: (id) => elements.get(id) || null },
     renderSyncOverview() {},
@@ -62,6 +64,8 @@ function createSettingsContext() {
     updateSyncDot() {
       context.syncDotUpdates += 1;
     },
+    updateFirebaseEnvUI() {},
+    updateUpgradeStepUI() {},
     pluginRenders: 0,
     syncDotUpdates: 0,
   });
@@ -71,6 +75,10 @@ function createSettingsContext() {
   );
   vm.runInContext(
     extractFunction(appSource, "handleSettingsTabKey"),
+    context,
+  );
+  vm.runInContext(
+    extractFunction(appSource, "tidySettingsPage"),
     context,
   );
   return { context, elements };
@@ -94,6 +102,14 @@ test("settings tabs select the matching panel and expose the selected tab", () =
   assert.equal(elements.get("settings-panel-plugins").hidden, false);
   assert.equal(context.pluginRenders, 1);
   assert.equal(context.syncDotUpdates, 1);
+});
+
+test("settings About shows the current app version", () => {
+  const { context, elements } = createSettingsContext();
+
+  context.tidySettingsPage();
+
+  assert.equal(elements.get("app-version").textContent, "2.6.0");
 });
 
 test("settings tab arrow keys cycle through General, Stock, and Sync & Plugins", () => {
