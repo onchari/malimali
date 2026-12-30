@@ -106,6 +106,21 @@ const steps = {
     await pause();
     assert.equal(await isOpen("receipt-sheet"), false);
   },
+  async "history totals omit item count and align figures"() {
+    await inApp(() => showPage("history"));
+    await page.locator("#hist-period-filter").selectOption("all");
+    const totalRow = page.locator(".hist-days-total-row");
+    await totalRow.waitFor();
+    const cells = totalRow.locator("td");
+    assert.equal((await cells.nth(2).innerText()).trim(), "");
+    assert.doesNotMatch(await totalRow.innerText(), /\bitems sold\b/i);
+    for (const index of [1, 3, 4, 5]) {
+      assert.equal(
+        await cells.nth(index).evaluate((cell) => getComputedStyle(cell).textAlign),
+        "right",
+      );
+    }
+  },
   async "New stock uses cash by default without asking for its source"() {
     await inApp(() => {
       showPage("inventory");

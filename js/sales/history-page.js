@@ -115,11 +115,11 @@ function periodTotalsRow(periodTotals) {
   const periodProfit = _histPartialTotal(_fmtNum(periodTotals.profit), periodTotals.unknownProfit);
   return `<tr class="hist-totals-top hist-days-total-row">
       <td><strong class="hist-total-label">Totals</strong></td>
-      <td>${fmtN(periodTotals.transactions)}</td>
-      <td><span class="hist-total-meta">${fmtN(periodTotals.qty)} items sold</span></td>
-      <td class="cost-only">${periodCost}</td>
-      <td>${_fmtNum(periodTotals.sale)}</td>
-      <td class="cost-only ${periodTotals.unknownProfit ? "" : periodTotals.profit >= 0 ? "hp-pos" : "hp-neg"}">${periodProfit}</td>
+      <td class="hdt-num">${fmtN(periodTotals.transactions)}</td>
+      <td class="hdt-num"></td>
+      <td class="hdt-num cost-only">${periodCost}</td>
+      <td class="hdt-num">${_fmtNum(periodTotals.sale)}</td>
+      <td class="hdt-num cost-only ${periodTotals.unknownProfit ? "" : periodTotals.profit >= 0 ? "hp-pos" : "hp-neg"}">${periodProfit}</td>
       <td></td>
     </tr>`;
 }
