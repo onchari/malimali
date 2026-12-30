@@ -1,21 +1,21 @@
 // Shop expenses with their categories. They are ledger entries, so Finances and
 // every balance already include them.
 
-import { escapeHtml, todayDateStr } from "../core/format.js?build=3d98d81207b7";
-import { commit } from "../db/commit.js?build=3d98d81207b7";
-import { dbAll } from "../db/store.js?build=3d98d81207b7";
-import { toast } from "../ui/dom.js?build=3d98d81207b7";
-import { refreshUI } from "../ui/refresh.js?build=3d98d81207b7";
-import { renderDataTable } from "../ui/data-table.js?build=3d98d81207b7";
-import { showFormSheet } from "../ui/form-sheet.js?build=3d98d81207b7";
-import { requirePermission } from "../auth/access.js?build=3d98d81207b7";
-import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_LABELS, EXPENSE_TYPES } from "../finance/ledger-config.js?build=3d98d81207b7";
-import { isLedgerEntryReversed } from "../finance/ledger-model.js?build=3d98d81207b7";
-import { agreeDate, enoughMoney } from "../finance/ask-money.js?build=3d98d81207b7";
-import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js?build=3d98d81207b7";
-import { listRecords } from "./store.js?build=3d98d81207b7";
-import { statusBadge } from "./purchases.js?build=3d98d81207b7";
-import { showModule } from "./pages.js?build=3d98d81207b7";
+import { escapeHtml, todayDateStr } from "../core/format.js?build=39bb78c9011d";
+import { commit } from "../db/commit.js?build=39bb78c9011d";
+import { dbAll } from "../db/store.js?build=39bb78c9011d";
+import { toast } from "../ui/dom.js?build=39bb78c9011d";
+import { refreshUI } from "../ui/refresh.js?build=39bb78c9011d";
+import { renderDataTable } from "../ui/data-table.js?build=39bb78c9011d";
+import { showFormSheet } from "../ui/form-sheet.js?build=39bb78c9011d";
+import { requirePermission } from "../auth/access.js?build=39bb78c9011d";
+import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_LABELS, EXPENSE_TYPES } from "../finance/ledger-config.js?build=39bb78c9011d";
+import { isLedgerEntryReversed } from "../finance/ledger-model.js?build=39bb78c9011d";
+import { agreeDate, enoughMoney } from "../finance/ask-money.js?build=39bb78c9011d";
+import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js?build=39bb78c9011d";
+import { listRecords } from "./store.js?build=39bb78c9011d";
+import { statusBadge } from "./purchases.js?build=39bb78c9011d";
+import { showModule } from "./pages.js?build=39bb78c9011d";
 
 export async function loadExpenses() {
   const finances = await dbAll("finances");

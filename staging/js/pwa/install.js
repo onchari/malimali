@@ -1,8 +1,8 @@
 // Add-to-home-screen banner.
 
-import { toast } from "../ui/dom.js?build=3d98d81207b7";
-import { _skipServiceWorkerOnLocal } from "./service-worker.js?build=3d98d81207b7";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=3d98d81207b7";
+import { toast } from "../ui/dom.js?build=39bb78c9011d";
+import { _skipServiceWorkerOnLocal } from "./service-worker.js?build=39bb78c9011d";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=39bb78c9011d";
 
 let deferredInstallPrompt = null;
 

@@ -1,28 +1,28 @@
 // Imports items from a photo of a handwritten stock list.
 
-import { requirePermission } from "../auth/access.js?build=3d98d81207b7";
-import { once } from "../ui/once.js?build=3d98d81207b7";
+import { requirePermission } from "../auth/access.js?build=39bb78c9011d";
+import { once } from "../ui/once.js?build=39bb78c9011d";
 import {
   createItem,
   receiveStock,
-} from "../inventory/stock-transactions.js?build=3d98d81207b7";
-import { agreeToImport } from "../inventory/stock-questions.js?build=3d98d81207b7";
-import { escapeHtml, money, sanitiseCode } from "../core/format.js?build=3d98d81207b7";
-import { toast } from "../ui/dom.js?build=3d98d81207b7";
-import { updateHeader } from "../ui/refresh.js?build=3d98d81207b7";
+} from "../inventory/stock-transactions.js?build=39bb78c9011d";
+import { agreeToImport } from "../inventory/stock-questions.js?build=39bb78c9011d";
+import { escapeHtml, money, sanitiseCode } from "../core/format.js?build=39bb78c9011d";
+import { toast } from "../ui/dom.js?build=39bb78c9011d";
+import { updateHeader } from "../ui/refresh.js?build=39bb78c9011d";
 import {
   allItems,
   setAllItems,
   types,
   activeItems,
-} from "../inventory/catalog-state.js?build=3d98d81207b7";
-import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=3d98d81207b7";
-import { getGeminiKey } from "../inventory/ai-assistant.js?build=3d98d81207b7";
-import { askGemini } from "../inventory/gemini.js?build=3d98d81207b7";
-import { renderList } from "../inventory/stock-list.js?build=3d98d81207b7";
-import { markWishlistStockedForItem } from "./restock.js?build=3d98d81207b7";
-import { renderDashboard } from "../reports/dashboard.js?build=3d98d81207b7";
-import { scheduleSync } from "../sync/scheduler.js?build=3d98d81207b7";
+} from "../inventory/catalog-state.js?build=39bb78c9011d";
+import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=39bb78c9011d";
+import { getGeminiKey } from "../inventory/ai-assistant.js?build=39bb78c9011d";
+import { askGemini } from "../inventory/gemini.js?build=39bb78c9011d";
+import { renderList } from "../inventory/stock-list.js?build=39bb78c9011d";
+import { markWishlistStockedForItem } from "./restock.js?build=39bb78c9011d";
+import { renderDashboard } from "../reports/dashboard.js?build=39bb78c9011d";
+import { scheduleSync } from "../sync/scheduler.js?build=39bb78c9011d";
 
 // Open a dedicated size detail sheet from the stock list
 

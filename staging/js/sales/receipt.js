@@ -1,13 +1,13 @@
 // Shows, prints and shares a sale receipt.
 
-import { escapeHtml, fmt, money } from "../core/format.js?build=3d98d81207b7";
-import { dbAll, dbGet } from "../db/store.js?build=3d98d81207b7";
-import { salePayments } from "../customers/balances.js?build=3d98d81207b7";
-import { PAYMENT_METHODS } from "./payment-fields.js?build=3d98d81207b7";
-import { _saleQuantity, receiptNumber } from "./sale-values.js?build=3d98d81207b7";
-import { tableDate } from "../ui/data-table.js?build=3d98d81207b7";
-import { businessDetails, taxInside } from "../settings/business.js?build=3d98d81207b7";
-import { USERS } from "../auth/users.js?build=3d98d81207b7";
+import { escapeHtml, fmt, money } from "../core/format.js?build=39bb78c9011d";
+import { dbAll, dbGet } from "../db/store.js?build=39bb78c9011d";
+import { salePayments } from "../customers/balances.js?build=39bb78c9011d";
+import { PAYMENT_METHODS } from "./payment-fields.js?build=39bb78c9011d";
+import { _saleQuantity, receiptNumber } from "./sale-values.js?build=39bb78c9011d";
+import { tableDate } from "../ui/data-table.js?build=39bb78c9011d";
+import { businessDetails, taxInside } from "../settings/business.js?build=39bb78c9011d";
+import { USERS } from "../auth/users.js?build=39bb78c9011d";
 
 /** Where to pay, when the shop has filled it in. */
 export function payHereLine(shop = businessDetails()) {

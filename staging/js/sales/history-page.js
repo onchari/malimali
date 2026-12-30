@@ -1,14 +1,14 @@
 // Sales history page and filters.
 
-import { escapeHtml, fmtN, todayDateStr } from "../core/format.js?build=3d98d81207b7";
-import { dbAll } from "../db/store.js?build=3d98d81207b7";
-import { UI } from "../ui/dom.js?build=3d98d81207b7";
+import { escapeHtml, fmtN, todayDateStr } from "../core/format.js?build=39bb78c9011d";
+import { dbAll } from "../db/store.js?build=39bb78c9011d";
+import { UI } from "../ui/dom.js?build=39bb78c9011d";
 import {
   allItems,
   setAllItems,
   activeItems,
-} from "../inventory/catalog-state.js?build=3d98d81207b7";
-import { _saleQuantity, countSales } from "./sale-values.js?build=3d98d81207b7";
+} from "../inventory/catalog-state.js?build=39bb78c9011d";
+import { _saleQuantity, countSales } from "./sale-values.js?build=39bb78c9011d";
 import {
   _captureHistoryState,
   _histFocusedDate,
@@ -22,20 +22,20 @@ import {
   setHistNavigationStack,
   setHistRenderGeneration,
   setHistScrollToRestore,
-} from "./history-state.js?build=3d98d81207b7";
+} from "./history-state.js?build=39bb78c9011d";
 import {
   _histUnavailableLabel,
   _historyFilterRange,
   _historySaleDate,
   _saleMatchesHistoryRange,
   _histPartialTotal,
-} from "./history-range.js?build=3d98d81207b7";
+} from "./history-range.js?build=39bb78c9011d";
 import {
   _fmtNum,
   _histSalesTotals,
   _histTable,
   setHistSort,
-} from "./history-table.js?build=3d98d81207b7";
+} from "./history-table.js?build=39bb78c9011d";
 
 /** What earned and sold most in the chosen period. */
 function historyInsights(byDate, unknownProfit) {

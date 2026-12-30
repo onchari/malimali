@@ -1,34 +1,34 @@
 // The add and edit wishlist form.
 
-import { cascadeDeleteRecord, dbAdd, dbGet, dbPut } from "../db/store.js?build=3d98d81207b7";
-import { toast } from "../ui/dom.js?build=3d98d81207b7";
-import { Input, Validate } from "../ui/validation.js?build=3d98d81207b7";
-import { removeWishPhoto } from "../photos/photo-store.js?build=3d98d81207b7";
-import { mountWishTypeCascade } from "../inventory/category-picker.js?build=3d98d81207b7";
+import { cascadeDeleteRecord, dbAdd, dbGet, dbPut } from "../db/store.js?build=39bb78c9011d";
+import { toast } from "../ui/dom.js?build=39bb78c9011d";
+import { Input, Validate } from "../ui/validation.js?build=39bb78c9011d";
+import { removeWishPhoto } from "../photos/photo-store.js?build=39bb78c9011d";
+import { mountWishTypeCascade } from "../inventory/category-picker.js?build=39bb78c9011d";
 import {
   renderStockMonitor,
   renderStockMonitorSummary,
-} from "../inventory/stock-monitor.js?build=3d98d81207b7";
+} from "../inventory/stock-monitor.js?build=39bb78c9011d";
 import {
   _editingWishlistId,
   _wishlistAddToSavedListId,
   setActiveWishlistView,
   setEditingWishlistId,
   setWishlistAddToSavedListId,
-} from "./state.js?build=3d98d81207b7";
-import { normalizeWishlistStatus, wishStatus } from "./wish-model.js?build=3d98d81207b7";
+} from "./state.js?build=39bb78c9011d";
+import { normalizeWishlistStatus, wishStatus } from "./wish-model.js?build=39bb78c9011d";
 import {
   assignWishlistItemToSavedList,
   moveWishlistItemsToGeneralList,
-} from "./saved-lists.js?build=3d98d81207b7";
-import { renderWishlistPage, showWishlistSection } from "./page.js?build=3d98d81207b7";
-import { computePurchaseBudget } from "./purchase-budget.js?build=3d98d81207b7";
+} from "./saved-lists.js?build=39bb78c9011d";
+import { renderWishlistPage, showWishlistSection } from "./page.js?build=39bb78c9011d";
+import { computePurchaseBudget } from "./purchase-budget.js?build=39bb78c9011d";
 import {
   renderWishlistSupplierOptions,
   renderWishlistUnitOptions,
-} from "./suppliers.js?build=3d98d81207b7";
-import { scheduleSync } from "../sync/scheduler.js?build=3d98d81207b7";
-import { currentUser } from "../auth/session.js?build=3d98d81207b7";
+} from "./suppliers.js?build=39bb78c9011d";
+import { scheduleSync } from "../sync/scheduler.js?build=39bb78c9011d";
+import { currentUser } from "../auth/session.js?build=39bb78c9011d";
 
 function setWishCurrentStep(stepName, shouldFocus) {
   document.querySelectorAll(".wish-question-step").forEach((step) => {

@@ -6,26 +6,26 @@
 // phone. What is short or over is never saved: the books work it out from the
 // counts, so it stays right when another phone's sales arrive later.
 
-import { askYesNo } from "../ui/ask.js?build=3d98d81207b7";
-import { requirePermission } from "../auth/access.js?build=3d98d81207b7";
-import { escapeHtml, fmt, fmtFullDate, fmtN, fmtTime, money, todayDateStr } from "../core/format.js?build=3d98d81207b7";
-import { commit } from "../db/commit.js?build=3d98d81207b7";
-import { once } from "../ui/once.js?build=3d98d81207b7";
-import { toast } from "../ui/dom.js?build=3d98d81207b7";
-import { showFormSheet } from "../ui/form-sheet.js?build=3d98d81207b7";
-import { Input, Validate } from "../ui/validation.js?build=3d98d81207b7";
-import { managerAgrees, moneyLimits } from "../finance/ask-money.js?build=3d98d81207b7";
-import { loadBooks, entriesBetween, profitOf } from "../finance/books.js?build=3d98d81207b7";
-import { BUSINESS_LEDGER_ACCOUNTS } from "../finance/ledger-config.js?build=3d98d81207b7";
-import { COUNTED_ACCOUNTS } from "../finance/ledger-data.js?build=3d98d81207b7";
-import { RECORD_STORE, newRecordId, putRecord } from "../records/store.js?build=3d98d81207b7";
-import { activeDay, createDayRecord, getBusinessDay, loadActiveDay, rollOverDay, setActiveDay } from "./business-day.js?build=3d98d81207b7";
-import { dayMoney, missingTransfer, pool } from "./day-money.js?build=3d98d81207b7";
-import { countSales } from "../sales/sale-values.js?build=3d98d81207b7";
-import { _historySaleDate } from "../sales/history-range.js?build=3d98d81207b7";
-import { _profitLabel, _businessDaySalesTotals } from "./day-totals.js?build=3d98d81207b7";
-import { renderDaySessionsList } from "./past-sessions.js?build=3d98d81207b7";
-import { updateDayLiveStats } from "./day-view.js?build=3d98d81207b7";
+import { askYesNo } from "../ui/ask.js?build=39bb78c9011d";
+import { requirePermission } from "../auth/access.js?build=39bb78c9011d";
+import { escapeHtml, fmt, fmtFullDate, fmtN, fmtTime, money, todayDateStr } from "../core/format.js?build=39bb78c9011d";
+import { commit } from "../db/commit.js?build=39bb78c9011d";
+import { once } from "../ui/once.js?build=39bb78c9011d";
+import { toast } from "../ui/dom.js?build=39bb78c9011d";
+import { showFormSheet } from "../ui/form-sheet.js?build=39bb78c9011d";
+import { Input, Validate } from "../ui/validation.js?build=39bb78c9011d";
+import { managerAgrees, moneyLimits } from "../finance/ask-money.js?build=39bb78c9011d";
+import { loadBooks, entriesBetween, profitOf } from "../finance/books.js?build=39bb78c9011d";
+import { BUSINESS_LEDGER_ACCOUNTS } from "../finance/ledger-config.js?build=39bb78c9011d";
+import { COUNTED_ACCOUNTS } from "../finance/ledger-data.js?build=39bb78c9011d";
+import { RECORD_STORE, newRecordId, putRecord } from "../records/store.js?build=39bb78c9011d";
+import { activeDay, createDayRecord, getBusinessDay, loadActiveDay, rollOverDay, setActiveDay } from "./business-day.js?build=39bb78c9011d";
+import { dayMoney, missingTransfer, pool } from "./day-money.js?build=39bb78c9011d";
+import { countSales } from "../sales/sale-values.js?build=39bb78c9011d";
+import { _historySaleDate } from "../sales/history-range.js?build=39bb78c9011d";
+import { _profitLabel, _businessDaySalesTotals } from "./day-totals.js?build=39bb78c9011d";
+import { renderDaySessionsList } from "./past-sessions.js?build=39bb78c9011d";
+import { updateDayLiveStats } from "./day-view.js?build=39bb78c9011d";
 
 const dateOf = (day) => day?.businessDate || day?.business_date || "";
 

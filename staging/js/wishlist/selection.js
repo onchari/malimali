@@ -1,31 +1,31 @@
 // Bulk selection and bulk editing.
 
-import { askYesNo } from "../ui/ask.js?build=3d98d81207b7";
-import { dbGet, dbPut } from "../db/store.js?build=3d98d81207b7";
-import { toast } from "../ui/dom.js?build=3d98d81207b7";
-import { Input } from "../ui/validation.js?build=3d98d81207b7";
+import { askYesNo } from "../ui/ask.js?build=39bb78c9011d";
+import { dbGet, dbPut } from "../db/store.js?build=39bb78c9011d";
+import { toast } from "../ui/dom.js?build=39bb78c9011d";
+import { Input } from "../ui/validation.js?build=39bb78c9011d";
 import {
   renderStockMonitor,
   renderStockMonitorSummary,
-} from "../inventory/stock-monitor.js?build=3d98d81207b7";
+} from "../inventory/stock-monitor.js?build=39bb78c9011d";
 import {
   _selectedWishlistIds,
   _wishlistAddToSavedListId,
   setActiveWishlistSavedList,
   setActiveWishlistView,
   setSelectedSavedWishlistListId,
-} from "./state.js?build=3d98d81207b7";
-import { normalizeWishlistStatus, wantAgain, wishStatus } from "./wish-model.js?build=3d98d81207b7";
+} from "./state.js?build=39bb78c9011d";
+import { normalizeWishlistStatus, wantAgain, wishStatus } from "./wish-model.js?build=39bb78c9011d";
 import {
   getSavedWishlistLists,
   moveWishlistItemsToGeneralList,
   moveWishlistItemsToSavedList,
   runAtomicWishlistOperation,
-} from "./saved-lists.js?build=3d98d81207b7";
-import { renderWishlistPage } from "./page.js?build=3d98d81207b7";
-import { deleteWishlistItem, openEditWishlistItem } from "./form.js?build=3d98d81207b7";
-import { scheduleSync } from "../sync/scheduler.js?build=3d98d81207b7";
-import { currentUser } from "../auth/session.js?build=3d98d81207b7";
+} from "./saved-lists.js?build=39bb78c9011d";
+import { renderWishlistPage } from "./page.js?build=39bb78c9011d";
+import { deleteWishlistItem, openEditWishlistItem } from "./form.js?build=39bb78c9011d";
+import { scheduleSync } from "../sync/scheduler.js?build=39bb78c9011d";
+import { currentUser } from "../auth/session.js?build=39bb78c9011d";
 
 export function getSelectedWishlistIds() {
   const checkedIds = [...document.querySelectorAll(".wish-select-item:checked")]

@@ -1,13 +1,13 @@
 // Login, session restore and logout.
 
-import { askYesNo, refuseQuestion } from "../ui/ask.js?build=3d98d81207b7";
-import { drawSidebar } from "../records/pages.js?build=3d98d81207b7";
-import { loadStaff } from "./staff-accounts.js?build=3d98d81207b7";
-import { askFirstPin } from "../settings/staff.js?build=3d98d81207b7";
-import { signInToCloud } from "../sync/cloud-account.js?build=3d98d81207b7";
-import { initFirebase } from "../sync/connection.js?build=3d98d81207b7";
-import { hasShopData } from "../sync/meta.js?build=3d98d81207b7";
-import { readSession, saveSession } from "./session-seal.js?build=3d98d81207b7";
+import { askYesNo, refuseQuestion } from "../ui/ask.js?build=39bb78c9011d";
+import { drawSidebar } from "../records/pages.js?build=39bb78c9011d";
+import { loadStaff } from "./staff-accounts.js?build=39bb78c9011d";
+import { askFirstPin } from "../settings/staff.js?build=39bb78c9011d";
+import { signInToCloud } from "../sync/cloud-account.js?build=39bb78c9011d";
+import { initFirebase } from "../sync/connection.js?build=39bb78c9011d";
+import { hasShopData } from "../sync/meta.js?build=39bb78c9011d";
+import { readSession, saveSession } from "./session-seal.js?build=39bb78c9011d";
 import {
   clearWrongPins,
   loginWait,
@@ -17,20 +17,20 @@ import {
   pinStillValid,
   usePin,
   usesStartingPin,
-} from "./pins.js?build=3d98d81207b7";
-import { escapeHtml } from "../core/format.js?build=3d98d81207b7";
-import { once } from "../ui/once.js?build=3d98d81207b7";
-import { KEY_LAST_PAGE, KEY_LEFT, KEY_SESSION } from "../core/config.js?build=3d98d81207b7";
-import { toast } from "../ui/dom.js?build=3d98d81207b7";
-import { startTrail } from "../ui/back-button.js?build=3d98d81207b7";
-import { _origShowPage, restoreLastView } from "../ui/navigation.js?build=3d98d81207b7";
-import { setActiveInventoryTab } from "../inventory/navigation.js?build=3d98d81207b7";
-import { clearDayTabLocks } from "../day/business-day.js?build=3d98d81207b7";
-import { tidySettingsPage } from "../settings/tabs.js?build=3d98d81207b7";
-import { can, permissionsOf, resolveLandingPage, userCanAccessNav } from "./access.js?build=3d98d81207b7";
-import { USERS } from "./users.js?build=3d98d81207b7";
-import { bootstrapAppData, waitForAppDb } from "../app/bootstrap.js?build=3d98d81207b7";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=3d98d81207b7";
+} from "./pins.js?build=39bb78c9011d";
+import { escapeHtml } from "../core/format.js?build=39bb78c9011d";
+import { once } from "../ui/once.js?build=39bb78c9011d";
+import { KEY_LAST_PAGE, KEY_LEFT, KEY_SESSION } from "../core/config.js?build=39bb78c9011d";
+import { toast } from "../ui/dom.js?build=39bb78c9011d";
+import { startTrail } from "../ui/back-button.js?build=39bb78c9011d";
+import { _origShowPage, restoreLastView } from "../ui/navigation.js?build=39bb78c9011d";
+import { setActiveInventoryTab } from "../inventory/navigation.js?build=39bb78c9011d";
+import { clearDayTabLocks } from "../day/business-day.js?build=39bb78c9011d";
+import { tidySettingsPage } from "../settings/tabs.js?build=39bb78c9011d";
+import { can, permissionsOf, resolveLandingPage, userCanAccessNav } from "./access.js?build=39bb78c9011d";
+import { USERS } from "./users.js?build=39bb78c9011d";
+import { bootstrapAppData, waitForAppDb } from "../app/bootstrap.js?build=39bb78c9011d";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=39bb78c9011d";
 
 export let currentUser = null;
 

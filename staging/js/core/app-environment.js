@@ -1,6 +1,6 @@
 // Tells if the app runs as Production, Staging or Development.
 
-import { KEY_FIREBASE_ENV } from "./config.js?build=3d98d81207b7";
+import { KEY_FIREBASE_ENV } from "./config.js?build=39bb78c9011d";
 
 export function isLocalHost() {
   const host = location.hostname.toLowerCase();

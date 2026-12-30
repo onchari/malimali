@@ -2,7 +2,7 @@
 // is worked out: Customers, Invoices, Credit to collect, the ledger and the
 // reports all use it, so they cannot disagree.
 
-import { money } from "../core/format.js?build=3d98d81207b7";
+import { money } from "../core/format.js?build=39bb78c9011d";
 
 /** What a sale put on each payment method. */
 export function salePayments(sale) {

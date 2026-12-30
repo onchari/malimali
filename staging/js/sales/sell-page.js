@@ -1,37 +1,37 @@
 // Sales page tabs, success message and refresh.
 
-import { fmt, todayDateStr } from "../core/format.js?build=3d98d81207b7";
-import { toast } from "../ui/dom.js?build=3d98d81207b7";
-import { topSheet } from "../ui/sheets.js?build=3d98d81207b7";
-import { can } from "../auth/access.js?build=3d98d81207b7";
-import { updateHeader } from "../ui/refresh.js?build=3d98d81207b7";
+import { fmt, todayDateStr } from "../core/format.js?build=39bb78c9011d";
+import { toast } from "../ui/dom.js?build=39bb78c9011d";
+import { topSheet } from "../ui/sheets.js?build=39bb78c9011d";
+import { can } from "../auth/access.js?build=39bb78c9011d";
+import { updateHeader } from "../ui/refresh.js?build=39bb78c9011d";
 import {
   _activeSalesTab,
   saveLastView,
   setActiveSalesTab,
   showPage,
-} from "../ui/navigation.js?build=3d98d81207b7";
-import { showSplash } from "../ui/splash.js?build=3d98d81207b7";
+} from "../ui/navigation.js?build=39bb78c9011d";
+import { showSplash } from "../ui/splash.js?build=39bb78c9011d";
 import {
   allItems,
   setAllItems,
   activeItems,
-} from "../inventory/catalog-state.js?build=3d98d81207b7";
-import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=3d98d81207b7";
-import { renderList } from "../inventory/stock-list.js?build=3d98d81207b7";
-import { renderStockMonitor } from "../inventory/stock-monitor.js?build=3d98d81207b7";
-import { searchSell } from "./sell-search.js?build=3d98d81207b7";
-import { renderHistoryPage } from "./history-page.js?build=3d98d81207b7";
-import { renderDashboard } from "../reports/dashboard.js?build=3d98d81207b7";
-import { activeDay } from "../day/business-day.js?build=3d98d81207b7";
-import { updateDayLiveStats } from "../day/day-view.js?build=3d98d81207b7";
-import { renderDaySessionsList } from "../day/past-sessions.js?build=3d98d81207b7";
-import { scheduleSync } from "../sync/scheduler.js?build=3d98d81207b7";
+} from "../inventory/catalog-state.js?build=39bb78c9011d";
+import { enrichShoeItems } from "../inventory/shoe-sizes.js?build=39bb78c9011d";
+import { renderList } from "../inventory/stock-list.js?build=39bb78c9011d";
+import { renderStockMonitor } from "../inventory/stock-monitor.js?build=39bb78c9011d";
+import { searchSell } from "./sell-search.js?build=39bb78c9011d";
+import { renderHistoryPage } from "./history-page.js?build=39bb78c9011d";
+import { renderDashboard } from "../reports/dashboard.js?build=39bb78c9011d";
+import { activeDay } from "../day/business-day.js?build=39bb78c9011d";
+import { updateDayLiveStats } from "../day/day-view.js?build=39bb78c9011d";
+import { renderDaySessionsList } from "../day/past-sessions.js?build=39bb78c9011d";
+import { scheduleSync } from "../sync/scheduler.js?build=39bb78c9011d";
 import {
   MOTIVATION_STATE_KEY,
   getMotivationMessages,
-} from "../settings/motivation.js?build=3d98d81207b7";
-import { phoneStorage as localStorage } from "../core/phone-storage.js?build=3d98d81207b7";
+} from "../settings/motivation.js?build=39bb78c9011d";
+import { phoneStorage as localStorage } from "../core/phone-storage.js?build=39bb78c9011d";
 
 export function showSalesTab(tab) {
   setActiveSalesTab(tab === "history" ? "history" : "sell");

@@ -1,10 +1,10 @@
 // Sync history records.
 
-import { db } from "../db/connection.js?build=3d98d81207b7";
-import { _syncClient, _syncUuid } from "../db/sync-clock.js?build=3d98d81207b7";
-import { dbAll, dbDelete } from "../db/store.js?build=3d98d81207b7";
-import { getFirebaseEnv } from "../core/app-environment.js?build=3d98d81207b7";
-import { _syncMetaGet, _syncMetaPut } from "./meta.js?build=3d98d81207b7";
+import { db } from "../db/connection.js?build=39bb78c9011d";
+import { _syncClient, _syncUuid } from "../db/sync-clock.js?build=39bb78c9011d";
+import { dbAll, dbDelete } from "../db/store.js?build=39bb78c9011d";
+import { getFirebaseEnv } from "../core/app-environment.js?build=39bb78c9011d";
+import { _syncMetaGet, _syncMetaPut } from "./meta.js?build=39bb78c9011d";
 
 const SYNC_LOG_KEY_PREFIX = "sync-log:";
 const SYNC_LOG_LIMIT = 500;
