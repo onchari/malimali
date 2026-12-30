@@ -106,6 +106,22 @@ const steps = {
     await pause();
     assert.equal(await isOpen("receipt-sheet"), false);
   },
+  async "New stock uses cash by default without asking for its source"() {
+    await inApp(() => {
+      showPage("inventory");
+      cancelEdit();
+      showInventoryTab("add");
+    });
+    await page.locator("#f-stock-source-field").waitFor({ state: "hidden" });
+    assert.equal(
+      await inApp(async () => {
+        const { readStockSource } = await import("/js/inventory/item-form.js");
+        return readStockSource();
+      }),
+      "cash",
+    );
+    assert.equal(await page.locator("#pi-stock-source").count(), 0);
+  },
   async "Inventory and Sales can choose list or card views independently"() {
     await inApp(() => {
       showPage("inventory");

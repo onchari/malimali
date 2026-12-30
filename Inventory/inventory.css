@@ -298,7 +298,6 @@
 .stock-source-field[hidden] { display: none; }
 #detail-sheet button[hidden], #sale-detail-sheet button[hidden] { display: none; }
 .detail-action-count { background: var(--surface-container); color: var(--on-surface); }
-.pi-stock-source { padding: 0 16px 12px; }
 .stock-check-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 92px; gap: 12px; align-items: center; padding: 8px 8px; border-bottom: 1px solid var(--outline-variant); }
 .stock-check-row small { display: block; color: var(--on-surface-variant); font-size: var(--text-xs); }
 .stock-check-row.needs-count { background: var(--surface-container); }

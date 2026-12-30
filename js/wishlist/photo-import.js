@@ -1,12 +1,10 @@
 // Imports items from a photo of a handwritten stock list.
 
 import { requirePermission } from "../auth/access.js";
-import { Validate } from "../ui/validation.js";
 import { once } from "../ui/once.js";
 import {
   createItem,
   receiveStock,
-  STOCK_SOURCES,
 } from "../inventory/stock-transactions.js";
 import { agreeToImport } from "../inventory/stock-questions.js";
 import { escapeHtml, money, sanitiseCode } from "../core/format.js";
@@ -50,13 +48,6 @@ function closePhotoImport() {
 }
 
 function _piShowStep(step) {
-  const sourceEl = document.getElementById("pi-stock-source");
-  if (sourceEl && !sourceEl.options.length)
-    sourceEl.innerHTML =
-      '<option value="">Choose one *</option>' +
-      Object.entries(STOCK_SOURCES)
-        .map(([value, text]) => '<option value="' + value + '">' + text + "</option>")
-        .join("");
   const steps = ["capture", "loading", "preview", "importing"];
   for (let i = 0; i < steps.length; i++) {
     const el = document.getElementById("pi-step-" + steps[i]);
@@ -287,11 +278,7 @@ function piAddRow() {
 
 async function _importPhotoItems() {
   if (!requirePermission("addStock")) return;
-  const source = document.getElementById("pi-stock-source")?.value || "";
-  if (!source) {
-    Validate.fail("Choose how you got this stock", "pi-stock-source");
-    return;
-  }
+  const source = "cash";
   // Collect current input values from DOM (user may have typed without triggering onchange)
   const tbody = document.getElementById("pi-preview-tbody");
   if (tbody) {
