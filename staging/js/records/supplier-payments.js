@@ -1,19 +1,19 @@
 // Paying suppliers, and choosing the supplier when stock is taken on credit.
 
-import { fmt, money } from "../core/format.js?build=51b86018488d";
-import { commit } from "../db/commit.js?build=51b86018488d";
-import { dbAll } from "../db/store.js?build=51b86018488d";
-import { requirePermission } from "../auth/access.js?build=51b86018488d";
-import { toast } from "../ui/dom.js?build=51b86018488d";
-import { showFormSheet } from "../ui/form-sheet.js?build=51b86018488d";
-import { refreshUI } from "../ui/refresh.js?build=51b86018488d";
-import { agreeToday, enoughMoney } from "../finance/ask-money.js?build=51b86018488d";
-import { businessLedgerEffects } from "../finance/ledger-model.js?build=51b86018488d";
-import { loadBooks } from "../finance/books.js?build=51b86018488d";
-import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js?build=51b86018488d";
-import { RECORD_STORE, addNamedRecord, listRecords } from "./store.js?build=51b86018488d";
-import { loadPurchases, purchaseMoney, supplierAdvance } from "./purchase-model.js?build=51b86018488d";
-import { showModule } from "./pages.js?build=51b86018488d";
+import { fmt, money } from "../core/format.js?build=3d98d81207b7";
+import { commit } from "../db/commit.js?build=3d98d81207b7";
+import { dbAll } from "../db/store.js?build=3d98d81207b7";
+import { requirePermission } from "../auth/access.js?build=3d98d81207b7";
+import { toast } from "../ui/dom.js?build=3d98d81207b7";
+import { showFormSheet } from "../ui/form-sheet.js?build=3d98d81207b7";
+import { refreshUI } from "../ui/refresh.js?build=3d98d81207b7";
+import { agreeToday, enoughMoney } from "../finance/ask-money.js?build=3d98d81207b7";
+import { businessLedgerEffects } from "../finance/ledger-model.js?build=3d98d81207b7";
+import { loadBooks } from "../finance/books.js?build=3d98d81207b7";
+import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js?build=3d98d81207b7";
+import { RECORD_STORE, addNamedRecord, listRecords } from "./store.js?build=3d98d81207b7";
+import { loadPurchases, purchaseMoney, supplierAdvance } from "./purchase-model.js?build=3d98d81207b7";
+import { showModule } from "./pages.js?build=3d98d81207b7";
 
 export const ADVANCE = "advance";
 

@@ -1,44 +1,44 @@
 // Item detail sheet and its restock, sell and delete actions.
 
-import { askYesNo } from "../ui/ask.js?build=51b86018488d";
-import { markWishlistStockedForItem } from "../wishlist/restock.js?build=51b86018488d";
-import { can, requirePermission } from "../auth/access.js?build=51b86018488d";
-import { once } from "../ui/once.js?build=51b86018488d";
-import { commit, STOCK_STORES } from "../db/commit.js?build=51b86018488d";
-import { escapeHtml, fmt, money } from "../core/format.js?build=51b86018488d";
-import { dbAll, dbGet } from "../db/store.js?build=51b86018488d";
-import { toast } from "../ui/dom.js?build=51b86018488d";
-import { showFormSheet } from "../ui/form-sheet.js?build=51b86018488d";
-import { Input, Validate } from "../ui/validation.js?build=51b86018488d";
-import { updateHeader } from "../ui/refresh.js?build=51b86018488d";
-import { showPage } from "../ui/navigation.js?build=51b86018488d";
-import { showImagePickerSheet } from "../ui/image-picker.js?build=51b86018488d";
+import { askYesNo } from "../ui/ask.js?build=3d98d81207b7";
+import { markWishlistStockedForItem } from "../wishlist/restock.js?build=3d98d81207b7";
+import { can, requirePermission } from "../auth/access.js?build=3d98d81207b7";
+import { once } from "../ui/once.js?build=3d98d81207b7";
+import { commit, STOCK_STORES } from "../db/commit.js?build=3d98d81207b7";
+import { escapeHtml, fmt, money } from "../core/format.js?build=3d98d81207b7";
+import { dbAll, dbGet } from "../db/store.js?build=3d98d81207b7";
+import { toast } from "../ui/dom.js?build=3d98d81207b7";
+import { showFormSheet } from "../ui/form-sheet.js?build=3d98d81207b7";
+import { Input, Validate } from "../ui/validation.js?build=3d98d81207b7";
+import { updateHeader } from "../ui/refresh.js?build=3d98d81207b7";
+import { showPage } from "../ui/navigation.js?build=3d98d81207b7";
+import { showImagePickerSheet } from "../ui/image-picker.js?build=3d98d81207b7";
 import {
   getItemPhoto,
   removeItemPhoto,
   setItemPhoto,
-} from "../photos/photo-store.js?build=51b86018488d";
-import { allItems, setAllItems, activeItems } from "./catalog-state.js?build=51b86018488d";
-import { getTypeObj } from "./category-tree.js?build=51b86018488d";
-import { enrichShoeItems, getShoeSizes } from "./shoe-sizes.js?build=51b86018488d";
-import { agreeToReceive } from "./stock-questions.js?build=51b86018488d";
-import { CHANGE_REASONS, receiveStock, STOCK_SOURCES } from "./stock-transactions.js?build=51b86018488d";
+} from "../photos/photo-store.js?build=3d98d81207b7";
+import { allItems, setAllItems, activeItems } from "./catalog-state.js?build=3d98d81207b7";
+import { getTypeObj } from "./category-tree.js?build=3d98d81207b7";
+import { enrichShoeItems, getShoeSizes } from "./shoe-sizes.js?build=3d98d81207b7";
+import { agreeToReceive } from "./stock-questions.js?build=3d98d81207b7";
+import { CHANGE_REASONS, receiveStock, STOCK_SOURCES } from "./stock-transactions.js?build=3d98d81207b7";
 import {
   _stockMovesForItem,
   readableStockQty,
   displayStockQty,
   sizesOfItem,
-} from "./stock-ledger.js?build=51b86018488d";
+} from "./stock-ledger.js?build=3d98d81207b7";
 import {
   _selectedShoeSize,
   setSelectedShoeSize,
   setSelectedShoeSizes,
-} from "./form-state.js?build=51b86018488d";
-import { renderList } from "./stock-list.js?build=51b86018488d";
-import { renderShoeDetailGrid } from "./shoe-detail.js?build=51b86018488d";
-import { openSellModal, openSellShoeModal } from "../sales/sell-modal.js?build=51b86018488d";
-import { renderDashboard, renderSummary } from "../reports/dashboard.js?build=51b86018488d";
-import { currentUser } from "../auth/session.js?build=51b86018488d";
+} from "./form-state.js?build=3d98d81207b7";
+import { renderList } from "./stock-list.js?build=3d98d81207b7";
+import { renderShoeDetailGrid } from "./shoe-detail.js?build=3d98d81207b7";
+import { openSellModal, openSellShoeModal } from "../sales/sell-modal.js?build=3d98d81207b7";
+import { renderDashboard, renderSummary } from "../reports/dashboard.js?build=3d98d81207b7";
+import { currentUser } from "../auth/session.js?build=3d98d81207b7";
 
 export function openSellFromSheet() {
   const id = currentDetailId;

@@ -1,10 +1,10 @@
 // Sync metadata and download cursors.
 
-import { dbAll, dbDelete, dbGet, dbPut } from "../db/store.js?build=51b86018488d";
-import { SYNC_PULL_PAGE, SYNC_SERVER_FIELD, SYNC_SERVER_OVERLAP_MS } from "./state.js?build=51b86018488d";
-import { getFirebaseEnv } from "../core/app-environment.js?build=51b86018488d";
-import { fbCol, hasCloud } from "./environment.js?build=51b86018488d";
-import { _remoteTimestamp } from "./documents.js?build=51b86018488d";
+import { dbAll, dbDelete, dbGet, dbPut } from "../db/store.js?build=3d98d81207b7";
+import { SYNC_PULL_PAGE, SYNC_SERVER_FIELD, SYNC_SERVER_OVERLAP_MS } from "./state.js?build=3d98d81207b7";
+import { getFirebaseEnv } from "../core/app-environment.js?build=3d98d81207b7";
+import { fbCol, hasCloud } from "./environment.js?build=3d98d81207b7";
+import { _remoteTimestamp } from "./documents.js?build=3d98d81207b7";
 
 export function _hasServerCursor() {
   const f = window._fbImports;

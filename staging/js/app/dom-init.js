@@ -1,10 +1,10 @@
 // Set-up that needs the page to be parsed.
 
-import { initCleanNumericInputs } from "../ui/validation.js?build=51b86018488d";
-import { closePhotoLightbox, initPhotoViewers } from "../ui/photo-viewer.js?build=51b86018488d";
-import { setLoginReady } from "../auth/session.js?build=51b86018488d";
-import { closeProfileSheet } from "../auth/user-menu.js?build=51b86018488d";
-import { _appDbReady } from "./bootstrap.js?build=51b86018488d";
+import { initCleanNumericInputs } from "../ui/validation.js?build=3d98d81207b7";
+import { closePhotoLightbox, initPhotoViewers } from "../ui/photo-viewer.js?build=3d98d81207b7";
+import { setLoginReady } from "../auth/session.js?build=3d98d81207b7";
+import { closeProfileSheet } from "../auth/user-menu.js?build=3d98d81207b7";
+import { _appDbReady } from "./bootstrap.js?build=3d98d81207b7";
 
 function initializeAppDom() {
   setLoginReady(!!_appDbReady);

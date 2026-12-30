@@ -1,23 +1,23 @@
 // The add and edit item form.
 
-import { showItemExtras } from "./item-extras.js?build=51b86018488d";
-import { CHANGE_REASONS, STOCK_SOURCES } from "./stock-transactions.js?build=51b86018488d";
-import { readableStockQty } from "./stock-ledger.js?build=51b86018488d";
-import { escapeHtml, fmt } from "../core/format.js?build=51b86018488d";
-import { dbGet } from "../db/store.js?build=51b86018488d";
-import { UI, toast } from "../ui/dom.js?build=51b86018488d";
-import { Validate } from "../ui/validation.js?build=51b86018488d";
-import { showPage } from "../ui/navigation.js?build=51b86018488d";
-import { getItemPhoto } from "../photos/photo-store.js?build=51b86018488d";
-import { types } from "./catalog-state.js?build=51b86018488d";
-import { isCategoryActive } from "./category-tree.js?build=51b86018488d";
+import { showItemExtras } from "./item-extras.js?build=3d98d81207b7";
+import { CHANGE_REASONS, STOCK_SOURCES } from "./stock-transactions.js?build=3d98d81207b7";
+import { readableStockQty } from "./stock-ledger.js?build=3d98d81207b7";
+import { escapeHtml, fmt } from "../core/format.js?build=3d98d81207b7";
+import { dbGet } from "../db/store.js?build=3d98d81207b7";
+import { UI, toast } from "../ui/dom.js?build=3d98d81207b7";
+import { Validate } from "../ui/validation.js?build=3d98d81207b7";
+import { showPage } from "../ui/navigation.js?build=3d98d81207b7";
+import { getItemPhoto } from "../photos/photo-store.js?build=3d98d81207b7";
+import { types } from "./catalog-state.js?build=3d98d81207b7";
+import { isCategoryActive } from "./category-tree.js?build=3d98d81207b7";
 import {
   ensureShoeSizeRecord,
   findShoeSizeRecord,
   getShoeSizes,
-} from "./shoe-sizes.js?build=51b86018488d";
-import { setAddFormType, setAddTypeLocked } from "./category-picker.js?build=51b86018488d";
-import { showInventoryTab } from "./navigation.js?build=51b86018488d";
+} from "./shoe-sizes.js?build=3d98d81207b7";
+import { setAddFormType, setAddTypeLocked } from "./category-picker.js?build=3d98d81207b7";
+import { showInventoryTab } from "./navigation.js?build=3d98d81207b7";
 import {
   _addFormIsRecord,
   _addFormWasFootwear,
@@ -28,26 +28,26 @@ import {
   setPreloadShoeCode,
   setShoeCollectionRestockItemId,
   setEditShownQty,
-} from "./form-state.js?build=51b86018488d";
-import { clearCodeMatchSelect, hideCodeDropdown } from "./code-lookup.js?build=51b86018488d";
+} from "./form-state.js?build=3d98d81207b7";
+import { clearCodeMatchSelect, hideCodeDropdown } from "./code-lookup.js?build=3d98d81207b7";
 import {
   setActiveTrackingFilter,
   setActiveTypeFilter,
-} from "./stock-filters.js?build=51b86018488d";
-import { closeSheet, currentDetailId, openSheet } from "./item-detail.js?build=51b86018488d";
-import { applyAddFormPhotoPreview, clearAddFormPhoto } from "./item-photo.js?build=51b86018488d";
-import { renderItemUnitOptions } from "./item-units.js?build=51b86018488d";
+} from "./stock-filters.js?build=3d98d81207b7";
+import { closeSheet, currentDetailId, openSheet } from "./item-detail.js?build=3d98d81207b7";
+import { applyAddFormPhotoPreview, clearAddFormPhoto } from "./item-photo.js?build=3d98d81207b7";
+import { renderItemUnitOptions } from "./item-units.js?build=3d98d81207b7";
 import {
   hideRestockView,
   resetShoeUiPanels,
   hideRestockBanner,
-} from "./restock-view.js?build=51b86018488d";
+} from "./restock-view.js?build=3d98d81207b7";
 import {
   _shoeState,
   applyAddFormFootwearUI,
   isAddFormFootwearContext,
-} from "./shoe-form.js?build=51b86018488d";
-import { setWishStockingFromId } from "../wishlist/state.js?build=51b86018488d";
+} from "./shoe-form.js?build=3d98d81207b7";
+import { setWishStockingFromId } from "../wishlist/state.js?build=3d98d81207b7";
 
 export function parsePriceInput(value) {
   const raw = String(value ?? "").trim();
@@ -87,31 +87,29 @@ export function renderStockSource(mode) {
   const label = UI.el("f-stock-source-label");
   if (!field || !select) return;
   select.dataset.mode = mode;
-  field.hidden = mode !== "restock" && _addFormIsRecord;
+  field.hidden = mode === "add" || (mode !== "restock" && _addFormIsRecord);
+  if (mode === "add") {
+    select.innerHTML = "";
+    return;
+  }
   if (label)
     label.textContent =
       mode === "edit" ? "If you change the quantity, why?" : "How did you get this stock?";
   const first =
-    mode === "add"
-      ? '<option value="">Choose one *</option>'
-      : mode === "edit"
-        ? Object.entries(CHANGE_REASONS).map(([value, text]) => `<option value="${value}">${text}</option>`).join("")
-        : "";
+    mode === "edit"
+      ? Object.entries(CHANGE_REASONS).map(([value, text]) => `<option value="${value}">${text}</option>`).join("")
+      : "";
   const sources = Object.entries(STOCK_SOURCES)
     .map(([value, text]) => `<option value="${value}">${text}</option>`)
     .join("");
   select.innerHTML = mode === "edit" ? `<optgroup label="Nothing was bought">${first}</optgroup><optgroup label="More pieces came in">${sources}</optgroup>` : first + sources;
-  // "Save & Add New" keeps the last answer, so a delivery is quick to enter.
-  if (mode === "add") select.value = lastStockSource;
 }
-
-let lastStockSource = "";
 
 /** The chosen source, or null after showing what is missing. */
 export function readStockSource() {
   const select = UI.el("f-stock-source");
+  if (select?.dataset.mode === "add") return "cash";
   if (!select || select.value) {
-    if (select?.dataset.mode === "add") lastStockSource = select.value;
     return select ? select.value : "cash";
   }
   Validate.fail("Choose how you got this stock", "f-stock-source");
@@ -428,8 +426,10 @@ export function setItemMode(isRecord) {
   // must show/hide sizes immediately without waiting for onTypeChange
   applyAddFormFootwearUI(isAddFormFootwearContext());
   const sourceField = UI.el("f-stock-source-field");
-  if (sourceField)
-    sourceField.hidden = !!isRecord && UI.el("f-stock-source")?.dataset.mode !== "restock";
+  if (sourceField) {
+    const sourceMode = UI.el("f-stock-source")?.dataset.mode;
+    sourceField.hidden = sourceMode === "add" || (!!isRecord && sourceMode !== "restock");
+  }
 }
 
 export function onTypeChange() {

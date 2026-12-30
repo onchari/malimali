@@ -1,7 +1,7 @@
 // In-memory index used while applying downloads.
 
-import { db } from "../db/connection.js?build=51b86018488d";
-import { dbAll, quietAdd, quietDelete, quietPut } from "../db/store.js?build=51b86018488d";
+import { db } from "../db/connection.js?build=3d98d81207b7";
+import { dbAll, quietAdd, quietDelete, quietPut } from "../db/store.js?build=3d98d81207b7";
 
 /**
  * In-memory lookup tables used while a pull or listener batch is applied, so

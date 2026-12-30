@@ -1,6 +1,6 @@
 // Number, money, text, date and time formatting helpers.
 
-import { currency } from "./config.js?build=51b86018488d";
+import { currency } from "./config.js?build=3d98d81207b7";
 
 // ===== HELPERS =====
 /** Round money to whole cents, so 133.33 x 3 is 399.99 and not 399.98999. */

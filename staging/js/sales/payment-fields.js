@@ -1,10 +1,10 @@
 // Payment method, customer and price checks shared by the sell form and cart.
 
-import { askYesNo } from "../ui/ask.js?build=51b86018488d";
-import { escapeHtml, fmt, money, todayDateStr } from "../core/format.js?build=51b86018488d";
-import { dbAll } from "../db/store.js?build=51b86018488d";
-import { receiptNumber } from "./sale-values.js?build=51b86018488d";
-import { loadCustomers, saveCustomer } from "../customers/accounts.js?build=51b86018488d";
+import { askYesNo } from "../ui/ask.js?build=3d98d81207b7";
+import { escapeHtml, fmt, money, todayDateStr } from "../core/format.js?build=3d98d81207b7";
+import { dbAll } from "../db/store.js?build=3d98d81207b7";
+import { receiptNumber } from "./sale-values.js?build=3d98d81207b7";
+import { loadCustomers, saveCustomer } from "../customers/accounts.js?build=3d98d81207b7";
 
 export const PAYMENT_METHODS = Object.freeze({
   cash: "Cash",

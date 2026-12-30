@@ -1,13 +1,13 @@
 // Inventory page mounting and tabs.
 
-import { saveLastView } from "../ui/navigation.js?build=51b86018488d";
-import { renderTypeSelect } from "./category-picker.js?build=51b86018488d";
-import { onTypeChange, updateProfitPreview } from "./item-form.js?build=51b86018488d";
-import { renderList } from "./stock-list.js?build=51b86018488d";
-import { setActiveTypeFilter } from "./stock-filters.js?build=51b86018488d";
-import { renderStockMonitor } from "./stock-monitor.js?build=51b86018488d";
-import { showWishlistSection } from "../wishlist/page.js?build=51b86018488d";
-import { goDashNav } from "../reports/dashboard.js?build=51b86018488d";
+import { saveLastView } from "../ui/navigation.js?build=3d98d81207b7";
+import { renderTypeSelect } from "./category-picker.js?build=3d98d81207b7";
+import { onTypeChange, updateProfitPreview } from "./item-form.js?build=3d98d81207b7";
+import { renderList } from "./stock-list.js?build=3d98d81207b7";
+import { setActiveTypeFilter } from "./stock-filters.js?build=3d98d81207b7";
+import { renderStockMonitor } from "./stock-monitor.js?build=3d98d81207b7";
+import { showWishlistSection } from "../wishlist/page.js?build=3d98d81207b7";
+import { goDashNav } from "../reports/dashboard.js?build=3d98d81207b7";
 
 function mountInventoryPage() {
   if (_inventoryMounted) return;

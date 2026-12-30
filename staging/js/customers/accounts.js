@@ -1,11 +1,11 @@
 // Customers and what each one owes the shop or has left as a deposit.
 
-import { fmt, money, phoneNumber, todayDateStr } from "../core/format.js?build=51b86018488d";
-import { dbAll } from "../db/store.js?build=51b86018488d";
-import { commit } from "../db/commit.js?build=51b86018488d";
-import { _syncUuid } from "../db/sync-clock.js?build=51b86018488d";
-import { currentUser } from "../auth/session.js?build=51b86018488d";
-import { allBalances, customerBalance, txnAmount, txnKey } from "./balances.js?build=51b86018488d";
+import { fmt, money, phoneNumber, todayDateStr } from "../core/format.js?build=3d98d81207b7";
+import { dbAll } from "../db/store.js?build=3d98d81207b7";
+import { commit } from "../db/commit.js?build=3d98d81207b7";
+import { _syncUuid } from "../db/sync-clock.js?build=3d98d81207b7";
+import { currentUser } from "../auth/session.js?build=3d98d81207b7";
+import { allBalances, customerBalance, txnAmount, txnKey } from "./balances.js?build=3d98d81207b7";
 
 /** One customer's activity, oldest first, with what they owe and their deposit. */
 export const customerStatement = (customer, sales, txns) => {

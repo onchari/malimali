@@ -1,14 +1,14 @@
 // Receiving, creating and editing stock. Each function saves the stock, its
 // movement and the matching purchase entry together, or saves nothing.
 
-import { money, todayDateStr } from "../core/format.js?build=51b86018488d";
-import { commit } from "../db/commit.js?build=51b86018488d";
-import { businessLedgerEffects } from "../finance/ledger-model.js?build=51b86018488d";
-import { BUSINESS_LEDGER_LABELS } from "../finance/ledger-config.js?build=51b86018488d";
-import { _itemNaturalKey, stableItemFbId } from "../sync/identity.js?build=51b86018488d";
-import { currentUser } from "../auth/session.js?build=51b86018488d";
-import { RECORD_STORE, newRecordId, newReference, putRecord } from "../records/store.js?build=51b86018488d";
-import { averageOf, keepStartingCost } from "./stock-worth.js?build=51b86018488d";
+import { money, todayDateStr } from "../core/format.js?build=3d98d81207b7";
+import { commit } from "../db/commit.js?build=3d98d81207b7";
+import { businessLedgerEffects } from "../finance/ledger-model.js?build=3d98d81207b7";
+import { BUSINESS_LEDGER_LABELS } from "../finance/ledger-config.js?build=3d98d81207b7";
+import { _itemNaturalKey, stableItemFbId } from "../sync/identity.js?build=3d98d81207b7";
+import { currentUser } from "../auth/session.js?build=3d98d81207b7";
+import { RECORD_STORE, newRecordId, newReference, putRecord } from "../records/store.js?build=3d98d81207b7";
+import { averageOf, keepStartingCost } from "./stock-worth.js?build=3d98d81207b7";
 
 export const RECEIVE_STORES = ["items", "shoe_sizes", "stock_moves", "finances", RECORD_STORE];
 const MAX_QTY = 999999;

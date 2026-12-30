@@ -1,27 +1,27 @@
 // Production JSON backup, validation and restore.
 
-import { askYesNo } from "../ui/ask.js?build=51b86018488d";
-import { askText, confirmByTyping, showFormSheet } from "../ui/form-sheet.js?build=51b86018488d";
-import { isLocked, lockBackup, unlockBackup } from "./backup-lock.js?build=51b86018488d";
-import { requirePermission } from "../auth/access.js?build=51b86018488d";
+import { askYesNo } from "../ui/ask.js?build=3d98d81207b7";
+import { askText, confirmByTyping, showFormSheet } from "../ui/form-sheet.js?build=3d98d81207b7";
+import { isLocked, lockBackup, unlockBackup } from "./backup-lock.js?build=3d98d81207b7";
+import { requirePermission } from "../auth/access.js?build=3d98d81207b7";
 import {
   _PRODUCTION_JSON_BACKUP_FORMAT,
   _SYNCABLE_STORES,
-} from "../core/config.js?build=51b86018488d";
-import { _syncUuid } from "../db/sync-clock.js?build=51b86018488d";
-import { toast } from "../ui/dom.js?build=51b86018488d";
-import { _overlay } from "../ui/saving-overlay.js?build=51b86018488d";
-import { refreshUI } from "../ui/refresh.js?build=51b86018488d";
-import { commit } from "../db/commit.js?build=51b86018488d";
-import { RECORD_STORE, putRecord } from "../records/store.js?build=51b86018488d";
-import { fbDb, fbReady } from "./state.js?build=51b86018488d";
-import { getFirebaseEnv } from "../core/app-environment.js?build=51b86018488d";
-import { FIREBASE_ENVIRONMENTS, _authoritativeCopy, _tombstoneFor, fbCol, fbDoc } from "./environment.js?build=51b86018488d";
-import { updateSyncDot } from "./status.js?build=51b86018488d";
-import { _acquireSyncLease, _releaseSyncLease, _withSyncLock } from "./lock.js?build=51b86018488d";
-import { pullFromFirebase } from "./pull.js?build=51b86018488d";
-import { _clearLocalSyncForRestore } from "./recovery.js?build=51b86018488d";
-import { waitForFbImports } from "./connection.js?build=51b86018488d";
+} from "../core/config.js?build=3d98d81207b7";
+import { _syncUuid } from "../db/sync-clock.js?build=3d98d81207b7";
+import { toast } from "../ui/dom.js?build=3d98d81207b7";
+import { _overlay } from "../ui/saving-overlay.js?build=3d98d81207b7";
+import { refreshUI } from "../ui/refresh.js?build=3d98d81207b7";
+import { commit } from "../db/commit.js?build=3d98d81207b7";
+import { RECORD_STORE, putRecord } from "../records/store.js?build=3d98d81207b7";
+import { fbDb, fbReady } from "./state.js?build=3d98d81207b7";
+import { getFirebaseEnv } from "../core/app-environment.js?build=3d98d81207b7";
+import { FIREBASE_ENVIRONMENTS, _authoritativeCopy, _tombstoneFor, fbCol, fbDoc } from "./environment.js?build=3d98d81207b7";
+import { updateSyncDot } from "./status.js?build=3d98d81207b7";
+import { _acquireSyncLease, _releaseSyncLease, _withSyncLock } from "./lock.js?build=3d98d81207b7";
+import { pullFromFirebase } from "./pull.js?build=3d98d81207b7";
+import { _clearLocalSyncForRestore } from "./recovery.js?build=3d98d81207b7";
+import { waitForFbImports } from "./connection.js?build=3d98d81207b7";
 
 /** When somebody last downloaded a backup, from any phone. */
 export const BACKUP_ID = "rec:shop:backup";

@@ -1,9 +1,9 @@
 // Which products are out of stock or running low. Shoe sizes are counted one by one.
 
-import { todayDateStr } from "../core/format.js?build=51b86018488d";
-import { dbAll } from "../db/store.js?build=51b86018488d";
-import { LOW_STOCK_LEVEL, activeItems } from "./catalog-state.js?build=51b86018488d";
-import { loadStockQuantities, sizesOfItem } from "./stock-ledger.js?build=51b86018488d";
+import { todayDateStr } from "../core/format.js?build=3d98d81207b7";
+import { dbAll } from "../db/store.js?build=3d98d81207b7";
+import { LOW_STOCK_LEVEL, activeItems } from "./catalog-state.js?build=3d98d81207b7";
+import { loadStockQuantities, sizesOfItem } from "./stock-ledger.js?build=3d98d81207b7";
 
 export async function loadStockLevels() {
   const [items, stock, allSizes] = await Promise.all([

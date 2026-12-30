@@ -1,8 +1,8 @@
 // Detects and applies new app versions.
 
-import { APP_VERSION } from "../core/config.js?build=51b86018488d";
-import { toast } from "../ui/dom.js?build=51b86018488d";
-import { swRegistration } from "./service-worker.js?build=51b86018488d";
+import { APP_VERSION } from "../core/config.js?build=3d98d81207b7";
+import { toast } from "../ui/dom.js?build=3d98d81207b7";
+import { swRegistration } from "./service-worker.js?build=3d98d81207b7";
 
 // ── APP UPDATE SYSTEM ─────────────────────────────────────────────
 export let _pendingWorker = null;

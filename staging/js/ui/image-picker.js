@@ -1,15 +1,15 @@
 // Camera, gallery and clipboard image picker.
 
-import { escapeHtml } from "../core/format.js?build=51b86018488d";
-import { toast } from "./dom.js?build=51b86018488d";
+import { escapeHtml } from "../core/format.js?build=3d98d81207b7";
+import { toast } from "./dom.js?build=3d98d81207b7";
 import {
   compressImageFile,
   compressImageForStorage,
-} from "../photos/photo-store.js?build=51b86018488d";
+} from "../photos/photo-store.js?build=3d98d81207b7";
 import {
   _readImageFromClipboardItems,
   startClipboardScreenshotImport,
-} from "./screenshot-import.js?build=51b86018488d";
+} from "./screenshot-import.js?build=3d98d81207b7";
 
 function _closeImagePickerSheet() {
   const el = document.getElementById("image-picker-sheet");

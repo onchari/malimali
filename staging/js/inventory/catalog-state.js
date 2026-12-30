@@ -1,6 +1,6 @@
 // The loaded items and categories, and the stock-level limits.
 
-import { dbAll } from "../db/store.js?build=51b86018488d";
+import { dbAll } from "../db/store.js?build=3d98d81207b7";
 
 export const SHOE_SIZE_RANGE_DEFAULTS = Object.freeze({ min: 18, max: 45 });
 export const LOW_STOCK_LEVEL = 1;

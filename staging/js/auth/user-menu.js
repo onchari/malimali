@@ -1,6 +1,6 @@
 // User menu and profile sheet.
 
-import { currentUser } from "./session.js?build=51b86018488d";
+import { currentUser } from "./session.js?build=3d98d81207b7";
 
 // ===== USER MENU =====
 let userMenuOpen = false;

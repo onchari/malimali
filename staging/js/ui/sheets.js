@@ -2,7 +2,7 @@
 // inside, and Escape or a tap outside closes it. A sheet only adds or removes
 // its "open" class; everything else happens here.
 
-import { askYesNo, questionIsOpen } from "./ask.js?build=51b86018488d";
+import { askYesNo, questionIsOpen } from "./ask.js?build=3d98d81207b7";
 
 const returnTo = new WeakMap(); // sheet -> what had the focus before it opened
 const typedIn = new WeakSet(); // sheets where something was typed or chosen
