@@ -52,7 +52,11 @@
   .global-sync-status-bar:is([data-state="pending"], [data-state="paused"], [data-connection="connecting"], [data-connection="disabled"], [data-state="local-only"]) .global-sync-icon { color: var(--warning); }
   .global-sync-status-bar[data-network="offline"] .global-sync-icon { color: var(--on-surface-variant); }
   .global-sync-status-bar:is([data-state="error"], [data-connection="error"]) .global-sync-icon { color: var(--error); }
-  .global-sync-network, #sync-status-detail, .global-sync-last, .global-sync-chevron, .global-sync-pending, .global-sync-progress, .global-sync-summary { display: none !important; }
+  .global-sync-network, #sync-status-detail, .global-sync-last, .global-sync-chevron, .global-sync-pending { display: none !important; }
+  .global-sync-summary { display: inline-flex !important; flex: 0 1 88px; flex-direction: column; align-items: flex-start; min-width: 0; overflow: hidden; text-align: left; }
+  .global-sync-summary strong { max-width: 100%; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .global-sync-progress { display: inline-flex !important; align-items: center; gap: 4px; flex: none; font-size: var(--text-xs); white-space: nowrap; }
+  .global-sync-progress strong { font-weight: 600; }
   .global-sync-progress-track { position: absolute; right: 8px; bottom: 2px; left: 8px; height: 3px; border-radius: var(--radius-full); background: var(--surface-high); overflow: hidden; }
   .global-sync-progress-fill { display: block; width: 0; height: 100%; background: var(--info); transition: width .3s; }
 
@@ -60,6 +64,8 @@
   .nav { position: fixed; z-index: 450; right: 0; bottom: 0; left: 0; display: flex; height: calc(var(--nav-h) + env(safe-area-inset-bottom)); padding: 0 4px env(safe-area-inset-bottom); background: var(--surface); border-top: 1px solid var(--outline-variant); }
   .nav-brand, .nav-extra { display: none; }
   @media (max-width: 767px) { #tab-settings { display: none !important; } }
+  @media (max-width: 767px) { .global-sync-summary { flex-basis: 68px; } #sync-status-operation { display: none; } }
+  @media (max-width: 399px) { .global-sync-status-bar { gap: 4px; padding-inline: 6px; } .global-sync-summary { flex-basis: 52px; } }
   .nav-btn { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0; color: var(--on-surface-variant); font: 500 var(--text-xs) / 1.2 var(--font); }
   .nav-btn .icon { display: grid; place-items: center; width: 56px; max-width: 100%; height: 30px; border-radius: var(--radius-full); font-size: 18px; transition: background-color .15s; }
   .nav-btn.active { color: var(--on-surface); }
@@ -85,6 +91,7 @@
     .user-pill-name { display: inline; }
     .theme-menu-item { display: none; }
     .notice-menu { right: var(--page-pad); }
+    .global-sync-summary { flex-basis: 160px; }
 
     .nav { top: 0; right: auto; z-index: 410; flex-direction: column; gap: 4px; width: var(--sidebar-w); height: auto; padding: 0 12px 16px; border-top: 0; border-right: 1px solid var(--outline-variant); overflow: hidden auto; }
     .nav-brand { display: flex; align-items: center; gap: 12px; flex: none; height: var(--header-h); margin-bottom: 8px; padding: 0 9px; font: 600 var(--text-md) / 1.25 var(--font); }
@@ -102,8 +109,8 @@
   @media (min-width: 1100px) {
     .page { padding-top: 24px; }
     .global-sync-status-bar { padding: 0 12px; }
-    .global-sync-summary { display: inline !important; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .global-sync-summary strong { font-weight: 500; }
+    .global-sync-summary { flex-basis: 240px; max-width: 240px; }
+    #sync-status-detail { display: block !important; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     :root:not([data-sidebar="collapsed"]) .nav-brand span { display: inline; }
     :root:not([data-sidebar="collapsed"]) .nav-btn { flex-direction: row; justify-content: flex-start; gap: 4px; padding-right: 12px; font-size: var(--text-md); }
   }

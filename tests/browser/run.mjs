@@ -106,6 +106,38 @@ const steps = {
     await pause();
     assert.equal(await isOpen("receipt-sheet"), false);
   },
+  async "header shows sync status and progress"() {
+    assert.equal(await page.locator(".global-sync-summary").isVisible(), true);
+    await inApp(async () => {
+      const { _publishSyncPluginState } = await import("/js/settings/sync-status.js");
+      _publishSyncPluginState({
+        connection: "connected",
+        operation: "uploading",
+        progress: { percent: 42, processed: 21, total: 50, stage: "Upload" },
+        counts: { pendingUploads: 29, pendingDownloads: 0, failed: 0 },
+      });
+    });
+    await page.locator("#sync-status-progress").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#sync-status-title").innerText(), "Syncing");
+    assert.equal(await page.locator("#sync-status-percent").innerText(), "42%");
+    assert.equal(await page.locator("#sync-status-progress-track").isVisible(), true);
+
+    await page.setViewportSize({ width: 320, height: 900 });
+    assert.equal(await page.locator(".header").evaluate((header) => header.scrollWidth <= header.clientWidth), true);
+    await page.setViewportSize({ width: 1200, height: 900 });
+    assert.equal(await page.locator("#sync-status-detail").isVisible(), true);
+    assert.equal(await page.locator("#sync-status-operation").isVisible(), true);
+    await page.setViewportSize({ width: 412, height: 900 });
+    await inApp(async () => {
+      const { _publishSyncPluginState } = await import("/js/settings/sync-status.js");
+      _publishSyncPluginState({
+        connection: "disabled",
+        operation: "idle",
+        progress: { percent: undefined, processed: 0, total: 0 },
+        counts: { pendingUploads: 0, pendingDownloads: 0, failed: 0 },
+      });
+    });
+  },
   async "history totals omit item count and align figures"() {
     await inApp(() => showPage("history"));
     await page.locator("#hist-period-filter").selectOption("all");
