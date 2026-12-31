@@ -131,8 +131,12 @@ window.retryConnection = retryConnection;
 function openSyncPanel() {
   const panel = document.getElementById("notif-panel");
   const backdrop = document.getElementById("notif-backdrop");
-  if (panel) panel.style.display = "block";
+  if (!panel) return;
+  panel.style.display = "block";
   if (backdrop) backdrop.style.display = "block";
+  document
+    .getElementById("sync-status-bar")
+    ?.setAttribute("aria-expanded", "true");
   updateSyncDot();
 }
 window.openSyncPanel = openSyncPanel;

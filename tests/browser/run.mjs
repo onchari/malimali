@@ -67,7 +67,6 @@ const steps = {
     await page.fill("#pin-again", PIN);
     await page.click("#pin-sheet .quick-sell-submit");
     await page.locator("#login-screen").waitFor({ state: "hidden" });
-    await page.locator("#toast").click({ force: true });
   },
   async "a cash sale takes its stock and prints a receipt"() {
     await inApp(async () => {
@@ -268,6 +267,25 @@ const steps = {
     await page.goto(home);
     await page.locator(".login-btn:not([disabled])").waitFor({ timeout: 60000 });
     await signIn("asha", CLERK_PIN);
+    const clerkPage = await activePage();
+    await page.locator("#sync-status-bar").click();
+    await page.locator("#notif-panel").waitFor({ state: "visible" });
+    assert.equal(await activePage(), clerkPage);
+    assert.equal(await page.locator("#sync-plugin-root").isVisible(), true);
+    const syncStatus = await page
+      .locator("#sync-plugin-root [data-el='statusBarTitle']")
+      .innerText();
+    assert.ok(syncStatus.trim());
+    assert.equal(
+      await page.locator("#sync-status-bar").getAttribute("aria-expanded"),
+      "true",
+    );
+    await page.locator("#sync-plugin-root [data-action='close']").click();
+    await page.locator("#notif-panel").waitFor({ state: "hidden" });
+    assert.equal(
+      await page.locator("#sync-status-bar").getAttribute("aria-expanded"),
+      "false",
+    );
     await inApp(async () => {
       const { dbAll } = await import("/js/db/store.js");
       await addProductToCart((await dbAll("items")).find((item) => item.code === "TEST2").id);
