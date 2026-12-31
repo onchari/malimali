@@ -239,7 +239,7 @@ function _renderGlobalSyncStatus() {
     .join(". ");
   bar.setAttribute(
     "aria-label",
-    accessibleSummary + ". Open the Sync & Plugins page.",
+    accessibleSummary + ". Open the sync taskbar.",
   );
 }
 

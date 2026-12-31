@@ -7,6 +7,10 @@ export function toggleNotifPanel() {
   const b = document.getElementById("notif-backdrop");
   if (!p) return;
   const open = p.style.display !== "none";
-  p.style.display = open ? "none" : "block";
-  if (b) b.style.display = open ? "none" : "block";
+  const nextOpen = !open;
+  p.style.display = nextOpen ? "block" : "none";
+  if (b) b.style.display = nextOpen ? "block" : "none";
+  document
+    .getElementById("sync-status-bar")
+    ?.setAttribute("aria-expanded", String(nextOpen));
 }
