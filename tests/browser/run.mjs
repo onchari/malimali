@@ -152,6 +152,21 @@ const steps = {
         "right",
       );
     }
+    const daysTable = page.locator(".hist-days-table");
+    const daysTableWrap = page.locator(".hist-days-table-wrap");
+    for (const width of [320, 412, 575]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await daysTable.locator("thead th").nth(1).isVisible(), false);
+      assert.equal(await daysTable.locator("thead th").nth(2).isVisible(), false);
+      assert.ok(
+        await daysTableWrap.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        "sales history should fit without horizontal scrolling at " + width + "px",
+      );
+    }
+    await page.setViewportSize({ width: 1200, height: 900 });
+    assert.equal(await daysTable.locator("thead th").nth(1).isVisible(), true);
+    assert.equal(await daysTable.locator("thead th").nth(2).isVisible(), true);
+    await page.setViewportSize({ width: 412, height: 900 });
   },
   async "New stock uses cash by default without asking for its source"() {
     await inApp(() => {
