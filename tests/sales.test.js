@@ -9,10 +9,162 @@ const root = path.resolve(__dirname, "..");
 const appSource = readModules();
 const engineSource = readModules("sync");
 const salesSource = readModules("sales");
+const cartLinesSource = fs.readFileSync(
+  path.join(root, "js", "sales", "cart-lines.js"),
+  "utf8",
+);
 const salesHtml = fs.readFileSync(
   path.join(root, "Sales", "sales.html"),
   "utf8",
 );
+
+test("cart checkout offers four explicit completion choices", () => {
+  assert.match(salesHtml, /completeCart\(\)/);
+  const shell = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.match(shell, /Complete Sale/);
+  assert.match(shell, /Complete &amp; Print/);
+  assert.match(shell, /Complete &amp; WhatsApp/);
+  assert.match(shell, /Complete &amp; Email/);
+});
+
+test("sales cart no longer offers a delivery charge", () => {
+  assert.doesNotMatch(salesHtml, /sales-cart-delivery/);
+  assert.doesNotMatch(salesHtml, />Delivery</);
+});
+
+test("sales cart has no editable discount controls", () => {
+  const cartSource = fs.readFileSync(path.join(root, "js", "sales", "cart.js"), "utf8");
+  assert.doesNotMatch(salesHtml, /sales-cart-discount/);
+  assert.doesNotMatch(cartSource, /discountCartLine|changeCartExtra/);
+  assert.doesNotMatch(cartSource, /Add discount/);
+});
+
+test("cart items have an editable actual sale price", async () => {
+  assert.match(salesSource, /class="cart-line-price"/);
+  assert.match(salesSource, /type="number" min="0\.01" step="0\.01" inputmode="decimal" value="\$\{money\(line\.price\) === money\(line\.listPrice\) \? "" : line\.price\}"/);
+  assert.match(salesSource, /setCartPrice\(\$\{index\}, this\.value\)/);
+  assert.match(salesSource, /class="cart-line-top"[\s\S]*Buy-Sell: \$\{line\.buyPrice == null \? "unknown" : amountText\(line\.buyPrice\)\} \/ \$\{amountText\(line\.price\)\}/);
+  assert.match(salesSource, /value="\$\{money\(line\.price\) === money\(line\.listPrice\) \? "" : line\.price\}" placeholder="Sell Price"/);
+  assert.doesNotMatch(extractFunction(salesSource, "renderCart"), /cart-line-total/);
+  assert.doesNotMatch(extractFunction(salesSource, "renderCart"), /\bKES\b|fmt\(/);
+  assert.match(salesSource, /class="cart-line-bottom"[\s\S]*placeholder="Sell Price"/);
+  const context = createContext(
+    [extractFunction(salesSource, "setCartPrice")],
+    {
+      cart: [{ name: "Item", qty: 1, price: 30, listPrice: 30, buyPrice: 20 }],
+      money: (value) => Math.round(value * 100) / 100,
+      buyCost: (...values) => values.map(Number).find((value) => Number.isFinite(value) && value > 0) || null,
+      approvePrice: async ({ price }) => price >= 20 ? { by: "" } : null,
+      approvalOf: () => ({}),
+      toast: () => {},
+      settleDiscounts: () => {},
+      saveDraft: async () => {},
+      renderCartBar: () => {},
+      updateCartPayment: () => {},
+      renderCart: () => {},
+    },
+  );
+  await context.setCartPrice(0, "25.50");
+  assert.equal(context.cart[0].price, 25.5);
+  assert.equal(context.cart[0].okPrice, 25.5);
+  await context.setCartPrice(0, "");
+  assert.equal(context.cart[0].price, 30, "a blank field uses the system price");
+  await context.setCartPrice(0, "25.50");
+  assert.equal(context.cart[0].price, 25.5);
+  await context.setCartPrice(0, "19");
+  assert.equal(context.cart[0].price, 25.5, "a refused below-cost price leaves the old price");
+  await context.setCartPrice(0, "-1");
+  assert.equal(context.cart[0].price, 25.5);
+  await context.setCartPrice(0, "0");
+  assert.equal(context.cart[0].price, 25.5);
+  await context.setCartPrice(0, "");
+  assert.equal(context.cart[0].price, 30);
+});
+
+test("successful cart sales clear the search before refreshing sales items", async () => {
+  const search = { value: "Demo" };
+  const calledWith = [];
+  const context = createContext(
+    [extractFunction(salesSource, "clearSalesSearch")],
+    {
+      document: { getElementById: (id) => id === "sell-search" ? search : null },
+      onSellSearch: (value) => calledWith.push(value),
+    },
+  );
+  context.clearSalesSearch();
+  assert.equal(search.value, "");
+  assert.deepEqual(calledWith, [""]);
+
+  const completion = salesSource.slice(
+    salesSource.indexOf("const completeCart = once(async function"),
+    salesSource.indexOf("window.completeCart = completeCart;"),
+  );
+  assert.match(completion, /closeCart\(\);[\s\S]*?clearSalesSearch\(\);[\s\S]*?await refreshSalesAfterSave\(\);/);
+});
+
+test("quotation cart lines keep the current buy price for display and validation", async () => {
+  const context = createContext(
+    [extractFunction(cartLinesSource, "linesForCart")],
+    {
+      loadProducts: async () => [{ itemId: 7, itemFbId: "item-7", sizeId: null, sizeFbId: null, sizeText: "", item: { name: "Item" }, qty: 5, buy: 32, sell: 50, code: "A", type: "", isRecord: false }],
+      findProduct: (products) => products[0],
+    },
+  );
+  const { ready } = await context.linesForCart([{ itemFbId: "item-7", itemName: "Item", qty: 1, price: 50 }]);
+  assert.equal(ready[0].buyPrice, 32);
+});
+
+test("cart checkout keeps customers linked to quotations and exchanges", async () => {
+  const context = createContext([extractFunction(salesSource, "cartCustomer")], {
+    cartExtras: { customerId: "quote-customer" },
+    loadCustomers: async () => [
+      { customerId: "quote-customer", name: "Quoted Customer" },
+      { customerId: "exchange-customer", name: "Exchange Customer" },
+    ],
+  });
+  let customer = await context.cartCustomer();
+  assert.equal(customer.customerId, "quote-customer");
+  assert.equal(customer.name, "Quoted Customer");
+
+  context.cartExtras.exchange = { customerId: "exchange-customer" };
+  customer = await context.cartCustomer();
+  assert.equal(customer.customerId, "exchange-customer");
+
+  context.cartExtras = {};
+  assert.equal(await context.cartCustomer(), null);
+});
+
+test("the cart can stage a non-stock sale with name and prices", () => {
+  assert.match(salesHtml, /cart-offstock-entry/);
+  assert.match(salesHtml, /cart-offstock-name/);
+  assert.match(salesHtml, /cart-offstock-buy/);
+  assert.match(salesHtml, /cart-offstock-sell/);
+  const quickSellSource = fs.readFileSync(path.join(root, "js", "sales", "quick-sell.js"), "utf8");
+  assert.match(quickSellSource, /if \(!item\) \{\s*openCart\(true\);\s*openOffStockItemForm\(typedName \|\| ""\);/);
+});
+
+test("receipt format matches the 80 mm sales receipt layout", () => {
+  const receiptSource = fs.readFileSync(path.join(root, "js", "sales", "receipt.js"), "utf8");
+  assert.match(receiptSource, /SALES RECEIPT/);
+  assert.match(receiptSource, /Receipt No\./);
+  assert.match(receiptSource, /<th>Item<\/th><th>Qty<\/th><th>@Price<\/th><th>Total<\/th>/);
+  assert.match(receiptSource, /class="receipt-qty"/);
+  assert.match(receiptSource, /class="receipt-unit-price"/);
+  assert.match(receiptSource, /class="receipt-line-total"/);
+  assert.match(receiptSource, /fmtN\(info\.total\)/);
+  assert.doesNotMatch(receiptSource, /\bfmt\(/);
+  assert.match(receiptSource, /fmtN\(amount\)/);
+  assert.match(receiptSource, /toLocaleTimeString\("en-US"/);
+  assert.match(receiptSource, /receiptText/);
+  const screensCss = fs.readFileSync(path.join(root, "styles", "screens.css"), "utf8");
+  assert.match(screensCss, /size: 80mm auto/);
+  assert.match(screensCss, /body\.printing-receipt #receipt-sheet \.receipt-slip \{ print-color-adjust: exact; \}/);
+  assert.doesNotMatch(screensCss, /body\.printing-receipt #receipt-sheet \.receipt\s*\{/);
+  assert.match(
+    fs.readFileSync(path.join(root, "js", "settings", "business.js"), "utf8"),
+    /Thank you for shopping with us!\\nPlease come again\./,
+  );
+});
 
 function extractFunction(source, name) {
   const declaration = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`);
@@ -241,29 +393,24 @@ test("sale quantity fields default to one", () => {
   }
 });
 
-test("cart payment methods are available before checkout initialization", () => {
-  const expected = [
-    "cash",
-    "mpesa",
-    "till",
-    "credit",
-    "customer_deposit",
-    "voucher",
-  ];
-
-  for (const id of ["sales-cart-payment", "sales-cart-payment-2"]) {
-    const select = new RegExp(
-      `<select[^>]*id="${id}"[^>]*>([\\s\\S]*?)</select>`,
-    ).exec(salesHtml);
-    assert.ok(select, `Expected ${id} in sales.html`);
-    const options = Array.from(
-      select[1].matchAll(/<option\s+value="([^"]+)"([^>]*)>([^<]*)<\/option>/g),
-      (match) => ({ value: match[1], attributes: match[2], label: match[3] }),
-    );
-    assert.deepEqual(options.map((option) => option.value), expected);
-    assert.equal(options[0].label, "Cash");
-    assert.match(options[0].attributes, /\bselected\b/);
+test("cart checkout hides payment and customer controls and records cash by default", () => {
+  for (const id of [
+    "sales-cart-payment",
+    "sales-cart-split",
+    "sales-cart-details",
+    "sales-cart-customer",
+  ]) {
+    assert.doesNotMatch(salesHtml, new RegExp(`id="${id}"`));
   }
+  assert.doesNotMatch(salesHtml, /Pay in two ways|Cash received|Add a customer \(optional\)/);
+  const context = createContext([extractFunction(salesSource, "cartPayments")], {
+    cartDue: () => 125,
+  });
+  const [payment] = context.cartPayments();
+  assert.equal(payment.method, "cash");
+  assert.equal(payment.amount, 125);
+  context.cartDue = () => -25;
+  assert.equal(context.cartPayments().length, 0);
 });
 
 test("history totals count missing costs and profits as unavailable", () => {

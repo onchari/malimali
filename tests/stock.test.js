@@ -65,6 +65,7 @@ function createShop(seed = {}, client = "phone-a") {
     stableSaleFbId: (sale) => sale.fbId || "sale_" + ++id,
   });
   vm.runInContext(source, context);
+  context.commitWithBusinessFunds = (stores, _funding, work) => context.commit(stores, work);
   context.dbAll = async (name) => db.rows(name);
   context.dbGet = async (name, key) => db.rows(name).find((row) => row.id === key);
   return { db, app: context };
@@ -114,7 +115,7 @@ test("a stock purchase logs each automatic Business Fund Pool allocation", async
     {
       qty: 1,
       source: "cash",
-      poolAllocations: [{ account: "bank", amount: 100 }],
+      funding: { account: "cash", amount: 100, pool: true, allocations: [{ account: "bank", amount: 100 }], maxShortfall: 0 },
     },
   );
   const purchase = shop.db.rows("finances")[0];
@@ -203,10 +204,16 @@ test("a refund is recorded today and cannot exceed what was sold", async () => {
       [{ saleId: 1, qty: 1 }],
       {
         method: "cash",
-        poolAllocations: [
-          { account: "bank", amount: 100 },
-          { account: "mpesa", amount: 50 },
-        ],
+        funding: {
+          account: "cash",
+          amount: 150,
+          pool: true,
+          allocations: [
+            { account: "bank", amount: 100 },
+            { account: "mpesa", amount: 50 },
+          ],
+          maxShortfall: 0,
+        },
       },
     );
     const refund = result.refunds[0];

@@ -20,7 +20,7 @@ import {
 import { enrichShoeItems } from "../inventory/shoe-sizes.js";
 import { renderList } from "../inventory/stock-list.js";
 import { renderStockMonitor } from "../inventory/stock-monitor.js";
-import { searchSell } from "./sell-search.js";
+import { onSellSearch, searchSell } from "./sell-search.js";
 import { renderHistoryPage } from "./history-page.js";
 import { renderDashboard } from "../reports/dashboard.js";
 import { activeDay } from "../day/business-day.js";
@@ -180,6 +180,13 @@ export async function renderSellPage() {
     console.error("[renderSellPage]", e);
     toast("Error: " + e.message, "err");
   }
+}
+
+export function clearSalesSearch() {
+  const search = document.getElementById("sell-search");
+  if (!search) return;
+  search.value = "";
+  onSellSearch("");
 }
 
 export async function refreshSalesViews() {

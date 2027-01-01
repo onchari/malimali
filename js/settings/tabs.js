@@ -12,7 +12,7 @@ import { renderSyncHistory } from "./sync-history.js";
 import { updateUpgradeStepUI } from "../pwa/updates.js";
 
 export let _activeSettingsTab = "general";
-const SETTINGS_TABS = ["general", "stock", "plugins", "sync-logs"];
+const SETTINGS_TABS = ["general", "team", "stock", "plugins", "sync-logs", "system"];
 
 export function showSettingsTab(tab) {
   _activeSettingsTab = SETTINGS_TABS.includes(tab) ? tab : "general";
@@ -32,8 +32,8 @@ export function showSettingsTab(tab) {
     updateSyncDot();
   }
   if (_activeSettingsTab === "sync-logs") renderSyncHistory();
-  if (_activeSettingsTab === "general") {
-    renderStaff();
+  if (_activeSettingsTab === "team") renderStaff();
+  if (_activeSettingsTab === "system") {
     renderErrorLog();
   }
   if (_activeSettingsTab === "stock") renderArchived();

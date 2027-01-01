@@ -3,6 +3,7 @@
 
 import { money, todayDateStr } from "../core/format.js";
 import { commit } from "../db/commit.js";
+import { commitWithBusinessFunds } from "../finance/fund-pool.js";
 import { businessLedgerEffects } from "../finance/ledger-model.js";
 import { BUSINESS_LEDGER_LABELS } from "../finance/ledger-config.js";
 import { withAccountAllocations } from "../finance/post-entry.js";
@@ -80,10 +81,10 @@ const receivedLines = (saved) =>
  * supplier, so it can be paid and returned like every other one.
  * `supplier`: { id, name }, and `purchaseId` when several items share a purchase.
  */
-async function recordPurchase(t, { item, saved, label, source, supplier, extra = {}, poolAllocations }) {
+async function recordPurchase(t, { item, saved, label, source, supplier, extra = {}, funding }) {
   const cost = money(saved.reduce((sum, line) => sum + line.value, 0));
   const pieces = saved.reduce((sum, line) => sum + line.qty, 0);
-  const entry = withAccountAllocations(purchaseEntry(item, cost, pieces, label, source), poolAllocations);
+  const entry = withAccountAllocations(purchaseEntry(item, cost, pieces, label, source), funding?.allocations);
   if (!entry) return null;
   if (source !== "credit") return t.add("finances", { ...entry, ...extra, received: receivedLines(saved) });
   if (!supplier?.id) throw new Error("Choose the supplier you owe for this");
@@ -155,10 +156,10 @@ export async function receiveInto(t, itemId, lines, link = null) {
 }
 
 /** Add bought pieces to an item, or to some of its footwear sizes, and record the money. */
-export async function receiveStock({ itemId, lines, source = "cash", supplier = null, extra, poolAllocations, label = "Restock" }) {
-  return commit(RECEIVE_STORES, async (t) => {
+export async function receiveStock({ itemId, lines, source = "cash", supplier = null, extra, funding, label = "Restock" }) {
+  return commitWithBusinessFunds(RECEIVE_STORES, funding, async (t) => {
     const { item, saved } = await receiveInto(t, itemId, lines);
-    const entry = await recordPurchase(t, { item, saved, label, source, supplier, extra, poolAllocations });
+    const entry = await recordPurchase(t, { item, saved, label, source, supplier, extra, funding });
     return { item, saved, entry };
   });
 }
@@ -167,8 +168,8 @@ export async function receiveStock({ itemId, lines, source = "cash", supplier = 
 const worthAt = (qty, unit) => (Number(unit) > 0 ? { value: money(qty * unit), noCost: 0 } : { value: 0, noCost: qty });
 
 /** Save a new item with its opening quantity. */
-export async function createItem(item, { qty, source, unitBuy, supplier = null, extra, poolAllocations, label = "New stock" }) {
-  return commit(RECEIVE_STORES, async (t) => {
+export async function createItem(item, { qty, source, unitBuy, supplier = null, extra, funding, label = "New stock" }) {
+  return commitWithBusinessFunds(RECEIVE_STORES, funding, async (t) => {
     const key = _itemNaturalKey(item);
     const twin = key && (await t.all("items")).find((other) => !other.archived && _itemNaturalKey(other) === key);
     if (twin) throw Object.assign(new Error("Item already exists with this code"), { existing: twin });
@@ -181,7 +182,7 @@ export async function createItem(item, { qty, source, unitBuy, supplier = null, 
     await t.count({ item, qty, reason: STOCK_SOURCES[source] ? "receive" : "count", actor: stockActor(), worth });
     // What was really paid is what the pieces cost.
     if (qty && worth.value) await saveAverageCost(t, item, null, { qty, ...worth });
-    await recordPurchase(t, { item, saved: [{ item, target: item, qty, value: worth.value }], label, source, supplier, extra, poolAllocations });
+    await recordPurchase(t, { item, saved: [{ item, target: item, qty, value: worth.value }], label, source, supplier, extra, funding });
     return item;
   });
 }

@@ -132,7 +132,7 @@ const confirmRefund = once(async function () {
       method,
       reason,
       returnToStock: document.getElementById("refund-stock").checked,
-      poolAllocations: funding?.allocations,
+      funding,
     });
     closeRefund();
     closeSaleDetailSheet();

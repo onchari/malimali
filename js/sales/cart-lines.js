@@ -42,9 +42,9 @@ export async function linesForCart(lines, { agreed = false } = {}) {
       code: product.code,
       type: product.type,
       listPrice: (!agreed && line.listPrice) || product.sell || null,
+      buyPrice: product.buy || null,
       isRecord: product.isRecord,
       addToInventory: false,
-      buyPrice: null,
     });
   }
   return { ready, problems };
@@ -58,11 +58,10 @@ export function lineDiscount(line) {
 }
 
 /**
- * Share a discount over the lines by value, in whole cents, and add delivery as
- * its own line. Each price is what the customer pays for one piece, so quantity
- * times price adds up to the discounted total exactly.
+ * Share a discount over the lines by value, in whole cents. Each price is what
+ * the customer pays for one piece, so quantity times price adds up exactly.
  */
-export function checkoutLines(lines, { discount = 0, delivery = 0 } = {}) {
+export function checkoutLines(lines, { discount = 0 } = {}) {
   const own = lines.map(lineDiscount);
   const totals = lines.map((line, i) => money(line.qty * line.price - own[i]));
   const subtotal = money(totals.reduce((sum, value) => sum + value, 0));
@@ -77,7 +76,5 @@ export function checkoutLines(lines, { discount = 0, delivery = 0 } = {}) {
     if (!off) return line;
     return { ...line, price: (Math.round(totals[i] * 100) - shared) / 100 / line.qty, listPrice: line.listPrice || line.price, priceBefore: line.price, discount: off / 100 };
   });
-  if (delivery > 0)
-    shared.push({ itemId: null, sizeId: null, name: "Delivery", type: "Service", qty: 1, price: money(delivery), service: true, isRecord: true });
   return shared;
 }

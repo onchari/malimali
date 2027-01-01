@@ -36,7 +36,7 @@ function extractFunction(source, name) {
 }
 
 function createSettingsContext() {
-  const tabs = ["general", "stock", "plugins"];
+  const tabs = ["general", "team", "stock", "plugins", "sync-logs", "system"];
   const elements = new Map();
   elements.set("app-version", { textContent: "" });
   for (const name of tabs) {
@@ -58,6 +58,10 @@ function createSettingsContext() {
     _activeSettingsTab: "general",
     document: { getElementById: (id) => elements.get(id) || null },
     renderSyncOverview() {},
+    renderArchived() {},
+    renderStaff() {},
+    renderErrorLog() {},
+    renderSyncHistory() {},
     renderBundledPluginManager() {
       context.pluginRenders += 1;
     },
@@ -112,7 +116,7 @@ test("settings About shows the current app version", () => {
   assert.equal(elements.get("app-version").textContent, "2.6.0");
 });
 
-test("settings tab arrow keys cycle through General, Stock, and Sync & Plugins", () => {
+test("settings tab arrow keys cycle through every section", () => {
   const { context, elements } = createSettingsContext();
   const press = (key) => {
     let prevented = false;
@@ -126,14 +130,38 @@ test("settings tab arrow keys cycle through General, Stock, and Sync & Plugins",
   };
 
   press("ArrowRight");
+  assert.equal(context._activeSettingsTab, "team");
+  assert.equal(elements.get("settings-tab-team").focused, true);
+  press("ArrowRight");
   assert.equal(context._activeSettingsTab, "stock");
-  assert.equal(elements.get("settings-tab-stock").focused, true);
   press("ArrowRight");
   assert.equal(context._activeSettingsTab, "plugins");
+  press("ArrowRight");
+  assert.equal(context._activeSettingsTab, "sync-logs");
+  press("ArrowRight");
+  assert.equal(context._activeSettingsTab, "system");
   press("ArrowRight");
   assert.equal(context._activeSettingsTab, "general");
   press("End");
-  assert.equal(context._activeSettingsTab, "plugins");
+  assert.equal(context._activeSettingsTab, "system");
+});
+
+test("settings groups keep staff, stock, sync, and system controls together", () => {
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  const panel = (id, nextId) => {
+    const start = html.indexOf(`id="settings-panel-${id}"`);
+    const end = html.indexOf(`id="settings-panel-${nextId}"`, start + 1);
+    assert.ok(start >= 0 && end > start, `${id} panel is ordered before ${nextId}`);
+    return html.slice(start, end);
+  };
+  assert.match(panel("team", "system"), /id="staff-list"/);
+  assert.match(panel("stock", "plugins"), /id="categories-list"/);
+  assert.match(panel("plugins", "sync-logs"), /id="cloud-account-form"/);
+  assert.match(panel("plugins", "sync-logs"), /id="firebase-setup-card"/);
+  assert.match(panel("plugins", "sync-logs"), /id="plugin-manager-card"/);
+  assert.match(panel("system", "stock"), /id="upgrade-guide-card"/);
+  assert.match(panel("system", "stock"), /id="danger-zone-card"/);
+  assert.match(panel("system", "stock"), /id="error-log"/);
 });
 
 test("stock controls are grouped in the Stock settings panel", () => {

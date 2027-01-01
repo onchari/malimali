@@ -3,6 +3,7 @@
 import { fmt, money, phoneNumber, todayDateStr } from "../core/format.js";
 import { dbAll } from "../db/store.js";
 import { commit } from "../db/commit.js";
+import { commitWithBusinessFunds } from "../finance/fund-pool.js";
 import { _syncUuid } from "../db/sync-clock.js";
 import { currentUser } from "../auth/session.js";
 import { allBalances, customerBalance, txnAmount, txnKey } from "./balances.js";
@@ -59,15 +60,16 @@ const LIMITS = { payment: ["owes"], write_off: ["owes"], deposit_refund: ["depos
  * type: payment | deposit | deposit_refund | write_off | deposit_used
  * The limit is checked while saving, so two taps or two tabs cannot both use it.
  */
-export async function saveCustomerMoney(customerId, { type, amount, paymentMethod, note = "", allocations, ...extra }) {
+export async function saveCustomerMoney(customerId, { type, amount, paymentMethod, note = "", funding, ...extra }) {
   const value = money(amount);
   if (!(value > 0)) throw new Error("Enter an amount greater than zero");
-  return commit(["customer_txns", "customers", "sales"], async (t) => {
+  return commitWithBusinessFunds(["customer_txns", "customers", "sales"], funding, async (t) => {
     const customer = (await t.all("customers")).find((entry) => entry.customerId === customerId);
     if (!customer) throw new Error("Customer not found");
     const now = customerStatement({ customerId }, await t.all("sales"), await t.all("customer_txns"));
     for (const side of LIMITS[type] || [])
       if (value > now[side]) throw new Error(LIMIT_TEXT[side] + fmt(now[side]));
+    const allocations = funding?.allocations;
     const parts = type === "deposit_refund" && allocations?.length
       ? allocations
       : [{ amount: value, account: paymentMethod }];

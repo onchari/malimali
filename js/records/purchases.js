@@ -3,6 +3,7 @@
 import { askYesNo } from "../ui/ask.js";
 import { escapeHtml, fmt, fmtN, money, todayDateStr, jsArg } from "../core/format.js";
 import { commit } from "../db/commit.js";
+import { commitWithBusinessFunds } from "../finance/fund-pool.js";
 import { toast } from "../ui/dom.js";
 import { once } from "../ui/once.js";
 import { refreshUI } from "../ui/refresh.js";
@@ -156,7 +157,7 @@ async function receiveIntoStock(purchase, { paid, account }) {
     if (!product) throw new Error(line.name + " is not in the stock list any more. Restore it, or remove it from this order");
     return { ...line, product };
   });
-  await commit(PURCHASE_STORES, async (t) => {
+  await commitWithBusinessFunds(PURCHASE_STORES, funding, async (t) => {
     const row = await t.get(RECORD_STORE, purchase.id);
     const current = row && JSON.parse(row.json);
     if (current?.status !== "ordered") throw new Error("This purchase was already received");

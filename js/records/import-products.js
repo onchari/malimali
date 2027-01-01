@@ -128,23 +128,28 @@ const importProducts = once(async function () {
   const agreed = await agreeToImport(source, money(good.reduce((sum, row) => sum + row.qty * row.buyPrice, 0)));
   if (!agreed) return;
   const shared = { ...agreed };
-  const hasPoolAllocations = Array.isArray(shared.poolAllocations);
-  let remainingAllocations = shared.poolAllocations || [];
-  delete shared.poolAllocations;
-  const allocationsFor = (amount) => {
-    if (!hasPoolAllocations) return undefined;
+  const hasFunding = !!shared.funding;
+  let remainingAllocations = shared.funding?.allocations || [];
+  const fundingFor = (amount) => {
+    if (!hasFunding) return undefined;
     const split = takeBusinessFundAllocations(remainingAllocations, amount);
     remainingAllocations = split.remaining;
-    return split.allocations;
+    return {
+      ...shared.funding,
+      amount,
+      allocations: split.allocations,
+      shortfall: split.shortfall,
+      maxShortfall: split.shortfall,
+    };
   };
   let done = 0;
   const failed = [];
   for (const { problem: _problem, qty, ...row } of good) {
-    const poolAllocations = allocationsFor(money(qty * row.buyPrice));
+    const funding = fundingFor(money(qty * row.buyPrice));
     try {
       await createItem(
         { ...row, minQty: row.minQty ?? undefined, expiryDate: row.expiryDate || undefined, brand: row.brand || undefined, variant: "", profit: money(row.sellPrice - row.buyPrice), isRecord: false, createdAt: new Date().toISOString() },
-        { qty, source, unitBuy: row.buyPrice, label: "Imported stock", ...shared, poolAllocations },
+        { qty, source, unitBuy: row.buyPrice, label: "Imported stock", ...shared, funding },
       );
       done += 1;
     } catch (error) {

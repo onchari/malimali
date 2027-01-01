@@ -68,6 +68,22 @@ const steps = {
     await page.click("#pin-sheet .quick-sell-submit");
     await page.locator("#login-screen").waitFor({ state: "hidden" });
   },
+  async "scrolling over a number field does not change its value"() {
+    await page.evaluate(() => {
+      const scroller = document.createElement("div");
+      scroller.id = "wheel-test-scroller";
+      scroller.style.cssText = "position:fixed;top:200px;left:20px;width:180px;height:100px;overflow:auto;z-index:99999;background:white";
+      scroller.innerHTML = '<input id="wheel-test-number" type="number" value="12"><div style="height:300px"></div>';
+      document.body.append(scroller);
+      document.getElementById("wheel-test-number").focus();
+    });
+    await page.mouse.move(40, 210);
+    await page.mouse.wheel(0, 100);
+    await pause();
+    assert.equal(await page.inputValue("#wheel-test-number"), "12");
+    assert.ok(await page.locator("#wheel-test-scroller").evaluate((element) => element.scrollTop > 0));
+    await page.locator("#wheel-test-scroller").evaluate((element) => element.remove());
+  },
   async "a cash sale takes its stock and prints a receipt"() {
     await inApp(async () => {
       const { createItem } = await import("/js/inventory/stock-transactions.js");
@@ -84,20 +100,20 @@ const steps = {
     await pause(600);
     await inApp(() => openCart());
     assert.equal(await lines(), 1);
-    const paymentMethods = ["cash", "mpesa", "till", "credit", "customer_deposit", "voucher"];
-    assert.deepEqual(await page.locator("#sales-cart-payment option").evaluateAll((options) => options.map((option) => option.value)), paymentMethods);
-    assert.deepEqual(await page.locator("#sales-cart-payment-2 option").evaluateAll((options) => options.map((option) => option.value)), paymentMethods);
-    await page.selectOption("#sales-cart-payment", "cash");
+    for (const selector of ["#sales-cart-payment", "#sales-cart-split", "#sales-cart-details", "#sales-cart-customer"])
+      assert.equal(await page.locator(selector).count(), 0);
     await inApp(() => completeCart());
     await pause(600);
     assert.equal(await isOpen("receipt-sheet"), true);
-    assert.match(await page.locator("#receipt-body").innerText(), /KES 100/);
+    const receiptText = await page.locator("#receipt-body").innerText();
+    assert.match(receiptText, /\b100\b/);
+    assert.doesNotMatch(receiptText, /\bKES\b/);
     const saved = await inApp(async () => {
       const { dbAll } = await import("/js/db/store.js");
       const sale = (await dbAll("sales")).at(-1);
-      return [sale.itemCode, sale.revenue, (await dbAll("items")).find((item) => item.code === "TEST1").qty];
+      return [sale.itemCode, sale.revenue, sale.paymentMethod, (await dbAll("items")).find((item) => item.code === "TEST1").qty];
     });
-    assert.deepEqual(saved, ["TEST1", 100, 19]);
+    assert.deepEqual(saved, ["TEST1", 100, "cash", 19]);
   },
   async "Escape closes a sheet and focus goes back"() {
     assert.equal(await page.locator("#receipt-sheet").evaluate((sheet) => (sheet.contains(document.activeElement) ? "inside" : document.activeElement.outerHTML.slice(0, 200))), "inside");
@@ -290,7 +306,6 @@ const steps = {
       const { dbAll } = await import("/js/db/store.js");
       await addProductToCart((await dbAll("items")).find((item) => item.code === "TEST2").id);
       openCart();
-      document.getElementById("sales-cart-payment").value = "cash";
       await changeCartExtra("discount", 50);
       completeCart();
     });

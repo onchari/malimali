@@ -3,6 +3,7 @@
 
 import { money, todayDateStr } from "../core/format.js";
 import { commit } from "../db/commit.js";
+import { commitWithBusinessFunds } from "../finance/fund-pool.js";
 import { dbAll } from "../db/store.js";
 import { _syncUuid } from "../db/sync-clock.js";
 import { types } from "../inventory/catalog-state.js";
@@ -134,6 +135,17 @@ const summary = (sale) => ({
 });
 const itemLabel = (sale) => (sale.itemName || sale.itemCode || "Item") + (sale.itemSize ? " · " + sale.itemSize : "");
 
+async function assertUniqueMpesaCode(t, code, ownReceipt, allowDuplicate) {
+  if (!code || allowDuplicate) return;
+  const key = String(code).replace(/\s+/g, "").toUpperCase();
+  const used = (await t.all("sales")).find(
+    (sale) =>
+      String(sale.mpesaCode || "").replace(/\s+/g, "").toUpperCase() === key &&
+      (!ownReceipt || (sale.receiptId || sale.fbId) !== ownReceipt),
+  );
+  if (used) throw new Error("M-Pesa code " + code + " was used before this sale was saved. Check it before retrying");
+}
+
 /**
  * Save one checkout: every line, its stock and its payments, or nothing.
  * lines: [{ itemId, sizeId, name, code, type, qty, price, listPrice, buyPrice,
@@ -155,11 +167,16 @@ export async function saveCheckout(lines, { payments, customer = null, businessD
   const split = _allocatePayments(totals, [...(used ? [{ method: "cash", amount: used, exchange: true }] : []), ...payments]);
   const receiptId = "r_" + _syncUuid();
   const date = new Date().toISOString();
+  const recordsMpesaCode = payments.some(
+    (payment) => Number(payment.amount) > 0 && (payment.method === "mpesa" || payment.method === "till"),
+  );
 
   const stores = [...CHECKOUT_STORES];
   if (exchange) stores.push("customer_txns");
   if (details.approval) stores.push(RECORD_STORE);
   return commit(stores, async (t) => {
+    if (recordsMpesaCode)
+      await assertUniqueMpesaCode(t, details.mpesaCode, "", details.allowDuplicateMpesaCode);
     let returned = null;
     if (exchange) {
       returned = await returnGoods(t, exchange.lines, { ...exchange, exchange: used });
@@ -398,6 +415,8 @@ export async function editSaleRecord(saleId, { qty, price, payments, customer, d
   return commit([...SALE_STORES, RECORD_STORE], async (t) => {
     const sale = await t.get("sales", saleId);
     if (!sale) throw new Error("Sale not found");
+    if (payments.some((payment) => Number(payment.amount) > 0 && (payment.method === "mpesa" || payment.method === "till")))
+      await assertUniqueMpesaCode(t, details.mpesaCode, sale.receiptId || sale.fbId, details.allowDuplicateMpesaCode);
     const before = summary(sale);
     const amounts = editedAmounts(sale, { qty, price });
     const conflict = refundConflict(sale, { qty, revenue: amounts.revenue }, await t.all("sales"));
@@ -522,7 +541,7 @@ export function refundableQty(sale, allSales) {
  * each refund is recorded today, as a negative sale, so past days never change.
  * What the customer still owes for them is taken off first.
  */
-async function returnGoods(t, lines, { method, reason = "", returnToStock = true, exchange = 0, poolAllocations }) {
+async function returnGoods(t, lines, { method, reason = "", returnToStock = true, exchange = 0, funding }) {
   const allSales = await t.all("sales");
   const wanted = [];
   for (const { saleId, qty } of lines) {
@@ -539,14 +558,17 @@ async function returnGoods(t, lines, { method, reason = "", returnToStock = true
   if (["credit", "customer_deposit"].includes(method) && !customerId) throw new Error("This sale has no customer, so choose another way to give the money back");
   const owes = customerId ? customerStatement({ customerId }, allSales, await t.all("customer_txns")).owes : 0;
   const plan = refundPlan(wanted, allSales, { method, owes, exchange });
-  const remainingAllocations = (poolAllocations || []).map((part) => ({ ...part }));
+  const allocations = funding?.allocations || [];
+  const remainingAllocations = allocations.map((part) => ({ ...part }));
   const takeAllocations = (amount) => {
     let left = money(amount);
     const parts = [];
     for (const allocation of remainingAllocations) {
       const share = money(Math.min(left, allocation.amount));
-      if (share > 0) parts.push({ method: allocation.account, amount: -share });
+      const shortfall = money(Math.min(share, Number(allocation.shortfall) || 0));
+      if (share > 0) parts.push({ method: allocation.account, amount: -share, ...(shortfall > 0 && { shortfall: -shortfall }) });
       allocation.amount = money(allocation.amount - share);
+      if ("shortfall" in allocation) allocation.shortfall = money((Number(allocation.shortfall) || 0) - shortfall);
       left = money(left - share);
       if (!left) break;
     }
@@ -558,7 +580,7 @@ async function returnGoods(t, lines, { method, reason = "", returnToStock = true
   const refunds = [];
   for (const { sale, qty, amount, payments: plannedPayments } of plan.lines) {
     if (!(amount > 0)) throw new Error("Everything paid for " + itemLabel(sale) + " was already given back");
-    const payments = poolAllocations?.length
+    const payments = allocations.length
       ? plannedPayments.flatMap((part) =>
           part.method === method && !part.exchange
             ? takeAllocations(-part.amount)
@@ -598,7 +620,7 @@ async function returnGoods(t, lines, { method, reason = "", returnToStock = true
       businessDate: todayDateStr(),
       date: new Date().toISOString(),
     };
-    if (poolAllocations?.length || payments.length > 1 || payments[0].exchange)
+    if (allocations.length || payments.length > 1 || payments[0].exchange)
       refund.paymentBreakdown = payments;
     refund.fbId = stableSaleFbId(refund);
     await t.add("sales", refund);
@@ -624,7 +646,7 @@ async function returnGoods(t, lines, { method, reason = "", returnToStock = true
 
 /** Give money back for one or more lines of a sale: all of them or none. */
 export async function refundSalesRecord(lines, options) {
-  return commit([...SALE_STORES, "customer_txns"], (t) => returnGoods(t, lines, options));
+  return commitWithBusinessFunds([...SALE_STORES, "customer_txns"], options.funding, (t) => returnGoods(t, lines, options));
 }
 
 export async function refundSaleRecord(saleId, { qty, paymentMethod, returnToStock = true, reason = "" }) {

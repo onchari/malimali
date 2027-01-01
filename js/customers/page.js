@@ -102,7 +102,7 @@ const saveCustomerEntry = once(async function () {
     if (type === "deposit_refund" && !funding) return false;
     const extra = await agreeToday();
     if (!extra) return false;
-    await saveCustomerMoney(id, { type, amount, paymentMethod, note, allocations: funding?.allocations, ...extra });
+    await saveCustomerMoney(id, { type, amount, paymentMethod, note, funding, ...extra });
   });
 });
 

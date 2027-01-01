@@ -1,7 +1,7 @@
 // Paying suppliers, and choosing the supplier when stock is taken on credit.
 
 import { fmt, money } from "../core/format.js";
-import { commit } from "../db/commit.js";
+import { commitWithBusinessFunds } from "../finance/fund-pool.js";
 import { dbAll } from "../db/store.js";
 import { requirePermission } from "../auth/access.js";
 import { toast } from "../ui/dom.js";
@@ -45,25 +45,27 @@ async function unpaidOf(t, supplierId) {
  * Pay a supplier: the chosen purchase, or the oldest ones first. What is left
  * over is kept as an advance for their next purchase.
  */
-export async function saveSupplierPayment({ supplier, purchaseId = "", amount, account, extra = {}, allocations }) {
+export async function saveSupplierPayment({ supplier, purchaseId = "", amount, account, extra = {}, funding }) {
   const value = money(amount);
   if (!(value > 0)) throw new Error("Enter an amount greater than zero");
-  return commit(["finances", RECORD_STORE], async (t) => {
+  return commitWithBusinessFunds(["finances", RECORD_STORE], funding, async (t) => {
     const { purchases, finances } = await unpaidOf(t, supplier.id);
     if (account === ADVANCE && value > supplierAdvance(supplier.id, finances)) throw new Error("The advance is only " + fmt(supplierAdvance(supplier.id, finances)));
     const wanted = purchaseId ? purchases.filter((purchase) => purchase.id === purchaseId) : purchases;
     const owed = money(wanted.reduce((sum, purchase) => sum + purchase.due, 0));
     if ((purchaseId || account === ADVANCE) && value > owed) throw new Error("Only " + fmt(owed) + " is still owed");
     let left = value;
-    const remaining = (allocations || []).map((part) => ({ ...part }));
+    const remaining = (funding?.allocations || []).map((part) => ({ ...part }));
     const takeAllocations = (part) => {
       if (!remaining.length) return undefined;
       let needed = money(part);
       const taken = [];
       for (const allocation of remaining) {
         const share = money(Math.min(needed, allocation.amount));
-        if (share > 0) taken.push({ account: allocation.account, amount: share });
+        const shortfall = money(Math.min(share, Number(allocation.shortfall) || 0));
+        if (share > 0) taken.push({ account: allocation.account, amount: share, ...(shortfall > 0 && { shortfall }) });
         allocation.amount = money(allocation.amount - share);
+        if ("shortfall" in allocation) allocation.shortfall = money((Number(allocation.shortfall) || 0) - shortfall);
         needed = money(needed - share);
         if (!needed) break;
       }
@@ -114,7 +116,7 @@ export async function payPurchase(id) {
       if (account !== ADVANCE && !funding) throw new Error("Not saved. Check the accounts, or choose another account");
       const extra = await agreeToday();
       if (!extra) return toast("Not saved", "");
-      await saveSupplierPayment({ supplier: { id: purchase.supplierId, name: purchase.supplierName }, purchaseId: id, amount, account, extra, allocations: funding?.allocations });
+      await saveSupplierPayment({ supplier: { id: purchase.supplierId, name: purchase.supplierName }, purchaseId: id, amount, account, extra, funding });
       toast("Payment saved", "ok");
       await afterPayment();
     },
@@ -153,10 +155,12 @@ export async function paySupplier(chosen = "") {
       const extra = await agreeToday();
       if (!extra) return toast("Not saved", "");
       if (id === NO_NAME) {
-        await commit(["finances"], (t) => t.add("finances", withAccountAllocations(moneyEntry("supplier_payment", { amount, account, description: "Paid older supplier debt", ...extra }), funding.allocations)));
+        await commitWithBusinessFunds(["finances"], funding, (t) =>
+          t.add("finances", withAccountAllocations(moneyEntry("supplier_payment", { amount, account, description: "Paid older supplier debt", ...extra }), funding.allocations)),
+        );
         toast("Payment saved", "ok");
       } else {
-        const { advance } = await saveSupplierPayment({ supplier: list.find((entry) => entry.id === id), amount, account, extra, allocations: funding.allocations });
+        const { advance } = await saveSupplierPayment({ supplier: list.find((entry) => entry.id === id), amount, account, extra, funding });
         toast(advance ? "Saved. " + fmt(advance) + " is kept as an advance" : "Payment saved", "ok");
       }
       await afterPayment();

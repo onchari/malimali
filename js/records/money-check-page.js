@@ -118,7 +118,7 @@ const SOLUTIONS = {
       async save(account) {
         const funding = await enoughMoney(account, amount);
         if (!funding) throw new Error("Not saved. Check the accounts, or choose another account");
-        await saveCustomerMoney(customerId, { type: "deposit_refund", amount: Number(amount), paymentMethod: account, allocations: funding.allocations, note: "Paid too much" });
+        await saveCustomerMoney(customerId, { type: "deposit_refund", amount: Number(amount), paymentMethod: account, funding, note: "Paid too much" });
         await markChecked(key);
         await done("Saved");
       },

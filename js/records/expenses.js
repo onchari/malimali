@@ -2,7 +2,7 @@
 // every balance already include them.
 
 import { escapeHtml, todayDateStr } from "../core/format.js";
-import { commit } from "../db/commit.js";
+import { commitWithBusinessFunds } from "../finance/fund-pool.js";
 import { dbAll } from "../db/store.js";
 import { toast } from "../ui/dom.js";
 import { refreshUI } from "../ui/refresh.js";
@@ -70,12 +70,12 @@ export async function addExpense() {
       const agreed = await agreeDate(date);
       if (!agreed) return toast("Expense not saved", "");
       const own = category.startsWith("c:");
-      const entry = withAccountAllocations(
-        moneyEntry(own || !category ? "expense" : category, { amount, account, description, reference, ...agreed }),
-        funding.allocations,
-      );
+      const entry = moneyEntry(own || !category ? "expense" : category, { amount, account, description, reference, ...agreed });
       if (own) entry.expenseCategory = category.slice(2);
-      await commit(["finances"], (t) => t.add("finances", entry));
+      await commitWithBusinessFunds(["finances"], funding, (t) => {
+        withAccountAllocations(entry, funding.allocations);
+        return t.add("finances", entry);
+      });
       toast("Expense saved", "ok");
       await refreshUI({ list: false });
       await showModule();

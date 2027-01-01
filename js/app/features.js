@@ -120,6 +120,7 @@ import "../finance/money-counts.js";
 import "../finance/money-check.js";
 import "../finance/books.js";
 import "../finance/day-cash-flow.js";
+import "../finance/fund-pool.js";
 import "../finance/ask-money.js";
 import "../finance/ledger-data.js";
 import "../finance/ledger-summary.js";

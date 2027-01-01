@@ -158,13 +158,18 @@ export function readPaymentDetails(boxId) {
 }
 
 /** An M-Pesa message can pay for one sale only, so ask when its code was used before. */
-export async function mpesaCodeIsNew(code, ownReceipt = "") {
+export async function mpesaCodeIsNew(code, ownReceipt = "", details = null) {
   if (!code) return true;
-  const used = (await dbAll("sales")).find((sale) => sale.mpesaCode === code && (!ownReceipt || (sale.receiptId || sale.fbId) !== ownReceipt));
-  return (
-    !used ||
-    (await askYesNo(`M-Pesa code ${code} was already used for ${used.itemName || "a sale"} on ${used.businessDate || ""}, receipt ${receiptNumber(used)}. Use it again?`))
+  const key = String(code).replace(/\s+/g, "").toUpperCase();
+  const used = (await dbAll("sales")).find(
+    (sale) =>
+      String(sale.mpesaCode || "").replace(/\s+/g, "").toUpperCase() === key &&
+      (!ownReceipt || (sale.receiptId || sale.fbId) !== ownReceipt),
   );
+  if (!used) return true;
+  const confirmed = await askYesNo(`M-Pesa code ${code} was already used for ${used.itemName || "a sale"} on ${used.businessDate || ""}, receipt ${receiptNumber(used)}. Use it again?`);
+  if (confirmed && details) details.allowDuplicateMpesaCode = true;
+  return confirmed;
 }
 
 Object.assign(window, {

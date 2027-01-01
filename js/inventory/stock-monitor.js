@@ -1,7 +1,7 @@
 // Low-stock and out-of-stock monitor.
 
 import { activeItems } from "./catalog-state.js";
-import { escapeHtml, fmt } from "../core/format.js";
+import { escapeHtml, fmt, jsArg } from "../core/format.js";
 import { can } from "../auth/access.js";
 import { db } from "../db/connection.js";
 import { dbAll } from "../db/store.js";
@@ -22,6 +22,19 @@ async function getStockMonitorRows() {
     if (item.isShoe) {
       for (const sz of sizesOfItem(item, sizes)) {
         const availableQty = stock.forSize(sz);
+        if (availableQty < 0) {
+          rows.push({
+            kind: "conflict",
+            itemId: item.id,
+            size: sz.size,
+            name: item.name || item.code,
+            code: item.code,
+            type: item.type || "",
+            qty: availableQty,
+            buyPrice: sz.buyPrice || item.buyPrice || item.buy || 0,
+          });
+          continue;
+        }
         if (availableQty > 0) continue;
         rows.push({
           kind: "out",
@@ -35,17 +48,20 @@ async function getStockMonitorRows() {
           label: "Out of stock - size " + sz.size,
         });
       }
-    } else if (!item.isRecord && stock.forItem(item) <= 0) {
-      rows.push({
-        kind: "out",
-        itemId: item.id,
-        name: item.name || item.code,
-        code: item.code,
-        type: item.type || "",
-        qty: 0,
-        buyPrice: item.buyPrice || item.buy || 0,
-        label: "Out of stock",
-      });
+    } else if (!item.isRecord) {
+      const availableQty = stock.forItem(item);
+      if (availableQty <= 0) {
+        rows.push({
+          kind: availableQty < 0 ? "conflict" : "out",
+          itemId: item.id,
+          name: item.name || item.code,
+          code: item.code,
+          type: item.type || "",
+          qty: availableQty,
+          buyPrice: item.buyPrice || item.buy || 0,
+          label: availableQty < 0 ? "Negative stock after sync" : "Out of stock",
+        });
+      }
     }
   }
 
@@ -68,7 +84,7 @@ async function getStockMonitorRows() {
     );
 
   return rows.sort((a, b) => {
-    const order = { out: 0, unaccounted: 1, prospective: 2 };
+    const order = { conflict: 0, out: 1, unaccounted: 2, prospective: 3 };
     if (a.kind !== b.kind) return (order[a.kind] ?? 9) - (order[b.kind] ?? 9);
     return (a.name || "").localeCompare(b.name || "");
   });
@@ -102,8 +118,9 @@ export async function renderStockMonitor() {
   if (!targets.length) return;
   const allRows = await getStockMonitorRows();
   const rows = allRows.filter(
-    (row) => row.kind === "out" || row.kind === "unaccounted",
+    (row) => row.kind === "conflict" || row.kind === "out" || row.kind === "unaccounted",
   );
+  const conflictCount = rows.filter((row) => row.kind === "conflict").length;
   const outCount = rows.filter((row) => row.kind === "out").length;
   const unaccountedCount = rows.filter(
     (row) => row.kind === "unaccounted",
@@ -111,20 +128,24 @@ export async function renderStockMonitor() {
   const html = rows.length
     ? rows
         .map((row) => {
-          const cls = row.kind === "out" ? "out" : "unaccounted";
+          const cls = row.kind === "conflict" ? "conflict" : row.kind === "out" ? "out" : "unaccounted";
           const status =
-            row.kind === "out"
+            row.kind === "conflict"
+              ? `<span class="tag tag-red">${row.size ? "Size " + escapeHtml(row.size) + " is short by " : "Stock short by "}${Math.abs(row.qty)} after sync</span>`
+              : row.kind === "out"
               ? `<span class="tag tag-red">${row.size ? "Size " + escapeHtml(row.size) + " out of stock" : "Out of stock"}</span>`
               : '<span class="tag tag-blue">Not accounted</span>';
           const restockAction =
-            row.kind === "out"
+            row.kind === "conflict"
+              ? "countStockConflict(" + row.itemId + "," + (row.size == null ? "null" : jsArg(row.size)) + ")"
+              : row.kind === "out"
               ? "restockFromMonitor(" +
                 row.itemId +
                 (row.size ? "," + row.size : "") +
                 ")"
               : "openWishlistDetail(" + row.wishId + ")";
           const deleteBtn =
-            row.kind !== "out"
+            row.kind === "unaccounted"
               ? '<button class="icon-btn" data-click="event.stopPropagation();deleteWishlistItem(' +
                 row.wishId +
                 ')" title="Remove"><i class="fa-solid fa-trash"></i></button>'
@@ -144,7 +165,7 @@ export async function renderStockMonitor() {
             '<div class="stock-monitor-meta">' +
             escapeHtml(row.code || "No code") +
             (row.type ? " - " + escapeHtml(row.type) : "") +
-            (row.qty ? " - target " + row.qty : "") +
+            (row.kind === "conflict" ? "" : row.qty ? " - target " + row.qty : "") +
             (row.buyPrice && can("seeCost") ? " - " + fmt(row.buyPrice) : "") +
             "</div>" +
             '<div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap;">' +
@@ -157,7 +178,11 @@ export async function renderStockMonitor() {
             '<div class="stock-monitor-actions">' +
             '<button class="btn btn-tonal" data-click="event.stopPropagation();' +
             restockAction +
-            '" title="Restock"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Restock</button>' +
+            '" title="' +
+            (row.kind === "conflict" ? "Count stock" : "Restock") +
+            '"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> ' +
+            (row.kind === "conflict" ? "Count stock" : "Restock") +
+            "</button>" +
             deleteBtn +
             "</div>" +
             "</div>"
@@ -169,6 +194,9 @@ export async function renderStockMonitor() {
   targets.forEach((target) => {
     if (target.counts) {
       target.counts.innerHTML =
+        '<div class="stock-monitor-pill red">' +
+        conflictCount +
+        " Stock conflicts</div>" +
         '<div class="stock-monitor-pill red">' +
         outCount +
         " Out of stock</div>" +

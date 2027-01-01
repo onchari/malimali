@@ -243,6 +243,10 @@ export const Input = {
 
 // backdrop close
 export function initCleanNumericInputs() {
+  document.addEventListener("wheel", (e) => {
+    const el = e.target;
+    if (el?.tagName === "INPUT" && el.type === "number" && el === document.activeElement) el.blur();
+  }, { capture: true, passive: true });
   document.addEventListener("focusin", (e) => {
     const el = e.target;
     if (!el || el.tagName !== "INPUT" || el.type !== "number") return;

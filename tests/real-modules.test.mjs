@@ -10,7 +10,7 @@ const { setDb, watchChanges } = await import("../js/db/connection.js");
 const { dbAll } = await import("../js/db/store.js");
 const { jsArg } = await import("../js/core/format.js");
 const { DEFAULT_PERMISSIONS, PERMISSION_NAMES, completePermissions } = await import("../js/auth/access.js");
-const { discountPercent, stillApproved } = await import("../js/sales/approval.js");
+const { approvalOf, discountPercent, sellerAgreedToPrice, stillApproved } = await import("../js/sales/approval.js");
 const { countSales } = await import("../js/sales/sale-values.js");
 const { refundPlan, salesToCheck } = await import("../js/sales/sale-amounts.js");
 const { editSaleRecord, saveCheckout, voidSaleRecord } = await import("../js/sales/transactions.js");
@@ -65,6 +65,13 @@ test("an approval covers its price, quantity and product only", () => {
   assert.equal(discountPercent([sold, { qty: 1, price: 100, listPrice: 100 }]), 33.33);
 });
 
+test("a seller's below-cost confirmation covers only the quantity they agreed to", () => {
+  const agreed = { ...approvalOf({ by: "" }, 1), okPrice: 50 };
+  assert.equal(sellerAgreedToPrice({ qty: 1, price: 50 }, agreed), true);
+  assert.equal(sellerAgreedToPrice({ qty: 2, price: 50 }, agreed), false);
+  assert.equal(approvalOf({ by: "onchari" }, 2).approvedBy, "onchari");
+});
+
 test("one receipt is one sale, and a refund is none", () => {
   assert.equal(countSales([{ receiptId: "a" }, { receiptId: "a" }, { fbId: "b" }, { id: 3 }, { receiptId: "c", refundOf: "b" }]), 3);
 });
@@ -91,6 +98,36 @@ test("a sale is saved with its stock, or not at all", async () => {
   await assert.rejects(sell([line(1), line(2, 60)], "cash"), /Only 49 in stock/);
   assert.equal(db.rows("sales").length, 2);
   assert.equal(db.rows("items")[0].qty, 48);
+});
+
+test("checkout rechecks M-Pesa codes atomically and allows an explicit duplicate confirmation", async () => {
+  const db = shop();
+  const details = { mpesaCode: "ABC12345" };
+  await sell([line(1)], "mpesa", { details });
+  await assert.rejects(
+    sell([line(2)], "mpesa", { details: { mpesaCode: "abc12345" } }),
+    /M-Pesa code abc12345 was used/,
+  );
+  assert.equal(db.rows("sales").length, 1);
+  await sell([line(2)], "mpesa", { details: { ...details, allowDuplicateMpesaCode: true } });
+  assert.equal(db.rows("sales").length, 2);
+});
+
+test("editing a receipt cannot race a duplicate M-Pesa code into sales", async () => {
+  shop();
+  const first = await sell([line(1)], "mpesa", { details: { mpesaCode: "FIRST123" } });
+  const second = await sell([line(2)], "mpesa", { details: { mpesaCode: "SECOND123" } });
+  await assert.rejects(
+    editSaleRecord(second.sales[0].id, {
+      qty: 1,
+      price: 100,
+      payments: [{ method: "mpesa", amount: 100 }],
+      details: { mpesaCode: "FIRST123" },
+      reason: "test",
+    }),
+    /M-Pesa code FIRST123 was used/,
+  );
+  assert.equal(first.sales[0].mpesaCode, "FIRST123");
 });
 
 test("the customer and code of an edited sale belong to the whole receipt", async () => {

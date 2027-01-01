@@ -114,42 +114,28 @@
         <button type="button" class="icon-btn" data-click="clearCart()" aria-label="Empty the cart" title="Empty the cart"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
       </header>
       <section class="add-card add-entry-card quick-sell-card">
+        <details id="cart-offstock-entry" class="cart-offstock-entry">
+          <summary>Add an item not in stock</summary>
+          <div class="cart-offstock-fields">
+            <label class="add-field"><span class="add-label">Item name <span class="add-required">*</span></span>
+              <input class="add-input" id="cart-offstock-name" type="text" maxlength="120" autocomplete="off" required /></label>
+            <label class="add-field"><span class="add-label">Buy price</span>
+              <input class="add-input" id="cart-offstock-buy" type="number" min="0" step="0.01" inputmode="decimal" placeholder="What did it cost?" /></label>
+            <label class="app-check"><input id="cart-offstock-buy-unknown" type="checkbox" data-change="toggleOffStockCost(this.checked)" />
+              <span>Buy price is unknown</span></label>
+            <label class="add-field"><span class="add-label">Sell price <span class="add-required">*</span></span>
+              <input class="add-input" id="cart-offstock-sell" type="number" min="0.01" step="0.01" inputmode="decimal" required /></label>
+            <div id="cart-offstock-error" class="quick-sell-error" role="alert" hidden></div>
+            <button type="button" class="quick-sell-cart app-wide" data-click="addOffStockItemToCart()">
+              <i class="fa-solid fa-cart-plus" aria-hidden="true"></i> Add item to cart
+            </button>
+          </div>
+        </details>
         <div id="sales-cart-exchange" class="cart-exchange" hidden></div>
         <ul id="sales-cart-lines" class="cart-lines"></ul>
         <div id="sales-cart-form" class="cart-form" hidden>
-          <div class="cart-extras">
-            <label class="add-field"><span class="add-label">Discount</span>
-              <span class="unit-input"><input class="add-input" id="sales-cart-discount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" data-change="changeCartExtra('discount', this.value)" />
-              <select class="add-select" id="sales-cart-discount-unit" aria-label="Discount as an amount or a percentage" data-change="changeCartExtra('discount', #sales-cart-discount)"><option value="amount">KES</option><option value="percent">%</option></select></span></label>
-            <label class="add-field"><span class="add-label">Delivery</span>
-              <input class="add-input" id="sales-cart-delivery" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" data-change="changeCartExtra('delivery', this.value)" /></label>
-          </div>
           <div id="sales-cart-sums" class="cart-sums"></div>
           <div class="cart-total"><span id="sales-cart-total-label">Total</span><strong id="sales-cart-total"></strong></div>
-          <label class="add-field"><span class="add-label" id="sales-cart-payment-label">Payment method</span>
-            <select class="add-select" id="sales-cart-payment" data-change="updateCartPayment()">
-              <option value="cash" selected>Cash</option>
-              <option value="mpesa">M-Pesa</option>
-              <option value="till">Till</option>
-              <option value="credit">Credit (pay later)</option>
-              <option value="customer_deposit">Customer deposit</option>
-              <option value="voucher">Gift card / voucher</option>
-            </select></label>
-          <label class="app-check" id="sales-cart-split-box"><input id="sales-cart-split" type="checkbox" data-change="updateCartPayment()" /> Pay in two ways</label>
-          <div id="sales-cart-split-fields" class="customer-form" hidden>
-            <select class="add-select" id="sales-cart-payment-2" data-change="updateCartPayment()" aria-label="Second payment method">
-              <option value="cash" selected>Cash</option>
-              <option value="mpesa">M-Pesa</option>
-              <option value="till">Till</option>
-              <option value="credit">Credit (pay later)</option>
-              <option value="customer_deposit">Customer deposit</option>
-              <option value="voucher">Gift card / voucher</option>
-            </select>
-            <input class="add-input" id="sales-cart-amount-2" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Amount" aria-label="Second payment amount" data-input="updateCartPayment()" />
-            <p id="sales-cart-split-hint" class="settings-hint"></p>
-          </div>
-          <div id="sales-cart-details" class="payment-details" hidden></div>
-          <div id="sales-cart-customer" class="customer-fields" hidden></div>
           <button type="button" class="quick-sell-submit app-wide" id="sales-cart-complete" data-click="completeCart()">Complete sale</button>
           <div class="cart-side-actions">
             <button type="button" class="btn" data-click="holdCart()"><i class="fa-solid fa-pause" aria-hidden="true"></i> Hold</button>

@@ -11,7 +11,7 @@ const DEFAULT_BUSINESS = Object.freeze({
   email: "",
   address: "",
   taxPin: "",
-  receiptNote: "Thank you!",
+  receiptNote: "Thank you for shopping with us!\nPlease come again.",
   currency: "KES",
   taxName: "VAT",
   taxRate: 0,
