@@ -118,6 +118,7 @@ export function readStockSource() {
 
 export function clearForm() {
   UI.el("edit-id").value = "";
+  delete UI.el("edit-id").dataset.originalRecord;
   setEditingItemId(null); // clear JS-side edit tracker
   // Default to General category; fall back to empty if it doesn't exist
   const _defaultType = types.find(
@@ -178,8 +179,7 @@ export function clearForm() {
   setWishStockingFromId(null);
   onTypeChange();
 
-  // New items track stock unless the user switches to Record Only.
-  setItemMode(false);
+  setItemMode(true);
   renderStockSource("add");
 
   clearCodeMatchSelect();
@@ -219,9 +219,11 @@ export async function editItem() {
       }
       setEditingItemId(null); // shoe edits use shoe_edit_ prefix, not _editingItemId
       UI.el("edit-id").value = "shoe_edit_" + item.id + "_" + size;
+      UI.el("edit-id").dataset.originalRecord = String(!!item.isRecord);
       setAddFormType(item.type || "", { skipTypeChange: true });
       renderItemUnitOptions(item.unit || "");
       setItemMode(!!item.isRecord);
+      UI.el("stock-count-confirmed").checked = !!sizeRec.stockCountConfirmed;
       UI.el("f-code").value = item.code || "";
       UI.el("f-name").value = item.name || "";
       UI.el("f-notes").value = item.notes || "";
@@ -263,9 +265,11 @@ export async function editItem() {
     setEditingItemId(item.id); // store reliably in JS variable
     showPage("add");
     UI.el("edit-id").value = item.id;
+    UI.el("edit-id").dataset.originalRecord = String(!!item.isRecord);
     setAddFormType(item.type || "", { skipTypeChange: true });
     renderItemUnitOptions(item.unit || "");
     setItemMode(!!item.isRecord);
+    UI.el("stock-count-confirmed").checked = !!item.stockCountConfirmed;
     UI.el("f-code").value = item.code || "";
     UI.el("f-name").value = item.name || "";
     UI.el("f-notes").value = item.notes || "";
@@ -405,6 +409,17 @@ export function setItemMode(isRecord) {
 
   // Show/hide qty and keep the mode guidance beside the switch.
   const qtyField = document.getElementById("f-stock-row");
+  const countRow = document.getElementById("stock-count-confirmation");
+  const countCheckbox = document.getElementById("stock-count-confirmed");
+  const editId = UI.el("edit-id");
+  const needsOpeningCount =
+    !isRecord &&
+    (!editId?.value || editId.dataset.originalRecord === "true");
+  if (countRow) countRow.hidden = !!isRecord;
+  if (countCheckbox) {
+    countCheckbox.required = needsOpeningCount;
+    if (isRecord) countCheckbox.checked = false;
+  }
   renderItemUnitOptions();
   const recordNote = document.getElementById("record-mode-note");
   const recordMessage = document.getElementById("record-mode-message");
@@ -422,8 +437,7 @@ export function setItemMode(isRecord) {
     if (qtyField) qtyField.style.removeProperty("display");
   }
 
-  // Re-evaluate shoe panel visibility — toggling mode on a footwear category
-  // must show/hide sizes immediately without waiting for onTypeChange
+  // Keep the footwear size editor visible across tracking-mode changes.
   applyAddFormFootwearUI(isAddFormFootwearContext());
   const sourceField = UI.el("f-stock-source-field");
   if (sourceField) {
@@ -438,10 +452,6 @@ export function onTypeChange() {
   if (!shoePanel || !stdPricing) return;
 
   const isShoe = isAddFormFootwearContext();
-  if (isShoe && _addFormIsRecord && !UI.el("edit-id")?.value) {
-    setItemMode(false);
-  }
-
   if (isShoe !== _addFormWasFootwear) {
     _shoeState.reset();
     if (!isShoe) resetShoeUiPanels();
@@ -451,3 +461,10 @@ export function onTypeChange() {
 
   applyAddFormFootwearUI(isShoe);
 }
+
+export function stockCountQuantityChanged() {
+  const checkbox = document.getElementById("stock-count-confirmed");
+  if (checkbox) checkbox.checked = false;
+  updateProfitPreview();
+}
+window.stockCountQuantityChanged = stockCountQuantityChanged;

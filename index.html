@@ -625,13 +625,33 @@
         <button type="button" data-click="dashSetPeriod('month')" id="dash-period-month" class="chip">This month</button>
         <button type="button" data-click="dashSetPeriod('all')" id="dash-period-all" class="chip">All time</button>
       </div>
+      <div class="dash-context">
+        <p id="dash-period-scope">Sales, profit and best sellers use today. The chart shows the last 7 days. Money and stock are current.</p>
+        <p id="dash-updated" aria-live="polite"></p>
+      </div>
 
-      <h2 class="sec-label">Money</h2>
+      <h2 class="sec-label">Money <span class="dash-current-label">Current</span></h2>
       <div class="stat-grid money-grid" id="dash-money"><div class="skeleton stat"></div><div class="skeleton stat"></div></div>
+      <details class="dash-account-details">
+        <summary>Account balances <span>Cash, M-Pesa, Till and Bank</span></summary>
+        <div class="stat-grid dash-account-grid" id="dash-accounts"></div>
+      </details>
+      <details class="dash-figure-help">
+        <summary>About these figures</summary>
+        <p>Business Worth is an estimate, not profit. Goods without a stock count are not relied upon because they may already be sold. Stock worth excludes pieces without a recorded buying cost. Assets worth already includes customer receivables, so do not add “Debts owed to us” again.</p>
+      </details>
+
+      <section id="dash-alerts-section" class="dash-alerts-section" aria-labelledby="dash-alerts-title" hidden>
+        <h2 class="sec-label" id="dash-alerts-title">Needs attention</h2>
+        <div class="card dash-alerts" id="dash-alerts"></div>
+      </section>
+
       <h2 class="sec-label">Sales</h2>
       <div class="stat-grid" id="dash-sales"><div class="skeleton stat"></div><div class="skeleton stat"></div></div>
-      <h2 class="sec-label">Stock and business day</h2>
+      <h2 class="sec-label">Stock</h2>
       <div class="stat-grid" id="dash-stock"><div class="skeleton stat"></div><div class="skeleton stat"></div></div>
+      <h2 class="sec-label">Business day</h2>
+      <div class="stat-grid" id="dash-day"><div class="skeleton stat"></div></div>
 
       <div class="dash-panels">
         <section class="card dash-panel is-wide" aria-labelledby="dash-chart-title">

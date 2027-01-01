@@ -67,10 +67,10 @@ function readFinanceSource() {
   return readModules("finance");
 }
 
-test("dashboard Business Worth uses the current net business position", () => {
+test("dashboard money cards show the requested current business figures in order", () => {
   const source = fs.readFileSync(path.join(root, "js", "reports", "dashboard.js"), "utf8");
   const tiles = [];
-  let html = "";
+  const html = {};
   const context = vm.createContext({
     ACCOUNT_LOOK: {
       cash: ["money-bill-wave", "Cash at hand"],
@@ -80,7 +80,7 @@ test("dashboard Business Worth uses the current net business position", () => {
     },
     BUSINESS_LEDGER_ACCOUNTS: { cash: {}, mpesa: {}, till: {}, bank: {} },
     fmt: (value) => "KES " + value,
-    setHtml: (_, value) => { html = value; },
+    setHtml: (id, value) => { html[id] = value; },
     statTile: (tile) => {
       tiles.push(JSON.parse(JSON.stringify(tile)));
       return tile.label;
@@ -90,12 +90,87 @@ test("dashboard Business Worth uses the current net business position", () => {
   context.renderMoney({
     currentBalance: 100,
     netBusinessPosition: 12500,
+    stockValue: 4200,
+    unknownStockCostCount: 0,
+    customerReceivables: 1800,
+    sides: { has: 14000 },
     accountBalances: { cash: 50, mpesa: 25, till: 25, bank: 100 },
-  });
-  const worth = tiles.find((tile) => tile.label === "Business Worth");
+  }, 0);
+  assert.deepEqual(tiles.slice(0, 5).map((tile) => tile.label), [
+    "Business Worth",
+    "Stock worth",
+    "Available funds",
+    "Debts owed to us",
+    "Assets worth",
+  ]);
+  const worth = tiles[0];
   assert.equal(worth.value, "KES 12500");
-  assert.match(worth.note, /assets less debts/i);
-  assert.match(html, /Business Worth/);
+  assert.match(worth.note, /estimate/i);
+  assert.match(worth.note, /not profit/i);
+  assert.equal(tiles[1].value, "KES 4200");
+  assert.equal(tiles[1].target, "stockValue");
+  assert.equal(tiles[2].value, "KES 100");
+  assert.equal(tiles[3].value, "KES 1800");
+  assert.equal(tiles[3].target, "customers");
+  assert.equal(tiles[4].value, "KES 14000");
+  assert.match(html["dash-money"], /Business Worth/);
+  assert.match(html["dash-accounts"], /Cash at hand/);
+  assert.doesNotMatch(html["dash-money"], /Cash at hand/);
+});
+
+test("dashboard recommendations are actionable and only show relevant exceptions", () => {
+  const source = fs.readFileSync(path.join(root, "js", "reports", "dashboard.js"), "utf8");
+  const context = vm.createContext({ fmtN: String });
+  vm.runInContext(extractFunction(source, "dashboardAlerts"), context);
+  const alerts = context.dashboardAlerts(
+    { out: [{}, {}], low: [{}], sizesOut: 2 },
+    { unknownStockCostCount: 7 },
+    { status: "CLOSED" },
+    { connected: true, state: "pending", title: "Syncing", detail: "3 changes waiting" },
+  );
+  assert.deepEqual(
+    Array.from(alerts, (alert) => [alert.title, alert.action]),
+    [
+      ["Syncing", "openSyncPanel()"],
+      ["Business day is closed", "goDashNav('finances')"],
+      ["2 products out of stock", "goDashNav('alerts')"],
+      ["1 product low on stock", "goDashNav('alerts')"],
+      ["7 pieces have no buying cost", "goDashNav('stockValue')"],
+    ],
+  );
+  assert.deepEqual(
+    Array.from(
+      context.dashboardAlerts(
+        { out: [], low: [], sizesOut: 0 },
+        { unknownStockCostCount: 0 },
+        { status: "OPEN" },
+        { connected: false, state: "local-only" },
+      ),
+    ),
+    [],
+  );
+});
+
+test("dashboard profit compares with the previous period only when known", () => {
+  const source = fs.readFileSync(path.join(root, "js", "reports", "dashboard.js"), "utf8");
+  const context = vm.createContext({ _dashPeriod: "month", fmt: (amount) => "KES " + amount });
+  vm.runInContext(extractFunction(source, "profitTrend"), context);
+  const profit = { afterCosts: 1450 };
+  const previous = { afterCosts: 1000 };
+  assert.equal(context.profitTrend(profit, previous, 0, 0, 4), "Up KES 450 after costs vs previous period");
+  assert.equal(context.profitTrend(profit, previous, 1, 0, 4), "");
+  assert.equal(context.profitTrend(profit, previous, 0, 0, 0), "");
+  context._dashPeriod = "all";
+  assert.equal(context.profitTrend(profit, previous, 0, 0, 4), "");
+});
+
+test("dashboard labels current money, scopes the period, groups account balances, and separates the business day", () => {
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.match(html, /Sales, profit and best sellers use today\./);
+  assert.match(html, /<summary>Account balances/);
+  assert.match(html, /<summary>About these figures/);
+  assert.match(html, /id="dash-alerts-section"/);
+  assert.match(html, /<h2 class="sec-label">Stock<\/h2>[\s\S]*?<h2 class="sec-label">Business day<\/h2>/);
 });
 
 function loadLedgerModel(source) {

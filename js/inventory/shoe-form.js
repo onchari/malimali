@@ -234,6 +234,7 @@ export function applyAddFormFootwearUI(isShoe) {
   const stdPricing = UI.el("std-pricing-section");
   const sizeField = document.getElementById("f-size-field");
   const modeToggle = document.getElementById("item-mode-toggle");
+  const isShoeSizeEdit = String(UI.el("edit-id")?.value || "").startsWith("shoe_edit_");
   const inRestock = pageAdd?.classList.contains("restock-mode");
   if (inRestock) {
     if (shoePanel) shoePanel.style.display = "none";
@@ -242,7 +243,7 @@ export function applyAddFormFootwearUI(isShoe) {
     return;
   }
   if (modeToggle) modeToggle.style.removeProperty("display");
-  const showShoePanel = isShoe && !_addFormIsRecord;
+  const showShoePanel = isShoe && !isShoeSizeEdit;
   if (shoePanel) shoePanel.style.display = showShoePanel ? "block" : "none";
   if (stdPricing) stdPricing.style.display = showShoePanel ? "none" : "";
   // Hide the text size/variant field for footwear (sizes tracked externally)

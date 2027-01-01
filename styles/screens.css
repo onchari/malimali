@@ -20,6 +20,30 @@
   /* ---- Dashboard ---- */
   #page-dash .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #page-dash .stat.is-lead { grid-column: 1 / -1; }
+  .dash-context { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin: 8px 0 20px; color: var(--on-surface-variant); font-size: var(--text-xs); }
+  .dash-context p { margin: 0; }
+  .dash-current-label { margin-left: 6px; color: var(--on-surface-variant); font-size: var(--text-xs); font-weight: 400; }
+  .dash-account-details, .dash-figure-help { margin-top: 10px; }
+  .dash-account-details > summary, .dash-figure-help > summary { display: flex; align-items: center; gap: 8px; min-height: 36px; color: var(--primary); font-size: var(--text-sm); font-weight: 600; cursor: pointer; list-style: none; }
+  .dash-account-details > summary::-webkit-details-marker, .dash-figure-help > summary::-webkit-details-marker { display: none; }
+  .dash-account-details > summary::before, .dash-figure-help > summary::before { content: "+"; display: inline-block; width: 12px; font-size: var(--text-md); }
+  .dash-account-details[open] > summary::before, .dash-figure-help[open] > summary::before { content: "-"; }
+  .dash-account-details > summary span { color: var(--on-surface-variant); font-size: var(--text-xs); font-weight: 400; }
+  .dash-account-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); margin-top: 8px; }
+  .dash-figure-help p { max-width: 760px; margin: 4px 0 10px; color: var(--on-surface-variant); font-size: var(--text-xs); line-height: 1.5; }
+  .dash-alerts-section { margin: 4px 0 20px; }
+  .dash-alerts { display: grid; gap: 0; padding: 4px 14px; }
+  .dash-alert-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 8px 0; border-top: 1px solid var(--outline-variant); text-align: left; }
+  .dash-alert-row:first-child { border-top: 0; }
+  .dash-alert-row > i { color: var(--warning); text-align: center; }
+  .dash-alert-row.is-error > i { color: var(--error); }
+  .dash-alert-row strong, .dash-alert-row small { display: block; }
+  .dash-alert-row strong { font-weight: 600; }
+  .dash-alert-row small { color: var(--on-surface-variant); font-size: var(--text-xs); }
+  .dash-alert-action { color: var(--primary); font-size: var(--text-xs); white-space: nowrap; }
+  .dash-alert-action i { margin-left: 4px; font-size: 10px; }
+  .dash-alert-row:hover { background: var(--state-hover); }
+  #page-dash #dash-day.stat-grid { grid-template-columns: minmax(0, 1fr); max-width: 480px; }
   .dash-panels { display: grid; gap: 16px; margin-top: 24px; }
   .dash-panel { min-width: 0; margin: 0; }
   .bar-chart { display: flex; align-items: flex-end; gap: 8px; height: 180px; }
@@ -43,7 +67,7 @@
     .dash-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (min-width: 1100px) {
-    #page-dash .money-grid { grid-template-columns: 1.6fr repeat(5, minmax(0, 1fr)); }
+    #page-dash .money-grid { grid-template-columns: 1.6fr repeat(4, minmax(0, 1fr)); }
     #page-dash .stat.is-lead { grid-column: auto; }
     .dash-panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .dash-panel.is-wide { grid-column: span 2; }
@@ -182,23 +206,26 @@
   .stock-table-selling { font-weight: 600; }
   .stock-table-action { width: 1%; text-align: right; }
   .stock-table-action button { min-width: 92px; }
+  .stock-table-action .stock-table-count-button { min-width: 56px; padding-inline: 8px; }
+  .stock-table-child-table .stock-table-action { display: flex; justify-content: flex-end; gap: 4px; }
+  .stock-table-child-table .stock-table-action button { min-width: 0; }
   .stock-table-expand[aria-expanded="true"] i { transform: rotate(180deg); }
-  .stock-table-shoe-children > td { padding: 0 0 0 28px; background: var(--surface-container); }
-  .stock-table-shoe-child-table .stock-table-thumb { display: none; }
+  .stock-table-children > td { padding: 0 0 0 28px; background: var(--surface-container); }
+  .stock-table-child-table .stock-table-thumb { display: none; }
   @media (max-width: 767px) {
     .stocklist-toolbar { flex-wrap: wrap; }
     .stocklist-view-toggle { margin-left: auto; }
     .inventory-stock-table thead { display: none; }
     .inventory-stock-table, .inventory-stock-table > tbody { display: block; }
-    .inventory-stock-table tr:not(.stock-table-shoe-children, [hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 12px; border-top: 1px solid var(--outline-variant); }
-    .inventory-stock-table tr.stock-table-shoe-children:not([hidden]) { display: block; }
+    .inventory-stock-table tr:not(.stock-table-children, [hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 12px; border-top: 1px solid var(--outline-variant); }
+    .inventory-stock-table tr.stock-table-children:not([hidden]) { display: block; }
     .inventory-stock-table > tbody > tr:first-child { border-top: 0; }
     .inventory-stock-table td { padding: 0; border: 0; }
-    .stock-table-shoe-children > td { display: block; padding-left: 12px; }
+    .stock-table-children > td { display: block; padding-left: 12px; }
     .stock-table-product { grid-column: 1; }
     .stock-table-selling { grid-column: 2; grid-row: 1; }
     .stock-table-status { grid-column: 1; padding-left: 56px !important; }
-    .stock-table-shoe-child-table .stock-table-status { padding-left: 0 !important; }
+    .stock-table-child-table .stock-table-status { padding-left: 0 !important; }
     .stock-table-action { grid-column: 2; grid-row: 2; width: auto; }
     .stock-table-buy, .stock-table-quantity { display: none; }
     .stock-status[data-qty]::after { content: "· " attr(data-qty); }
@@ -209,8 +236,8 @@
   .inventory-stock-table-wrap.is-cards > .inventory-stock-table { display: block; }
   .inventory-stock-table-wrap.is-cards > .inventory-stock-table > thead { display: none; }
   .inventory-stock-table-wrap.is-cards > .inventory-stock-table > tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; }
-  .inventory-stock-table-wrap.is-cards > .inventory-stock-table > tbody > tr:not(.stock-table-shoe-children) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 8px 12px; padding: 14px; border: 1px solid var(--outline-variant); border-radius: var(--radius-lg); background: var(--surface); }
-  .inventory-stock-table-wrap.is-cards > .inventory-stock-table > tbody > tr:not(.stock-table-shoe-children) > td { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: auto; padding: 0; border: 0; text-align: left; white-space: normal; }
+  .inventory-stock-table-wrap.is-cards > .inventory-stock-table > tbody > tr:not(.stock-table-children) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 8px 12px; padding: 14px; border: 1px solid var(--outline-variant); border-radius: var(--radius-lg); background: var(--surface); }
+  .inventory-stock-table-wrap.is-cards > .inventory-stock-table > tbody > tr:not(.stock-table-children) > td { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: auto; padding: 0; border: 0; text-align: left; white-space: normal; }
   .inventory-stock-table-wrap.is-cards .stock-table-product { grid-column: 1 / -1; }
   .inventory-stock-table-wrap.is-cards .stock-table-buy,
   .inventory-stock-table-wrap.is-cards .stock-table-quantity,
@@ -220,8 +247,8 @@
   .inventory-stock-table-wrap.is-cards .stock-table-selling::before { content: attr(data-label); color: var(--on-surface-variant); font-size: var(--text-xs); font-weight: 400; }
   .inventory-stock-table-wrap.is-cards .stock-table-status { grid-column: 1; grid-row: auto; padding: 0 !important; }
   .inventory-stock-table-wrap.is-cards .stock-table-action { grid-column: 2; grid-row: auto; width: auto; }
-  .inventory-stock-table-wrap.is-cards .stock-table-shoe-children:not([hidden]) { display: block; grid-column: 1 / -1; padding: 0; border: 0; background: transparent; }
-  .inventory-stock-table-wrap.is-cards .stock-table-shoe-children > td { display: block; padding: 8px; border-radius: var(--radius-md); }
+  .inventory-stock-table-wrap.is-cards .stock-table-children:not([hidden]) { display: block; grid-column: 1 / -1; padding: 0; border: 0; background: transparent; }
+  .inventory-stock-table-wrap.is-cards .stock-table-children > td { display: block; padding: 8px; border-radius: var(--radius-md); }
 
   /* ---- Selling: product tiles, with the cart beside them on wide screens ---- */
   .pos-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
