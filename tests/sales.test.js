@@ -217,7 +217,10 @@ test("development rebuild preserves existing sale and business-day snapshots", (
     appSource,
     /const preservedBusinessDays = await dbAll\(STORES\.BDAYS\)/,
   );
-  assert.match(appSource, /await seedDevDatabase\(\{ preserveSales: true \}\)/);
+  assert.match(
+    appSource,
+    /await seedDevDatabase\(\{\s*preservedSales,\s*preservedBusinessDays,\s*\}\)/,
+  );
 });
 
 test("sale quantity fields default to one", () => {
