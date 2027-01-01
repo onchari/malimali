@@ -43,7 +43,7 @@
     .dash-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (min-width: 1100px) {
-    #page-dash .money-grid { grid-template-columns: 1.6fr repeat(4, minmax(0, 1fr)); }
+    #page-dash .money-grid { grid-template-columns: 1.6fr repeat(5, minmax(0, 1fr)); }
     #page-dash .stat.is-lead { grid-column: auto; }
     .dash-panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .dash-panel.is-wide { grid-column: span 2; }
@@ -717,8 +717,19 @@
   .hist-table .hist-name { overflow-wrap: anywhere; }
   .hist-days-table .hdt-num { text-align: right; }
   .hist-each { display: none; }
+  @media (max-width: 767px) {
+    .hist-days-table :is(.hdt-sales, .hdt-items) { display: none; }
+    .hist-table .hist-total-meta { display: none; }
+  }
   @media (max-width: 599px) {
-    .hist-table :is(.hist-num, .hist-unit, .hist-td-chevron) { display: none; }
+    .hist-table :is(.hist-unit, .hist-td-chevron) { display: none; }
+    .hist-table .hist-num { width: 30px; min-width: 30px; text-align: center; }
+    .hist-days-table .hdt-chev { display: none; }
+    .hist-days-table { width: 100%; table-layout: fixed; }
+    .hist-days-table :is(th, td) { white-space: normal; }
+    .hist-days-table td:not(:nth-child(2)) { white-space: normal; overflow-wrap: anywhere; }
+    .hist-days-table .hdt-date { width: 40%; }
+    .hist-days-table .hdt-num { width: 20%; }
     .hist-table :is(th, td) { padding-inline: 6px; }
     .hist-each { display: block; color: var(--on-surface-variant); font-size: var(--text-xs); }
   }

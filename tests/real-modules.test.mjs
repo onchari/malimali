@@ -12,6 +12,7 @@ const { jsArg } = await import("../js/core/format.js");
 const { DEFAULT_PERMISSIONS, PERMISSION_NAMES, completePermissions } = await import("../js/auth/access.js");
 const { approvalOf, discountPercent, sellerAgreedToPrice, stillApproved } = await import("../js/sales/approval.js");
 const { countSales } = await import("../js/sales/sale-values.js");
+const { _histTable, setHistSort } = await import("../js/sales/history-table.js");
 const { refundPlan, salesToCheck } = await import("../js/sales/sale-amounts.js");
 const { editSaleRecord, saveCheckout, voidSaleRecord } = await import("../js/sales/transactions.js");
 const { loadStaffTotals } = await import("../js/records/sale-pages.js");
@@ -74,6 +75,20 @@ test("a seller's below-cost confirmation covers only the quantity they agreed to
 
 test("one receipt is one sale, and a refund is none", () => {
   assert.equal(countSales([{ receiptId: "a" }, { receiptId: "a" }, { fbId: "b" }, { id: 3 }, { receiptId: "c", refundOf: "b" }]), 3);
+});
+
+test("sales history numbers rows with the most recently sold item first", () => {
+  setHistSort({ key: "date", dir: -1 });
+  const sameTime = "2027-01-01T10:00:00.000Z";
+  const html = _histTable([
+    { id: 1, date: sameTime, itemName: "Earlier", qty: 1, actualPrice: 20 },
+    { id: 2, date: sameTime, itemName: "First in receipt", qty: 1, actualPrice: 20 },
+    { id: 3, date: sameTime, itemName: "Last in receipt", qty: 1, actualPrice: 20 },
+    { id: 4, date: "2027-01-01T10:01:00.000Z", itemName: "Most recent", qty: 1, actualPrice: 20 },
+  ]);
+  assert.ok(html.indexOf("Most recent") < html.indexOf("Last in receipt"));
+  assert.ok(html.indexOf("Last in receipt") < html.indexOf("First in receipt"));
+  assert.ok(html.includes('<td class="hist-num">1</td><td class="hist-name">Most recent'));
 });
 
 test("a code or held order used for two receipts is pointed out", () => {

@@ -151,6 +151,13 @@ function renderMoney(ledger) {
       tone: "lead",
       target: "finances",
     }),
+    statTile({
+      icon: "scale-balanced",
+      label: "Business Worth",
+      value: fmt(ledger.netBusinessPosition),
+      note: "Current assets less debts · not profit",
+      target: "finances",
+    }),
   ];
   for (const account of Object.keys(BUSINESS_LEDGER_ACCOUNTS)) {
     const look = ACCOUNT_LOOK[account];

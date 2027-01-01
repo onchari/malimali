@@ -101,8 +101,8 @@ function historyDayRow(date, day, { isBest, isToday }) {
       : "";
   return `<tr class="hist-day-tr${rowCls}" data-click="expandHistDay('${safeId}')" role="button" tabindex="0" data-enter="expandHistDay('${safeId}')" style="cursor:pointer;">
   <td class="hdt-date">${label}${isBest ? " ★" : ""}</td>
-  <td class="hdt-num">${countSales(day.sales)}</td>
-  <td class="hdt-num">${fmtN(day.qty)}</td>
+  <td class="hdt-num hdt-sales">${countSales(day.sales)}</td>
+  <td class="hdt-num hdt-items">${fmtN(day.qty)}</td>
   <td class="hdt-num cost-only">${costTotal}</td>
   <td class="hdt-num">${_fmtNum(day.revenue)}</td>
   <td class="hdt-num cost-only" style="color:${earningColor};font-weight:600;">${profitTotal}</td>
@@ -115,8 +115,8 @@ function periodTotalsRow(periodTotals) {
   const periodProfit = _histPartialTotal(_fmtNum(periodTotals.profit), periodTotals.unknownProfit);
   return `<tr class="hist-totals-top hist-days-total-row">
       <td><strong class="hist-total-label">Totals</strong></td>
-      <td class="hdt-num">${fmtN(periodTotals.transactions)}</td>
-      <td class="hdt-num"></td>
+      <td class="hdt-num hdt-sales">${fmtN(periodTotals.transactions)}</td>
+      <td class="hdt-num hdt-items"></td>
       <td class="hdt-num cost-only">${periodCost}</td>
       <td class="hdt-num">${_fmtNum(periodTotals.sale)}</td>
       <td class="hdt-num cost-only ${periodTotals.unknownProfit ? "" : periodTotals.profit >= 0 ? "hp-pos" : "hp-neg"}">${periodProfit}</td>
@@ -237,8 +237,8 @@ async function _renderHistoryPage(generation) {
   const dayCards = `<div class="hist-days-table-wrap"><table class="hist-days-table">
     <thead><tr>
       <th class="hdt-date">Date</th>
-      <th class="hdt-num">Sales</th>
-      <th class="hdt-num">Items</th>
+      <th class="hdt-num hdt-sales">Sales</th>
+      <th class="hdt-num hdt-items">Items</th>
       <th class="hdt-num cost-only">Buy</th>
       <th class="hdt-num">Sale</th>
       <th class="hdt-num cost-only">Profit</th>

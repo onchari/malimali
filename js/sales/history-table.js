@@ -117,6 +117,14 @@ export function _histTable(sales) {
         earning: [a.profit || 0, b.profit || 0],
       }[_histSort.key] || [];
     const result = values[0] < values[1] ? -1 : values[0] > values[1] ? 1 : 0;
+    if (result === 0 && _histSort.key === "date") {
+      const idA = Number(a.id);
+      const idB = Number(b.id);
+      const tie = Number.isFinite(idA) && Number.isFinite(idB)
+        ? idA < idB ? -1 : idA > idB ? 1 : 0
+        : String(a.fbId || "").localeCompare(String(b.fbId || ""));
+      return tie * _histSort.dir;
+    }
     return result * _histSort.dir;
   });
 

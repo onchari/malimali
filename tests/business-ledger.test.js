@@ -67,6 +67,37 @@ function readFinanceSource() {
   return readModules("finance");
 }
 
+test("dashboard Business Worth uses the current net business position", () => {
+  const source = fs.readFileSync(path.join(root, "js", "reports", "dashboard.js"), "utf8");
+  const tiles = [];
+  let html = "";
+  const context = vm.createContext({
+    ACCOUNT_LOOK: {
+      cash: ["money-bill-wave", "Cash at hand"],
+      mpesa: ["mobile-screen", "M-Pesa"],
+      till: ["cash-register", "Till"],
+      bank: ["building-columns", "Bank"],
+    },
+    BUSINESS_LEDGER_ACCOUNTS: { cash: {}, mpesa: {}, till: {}, bank: {} },
+    fmt: (value) => "KES " + value,
+    setHtml: (_, value) => { html = value; },
+    statTile: (tile) => {
+      tiles.push(JSON.parse(JSON.stringify(tile)));
+      return tile.label;
+    },
+  });
+  vm.runInContext(extractFunction(source, "renderMoney"), context);
+  context.renderMoney({
+    currentBalance: 100,
+    netBusinessPosition: 12500,
+    accountBalances: { cash: 50, mpesa: 25, till: 25, bank: 100 },
+  });
+  const worth = tiles.find((tile) => tile.label === "Business Worth");
+  assert.equal(worth.value, "KES 12500");
+  assert.match(worth.note, /assets less debts/i);
+  assert.match(html, /Business Worth/);
+});
+
 function loadLedgerModel(source) {
   const historySource = readModules("sales");
   const financeSource = readFinanceSource();
