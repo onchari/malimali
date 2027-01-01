@@ -231,6 +231,62 @@ const steps = {
     });
     await sales.locator('[data-stocklist-view="list"][aria-pressed="true"]').waitFor();
   },
+  async "inventory can bulk count and change category for selected products"() {
+    const ids = await inApp(async () => {
+      const { createItem } = await import("/js/inventory/stock-transactions.js");
+      const { activeItems, setAllItems } = await import("/js/inventory/catalog-state.js");
+      const createdAt = new Date().toISOString();
+      const first = await createItem(
+        { code: "BULKA", name: "Bulk count A", type: "General", buyPrice: 20, sellPrice: 30, isRecord: true, createdAt },
+        { qty: 0, source: "owned" },
+      );
+      const second = await createItem(
+        { code: "BULKB", name: "Bulk count B", type: "General", buyPrice: 10, sellPrice: 20, isRecord: true, createdAt },
+        { qty: 0, source: "owned" },
+      );
+      setAllItems(await activeItems());
+      showPage("inventory");
+      showInventoryTab("stock");
+      return [first.id, second.id];
+    });
+    const inventoryList = page.locator("#page-inventory [data-stocklist]");
+    await inventoryList.locator(".inventory-select-mode").waitFor();
+    await inventoryList.locator('[data-stocklist-view="list"]').click();
+    await inventoryList.locator(".inventory-select-mode").click();
+    await inventoryList.locator(".inventory-select-all").waitFor();
+    for (const id of ids)
+      await inventoryList.locator(`.inventory-select-item input[value="${id}"]`).check();
+    await inventoryList.getByRole("button", { name: "Track selected", exact: true }).click();
+    await page.locator("#form-count_" + ids[0]).fill("3");
+    await page.locator("#form-count_" + ids[1]).fill("5");
+    await page.locator("#form-physicallyCounted").check();
+    await page.locator("#form-sheet-body button[type=submit]").click();
+    await page.locator("#form-sheet.open").waitFor({ state: "hidden" });
+    const tracked = await inApp(async (itemIds) => {
+      const { dbAll } = await import("/js/db/store.js");
+      return (await dbAll("items"))
+        .filter((item) => itemIds.includes(item.id))
+        .map((item) => [item.isRecord, item.qty, item.stockCountConfirmed]);
+    }, ids);
+    assert.deepEqual(tracked, [[false, 3, true], [false, 5, true]]);
+
+    await inventoryList.locator(".inventory-select-mode").waitFor();
+    await inventoryList.locator(".inventory-select-mode").click();
+    await inventoryList.locator(".inventory-select-all").waitFor();
+    for (const id of ids)
+      await inventoryList.locator(`.inventory-select-item input[value="${id}"]`).check();
+    await inventoryList.getByRole("button", { name: "Change category", exact: true }).click();
+    await page.locator("#form-category").selectOption({ label: "Clothes" });
+    await page.locator("#form-sheet-body button[type=submit]").click();
+    await page.locator("#form-sheet.open").waitFor({ state: "hidden" });
+    const categories = await inApp(async (itemIds) => {
+      const { dbAll } = await import("/js/db/store.js");
+      return (await dbAll("items"))
+        .filter((item) => itemIds.includes(item.id))
+        .map((item) => item.type);
+    }, ids);
+    assert.deepEqual(categories, ["Clothes", "Clothes"]);
+  },
   async "Back closes a sheet first, then goes to the page before"() {
     await inApp(() => showPage("inventory"));
     await pause();
@@ -283,6 +339,17 @@ const steps = {
     await page.goto(home);
     await page.locator(".login-btn:not([disabled])").waitFor({ timeout: 60000 });
     await signIn("asha", CLERK_PIN);
+    await inApp(async () => {
+      showPage("inventory");
+      await window.toggleInventorySelectionMode();
+      window.toggleInventoryItemSelection(1, true);
+      await window.bulkUntrackSelected();
+    });
+    assert.equal(
+      await page.locator("#page-inventory [data-stocklist] .inventory-select-mode").count(),
+      0,
+    );
+    assert.equal(await page.locator("#toast").innerText(), "Only Onchari, the admin, can make bulk inventory changes");
     const clerkPage = await activePage();
     await page.locator("#sync-status-bar").click();
     await page.locator("#notif-panel").waitFor({ state: "visible" });

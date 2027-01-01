@@ -41,8 +41,15 @@ const productCopy = (item, name, counted = !!item.stockCountConfirmed) => {
 const buyCell = (price) =>
   `<td class="stock-table-number stock-table-buy cost-only" data-label="Buying">${price == null ? "Varies" : Number(price) > 0 ? amountText(price) : "Not known"}</td>`;
 
+function selectionControl(item, selection) {
+  if (!selection?.enabled) return "";
+  const id = Number(item.id);
+  const name = escapeHtml(item.name || item.code || "item");
+  return `<label class="inventory-select-item"><input type="checkbox" value="${id}"${selection.selected ? " checked" : ""} aria-label="Select ${name}" data-click="event.stopPropagation()" data-change="event.stopPropagation();toggleInventoryItemSelection(${id}, this.checked)"><span class="is-screen-reader-only">Select ${name}</span></label>`;
+}
+
 /** One counted line: an item, or one size or variant of it. */
-function addLine(out, { item, variant = "", quantity = 0, buyPrice = item.buyPrice || item.buy || 0, sellPrice = item.sellPrice || item.sell || 0, size = "", sizeId = null, counted = !!item.stockCountConfirmed, tile = true }) {
+function addLine(out, { item, variant = "", quantity = 0, buyPrice = item.buyPrice || item.buy || 0, sellPrice = item.sellPrice || item.sell || 0, size = "", sizeId = null, counted = !!item.stockCountConfirmed, tile = true, selection = null }) {
   const isRecord = !!item.isRecord;
   const id = Number(item.id);
   const state = getStockState(quantity, isRecord, item);
@@ -61,7 +68,7 @@ function addLine(out, { item, variant = "", quantity = 0, buyPrice = item.buyPri
       </div>`;
   out.rows += `
       <tr class="stock-table-row-${state.className}" data-item-id="${id}" data-row="${open}" data-enter="${open}" tabindex="0" aria-label="Open ${name}${notes ? "; notes: " + notes : ""}; status: ${state.label}">
-        <td class="stock-table-product"><span class="stock-table-product-content">${thumbnail(item)}${productCopy(item, name, counted)}</span></td>
+        <td class="stock-table-product"><span class="stock-table-product-content">${selectionControl(item, selection)}${thumbnail(item)}${productCopy(item, name, counted)}</span></td>
         ${buyCell(buyPrice)}
         <td class="stock-table-quantity" data-label="Stock"><span class="stock-table-qty">${isRecord ? "-" : fmtN(quantity) + " pcs"}</span></td>
         <td class="stock-table-status"><span class="stock-status ${state.className}"${isRecord || soldOut ? "" : ` data-qty="${fmtN(quantity)} pcs"`}>${state.label}</span></td>
@@ -97,7 +104,7 @@ function groupPrice(item, children, field, fallback) {
 }
 
 /** Footwear in several sizes: one row that opens to show them, and one tile with a button for each. */
-function shoeGroup(out, item, sizes, stock) {
+function shoeGroup(out, item, sizes, stock, selection) {
   const quantities = sizes.map((size) => stock.forSize(size) || 0);
   const totalQuantity = quantities.reduce((total, quantity) => total + quantity, 0);
   // The group is out of stock only when every size is.
@@ -116,7 +123,7 @@ function shoeGroup(out, item, sizes, stock) {
       .join("")}</span></div>${tileDetails(item)}</div>`;
   out.rows += `
     <tr class="stock-table-row-${stockState.className} stock-table-shoe-group">
-      <td class="stock-table-product"><span class="stock-table-product-content">${thumbnail(item)}${productCopy(item, safeName, allCounted)}</span></td>
+      <td class="stock-table-product"><span class="stock-table-product-content">${selectionControl(item, selection)}${thumbnail(item)}${productCopy(item, safeName, allCounted)}</span></td>
       ${buyCell(commonBuy)}
       <td class="stock-table-quantity" data-label="Stock"><span class="stock-table-qty">${fmtN(totalQuantity)} pcs</span></td>
       <td class="stock-table-status"><span class="stock-status ${available && available < sizes.length ? "low" : stockState.className}" data-qty="${fmtN(totalQuantity)} pcs">${available ? available + " of " + sizes.length + " sizes" : "Out of stock"}</span></td>
@@ -133,7 +140,7 @@ function shoeGroup(out, item, sizes, stock) {
 }
 
 /** Variants stay separate in sales tiles and expand under one inventory parent. */
-function variantGroup(out, item, variants, stock) {
+function variantGroup(out, item, variants, stock, selection) {
   const quantities = variants.map((variant) => stock.forSize(variant) || 0);
   const totalQuantity = quantities.reduce((total, quantity) => total + quantity, 0);
   const stockState = getStockState(totalQuantity, !!item.isRecord, item);
@@ -159,7 +166,7 @@ function variantGroup(out, item, variants, stock) {
   const commonSell = groupPrice(item, variants, "sellPrice", "sell");
   out.rows += `
     <tr class="stock-table-row-${stockState.className} stock-table-variant-group">
-      <td class="stock-table-product"><span class="stock-table-product-content">${thumbnail(item)}${productCopy(item, safeName, allCounted)}</span></td>
+      <td class="stock-table-product"><span class="stock-table-product-content">${selectionControl(item, selection)}${thumbnail(item)}${productCopy(item, safeName, allCounted)}</span></td>
       ${buyCell(commonBuy)}
       <td class="stock-table-quantity" data-label="Stock"><span class="stock-table-qty">${fmtN(totalQuantity)} pcs</span></td>
       <td class="stock-table-status"><span class="stock-status ${available && available < variants.length ? "low" : stockState.className}" data-qty="${fmtN(totalQuantity)} pcs">${available ? available + " of " + variants.length + " variants" : "Out of stock"}</span></td>
@@ -176,20 +183,20 @@ function variantGroup(out, item, variants, stock) {
 }
 
 /** { rows, cards }: the HTML of one product. `stock` is from loadStockQuantities. */
-export function productHtml(item, allSizes, stock) {
+export function productHtml(item, allSizes, stock, selection = null) {
   const out = { rows: "", cards: "" };
   if (item.isShoe) {
     const sizes = sizesOfItem(item, allSizes);
-    if (!sizes.length) addLine(out, { item, variant: "No sizes" });
-    else if (sizes.length > 1) shoeGroup(out, item, sizes, stock);
-    else addLine(out, sizeLine(item, sizes[0], stock.forSize(sizes[0]) || 0));
+    if (!sizes.length) addLine(out, { item, variant: "No sizes", selection });
+    else if (sizes.length > 1) shoeGroup(out, item, sizes, stock, selection);
+    else addLine(out, { ...sizeLine(item, sizes[0], stock.forSize(sizes[0]) || 0), selection });
     return out;
   }
   const variants = item.hasVariants
     ? allSizes.filter((size) => size.itemCode === item.code).sort((a, b) => String(a.sizeGroup || "").localeCompare(String(b.sizeGroup || "")))
     : [];
   if (variants.length) {
-    variantGroup(out, item, variants, stock);
+    variantGroup(out, item, variants, stock, selection);
     variants.forEach((variant) => {
       const tile = { rows: "", cards: "" };
       addLine(tile, {
@@ -202,7 +209,7 @@ export function productHtml(item, allSizes, stock) {
       out.cards += tile.cards;
     });
   }
-  if (!variants.length) addLine(out, { item, variant: item.variant || item.size || "", quantity: stock.forItem(item) || 0 });
+  if (!variants.length) addLine(out, { item, variant: item.variant || item.size || "", quantity: stock.forItem(item) || 0, selection });
   return out;
 }
 

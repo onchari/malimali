@@ -137,6 +137,69 @@ test("a confirmed opening count adds stock without recording a purchase", async 
   assert.equal(shop.db.rows("stock_moves")[0].reason, "count");
 });
 
+test("bulk Track stock requires every physical count and applies them atomically", async () => {
+  const shop = createShop();
+  const first = await shop.app.createItem(
+    { code: "REC1", name: "Record one", buyPrice: 20, sellPrice: 30, isRecord: true },
+    { qty: 0, source: "owned" },
+  );
+  const second = await shop.app.createItem(
+    { code: "REC2", name: "Record two", buyPrice: 10, sellPrice: 20, isRecord: true },
+    { qty: 0, source: "owned" },
+  );
+  const ids = [first.id, second.id];
+  await assert.rejects(
+    shop.app.bulkSetRecordMode(ids, true, { [first.id]: { item: 4 } }),
+    /physical count/i,
+  );
+  assert.ok(ids.every((id) => shop.db.rows("items").find((record) => record.id === id).isRecord));
+  assert.equal(shop.db.rows("stock_moves").length, 0);
+
+  assert.equal(
+    await shop.app.bulkSetRecordMode(ids, true, {
+      [first.id]: { item: 4 },
+      [second.id]: { item: 7 },
+    }),
+    2,
+  );
+  assert.deepEqual(
+    ids.map((id) => {
+      const record = shop.db.rows("items").find((entry) => entry.id === id);
+      return [record.isRecord, record.qty, record.stockCountConfirmed];
+    }),
+    [[false, 4, true], [false, 7, true]],
+  );
+  assert.equal(await shop.app.bulkSetRecordMode(ids, false), 2);
+  assert.deepEqual(
+    ids.map((id) => {
+      const record = shop.db.rows("items").find((entry) => entry.id === id);
+      return [record.isRecord, record.qty, record.stockCountConfirmed];
+    }),
+    [[true, 0, false], [true, 0, false]],
+  );
+  assert.ok(shop.db.rows("stock_moves").some((move) => move.reason === "uncounted"));
+});
+
+test("bulk Track counts every footwear size and bulk category changes update products", async () => {
+  const shop = createShop();
+  await shop.app.saveFootwear({
+    product: { code: "BOOT", name: "Boot", type: "Footwear", isRecord: true },
+    rows: [{ size: 40, qty: 0, buy: 100, sell: 200 }, { size: 41, qty: 0, buy: 100, sell: 200 }],
+  });
+  const shoe = shop.db.rows("items")[0];
+  const sizes = shop.db.rows("shoe_sizes");
+  assert.equal(
+    await shop.app.bulkSetRecordMode([shoe.id], true, {
+      [shoe.id]: { sizes: { [sizes[0].id]: 3, [sizes[1].id]: 2 } },
+    }),
+    1,
+  );
+  assert.equal(shop.db.rows("items")[0].qty, 5);
+  assert.ok(shop.db.rows("shoe_sizes").every((size) => size.stockCountConfirmed));
+  assert.equal(await shop.app.bulkSetItemCategory([shoe.id], "Clothes"), 1);
+  assert.equal(shop.db.rows("items")[0].type, "Clothes");
+});
+
 test("record-only footwear saves prices and sizes without tracked quantity", async () => {
   const shop = createShop();
   await shop.app.saveFootwear({

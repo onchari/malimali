@@ -1,10 +1,15 @@
 // The stock list of the Inventory page and the tiles of the Sales page.
 
 import { dbAll } from "../db/store.js";
-import { UI } from "../ui/dom.js";
+import { UI, toast } from "../ui/dom.js";
+import { askYesNo } from "../ui/ask.js";
+import { showFormSheet } from "../ui/form-sheet.js";
+import { once } from "../ui/once.js";
+import { can } from "../auth/access.js";
 import { updateHeader } from "../ui/refresh.js";
 import { phoneStorage } from "../core/phone-storage.js";
-import { allItems, setAllItems, activeItems } from "./catalog-state.js";
+import { allItems, setAllItems, activeItems, types } from "./catalog-state.js";
+import { isCategoryActive, _sortTypes } from "./category-tree.js";
 import { loadStockQuantities } from "./stock-ledger.js";
 import {
   activeTrackingFilter,
@@ -15,6 +20,7 @@ import {
 } from "./stock-filters.js";
 import { renderStockMonitorSummary } from "./stock-monitor.js";
 import { productHtml } from "./stock-rows.js";
+import { bulkSetItemCategory, bulkSetRecordMode } from "./stock-transactions.js";
 import { _gscScore } from "../search/global-search.js";
 
 // A shop with thousands of products draws the first ones, and more while you scroll.
@@ -24,6 +30,14 @@ const SALES_VIEW_KEY = "mg_sales_item_view";
 let drawnCount = STEP;
 let drawnFor = "";
 let listed = null; // { items, allSizes, stock } of the list on the screen
+let selectionMode = false;
+const selectedItems = new Set();
+
+function requireBulkInventoryAdmin() {
+  if (can("staff")) return true;
+  toast("Only Onchari, the admin, can make bulk inventory changes", "err");
+  return false;
+}
 
 /** The products that match the search and the chosen filters, best match first. */
 function matchingItems(search, allSizes) {
@@ -82,7 +96,208 @@ const stockView = (list) => {
 const moreButton = (left) => (left > 0 ? `<button type="button" class="btn list-more" data-click="showMoreStock()">Show more (${left} left)</button>` : "");
 
 /** The HTML of some of the products, for one kind of list. */
-const htmlOf = (items, kind) => items.map((item) => productHtml(item, listed.allSizes, listed.stock)[kind]).join("");
+const htmlOf = (items, kind) => items
+  .map((item) => productHtml(
+    item,
+    listed.allSizes,
+    listed.stock,
+    kind === "rows" && selectionMode
+      ? { enabled: true, selected: selectedItems.has(Number(item.id)) }
+      : null,
+  )[kind])
+  .join("");
+
+function renderBulkToolbar() {
+  const allowed = can("staff");
+  if (!allowed) {
+    selectionMode = false;
+    selectedItems.clear();
+  }
+  for (const toolbar of document.querySelectorAll("[data-inventory-bulk-toolbar]")) {
+    const component = toolbar.closest("[data-stocklist]");
+    if (component?.hasAttribute("data-stocklist-sales")) {
+      toolbar.innerHTML = "";
+      continue;
+    }
+    if (!allowed) {
+      component?.removeAttribute("data-selection-mode");
+      toolbar.innerHTML = "";
+      continue;
+    }
+    component?.toggleAttribute("data-selection-mode", selectionMode);
+    if (!selectionMode) {
+      toolbar.innerHTML = '<button type="button" class="btn inventory-select-mode" data-click="toggleInventorySelectionMode()">Select items</button>';
+      continue;
+    }
+    const selected = allItems.filter((item) => selectedItems.has(Number(item.id)));
+    const canTrack = selected.some((item) => item.isRecord);
+    const canUntrack = selected.some((item) => !item.isRecord);
+    const matches = listed?.items || [];
+    toolbar.innerHTML = `<label class="inventory-select-all"><input type="checkbox" data-select-matching data-click="event.stopPropagation()" data-change="event.stopPropagation();selectMatchingInventoryItems(this.checked)"${matches.length && matches.every((item) => selectedItems.has(Number(item.id))) ? " checked" : ""}>Select all matching (${matches.length})</label>
+      <span class="inventory-selected-count" role="status">${selectedItems.size} selected</span>
+      <button type="button" class="btn" data-click="bulkTrackSelected()"${canTrack ? "" : " disabled"}>Track selected</button>
+      <button type="button" class="btn" data-click="bulkUntrackSelected()"${canUntrack ? "" : " disabled"}>Untrack selected</button>
+      <button type="button" class="btn" data-click="bulkChangeSelectedCategory()"${selected.length ? "" : " disabled"}>Change category</button>
+      <button type="button" class="btn-link" data-click="toggleInventorySelectionMode()">Done</button>`;
+    const selectAll = toolbar.querySelector("[data-select-matching]");
+    if (selectAll) {
+      const selectedMatches = matches.filter((item) => selectedItems.has(Number(item.id))).length;
+      selectAll.indeterminate = selectedMatches > 0 && selectedMatches < matches.length;
+      selectAll.disabled = !matches.length;
+    }
+  }
+}
+
+function updateBulkToolbar() {
+  renderBulkToolbar();
+}
+
+function finishBulkSelection() {
+  selectedItems.clear();
+  selectionMode = false;
+}
+
+async function applySelectedCategory(ids, categoryName) {
+  if (!requireBulkInventoryAdmin()) return false;
+  const category = types.find((type) => type.name === categoryName && isCategoryActive(type));
+  if (!category) throw new Error("Choose an active category");
+  return bulkSetItemCategory(ids, category.name);
+}
+
+async function finishBulkAction(count, action) {
+  finishBulkSelection();
+  await renderList();
+  toast(count + " item" + (count === 1 ? "" : "s") + " " + action, "ok");
+}
+
+window.toggleInventorySelectionMode = async function () {
+  if (!requireBulkInventoryAdmin()) return;
+  selectionMode = !selectionMode;
+  if (!selectionMode) selectedItems.clear();
+  await renderList();
+};
+
+window.toggleInventoryItemSelection = (id, checked) => {
+  if (!requireBulkInventoryAdmin()) return;
+  if (!selectionMode || !Number.isSafeInteger(Number(id))) return;
+  if (checked) selectedItems.add(Number(id));
+  else selectedItems.delete(Number(id));
+  updateBulkToolbar();
+};
+
+window.selectMatchingInventoryItems = async (checked) => {
+  if (!requireBulkInventoryAdmin()) return;
+  if (!selectionMode || !listed) return;
+  for (const item of listed.items) {
+    if (checked) selectedItems.add(Number(item.id));
+    else selectedItems.delete(Number(item.id));
+  }
+  await renderList();
+};
+
+window.bulkTrackSelected = once(async function () {
+  if (!requireBulkInventoryAdmin()) return;
+  const ids = [...selectedItems];
+  if (!ids.length) return toast("Select inventory items first", "info");
+  const recordOnlyItems = (await activeItems()).filter((item) => ids.includes(Number(item.id)) && item.isRecord);
+  if (!recordOnlyItems.length) return toast("All selected items already track stock", "info");
+  const allSizes = await dbAll("shoe_sizes");
+  const fields = [];
+  const targets = [];
+  for (const item of recordOnlyItems) {
+    const name = item.name || item.code || "Unnamed item";
+    if (item.isShoe || item.hasVariants) {
+      const sizes = allSizes.filter((size) =>
+        String(size.itemId) === String(item.id) ||
+        (size.itemId == null && size.itemCode === item.code),
+      );
+      if (!sizes.length)
+        return toast(name + " has no sizes or variants to count", "err");
+      for (const size of sizes) {
+        const label = name + " · " + (size.sizeGroup || size.size || "variant");
+        const field = "count_" + item.id + "_" + size.id;
+        fields.push({ name: field, label, type: "number", required: true, wide: true });
+        targets.push({ field, itemId: Number(item.id), sizeId: Number(size.id) });
+      }
+    } else {
+      const field = "count_" + item.id;
+      fields.push({ name: field, label: name, type: "number", required: true, wide: true });
+      targets.push({ field, itemId: Number(item.id), sizeId: null });
+    }
+  }
+  fields.push({
+    name: "physicallyCounted",
+    label: "I physically counted every quantity listed above",
+    type: "checkbox",
+    wide: true,
+  });
+  showFormSheet({
+    title: "Count selected stock",
+    note: "Enter the on-hand quantity for every selected item and size. Tracking will start from these counts.",
+    fields,
+    button: "Track selected",
+    async save(values) {
+      if (!requireBulkInventoryAdmin()) return;
+      if (!values.physicallyCounted)
+        throw new Error("Confirm that you physically counted every listed quantity");
+      const counts = {};
+      for (const target of targets) {
+        const qty = values[target.field];
+        if (!Number.isInteger(qty) || qty < 0 || qty > 999999)
+          throw new Error("Counts must be whole numbers from 0 to 999,999");
+        if (!counts[target.itemId]) counts[target.itemId] = { sizes: {} };
+        if (target.sizeId == null) counts[target.itemId].item = qty;
+        else counts[target.itemId].sizes[target.sizeId] = qty;
+      }
+      const changed = await bulkSetRecordMode(ids, true, counts);
+      if (!changed) return toast("No selected items needed tracking changes", "info");
+      await finishBulkAction(changed, "now track stock");
+    },
+  });
+});
+
+window.bulkUntrackSelected = once(async function () {
+  if (!requireBulkInventoryAdmin()) return;
+  const ids = [...selectedItems];
+  if (!ids.length) return toast("Select inventory items first", "info");
+  const count = allItems.filter((item) => ids.includes(Number(item.id)) && !item.isRecord).length;
+  if (!count) return toast("All selected items are already Record Only", "info");
+  if (!(await askYesNo("Untrack " + count + " selected item" + (count === 1 ? "" : "s") + "? Their quantities will no longer be tracked until counted again."))) return;
+  if (!requireBulkInventoryAdmin()) return;
+  const changed = await bulkSetRecordMode(ids, false);
+  if (changed) await finishBulkAction(changed, "are now Record Only");
+});
+
+window.bulkChangeSelectedCategory = once(async function () {
+  if (!requireBulkInventoryAdmin()) return;
+  const ids = [...selectedItems];
+  if (!ids.length) return toast("Select inventory items first", "info");
+  const options = types
+    .filter(isCategoryActive)
+    .sort(_sortTypes)
+    .map((type) => [type.name, type.name]);
+  if (!options.length) return toast("There are no active categories", "err");
+  showFormSheet({
+    title: "Change category",
+    note: "This changes the category for all selected products.",
+    fields: [{
+      name: "category",
+      label: "Category",
+      type: "select",
+      required: true,
+      options: [["", "Choose category"], ...options],
+      wide: true,
+    }],
+    button: "Change category",
+    async save({ category }) {
+      if (!requireBulkInventoryAdmin()) return;
+      const changed = await applySelectedCategory(ids, category);
+      if (changed === false) return;
+      if (!changed) return toast("Selected items already use that category", "info");
+      await finishBulkAction(changed, "moved to " + category);
+    },
+  });
+});
 
 function updateViewButtons(list, view = stockView(list)) {
   list.closest("[data-stocklist]")?.querySelectorAll("[data-stocklist-view]").forEach((button) => {
@@ -162,6 +377,9 @@ const whenSeen = new IntersectionObserver((entries) => {
 
 export async function renderList() {
   setAllItems(await activeItems());
+  const activeIds = new Set(allItems.map((item) => Number(item.id)));
+  for (const id of selectedItems)
+    if (!activeIds.has(id)) selectedItems.delete(id);
   const search = (document.querySelector("[data-stocklist-search]")?.value || "").toLowerCase();
   const allSizes = await dbAll("shoe_sizes");
   renderTypeChips();
@@ -176,6 +394,7 @@ export async function renderList() {
   if (wanted !== drawnFor) drawnCount = STEP;
   drawnFor = wanted;
   listed = { items, allSizes, stock: items.length ? await loadStockQuantities() : null };
+  renderBulkToolbar();
   for (const list of lists) {
     updateViewButtons(list);
     whenSeen.observe(list);

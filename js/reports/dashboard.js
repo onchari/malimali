@@ -135,10 +135,17 @@ window.openCalendarDay = (date) => {
 };
 
 /** One summary figure. Every figure on the dashboard uses this. */
-function statTile({ icon, label, value, note, tone, target }) {
+function statTile({ icon, label, value, note, tone, target, ledgerBalanced, stockTracking }) {
   const tag = target ? "button" : "div";
+  const ledgerStatus =
+    typeof ledgerBalanced === "boolean"
+      ? `<span class="stat-ledger-status ${ledgerBalanced ? "is-balanced" : "is-unbalanced"}" role="img" aria-label="Ledger ${ledgerBalanced ? "balanced" : "not balanced"}" title="Ledger ${ledgerBalanced ? "balanced" : "not balanced"}"><i class="fa-solid fa-${ledgerBalanced ? "circle-check" : "circle-xmark"}" aria-hidden="true"></i></span>`
+      : "";
+  const stockTrackingBadge = stockTracking
+    ? `<span class="stat-stock-tracking" aria-label="${stockTracking.tracked} of ${stockTracking.total} products set to Track Stock" title="${stockTracking.tracked} of ${stockTracking.total} products set to Track Stock">${stockTracking.percent}% tracked</span>`
+    : "";
   return `<${tag} class="stat${tone ? " is-" + tone : ""}"${target ? ` type="button" data-click="goDashNav('${target}')"` : ""}>
-    <span class="stat-label"><i class="fa-solid fa-${icon}" aria-hidden="true"></i>${escapeHtml(label)}</span>
+    <span class="stat-label"><i class="fa-solid fa-${icon}" aria-hidden="true"></i>${escapeHtml(label)}${ledgerStatus}${stockTrackingBadge}</span>
     <span class="stat-value">${escapeHtml(value)}</span>
     ${note ? `<span class="stat-note">${escapeHtml(note)}</span>` : ""}
   </${tag}>`;
@@ -160,7 +167,7 @@ const ACCOUNT_LOOK = {
   bank: ["building-columns", "Bank"],
 };
 
-function renderMoney(ledger, elsewhere) {
+function renderMoney(ledger, elsewhere, stockTracking) {
   const tiles = [
     statTile({
       icon: "scale-balanced",
@@ -171,6 +178,7 @@ function renderMoney(ledger, elsewhere) {
         : "Estimate · not profit",
       tone: "lead",
       target: "finances",
+      ledgerBalanced: ledger.sides.difference === 0,
     }),
     statTile({
       icon: "coins",
@@ -182,6 +190,7 @@ function renderMoney(ledger, elsewhere) {
           ? "Includes " + fmt(elsewhere) + " at other stores"
           : "Recorded buying cost",
       target: "stockValue",
+      stockTracking,
     }),
     statTile({
       icon: "wallet",
@@ -593,9 +602,16 @@ export async function renderDashboard() {
       countSales(previousSales),
     );
     const sync = syncStatusNow();
+    const trackedProducts = levels.items.filter((item) => !item.isRecord).length;
+    const totalProducts = levels.items.length;
+    const stockTracking = {
+      tracked: trackedProducts,
+      total: totalProducts,
+      percent: totalProducts ? Math.round((trackedProducts / totalProducts) * 100) : 0,
+    };
     const scope = document.getElementById("dash-period-scope");
     if (scope) scope.textContent = dashPeriodScopeText();
-    renderMoney(ledger, elsewhere);
+    renderMoney(ledger, elsewhere, stockTracking);
     renderDashboardAlerts(levels, ledger, activeDay, sync);
     renderSales(allSales, sales, today, profit, profitTrendNote);
     renderStock(levels, wishlist.filter((wish) => wish.status !== "stocked").length);

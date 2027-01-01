@@ -129,11 +129,27 @@ test("products render normally, and shoes and clothing variants expand as groups
   assert.match(plain.rows, /data-row="openSheet\(3\)"/);
   assert.match(plain.cards, /7 in stock/);
   assert.doesNotMatch(plain.rows + plain.cards, /A<1|Tea "x"/);
+  const selectable = productHtml(
+    { id: 8, code: "SEL", name: "Selectable" },
+    [],
+    stock,
+    { enabled: true, selected: true },
+  );
+  assert.match(selectable.rows, /inventory-select-item/);
+  assert.match(selectable.rows, /toggleInventoryItemSelection\(8, this.checked\)/);
+  assert.doesNotMatch(selectable.cards, /inventory-select-item/);
   const sizes = [38, 39].map((size) => ({ id: size, itemId: 4, itemCode: "S", size }));
   const shoe = productHtml({ id: 4, code: "S", name: "Boots", isShoe: true, sellPrice: 50 }, sizes, stock);
   assert.match(shoe.rows, /2 of 2 sizes/);
   assert.equal(shoe.rows.match(/data-item-id="4"/g).length, 2);
   assert.equal(shoe.cards.match(/pos-card/g).length, 1);
+  const selectableShoe = productHtml(
+    { id: 4, code: "S", name: "Boots", isShoe: true, sellPrice: 50 },
+    sizes,
+    stock,
+    { enabled: true, selected: false },
+  );
+  assert.equal((selectableShoe.rows.match(/inventory-select-item/g) || []).length, 1);
 
   const clothingSizes = [
     { id: 51, itemId: 5, itemCode: "T", sizeGroup: "S" },

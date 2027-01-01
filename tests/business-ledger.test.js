@@ -93,9 +93,9 @@ test("dashboard money cards show the requested current business figures in order
     stockValue: 4200,
     unknownStockCostCount: 0,
     customerReceivables: 1800,
-    sides: { has: 14000 },
+    sides: { has: 14000, difference: 0 },
     accountBalances: { cash: 50, mpesa: 25, till: 25, bank: 100 },
-  }, 0);
+  }, 0, { tracked: 2, total: 3, percent: 67 });
   assert.deepEqual(tiles.slice(0, 5).map((tile) => tile.label), [
     "Business Worth",
     "Stock worth",
@@ -105,10 +105,12 @@ test("dashboard money cards show the requested current business figures in order
   ]);
   const worth = tiles[0];
   assert.equal(worth.value, "KES 12500");
+  assert.equal(worth.ledgerBalanced, true);
   assert.match(worth.note, /estimate/i);
   assert.match(worth.note, /not profit/i);
   assert.equal(tiles[1].value, "KES 4200");
   assert.equal(tiles[1].target, "stockValue");
+  assert.deepEqual(tiles[1].stockTracking, { tracked: 2, total: 3, percent: 67 });
   assert.equal(tiles[2].value, "KES 100");
   assert.equal(tiles[3].value, "KES 1800");
   assert.equal(tiles[3].target, "customers");
@@ -116,6 +118,33 @@ test("dashboard money cards show the requested current business figures in order
   assert.match(html["dash-money"], /Business Worth/);
   assert.match(html["dash-accounts"], /Cash at hand/);
   assert.doesNotMatch(html["dash-money"], /Cash at hand/);
+
+  tiles.length = 0;
+  context.renderMoney({
+    currentBalance: 100,
+    netBusinessPosition: 12500,
+    stockValue: 4200,
+    unknownStockCostCount: 0,
+    customerReceivables: 1800,
+    sides: { has: 14000, difference: 25 },
+    accountBalances: { cash: 50, mpesa: 25, till: 25, bank: 100 },
+  }, 0);
+  assert.equal(tiles[0].ledgerBalanced, false);
+});
+
+test("Business Worth and Stock worth show right-aligned, accessible status", () => {
+  const source = fs.readFileSync(path.join(root, "js", "reports", "dashboard.js"), "utf8");
+  const context = vm.createContext({ escapeHtml: (value) => String(value) });
+  vm.runInContext(extractFunction(source, "statTile"), context);
+  const balanced = context.statTile({ icon: "scale-balanced", label: "Business Worth", value: "KES 100", ledgerBalanced: true });
+  const unbalanced = context.statTile({ icon: "scale-balanced", label: "Business Worth", value: "KES 100", ledgerBalanced: false });
+  const stockWorth = context.statTile({ icon: "coins", label: "Stock worth", value: "KES 100", stockTracking: { tracked: 2, total: 3, percent: 67 } });
+  assert.match(balanced, /stat-ledger-status is-balanced" role="img" aria-label="Ledger balanced"/);
+  assert.match(balanced, /fa-circle-check/);
+  assert.match(unbalanced, /stat-ledger-status is-unbalanced" role="img" aria-label="Ledger not balanced"/);
+  assert.match(unbalanced, /fa-circle-xmark/);
+  assert.match(stockWorth, /class="stat-stock-tracking" aria-label="2 of 3 products set to Track Stock"[^>]*>67% tracked/);
+  assert.match(fs.readFileSync(path.join(root, "styles", "screens.css"), "utf8"), /\.stat-ledger-status, \.stat-stock-tracking \{ margin-inline-start: auto;/);
 });
 
 test("dashboard recommendations are actionable and only show relevant exceptions", () => {
