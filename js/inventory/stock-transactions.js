@@ -299,6 +299,110 @@ export async function saveEditedStock({ itemId, sizeId = null, apply, shownQty, 
   });
 }
 
+/** Change several products between tracked and Record Only in one commit. */
+export async function bulkSetRecordMode(itemIds, trackStock, counts = {}) {
+  const ids = [...new Set((itemIds || []).map(Number))];
+  if (!ids.length || ids.some((id) => !Number.isSafeInteger(id) || id <= 0))
+    throw new Error("Select valid products first");
+  const actor = stockActor();
+  const updatedAt = new Date().toISOString();
+  const countFor = (itemId, sizeId = null) => {
+    const raw = sizeId == null
+      ? counts[String(itemId)]?.item
+      : counts[String(itemId)]?.sizes?.[String(sizeId)];
+    if (raw === undefined || raw === null || raw === "")
+      throw new Error("Enter a physical count for every selected item and size");
+    const quantity = Number(raw);
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > MAX_QTY)
+      throw new Error("Stock counts must be whole numbers from 0 to " + MAX_QTY);
+    return quantity;
+  };
+  return commit(["items", "shoe_sizes", "stock_moves"], async (t) => {
+    const allSizes = await t.all("shoe_sizes");
+    let changed = 0;
+    for (const id of ids) {
+      const item = await t.get("items", id);
+      if (!item) throw new Error("A selected product is no longer available");
+      if (!!item.isRecord === !trackStock) continue;
+      const hasChildren = !!(item.isShoe || item.hasVariants);
+      const children = hasChildren
+        ? allSizes.filter((size) =>
+            String(size.itemId) === String(item.id) ||
+            (size.itemId == null && size.itemCode === item.code),
+          )
+        : [];
+      if (trackStock && hasChildren && !children.length)
+        throw new Error((item.name || item.code || "This product") + " has no sizes or variants to count");
+
+      item.updatedAt = updatedAt;
+      item.updatedBy = actor;
+      if (trackStock) {
+        item.isRecord = false;
+        if (children.length) {
+          for (const size of children) {
+            size.stockCountConfirmed = true;
+            size.updatedAt = updatedAt;
+            size.updatedBy = actor;
+            await t.count({
+              item,
+              size,
+              qty: countFor(id, size.id),
+              reason: "count",
+              actor,
+            });
+          }
+          item.stockCountConfirmed = children.every((size) => !!size.stockCountConfirmed);
+          await t.put("items", item);
+        } else {
+          item.stockCountConfirmed = true;
+          await t.count({ item, qty: countFor(id), reason: "count", actor });
+        }
+      } else {
+        item.isRecord = true;
+        item.stockCountConfirmed = false;
+        if (children.length) {
+          for (const size of children) {
+            size.stockCountConfirmed = false;
+            size.updatedAt = updatedAt;
+            size.updatedBy = actor;
+            await t.count({ item, size, qty: 0, reason: "uncounted", actor });
+          }
+          await t.put("items", item);
+        } else {
+          await t.count({ item, qty: 0, reason: "uncounted", actor });
+        }
+      }
+      changed += 1;
+    }
+    return changed;
+  });
+}
+
+/** Apply one category to several products, with sync metadata in the same commit. */
+export async function bulkSetItemCategory(itemIds, categoryName) {
+  const ids = [...new Set((itemIds || []).map(Number))];
+  if (!ids.length || ids.some((id) => !Number.isSafeInteger(id) || id <= 0))
+    throw new Error("Select valid products first");
+  const type = String(categoryName || "").trim();
+  if (!type) throw new Error("Choose an active category");
+  const updatedAt = new Date().toISOString();
+  const updatedBy = stockActor();
+  return commit(["items"], async (t) => {
+    let changed = 0;
+    for (const id of ids) {
+      const item = await t.get("items", id);
+      if (!item) throw new Error("A selected product is no longer available");
+      if (item.type === type) continue;
+      item.type = type;
+      item.updatedAt = updatedAt;
+      item.updatedBy = updatedBy;
+      await t.put("items", item);
+      changed += 1;
+    }
+    return changed;
+  });
+}
+
 /** Correct an item's code. Its cloud ID stays the same, so history stays linked. */
 async function changeCode(t, item, newCode) {
   const wanted = newCode.trim().toLowerCase();
