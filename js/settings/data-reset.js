@@ -3,13 +3,17 @@
 import { askYesNo } from "../ui/ask.js";
 import { requirePermission } from "../auth/access.js";
 import {
+  APP_VERSION,
+  DEV_SEED_DATA_VERSION,
+  DEV_SEED_STATE_KEY,
   KEY_SESSION,
   KEY_SHOE_GROUPS,
   _DATA_STORES,
   _FB_COLLECTIONS,
+  _devSeedReleaseId,
 } from "../core/config.js";
-import { db } from "../db/connection.js";
-import { dbAll, dbGet } from "../db/store.js";
+import { DB_NAME, db } from "../db/connection.js";
+import { dbAll, dbGet, dbPut } from "../db/store.js";
 import { toast } from "../ui/dom.js";
 import { confirmByTyping } from "../ui/form-sheet.js";
 import { updateHeader } from "../ui/refresh.js";
@@ -265,27 +269,78 @@ export async function mayEmptyPhone() {
   return false;
 }
 
-async function clearLocalData() {
+async function clearLocalData(expectedEnvironment = "") {
   if (!requirePermission("cloudTools") || !(await mayEmptyPhone())) return;
+  const environment = getFirebaseEnv();
+  if (
+    (expectedEnvironment && environment !== expectedEnvironment) ||
+    (environment === "development" && !DB_NAME.endsWith("_dev")) ||
+    (environment === "staging" && !DB_NAME.endsWith("_staging"))
+  ) {
+    toast("The selected environment and local database do not match", "err");
+    return;
+  }
+  const label =
+    environment === "development"
+      ? "Development"
+      : environment === "staging"
+        ? "Staging"
+        : "";
   if (
     !(await confirmByTyping({
-      title: "Empty this phone",
-      note: "Everything the app saved on this phone is removed. The cloud keeps its copy. Sign-in and settings stay.",
-      word: "DELETE",
-      button: "Empty this phone",
+      title: label ? "Clear local " + label + " data" : "Empty this phone",
+      note:
+        environment === "development"
+          ? "Only this device's Development database is cleared and stays empty. Staging, Production, and cloud data are untouched. Use Rebuild with sample data to restore Development fixtures."
+          : environment === "staging"
+            ? "Only this device's local Staging database is cleared. Staging cloud data and Production are untouched; Staging cloud records may sync back when Staging is opened online."
+            : "Everything the app saved on this phone is removed. The cloud keeps its copy. Sign-in and settings stay.",
+      word:
+        environment === "development"
+          ? "CLEAR DEVELOPMENT"
+          : environment === "staging"
+            ? "CLEAR STAGING"
+            : "DELETE",
+      button: label ? "Clear local " + label + " data" : "Empty this phone",
     }))
   )
     return;
   try {
     toast("Clearing local data...", "");
     await _clearIndexedDbStores();
+    if (environment === "development") {
+      await dbPut("sync_meta", {
+        key: DEV_SEED_STATE_KEY,
+        releaseId: _devSeedReleaseId(),
+        appVersion: APP_VERSION,
+        seedDataVersion: DEV_SEED_DATA_VERSION,
+        cleared: true,
+        updatedAt: new Date().toISOString(),
+      });
+    }
     _clearAllDayReconKeys();
     window._financeCoherenceCleaned = false;
     await _refreshAppAfterDataChange();
-    toast("Local data cleared", "ok");
+    toast(label ? "Local " + label + " data cleared" : "Local data cleared", "ok");
   } catch (e) {
     toast("Error: Failed: " + e.message, "err");
   }
+}
+
+async function clearLocalDevelopmentData() {
+  if (getFirebaseEnv() !== "development" || !DB_NAME.endsWith("_dev")) {
+    toast("Development data can only be cleared in the local Development database", "err");
+    return;
+  }
+  await clearLocalData("development");
+}
+
+async function clearLocalStagingData() {
+  if (getFirebaseEnv() !== "staging" || !DB_NAME.endsWith("_staging")) {
+    toast("Staging data can only be cleared in the local Staging database", "err");
+    return;
+  }
+  await clearLocalData("staging");
 }
 
 async function clearCloudData() {
@@ -336,6 +391,8 @@ async function clearAppCacheAndReload() {
 }
 
 window.clearLocalData = clearLocalData;
+window.clearLocalDevelopmentData = clearLocalDevelopmentData;
+window.clearLocalStagingData = clearLocalStagingData;
 window.clearCloudData = clearCloudData;
 window.clearBothLocalAndCloud = resetAllData;
 window.clearAppCacheAndReload = clearAppCacheAndReload;

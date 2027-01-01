@@ -39,6 +39,7 @@ import { _withSyncLease, _withSyncLock } from "../sync/lock.js";
 import { renderSyncHistory } from "../settings/sync-history.js";
 import { _clearAllDayReconKeys } from "../settings/data-reset.js";
 import {
+  DEV_SEED_GENERATED_ITEMS,
   DEV_SEED_SHOE_ITEMS,
   DEV_SEED_STANDARD_ITEMS,
   STAGING_SEED_SHOE_ITEMS,
@@ -57,16 +58,38 @@ function _seedLocalDateStr(d) {
   return y + "-" + m + "-" + day;
 }
 
+function _seedSalesToday(dayOffset, dayOfWeek, isStagingSeed) {
+  if (isStagingSeed) return dayOfWeek === 0 || dayOfWeek === 6 ? 3 : 2;
+  return 10 + ((dayOffset * 7 + dayOfWeek * 3) % 11);
+}
+
+function _seedSalePayment(saleSeq) {
+  const account = ["cash", "mpesa", "till", "bank"][saleSeq % 4];
+  return {
+    moneyAccount: account,
+    paymentMethod: account === "bank" ? "till" : account,
+  };
+}
+
 async function seedDevDatabase(options = {}) {
-  const preserveSales = options.preserveSales === true;
   const isStagingSeed = options.profile === "staging";
+  const preservedSales = Array.isArray(options.preservedSales)
+    ? options.preservedSales
+    : [];
+  const preservedBusinessDays = Array.isArray(options.preservedBusinessDays)
+    ? options.preservedBusinessDays
+    : [];
+  const preservedBusinessDates = new Set(
+    preservedBusinessDays.map((day) => day.businessDate || day.business_date),
+  );
   const standardSeedItems = isStagingSeed
     ? STAGING_SEED_STANDARD_ITEMS
-    : DEV_SEED_STANDARD_ITEMS;
+    : [...DEV_SEED_STANDARD_ITEMS, ...DEV_SEED_GENERATED_ITEMS];
   const shoeSeedItems = isStagingSeed
     ? STAGING_SEED_SHOE_ITEMS
     : DEV_SEED_SHOE_ITEMS;
-  const historyDays = isStagingSeed ? 6 : 20;
+  const historyDays = isStagingSeed ? 6 : 365;
+  const businessDayHistoryDays = isStagingSeed ? 6 : 30;
   const seedLabel = isStagingSeed ? "Staging sample" : "Development sample";
   const seedNamePrefix = isStagingSeed ? "C-" : "L-";
   const now = new Date();
@@ -161,40 +184,15 @@ async function seedDevDatabase(options = {}) {
       hasVariants: s.hasVariants === true,
       createdAt: now.toISOString(),
     });
-    soldItems.push({
-      id,
-      code: s.code,
-      name: seedNamePrefix + s.name,
-      type: s.type,
-      buyPrice: s.buy,
-      sellPrice: s.sell,
-      size: "",
-    });
-  }
-
-  // ── Performance and boundary fixtures ─────────────────────
-  if (!isStagingSeed) {
-    for (let index = 1; index <= 300; index += 1) {
-      const quantity =
-        index % 20 === 0 ? 999999 : index % 11 === 0 ? 0 : (index * 7) % 120;
-      const buy = 50 + ((index * 13) % 1800);
-      const sell = buy + 50 + ((index * 29) % 900);
-      const code = "PERF-" + String(index).padStart(4, "0");
-      await dbAdd("items", {
-        type: index % 9 === 0 ? "Electronics" : "General",
-        code,
-        name: seedNamePrefix + "Performance Fixture " + index,
-        notes: "Generated seed item for filtering, sorting, and large-list tests",
-        variant: index % 7 === 0 ? "Large" : index % 5 === 0 ? "Small" : "",
-        hasVariants: index % 7 === 0 || index % 5 === 0,
-        buyPrice: buy,
-        sellPrice: sell,
-        profit: sell - buy,
-        qty: quantity,
-        isRecord: index % 37 === 0,
-        incomplete: index % 101 === 0,
-        missingFields: index % 101 === 0 ? ["sellPrice"] : [],
-        createdAt: new Date(now.getTime() - index * 60000).toISOString(),
+    if (s.isRecord || s.qty > 0) {
+      soldItems.push({
+        id,
+        code: s.code,
+        name: seedNamePrefix + s.name,
+        type: s.type,
+        buyPrice: s.buy,
+        sellPrice: s.sell,
+        size: "",
       });
     }
   }
@@ -228,133 +226,152 @@ async function seedDevDatabase(options = {}) {
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
       });
-      soldItems.push({
-        id: pid,
-        code: s.code,
-        name: seedNamePrefix + s.name + " (Size " + sz.size + ")",
-        type: "Footwear",
-        buyPrice: s.buy,
-        sellPrice: s.sell,
-        size: sz.size,
-      });
-    }
-  }
-
-  // ── Sales history - last 21 days, varied volume, occasional price overrides ──
-  const paymentCycle = ["cash", "cash", "cash", "mpesa"];
-  let saleSeq = 0;
-  const salesByBusinessDate = new Map();
-  if (!preserveSales) {
-    for (let dayOffset = historyDays; dayOffset >= 0; dayOffset--) {
-      const d = new Date(now);
-      d.setDate(d.getDate() - dayOffset);
-      const businessDate = _seedLocalDateStr(d);
-      const dow = d.getDay();
-      let salesToday = isStagingSeed
-        ? dow === 0 || dow === 6
-          ? 3
-          : 2
-        : dow === 0 || dow === 6
-          ? 6
-          : 3;
-      if (dayOffset === Math.floor(historyDays / 2))
-        salesToday = 0; // one quiet/no-sale day for realism
-
-      for (let i = 0; i < salesToday; i++) {
-        const pick = soldItems[(saleSeq * 7 + i * 3) % soldItems.length];
-        const qty = 1 + (saleSeq % 3);
-        const overridden = saleSeq % 5 === 0;
-        const actualPrice = overridden
-          ? Math.max(
-              pick.buyPrice,
-              pick.sellPrice - Math.round(pick.sellPrice * 0.1),
-            )
-          : pick.sellPrice;
-        const revenue = qty * actualPrice;
-        const profit = qty * (actualPrice - pick.buyPrice);
-        const saleTime = new Date(d);
-        saleTime.setHours(9 + (i % 9), (i * 17) % 60, 0, 0);
-
-        const sale = {
-          itemId: pick.id,
-          itemCode: pick.code,
-          itemName: pick.name,
-          itemType: pick.type,
-          itemSize: pick.size || "",
-          qty,
-          buyPrice: pick.buyPrice,
-          sellPrice: pick.sellPrice,
-          priceUsed: actualPrice,
-          actualPrice,
-          revenue,
-          profit,
-          overridden,
-          paymentMethod: paymentCycle[saleSeq % paymentCycle.length],
-          soldBy: ["onchari", "vanice", "trevor"][saleSeq % 3],
-          businessDate,
-          date: saleTime.toISOString(),
-        };
-        await dbAdd("sales", sale);
-        const dayStats = salesByBusinessDate.get(businessDate) || {
-          salesCount: 0,
-          revenue: 0,
-          profit: 0,
-          itemsSold: 0,
-        };
-        dayStats.salesCount++;
-        dayStats.revenue += revenue;
-        dayStats.profit += profit;
-        dayStats.itemsSold += qty;
-        salesByBusinessDate.set(businessDate, dayStats);
-        saleSeq++;
+      if (sz.qty > 0) {
+        soldItems.push({
+          id: pid,
+          code: s.code,
+          name: seedNamePrefix + s.name + " (Size " + sz.size + ")",
+          type: "Footwear",
+          buyPrice: s.buy,
+          sellPrice: s.sell,
+          size: sz.size,
+        });
       }
     }
   }
 
-  // ── Business day history with one currently open development day ──
-  if (!preserveSales) {
-    for (let dayOffset = historyDays; dayOffset >= 0; dayOffset--) {
-      const date = seedDate(dayOffset);
-      const businessDate = _seedLocalDateStr(date);
-      const isToday = dayOffset === 0;
-      const openedAt = isToday ? new Date(now) : new Date(date);
-      if (!isToday) openedAt.setHours(8, 0, 0, 0);
-      const closedAt = new Date(date);
-      closedAt.setHours(18, 0, 0, 0);
-      const stats = salesByBusinessDate.get(businessDate) || {
+  // ── Sales history - two years of modest daily activity ───────────
+  let saleSeq = 0;
+  const salesByBusinessDate = new Map();
+  for (const sale of preservedSales) {
+    const businessDate =
+      sale.businessDate || String(sale.date || "").slice(0, 10);
+    if (!businessDate) continue;
+    const stats = salesByBusinessDate.get(businessDate) || {
+      salesCount: 0,
+      revenue: 0,
+      profit: 0,
+      itemsSold: 0,
+    };
+    const qty = Number(sale.qty) || 0;
+    const price = Number(sale.priceUsed ?? sale.actualPrice ?? sale.sellPrice) || 0;
+    const buyPrice = Number(sale.buyPrice) || 0;
+    stats.salesCount += 1;
+    stats.revenue += Number(sale.revenue) || qty * price;
+    stats.profit += Number(sale.profit) || qty * (price - buyPrice);
+    stats.itemsSold += qty;
+    salesByBusinessDate.set(businessDate, stats);
+  }
+  for (let dayOffset = historyDays; dayOffset >= 0; dayOffset--) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - dayOffset);
+    const businessDate = _seedLocalDateStr(d);
+    if (
+      preservedBusinessDates.has(businessDate) ||
+      salesByBusinessDate.has(businessDate)
+    )
+      continue;
+    const dow = d.getDay();
+    const salesToday = _seedSalesToday(dayOffset, dow, isStagingSeed);
+
+    for (let i = 0; i < salesToday; i++) {
+      const pick = soldItems[(saleSeq * 7 + i * 3) % soldItems.length];
+      const qty = 1 + (saleSeq % 3);
+      const overridden = saleSeq % 5 === 0;
+      const actualPrice = overridden
+        ? Math.max(
+            pick.buyPrice,
+            pick.sellPrice - Math.round(pick.sellPrice * 0.1),
+          )
+        : pick.sellPrice;
+      const revenue = qty * actualPrice;
+      const profit = qty * (actualPrice - pick.buyPrice);
+      const saleTime = new Date(d);
+      saleTime.setHours(9 + (i % 9), (i * 17) % 60, 0, 0);
+      const payment = _seedSalePayment(saleSeq);
+
+      const sale = {
+        itemId: pick.id,
+        itemCode: pick.code,
+        itemName: pick.name,
+        itemType: pick.type,
+        itemSize: pick.size || "",
+        qty,
+        buyPrice: pick.buyPrice,
+        sellPrice: pick.sellPrice,
+        priceUsed: actualPrice,
+        actualPrice,
+        revenue,
+        profit,
+        overridden,
+        ...payment,
+        soldBy: ["onchari", "vanice", "trevor"][saleSeq % 3],
+        businessDate,
+        date: saleTime.toISOString(),
+      };
+      await dbAdd("sales", sale);
+      const dayStats = salesByBusinessDate.get(businessDate) || {
         salesCount: 0,
         revenue: 0,
         profit: 0,
         itemsSold: 0,
       };
-      await dbAdd("business_days", {
-        businessDate,
-        business_date: businessDate,
-        status: isToday ? "OPEN" : "LOCKED",
-        openedAt: openedAt.toISOString(),
-        opened_at: openedAt.toISOString(),
-        last_opened_at: openedAt.toISOString(),
-        closedAt: isToday ? null : closedAt.toISOString(),
-        closed_at: isToday ? null : closedAt.toISOString(),
-        final_locked_at: isToday
-          ? null
-          : new Date(closedAt.getTime() + 60000).toISOString(),
-        reopenedCount: 0,
-        reopened_count: 0,
-        openingCash: 5000,
-        openingTill: 8000,
-        openingMpesa: 2500,
-        cashCounted: isToday ? null : 5000 + Math.round(stats.revenue * 0.4),
-        tillCounted: isToday ? null : 8000 + Math.round(stats.revenue * 0.35),
-        mpesaCounted: isToday ? null : 2500 + Math.round(stats.revenue * 0.25),
-        salesCount: stats.salesCount,
-        revenue: stats.revenue,
-        profit: stats.profit,
-        itemsSold: stats.itemsSold,
-        notes: isToday ? seedLabel + " day" : seedLabel + " session",
-        createdAt: openedAt.toISOString(),
-      });
+      dayStats.salesCount++;
+      dayStats.revenue += revenue;
+      dayStats.profit += profit;
+      dayStats.itemsSold += qty;
+      salesByBusinessDate.set(businessDate, dayStats);
+      saleSeq++;
     }
+  }
+
+  // ── Recent business-day history with one currently open day ─────
+  for (
+    let dayOffset = businessDayHistoryDays;
+    dayOffset >= 0;
+    dayOffset--
+  ) {
+    const date = seedDate(dayOffset);
+    const businessDate = _seedLocalDateStr(date);
+    if (preservedBusinessDates.has(businessDate)) continue;
+    const isToday = dayOffset === 0;
+    const openedAt = isToday ? new Date(now) : new Date(date);
+    if (!isToday) openedAt.setHours(8, 0, 0, 0);
+    const closedAt = new Date(date);
+    closedAt.setHours(18, 0, 0, 0);
+    const stats = salesByBusinessDate.get(businessDate) || {
+      salesCount: 0,
+      revenue: 0,
+      profit: 0,
+      itemsSold: 0,
+    };
+    await dbAdd("business_days", {
+      businessDate,
+      business_date: businessDate,
+      status: isToday ? "OPEN" : "LOCKED",
+      openedAt: openedAt.toISOString(),
+      opened_at: openedAt.toISOString(),
+      last_opened_at: openedAt.toISOString(),
+      closedAt: isToday ? null : closedAt.toISOString(),
+      closed_at: isToday ? null : closedAt.toISOString(),
+      final_locked_at: isToday
+        ? null
+        : new Date(closedAt.getTime() + 60000).toISOString(),
+      reopenedCount: 0,
+      reopened_count: 0,
+      openingCash: 5000,
+      openingTill: 8000,
+      openingMpesa: 2500,
+      cashCounted: isToday ? null : 5000 + Math.round(stats.revenue * 0.4),
+      tillCounted: isToday ? null : 8000 + Math.round(stats.revenue * 0.35),
+      mpesaCounted: isToday ? null : 2500 + Math.round(stats.revenue * 0.25),
+      salesCount: stats.salesCount,
+      revenue: stats.revenue,
+      profit: stats.profit,
+      itemsSold: stats.itemsSold,
+      notes: isToday ? seedLabel + " day" : seedLabel + " session",
+      createdAt: openedAt.toISOString(),
+    });
   }
 
   // ── Wishlist entries ─────────────────────────────────────────────
@@ -705,47 +722,114 @@ async function seedDevDatabase(options = {}) {
   localStorage.setItem(KEY_WISHLIST_SUPPLIERS, JSON.stringify(wishSuppliers));
 
   // ── Finance entries ──────────────────────────────────────────────
-  const financeSeed = [
-    {
+  const financeSeed = isStagingSeed
+    ? [
+        {
+          type: "injection",
+          amount: 15000,
+          description: "Owner capital for demo stock",
+          account: "bank",
+          daysAgo: 5,
+        },
+        {
+          type: "expense",
+          amount: 2400,
+          description: "Small restock and shop supplies",
+          account: "cash",
+          daysAgo: 2,
+        },
+      ]
+    : [];
+  if (!isStagingSeed) {
+    financeSeed.push({
       type: "injection",
-      amount: 50000,
-      description: "Owner capital injection",
-      daysAgo: 20,
-    },
-    {
-      type: "expense",
-      amount: 3500,
-      description: "Shop rent contribution",
-      daysAgo: 15,
-    },
-    {
-      type: "expense",
-      amount: 1200,
-      description: "Transport for restock",
-      daysAgo: 9,
-    },
-    {
-      type: "withdrawal",
-      amount: 5000,
-      description: "Owner withdrawal",
-      daysAgo: 4,
-    },
-    {
-      type: "expense",
-      amount: 850,
-      description: "Cleaning supplies",
-      daysAgo: 2,
-    },
-    {
-      type: "injection",
-      amount: 12000,
-      description: "Restock working capital",
-      daysAgo: 1,
-    },
-  ];
-  for (const f of isStagingSeed ? financeSeed.slice(0, 2) : financeSeed) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - f.daysAgo);
+      amount: 100000,
+      description: "Opening owner capital",
+      account: "bank",
+      date: _seedLocalDateStr(
+        new Date(now.getFullYear(), now.getMonth() - 23, 1),
+      ),
+    });
+    for (let monthOffset = 23; monthOffset >= 0; monthOffset--) {
+      const month = new Date(now.getFullYear(), now.getMonth() - monthOffset, 1);
+      const monthKey =
+        month.getFullYear() +
+        "-" +
+        String(month.getMonth() + 1).padStart(2, "0");
+      const revenue = [...salesByBusinessDate.entries()]
+        .filter(([date]) => date.startsWith(monthKey))
+        .reduce((total, [, stats]) => total + stats.revenue, 0);
+      const stockRestock = Math.max(
+        5000,
+        Math.round((revenue * 0.4) / 100) * 100,
+      );
+      const bankRestock = Math.round((stockRestock * 0.625) / 100) * 100;
+      const monthEntries = [
+        {
+          type: "expense",
+          amount: bankRestock,
+          description: "Monthly stock restock paid from bank",
+          account: "bank",
+          day: 12,
+        },
+        {
+          type: "expense",
+          amount: stockRestock - bankRestock,
+          description: "Monthly stock restock paid from till",
+          account: "till",
+          day: 12,
+        },
+        {
+          type: "expense",
+          amount: 12000,
+          description: "Shop rent",
+          account: "bank",
+          day: 1,
+        },
+        {
+          type: "expense",
+          amount: 2000 + (monthOffset % 4) * 250,
+          description: "Electricity and water",
+          account: "mpesa",
+          day: 20,
+        },
+      ];
+      if (monthOffset % 3 === 0) {
+        monthEntries.push({
+          type: "withdrawal",
+          amount: 5000 + (monthOffset % 4) * 1000,
+          description: "Owner drawings",
+          account: "cash",
+          day: 25,
+        });
+      }
+      if (monthOffset === 11) {
+        monthEntries.push({
+          type: "injection",
+          amount: 50000,
+          description: "Additional working capital",
+          account: "bank",
+          day: 5,
+        });
+      }
+      for (const entry of monthEntries) {
+        const d = new Date(month);
+        d.setDate(entry.day);
+        if (d <= now) {
+          financeSeed.push({
+            type: entry.type,
+            amount: entry.amount,
+            description: entry.description,
+            date: _seedLocalDateStr(d),
+          });
+        }
+      }
+    }
+  }
+  for (const f of financeSeed) {
+    const d = f.date
+      ? new Date(f.date + "T12:00:00")
+      : seedDate(f.daysAgo);
     const cat =
       f.type === "injection"
         ? "owner_capital"
@@ -757,7 +841,8 @@ async function seedDevDatabase(options = {}) {
       amount: f.amount,
       description: f.description,
       category: cat,
-      date: _seedLocalDateStr(d),
+      account: f.account || "cash",
+      date: f.date || _seedLocalDateStr(d),
       createdAt: d.toISOString(),
       createdBy: "system",
     });
@@ -950,7 +1035,10 @@ export async function _ensureDevSeedDataCurrent() {
   ]);
 
   await loadTypes();
-  await seedDevDatabase({ preserveSales: true });
+  await seedDevDatabase({
+    preservedSales,
+    preservedBusinessDays,
+  });
 
   if (preservedSales.length) {
     await new Promise((resolve, reject) => {
@@ -1044,7 +1132,10 @@ async function rebuildDevDatabaseWithSeed() {
     _clearAllDayReconKeys();
 
     await loadTypes();
-    await seedDevDatabase({ preserveSales: true });
+    await seedDevDatabase({
+      preservedSales,
+      preservedBusinessDays,
+    });
 
     if (db.objectStoreNames.contains("sales")) {
       await new Promise((resolve, reject) => {

@@ -162,6 +162,9 @@ export function updateFirebaseEnvUI() {
   // Sync actions do nothing without a cloud, so they are hidden there.
   const syncActions = document.getElementById("fb-sync-actions-wrap");
   if (syncActions) syncActions.style.display = !project ? "none" : "";
+  const genericLocalClear = document.getElementById("fb-clear-local-data");
+  if (genericLocalClear)
+    genericLocalClear.style.display = isDev || isStaging ? "none" : "";
   const diagnostics = document.getElementById("fb-diagnostics-wrap");
   if (diagnostics) diagnostics.style.display = !project ? "none" : "";
   const stagingSeed = document.getElementById("staging-seed-wrap");

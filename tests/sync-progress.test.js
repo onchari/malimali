@@ -2200,6 +2200,49 @@ test("localhost and Staging have no banner while remote Development remains labe
   }
 });
 
+test("Development and Staging local clear actions are environment-scoped", async () => {
+  for (const [environment, dbName, name, fn] of [
+    [
+      "development",
+      "InventoryApp_dev",
+      "Development",
+      "clearLocalDevelopmentData",
+    ],
+    ["staging", "InventoryApp_staging", "Staging", "clearLocalStagingData"],
+  ]) {
+    let activeEnvironment = environment;
+    const cleared = [];
+    const errors = [];
+    const context = vm.createContext({
+      getFirebaseEnv: () => activeEnvironment,
+      DB_NAME: dbName,
+      toast: (message) => errors.push(message),
+      clearLocalData: async (target) => cleared.push(target),
+    });
+    vm.runInContext("async " + extractFunction(appSource, fn), context);
+
+    await context[fn]();
+    assert.deepEqual(cleared, [environment], name);
+
+    cleared.length = 0;
+    activeEnvironment = "production";
+    await context[fn]();
+    assert.deepEqual(cleared, [], name + " wrong environment");
+    assert.ok(errors.length, name + " explains the rejected operation");
+
+    activeEnvironment = environment;
+    context.DB_NAME = "InventoryApp";
+    await context[fn]();
+    assert.deepEqual(cleared, [], name + " wrong database");
+  }
+
+  assert.match(appSource, /cleared: true/);
+  const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+  assert.match(html, /data-click="clearLocalDevelopmentData\(\)"/);
+  assert.match(html, /data-click="clearLocalStagingData\(\)"/);
+  assert.match(html, /Staging cloud records\s+stay untouched and may sync back/);
+});
+
 test("Staging seed reset is restricted to the local Staging database", async () => {
   for (const source of [appSource]) {
     let environment = "production";

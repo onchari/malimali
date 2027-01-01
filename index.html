@@ -1531,6 +1531,19 @@
           >
             Reset Staging database &amp; load sample data
           </button>
+          <div class="settings-danger-divider">
+            <p class="settings-hint settings-hint--danger">
+              Clear only this device’s local Staging data. Staging cloud records
+              stay untouched and may sync back when Staging is opened online.
+            </p>
+            <button
+              type="button"
+              class="settings-btn settings-btn--danger"
+              data-click="clearLocalStagingData()"
+            >
+              Clear local Staging data
+            </button>
+          </div>
         </div>
 
         <input type="hidden" id="fb-config-input" />
@@ -1564,6 +1577,7 @@
             <div class="sync-actions-grid">
               <button
                 type="button"
+                id="fb-clear-local-data"
                 class="sync-action-btn sync-action-danger"
                 data-click="clearLocalData()"
               >
@@ -1661,6 +1675,19 @@
         >
           Rebuild with sample data
         </button>
+        <div class="settings-danger-divider">
+          <p class="settings-hint settings-hint--danger">
+            Empty only the local Development database. It stays empty until you
+            choose to rebuild the sample data.
+          </p>
+          <button
+            type="button"
+            class="settings-btn settings-btn--danger"
+            data-click="clearLocalDevelopmentData()"
+          >
+            Clear local Development data
+          </button>
+        </div>
       </div>
 
       <!-- ── Sync diagnostics - only meaningful in Production ─────── -->

@@ -4,7 +4,7 @@
 // DATABASE SCHEMA  v17 -  Mandela General Stores
 // ===================================================================
 export const APP_VERSION = "2.6.0";
-export const DEV_SEED_DATA_VERSION = "1.1";
+export const DEV_SEED_DATA_VERSION = "1.4";
 export const DEV_SEED_STATE_KEY = "dev_seed_state";
 export function _devSeedReleaseId() {
   return "seed:" + APP_VERSION + ":" + DEV_SEED_DATA_VERSION;

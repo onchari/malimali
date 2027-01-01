@@ -268,25 +268,254 @@ export const DEV_SEED_STANDARD_ITEMS = [
   {
     type: "General",
     code: "GE-RO-001",
-    name: "Record Only - External Service",
-    notes: "Record-only item used to test sales without inventory",
-    buy: 500,
-    sell: 900,
+    name: "Mobile Money Service Fee",
+    notes: "Customer service fee recorded without tracking physical stock",
+    buy: 0,
+    sell: 50,
     qty: 0,
     isRecord: true,
   },
   {
     type: "Clothes",
     code: "CL-VAR-001",
-    name: "Test Variant - XXL",
-    notes: "Variant fixture for stock grouping and large quantity limits",
-    buy: 950,
-    sell: 1800,
-    qty: 999999,
-    variant: "XXL",
+    name: "Cotton T-Shirt - Navy",
+    notes: "Navy cotton T-shirt in a large size",
+    buy: 350,
+    sell: 650,
+    qty: 8,
+    variant: "Large",
     hasVariants: true,
   },
 ];
+
+const DEV_SEED_PRODUCT_FAMILIES = [
+  {
+    type: "Clothes",
+    prefix: "AP",
+    products: [
+      ["Cotton T-Shirt", 300, 550],
+      ["Polo Shirt", 450, 800],
+      ["School Uniform Shirt", 500, 850],
+      ["School Trousers", 650, 1100],
+      ["Boys School Shorts", 350, 600],
+      ["Girls School Skirt", 400, 700],
+      ["School Sweater", 700, 1200],
+      ["Pullover Hoodie", 800, 1400],
+      ["Denim Jeans", 900, 1600],
+      ["Chino Trousers", 850, 1500],
+      ["Ladies Leggings", 400, 750],
+      ["Maxi Dress", 750, 1350],
+      ["Ladies Blouse", 550, 950],
+      ["Knitted Cardigan", 800, 1400],
+      ["Cotton Nightdress", 600, 1050],
+      ["Kitchen Apron", 250, 450],
+      ["Light Raincoat", 900, 1550],
+      ["Cotton Vest", 180, 320],
+      ["Ankle Socks", 100, 180],
+      ["School Tie", 150, 280],
+      ["Cotton Headscarf", 220, 400],
+      ["Baseball Cap", 250, 450],
+      ["Leather Belt", 350, 650],
+      ["Sports Shorts", 400, 700],
+      ["Baby Romper", 350, 650],
+    ],
+    variants: [
+      ["Small", 0.9],
+      ["Medium", 0.95],
+      ["Large", 1],
+      ["XL", 1.1],
+      ["XXL", 1.2],
+    ],
+  },
+  {
+    type: "Food",
+    prefix: "FD",
+    products: [
+      ["Maize Flour", 140, 175],
+      ["Wheat Flour", 160, 210],
+      ["Pishori Rice", 280, 350],
+      ["White Sugar", 130, 160],
+      ["Dry Beans", 180, 240],
+      ["Porridge Flour", 170, 230],
+    ],
+    variants: [
+      ["250g", 0.3],
+      ["500g", 0.55],
+      ["1kg", 1],
+      ["2kg", 1.9],
+      ["5kg", 4.5],
+    ],
+  },
+  {
+    type: "Food",
+    prefix: "FO",
+    products: [
+      ["Cooking Oil", 260, 320],
+      ["Tea Leaves", 180, 240],
+      ["Milk Powder", 250, 330],
+      ["Tomato Sauce", 120, 170],
+    ],
+    variants: [
+      ["250ml", 0.35],
+      ["500ml", 0.6],
+      ["1L", 1],
+      ["2L", 1.85],
+      ["5L", 4.2],
+    ],
+  },
+  {
+    type: "Plastics",
+    prefix: "PL",
+    products: [
+      ["Round Washing Basin", 180, 300],
+      ["Plastic Water Bucket", 250, 400],
+      ["Rectangular Storage Tub", 300, 500],
+      ["Pedal Waste Bin", 450, 750],
+      ["Watering Can", 280, 450],
+      ["Plastic Laundry Basket", 350, 600],
+      ["Plastic Mixing Bowl", 120, 220],
+      ["Lidded Storage Box", 400, 700],
+    ],
+    variants: [
+      ["5L", 0.55],
+      ["10L", 0.75],
+      ["15L", 0.9],
+      ["20L", 1],
+      ["30L", 1.35],
+    ],
+  },
+  {
+    type: "Cosmetics",
+    prefix: "CO",
+    products: [
+      ["Petroleum Jelly", 70, 130],
+      ["Body Lotion", 180, 320],
+      ["Moisturising Cream", 120, 220],
+      ["Shampoo", 150, 260],
+      ["Conditioner", 160, 280],
+      ["Liquid Hand Soap", 100, 180],
+      ["Hair Oil", 120, 220],
+      ["Body Wash", 200, 350],
+    ],
+    variants: [
+      ["50ml", 0.45],
+      ["100ml", 0.65],
+      ["200ml", 0.85],
+      ["400ml", 1],
+      ["750ml", 1.5],
+    ],
+  },
+  {
+    type: "Electronics",
+    prefix: "EL",
+    products: [
+      ["LED Bulb", 90, 180],
+      ["USB-C Phone Charger", 300, 600],
+      ["USB-A Charging Cable", 120, 250],
+      ["Four-Way Extension Cable", 350, 650],
+      ["Wired Earphones", 180, 350],
+      ["Rechargeable LED Torch", 400, 750],
+      ["Bluetooth Mini Speaker", 900, 1600],
+      ["Power Bank", 900, 1600],
+      ["Electric Kettle", 1200, 1900],
+      ["Portable FM Radio", 750, 1250],
+    ],
+    variants: [
+      ["Economy", 0.8],
+      ["Standard", 1],
+      ["Premium", 1.35],
+    ],
+  },
+  {
+    type: "General",
+    prefix: "GE",
+    products: [
+      ["A5 Exercise Book", 35, 70],
+      ["Ballpoint Pen", 12, 25],
+      ["AA Battery", 35, 65],
+      ["Medium Padlock", 150, 280],
+      ["Reusable Water Bottle", 180, 320],
+      ["School Lunch Box", 250, 450],
+      ["School Backpack", 700, 1200],
+      ["Compact Umbrella", 300, 550],
+      ["Nylon Broom", 100, 200],
+      ["Kitchen Sponge", 25, 50],
+    ],
+    variants: [
+      ["Single", 1],
+      ["Pack of 2", 1.85],
+    ],
+  },
+  {
+    type: "Gas",
+    prefix: "GA",
+    products: [
+      ["LPG Refill", 0, 0],
+      ["Empty LPG Cylinder", 0, 0],
+      ["LPG Cylinder with Refill", 0, 0],
+    ],
+    variants: [
+      ["3kg", 0.3],
+      ["6kg", 0.55],
+      ["13kg", 1],
+      ["22kg", 1.55],
+      ["50kg", 3.2],
+    ],
+  },
+];
+
+const DEV_SEED_GAS_PRICES = [
+  [
+    [520, 700],
+    [1050, 1400],
+    [2200, 2850],
+    [3600, 4600],
+    [8200, 10200],
+  ],
+  [
+    [1800, 2700],
+    [2800, 3900],
+    [5500, 7400],
+    [8500, 11200],
+    [18000, 23500],
+  ],
+  [
+    [2300, 3350],
+    [3800, 5300],
+    [7700, 10250],
+    [12100, 15800],
+    [26200, 33700],
+  ],
+];
+
+export const DEV_SEED_GENERATED_ITEMS = DEV_SEED_PRODUCT_FAMILIES.flatMap(
+  (family, familyIndex) =>
+    family.products.flatMap(([productName, buy, sell], productIndex) =>
+      family.variants.map(([variant, multiplier], variantIndex) => {
+        const gasPrice = DEV_SEED_GAS_PRICES[productIndex]?.[variantIndex];
+        const buyPrice = gasPrice
+          ? gasPrice[0]
+          : Math.max(10, Math.round((buy * multiplier) / 10) * 10);
+        const sellPrice = gasPrice
+          ? gasPrice[1]
+          : Math.max(buyPrice + 10, Math.round((sell * multiplier) / 10) * 10);
+        return {
+          type: family.type,
+          code:
+            family.prefix +
+            "-" +
+            String(productIndex + 1).padStart(2, "0") +
+            "-" +
+            String(variantIndex + 1).padStart(2, "0"),
+          name: productName + " - " + variant,
+          notes: productName + " in " + variant + " size or pack",
+          buy: buyPrice,
+          sell: sellPrice,
+          qty: 4 + ((familyIndex * 13 + productIndex * 7 + variantIndex * 3) % 22),
+        };
+      }),
+    ),
+);
 
 export const DEV_SEED_SHOE_ITEMS = [
   {

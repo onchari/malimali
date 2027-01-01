@@ -89,6 +89,20 @@ function readProductNotes(value) {
   return { notes: context.readProductNotes(), errors };
 }
 
+function generatedSeedItems(source) {
+  const generated = source.match(
+    /const DEV_SEED_GENERATED_ITEMS = ([\s\S]*?);\s*const DEV_SEED_SHOE_ITEMS/,
+  );
+  assert.ok(generated, "Expected generated Development inventory");
+  return vm.runInNewContext(generated[1], {
+    DEV_SEED_PRODUCT_FAMILIES: extractSeedArray(
+      source,
+      "DEV_SEED_PRODUCT_FAMILIES",
+    ),
+    DEV_SEED_GAS_PRICES: extractSeedArray(source, "DEV_SEED_GAS_PRICES"),
+  });
+}
+
 test("product notes default to an empty string and are trimmed", () => {
   assert.deepEqual(readProductNotes(undefined), { notes: "", errors: [] });
   assert.deepEqual(readProductNotes("  blue cotton shirt  "), {
@@ -116,11 +130,20 @@ test("product notes reject more than 20 words or 150 characters", () => {
 test("development seed items include valid item descriptions", () => {
   for (const source of [appSource]) {
     const standard = extractSeedArray(source, "DEV_SEED_STANDARD_ITEMS");
+    const generated = generatedSeedItems(source);
     const shoes = extractSeedArray(source, "DEV_SEED_SHOE_ITEMS");
-    const items = [...standard, ...shoes];
+    const items = [...standard, ...generated, ...shoes];
 
     assert.equal(standard.length, 30);
+    assert.equal(generated.length, 320);
     assert.equal(shoes.length, 4);
+    assert.equal(
+      shoes.reduce((total, item) => total + item.sizes.length, 0),
+      12,
+    );
+    const catalog = [...standard, ...generated];
+    assert.equal(new Set(catalog.map((item) => item.code)).size, 350);
+    assert.equal(new Set(catalog.map((item) => item.name)).size, 350);
     for (const item of items) {
       assert.ok(item.notes, `${item.code} should have a description`);
       assert.ok(
@@ -151,16 +174,17 @@ test("Staging seed is small, separate, and marked for cloud data", () => {
   );
   assert.match(appSource, /const seedNamePrefix = isStagingSeed \? "C-" : "L-"/);
   assert.match(appSource, /STAGING_SEED_WISHLIST_NAMES/);
-  assert.match(appSource, /if \(!isStagingSeed\) \{\s*for \(let index = 1; index <= 300/);
+  assert.doesNotMatch(appSource, /PERF-\d{4}|Performance Fixture/);
+  assert.match(appSource, /DEV_SEED_GENERATED_ITEMS/);
 });
 
 test("development seed data is release-versioned and auto-updates", () => {
-  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.1"/);
+  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.4"/);
   assert.equal(
     JSON.parse(
       fs.readFileSync(path.join(__dirname, "..", "version.json"), "utf8"),
     ).seedDataVersion,
-    "1.1",
+    "1.4",
   );
   assert.match(appSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
   assert.match(appSource, /async function _ensureDevSeedDataCurrent\(\)/);
@@ -169,7 +193,62 @@ test("development seed data is release-versioned and auto-updates", () => {
   assert.match(appSource, /await _ensureDevSeedDataCurrent\(\)/);
   assert.match(appSource, /GE-RO-001/);
   assert.match(appSource, /CL-VAR-001/);
-  assert.match(appSource, /index <= 300/);
+  assert.match(appSource, /const historyDays = isStagingSeed \? 6 : 365/);
+  assert.match(appSource, /const businessDayHistoryDays = isStagingSeed \? 6 : 30/);
+  assert.match(appSource, /Monthly stock restock/);
+});
+
+test("development inventory covers realistic quantity and item modes", () => {
+  const standard = extractSeedArray(appSource, "DEV_SEED_STANDARD_ITEMS");
+  const generated = generatedSeedItems(appSource);
+  const shoes = extractSeedArray(appSource, "DEV_SEED_SHOE_ITEMS");
+  const items = [...standard, ...generated, ...shoes];
+
+  assert.ok(items.every((item) => item.buy >= 0 && item.sell > 0));
+  assert.ok(items.every((item) => item.qty === undefined || item.qty <= 60));
+  assert.ok(
+    standard.some((item) => item.qty === 0) &&
+      standard.some((item) => item.qty === 1) &&
+      standard.some((item) => item.isRecord) &&
+      standard.some((item) => item.hasVariants),
+  );
+  assert.ok(items.every((item) => !/test|fixture/i.test(item.name)));
+});
+
+test("development sales fixtures cover a year at 10 to 20 sales per day", () => {
+  const context = vm.createContext({});
+  vm.runInContext(extractFunction(appSource, "_seedSalesToday"), context);
+  const dailyCounts = [];
+  for (let dayOffset = 0; dayOffset < 365; dayOffset += 1) {
+    for (let dayOfWeek = 0; dayOfWeek < 7; dayOfWeek += 1) {
+      const count = context._seedSalesToday(dayOffset, dayOfWeek, false);
+      assert.ok(count >= 10 && count <= 20);
+      dailyCounts.push(count);
+    }
+  }
+  assert.equal(Math.min(...dailyCounts), 10);
+  assert.equal(Math.max(...dailyCounts), 20);
+});
+
+test("seeded sales and finance use all four business accounts", () => {
+  const context = vm.createContext({});
+  vm.runInContext(extractFunction(appSource, "_seedSalePayment"), context);
+  const payment = [0, 1, 2, 3].map((saleSeq) =>
+    context._seedSalePayment(saleSeq),
+  );
+
+  assert.deepEqual(
+    payment.map((entry) => entry.moneyAccount),
+    ["cash", "mpesa", "till", "bank"],
+  );
+  assert.ok(
+    payment.every((entry) =>
+      ["cash", "mpesa", "till"].includes(entry.paymentMethod),
+    ),
+  );
+  assert.match(appSource, /account: f\.account \|\| "cash"/);
+  assert.match(appSource, /Monthly stock restock paid from bank/);
+  assert.match(appSource, /Monthly stock restock paid from till/);
 });
 
 test("shoe size matching treats numeric strings and numbers as the same size", () => {
