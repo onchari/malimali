@@ -30,11 +30,11 @@ const tileCode = (item) =>
 const tileDetails = (item) =>
   `<button type="button" class="icon-btn pos-info" data-click="openSheet(${Number(item.id)})" aria-label="Details of ${escapeHtml(item.name || item.code || "")}" title="Details"><i class="fa-solid fa-info" aria-hidden="true"></i></button>`;
 
-const productCopy = (item, name) => {
+const productCopy = (item, name, counted = !!item.stockCountConfirmed) => {
   const notes = escapeHtml(String(item.notes || "").trim());
   return `<span class="stock-table-product-copy">
             <span class="stock-table-name">${name}</span>
-            <span class="stock-table-code">${item.needsCount ? '<span class="tag tag-red">Count needed</span> ' : ""}${escapeHtml(item.code || "")}${item.brand ? " · " + escapeHtml(item.brand) : ""}${notes ? `<span class="stock-table-notes"> · ${notes}</span>` : ""}</span>
+            <span class="stock-table-code">${item.needsCount ? '<span class="tag tag-red">Count needed</span> ' : ""}${counted ? '<span class="tag tag-green">Stock counted</span> ' : ""}${escapeHtml(item.code || "")}${item.brand ? " · " + escapeHtml(item.brand) : ""}${notes ? `<span class="stock-table-notes"> · ${notes}</span>` : ""}</span>
           </span>`;
 };
 
@@ -42,7 +42,7 @@ const buyCell = (price) =>
   `<td class="stock-table-number stock-table-buy cost-only" data-label="Buying">${price == null ? "Varies" : Number(price) > 0 ? amountText(price) : "Not known"}</td>`;
 
 /** One counted line: an item, or one size or variant of it. */
-function addLine(out, { item, variant = "", quantity = 0, buyPrice = item.buyPrice || item.buy || 0, sellPrice = item.sellPrice || item.sell || 0, size = "", sizeId = null, tile = true }) {
+function addLine(out, { item, variant = "", quantity = 0, buyPrice = item.buyPrice || item.buy || 0, sellPrice = item.sellPrice || item.sell || 0, size = "", sizeId = null, counted = !!item.stockCountConfirmed, tile = true }) {
   const isRecord = !!item.isRecord;
   const id = Number(item.id);
   const state = getStockState(quantity, isRecord, item);
@@ -61,12 +61,12 @@ function addLine(out, { item, variant = "", quantity = 0, buyPrice = item.buyPri
       </div>`;
   out.rows += `
       <tr class="stock-table-row-${state.className}" data-item-id="${id}" data-row="${open}" data-enter="${open}" tabindex="0" aria-label="Open ${name}${notes ? "; notes: " + notes : ""}; status: ${state.label}">
-        <td class="stock-table-product"><span class="stock-table-product-content">${thumbnail(item)}${productCopy(item, name)}</span></td>
+        <td class="stock-table-product"><span class="stock-table-product-content">${thumbnail(item)}${productCopy(item, name, counted)}</span></td>
         ${buyCell(buyPrice)}
         <td class="stock-table-quantity" data-label="Stock"><span class="stock-table-qty">${isRecord ? "-" : fmtN(quantity) + " pcs"}</span></td>
         <td class="stock-table-status"><span class="stock-status ${state.className}"${isRecord || soldOut ? "" : ` data-qty="${fmtN(quantity)} pcs"`}>${state.label}</span></td>
         <td class="stock-table-number stock-table-selling" data-label="Selling">${Number(sellPrice) > 0 ? amountText(sellPrice) : "Not set"}</td>
-        <td class="stock-table-action"><button type="button" class="stock-table-sell-button" data-click="${sellForm}" aria-label="Sell ${name}"${soldOut ? " disabled" : ""}>Sell</button></td>
+        <td class="stock-table-action">${!tile && sizeId != null && !item.isShoe ? `<button type="button" class="stock-table-count-button" data-click="countInventoryChild(${id}, ${Number(sizeId)})" aria-label="Count ${name}">Count</button>` : ""}<button type="button" class="stock-table-sell-button" data-click="${sellForm}" aria-label="Sell ${name}"${soldOut ? " disabled" : ""}>Sell</button></td>
       </tr>`;
 }
 
@@ -78,7 +78,23 @@ const sizeLine = (item, size, quantity) => ({
   quantity,
   buyPrice: size.buyPrice || item.buyPrice || item.buy || 0,
   sellPrice: size.sellPrice || item.sellPrice || item.sell || 0,
+  counted: !!size.stockCountConfirmed,
 });
+
+function groupPrice(item, children, field, fallback) {
+  const prices = [
+    ...new Set(
+      children.map(
+        (child) =>
+          parseFloat(child[field]) ||
+          parseFloat(item[fallback]) ||
+          parseFloat(item[field === "buyPrice" ? "buy" : "sell"]) ||
+          0,
+      ),
+    ),
+  ];
+  return prices.length === 1 ? prices[0] : null;
+}
 
 /** Footwear in several sizes: one row that opens to show them, and one tile with a button for each. */
 function shoeGroup(out, item, sizes, stock) {
@@ -90,38 +106,69 @@ function shoeGroup(out, item, sizes, stock) {
   const safeName = escapeHtml(item.name || item.code || "");
   const groupId = `stock-shoe-group-${Number(item.id)}`;
   const children = { rows: "", cards: "" };
-  const groupPrice = (field, fallback) => {
-    const prices = [
-      ...new Set(
-        sizes.map(
-          (size) =>
-            parseFloat(size[field]) ||
-            parseFloat(item[fallback]) ||
-            parseFloat(item[field === "buyPrice" ? "buy" : "sell"]) ||
-            0,
-        ),
-      ),
-    ];
-    return prices.length === 1 ? prices[0] : null;
-  };
   sizes.forEach((size, i) => addLine(children, { ...sizeLine(item, size, quantities[i]), tile: false }));
-  const commonSell = groupPrice("sellPrice", "sell");
+  const allCounted = sizes.length > 0 && sizes.every((size) => !!size.stockCountConfirmed);
+  const commonBuy = groupPrice(item, sizes, "buyPrice", "buy");
+  const commonSell = groupPrice(item, sizes, "sellPrice", "sell");
   out.cards += `<div class="pos-card pos-shoe"><div class="pos-add">${thumbnail(item)}<span class="pos-name">${safeName}</span>${tileCode(item)}<strong>${commonSell ? amountText(commonSell) : "Price by size"}</strong>
     <span class="pos-sizes" role="group" aria-label="Sizes">${sizes
       .map((size, i) => `<button type="button" data-click="addProductToCart(${Number(item.id)}, ${Number(size.id)})"${quantities[i] > 0 ? "" : " disabled"} aria-label="${safeName} size ${escapeHtml(String(size.size))}: ${quantities[i] > 0 ? quantities[i] + " in stock, add to the cart" : "out of stock"}">${escapeHtml(String(size.size))}</button>`)
       .join("")}</span></div>${tileDetails(item)}</div>`;
   out.rows += `
     <tr class="stock-table-row-${stockState.className} stock-table-shoe-group">
-      <td class="stock-table-product"><span class="stock-table-product-content">${thumbnail(item)}${productCopy(item, safeName)}</span></td>
-      ${buyCell(groupPrice("buyPrice", "buy"))}
+      <td class="stock-table-product"><span class="stock-table-product-content">${thumbnail(item)}${productCopy(item, safeName, allCounted)}</span></td>
+      ${buyCell(commonBuy)}
       <td class="stock-table-quantity" data-label="Stock"><span class="stock-table-qty">${fmtN(totalQuantity)} pcs</span></td>
       <td class="stock-table-status"><span class="stock-status ${available && available < sizes.length ? "low" : stockState.className}" data-qty="${fmtN(totalQuantity)} pcs">${available ? available + " of " + sizes.length + " sizes" : "Out of stock"}</span></td>
       <td class="stock-table-number stock-table-selling" data-label="Selling">${commonSell === null ? "Varies" : commonSell > 0 ? amountText(commonSell) : "Not set"}</td>
-      <td class="stock-table-action"><button type="button" class="stock-table-expand btn" data-item-name="${safeName}" data-click="toggleShoeGroup(this)" aria-expanded="false" aria-controls="${groupId}" aria-label="Expand ${safeName} sizes">Sizes <i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button></td>
+      <td class="stock-table-action"><button type="button" class="stock-table-expand btn" data-item-name="${safeName}" data-group-label="sizes" data-click="toggleInventoryGroup(this)" aria-expanded="false" aria-controls="${groupId}" aria-label="Expand ${safeName} sizes">Sizes <i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button></td>
     </tr>
-    <tr class="stock-table-shoe-children" id="${groupId}" hidden>
+    <tr class="stock-table-children stock-table-shoe-children" id="${groupId}" hidden>
       <td colspan="6">
-        <table class="inventory-stock-table stock-table-shoe-child-table" aria-label="${safeName} sizes">
+        <table class="inventory-stock-table stock-table-child-table stock-table-shoe-child-table" aria-label="${safeName} sizes">
+          <tbody>${children.rows}</tbody>
+        </table>
+      </td>
+    </tr>`;
+}
+
+/** Variants stay separate in sales tiles and expand under one inventory parent. */
+function variantGroup(out, item, variants, stock) {
+  const quantities = variants.map((variant) => stock.forSize(variant) || 0);
+  const totalQuantity = quantities.reduce((total, quantity) => total + quantity, 0);
+  const stockState = getStockState(totalQuantity, !!item.isRecord, item);
+  const available = quantities.filter((quantity) => quantity > 0).length;
+  const safeName = escapeHtml(item.name || item.code || "");
+  const groupId = `stock-variant-group-${Number(item.id)}`;
+  const children = { rows: "", cards: "" };
+  const labelFor = (variant) => variant.sizeGroup || variant.size || item.variantType || "Variant";
+  variants.forEach((variant, index) =>
+    addLine(children, {
+      item,
+      variant: labelFor(variant),
+      quantity: quantities[index],
+      sizeId: variant.id,
+      counted: !!variant.stockCountConfirmed,
+      buyPrice: variant.buyPrice || item.buyPrice || item.buy || 0,
+      sellPrice: variant.sellPrice || item.sellPrice || item.sell || 0,
+      tile: false,
+    }),
+  );
+  const allCounted = variants.length > 0 && variants.every((variant) => !!variant.stockCountConfirmed);
+  const commonBuy = groupPrice(item, variants, "buyPrice", "buy");
+  const commonSell = groupPrice(item, variants, "sellPrice", "sell");
+  out.rows += `
+    <tr class="stock-table-row-${stockState.className} stock-table-variant-group">
+      <td class="stock-table-product"><span class="stock-table-product-content">${thumbnail(item)}${productCopy(item, safeName, allCounted)}</span></td>
+      ${buyCell(commonBuy)}
+      <td class="stock-table-quantity" data-label="Stock"><span class="stock-table-qty">${fmtN(totalQuantity)} pcs</span></td>
+      <td class="stock-table-status"><span class="stock-status ${available && available < variants.length ? "low" : stockState.className}" data-qty="${fmtN(totalQuantity)} pcs">${available ? available + " of " + variants.length + " variants" : "Out of stock"}</span></td>
+      <td class="stock-table-number stock-table-selling" data-label="Selling">${commonSell === null ? "Varies" : commonSell > 0 ? amountText(commonSell) : "Not set"}</td>
+      <td class="stock-table-action"><button type="button" class="stock-table-expand btn" data-item-name="${safeName}" data-group-label="variants" data-click="toggleInventoryGroup(this)" aria-expanded="false" aria-controls="${groupId}" aria-label="Expand ${safeName} variants">Variants <i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button></td>
+    </tr>
+    <tr class="stock-table-children stock-table-variant-children" id="${groupId}" hidden>
+      <td colspan="6">
+        <table class="inventory-stock-table stock-table-child-table" aria-label="${safeName} variants">
           <tbody>${children.rows}</tbody>
         </table>
       </td>
@@ -141,21 +188,28 @@ export function productHtml(item, allSizes, stock) {
   const variants = item.hasVariants
     ? allSizes.filter((size) => size.itemCode === item.code).sort((a, b) => String(a.sizeGroup || "").localeCompare(String(b.sizeGroup || "")))
     : [];
-  for (const variant of variants)
-    addLine(out, {
-      item,
-      variant: variant.sizeGroup || variant.size || item.variantType || "Variant",
-      quantity: stock.forSize(variant) || 0,
-      buyPrice: variant.buyPrice || item.buyPrice || item.buy || 0,
-      sellPrice: variant.sellPrice || item.sellPrice || item.sell || 0,
+  if (variants.length) {
+    variantGroup(out, item, variants, stock);
+    variants.forEach((variant) => {
+      const tile = { rows: "", cards: "" };
+      addLine(tile, {
+        item,
+        variant: variant.sizeGroup || variant.size || item.variantType || "Variant",
+        quantity: stock.forSize(variant) || 0,
+        buyPrice: variant.buyPrice || item.buyPrice || item.buy || 0,
+        sellPrice: variant.sellPrice || item.sellPrice || item.sell || 0,
+      });
+      out.cards += tile.cards;
     });
+  }
   if (!variants.length) addLine(out, { item, variant: item.variant || item.size || "", quantity: stock.forItem(item) || 0 });
   return out;
 }
 
-window.toggleShoeGroup = (button) => {
+window.toggleInventoryGroup = (button) => {
   const open = button.getAttribute("aria-expanded") === "true";
   button.setAttribute("aria-expanded", String(!open));
   button.closest("tr").nextElementSibling.hidden = open;
-  button.setAttribute("aria-label", `${open ? "Expand" : "Collapse"} ${button.dataset.itemName} sizes`);
+  button.setAttribute("aria-label", `${open ? "Expand" : "Collapse"} ${button.dataset.itemName} ${button.dataset.groupLabel}`);
 };
+window.toggleShoeGroup = window.toggleInventoryGroup;

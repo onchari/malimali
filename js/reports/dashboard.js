@@ -10,6 +10,7 @@ import { showInventoryTab } from "../inventory/navigation.js";
 import { showWishlistSection } from "../wishlist/page.js";
 import { renderPurchaseBudget } from "../wishlist/purchase-budget.js";
 import { activeDay } from "../day/business-day.js";
+import { syncStatusNow } from "../settings/sync-status.js";
 import { showSalesTab } from "../sales/sell-page.js";
 import {
   _historyDateOffset,
@@ -56,6 +57,16 @@ function _dashPeriodLabel() {
   );
 }
 
+function dashPeriodScopeText() {
+  const chartRange =
+    _dashPeriod === "all"
+      ? "the last 12 months"
+      : _dashPeriod === "month"
+        ? "the last 30 days"
+        : "the last 7 days";
+  return `Sales, profit and best sellers use ${_dashPeriodLabel().toLowerCase()}. The chart shows ${chartRange}. Money and stock are current.`;
+}
+
 function _dashPrevDateRange() {
   const today = todayDateStr();
   if (_dashPeriod === "today") {
@@ -90,6 +101,14 @@ export function goDashNav(target) {
   }
   if (target === "finances") {
     showPage("operations");
+    return;
+  }
+  if (target === "customers") {
+    window.openModule("customers");
+    return;
+  }
+  if (target === "stockValue") {
+    window.openModule("report-stock");
     return;
   }
   if (target === "wishlist") {
@@ -141,22 +160,59 @@ const ACCOUNT_LOOK = {
   bank: ["building-columns", "Bank"],
 };
 
-function renderMoney(ledger) {
+function renderMoney(ledger, elsewhere) {
   const tiles = [
+    statTile({
+      icon: "scale-balanced",
+      label: "Business Worth",
+      value: fmt(ledger.netBusinessPosition),
+      note: ledger.unknownStockCostCount
+        ? "Estimate · excludes stock without a cost"
+        : "Estimate · not profit",
+      tone: "lead",
+      target: "finances",
+    }),
+    statTile({
+      icon: "coins",
+      label: "Stock worth",
+      value: fmt(ledger.stockValue),
+      note: ledger.unknownStockCostCount
+        ? fmtN(ledger.unknownStockCostCount) + " pieces without a cost"
+        : elsewhere
+          ? "Includes " + fmt(elsewhere) + " at other stores"
+          : "Recorded buying cost",
+      target: "stockValue",
+    }),
     statTile({
       icon: "wallet",
       label: "Available funds",
       value: fmt(ledger.currentBalance),
-      note: "Cash + M-Pesa + Till. Not profit.",
-      tone: "lead",
+      note: "Current cash, M-Pesa and Till",
+      target: "finances",
+    }),
+    statTile({
+      icon: "hand-holding-dollar",
+      label: "Debts owed to us",
+      value: fmt(ledger.customerReceivables),
+      note: "Already included in Assets worth",
+      target: "customers",
+    }),
+    statTile({
+      icon: "building-columns",
+      label: "Assets worth",
+      value: fmt(ledger.sides.has),
+      note: "Includes customer balances",
       target: "finances",
     }),
   ];
+  setHtml("dash-money", tiles.join(""));
+
+  const accounts = [];
   for (const account of Object.keys(BUSINESS_LEDGER_ACCOUNTS)) {
     const look = ACCOUNT_LOOK[account];
     if (!look) continue;
     const amount = ledger.accountBalances[account];
-    tiles.push(
+    accounts.push(
       statTile({
         icon: look[0],
         label: look[1],
@@ -166,7 +222,89 @@ function renderMoney(ledger) {
       }),
     );
   }
-  setHtml("dash-money", tiles.join(""));
+  setHtml("dash-accounts", accounts.join(""));
+}
+
+function dashboardAlerts(levels, ledger, day, sync) {
+  const alerts = [];
+  if (
+    sync?.connected &&
+    ["error", "offline", "paused", "pending"].includes(sync.state)
+  )
+    alerts.push({
+      icon: "cloud-arrow-up",
+      title: sync.title || "Sync needs attention",
+      note: sync.detail || "Check the connection and waiting changes.",
+      action: "openSyncPanel()",
+      tone: sync.state === "pending" || sync.state === "offline" ? "warning" : "error",
+    });
+  if (!day || day.status !== "OPEN")
+    alerts.push({
+      icon: "calendar-xmark",
+      title: !day ? "Business day not opened" : "Business day is " + String(day.status || "closed").toLowerCase(),
+      note: "Review today's business-day session.",
+      action: "goDashNav('finances')",
+      tone: "warning",
+    });
+  if (levels.out.length)
+    alerts.push({
+      icon: "box-open",
+      title: fmtN(levels.out.length) + " product" + (levels.out.length === 1 ? "" : "s") + " out of stock",
+      note: levels.sizesOut ? fmtN(levels.sizesOut) + " additional shoe sizes are empty." : "Check the stock list.",
+      action: "goDashNav('alerts')",
+      tone: "error",
+    });
+  if (levels.low.length)
+    alerts.push({
+      icon: "triangle-exclamation",
+      title: fmtN(levels.low.length) + " product" + (levels.low.length === 1 ? "" : "s") + " low on stock",
+      note: "Review products at or below their minimum quantity.",
+      action: "goDashNav('alerts')",
+      tone: "warning",
+    });
+  if (ledger.unknownStockCostCount)
+    alerts.push({
+      icon: "circle-question",
+      title: fmtN(ledger.unknownStockCostCount) + " pieces have no buying cost",
+      note: "Stock worth and Business Worth are estimates until costs are recorded.",
+      action: "goDashNav('stockValue')",
+      tone: "warning",
+    });
+  return alerts;
+}
+
+function renderDashboardAlerts(levels, ledger, day, sync) {
+  const alerts = dashboardAlerts(levels, ledger, day, sync);
+  const section = document.getElementById("dash-alerts-section");
+  if (section) section.hidden = alerts.length === 0;
+  setHtml(
+    "dash-alerts",
+    alerts
+      .map(
+        (alert) => `<button type="button" class="dash-alert-row is-${alert.tone}" data-click="${alert.action}">
+          <i class="fa-solid fa-${alert.icon}" aria-hidden="true"></i>
+          <span><strong>${escapeHtml(alert.title)}</strong><small>${escapeHtml(alert.note)}</small></span>
+          <span class="dash-alert-action">Review <i class="fa-solid fa-chevron-right" aria-hidden="true"></i></span>
+        </button>`,
+      )
+      .join(""),
+  );
+}
+
+function renderDashboardFreshness(sync) {
+  const element = document.getElementById("dash-updated");
+  if (!element) return;
+  const time = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Nairobi",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date());
+  const syncNote = !sync.connected
+    ? "Local-only data"
+    : sync.lastSync
+      ? "Last cloud sync " + sync.lastSyncWords
+      : "No successful cloud sync yet";
+  element.textContent = "Dashboard refreshed at " + time + " · " + syncNote + ".";
 }
 
 function salesTrend(allSales, totals) {
@@ -181,7 +319,20 @@ function salesTrend(allSales, totals) {
   );
 }
 
-function renderSales(allSales, sales, today, profit) {
+function profitTrend(current, previous, currentUnknown, previousUnknown, previousSalesCount) {
+  if (
+    _dashPeriod === "all" ||
+    !previousSalesCount ||
+    currentUnknown ||
+    previousUnknown
+  )
+    return "";
+  const difference = current.afterCosts - previous.afterCosts;
+  if (!difference) return "No change after costs from the previous period";
+  return (difference > 0 ? "Up " : "Down ") + fmt(Math.abs(difference)) + " after costs vs previous period";
+}
+
+function renderSales(allSales, sales, today, profit, profitTrendNote) {
   const totals = _businessDaySalesTotals(sales);
   const todaySales = allSales.filter((sale) => _historySaleDate(sale) === today);
   const todayTotals = _businessDaySalesTotals(todaySales);
@@ -220,7 +371,7 @@ function renderSales(allSales, sales, today, profit) {
         icon: "scale-balanced",
         label: "Profit after costs · " + period.toLowerCase(),
         value: _profitLabel({ ...totals, profit: profit.afterCosts }, fmt),
-        note: "Less expenses, lost stock and money short",
+        note: [profitTrendNote, "Includes recorded expenses and stock adjustments"].filter(Boolean).join(" · "),
         target: "finances",
       }),
       statTile({
@@ -237,20 +388,10 @@ function renderSales(allSales, sales, today, profit) {
   );
 }
 
-function renderStock(levels, ledger, elsewhere, wishes) {
+function renderStock(levels, wishes) {
   setHtml(
     "dash-stock",
     [
-      statTile({
-        icon: "coins",
-        label: "Stock cost",
-        value: fmt(ledger.stockValue),
-        note: ledger.unknownStockCostCount
-          ? fmtN(ledger.unknownStockCostCount) + " pieces without a buying price"
-          : elsewhere
-            ? "Includes " + fmt(elsewhere) + " at other stores"
-            : "Buying cost of stock on hand",
-      }),
       statTile({
         icon: "boxes-stacked",
         label: "Total products",
@@ -273,14 +414,6 @@ function renderStock(levels, ledger, elsewhere, wishes) {
         target: "alerts",
       }),
       statTile({
-        icon: "calendar-check",
-        label: "Business day",
-        value: !activeDay ? "Not opened" : String(activeDay.status || "OPEN").toLowerCase().replace(/^./, (letter) => letter.toUpperCase()),
-        note: activeDay ? "" : "Count your opening money",
-        tone: activeDay ? "" : "warning",
-        target: "finances",
-      }),
-      statTile({
         icon: "heart",
         label: "Wishlist",
         value: fmtN(wishes),
@@ -288,6 +421,21 @@ function renderStock(levels, ledger, elsewhere, wishes) {
         target: "wishlist",
       }),
     ].join(""),
+  );
+}
+
+function renderBusinessDay(day) {
+  const open = !!day && day.status === "OPEN";
+  setHtml(
+    "dash-day",
+    statTile({
+      icon: open ? "calendar-check" : "calendar-xmark",
+      label: "Business day",
+      value: !day ? "Not opened" : String(day.status || "OPEN").toLowerCase().replace(/^./, (letter) => letter.toUpperCase()),
+      note: open ? "Today's session is open" : "Review today's session",
+      tone: open ? "" : "warning",
+      target: "finances",
+    }),
   );
 }
 
@@ -431,17 +579,36 @@ export async function renderDashboard() {
     const allSales = ledger.sales;
     const today = todayDateStr();
     const range = _dashDateRange();
+    const previousRange = _dashPrevDateRange();
     const sales = _filterSalesByRange(allSales, range);
     const profit = profitOf(entriesBetween(ledger.entries, range));
-    renderMoney(ledger);
-    renderSales(allSales, sales, today, profit);
-    renderStock(levels, ledger, elsewhere, wishlist.filter((wish) => wish.status !== "stocked").length);
+    const previousSales = _filterSalesByRange(allSales, previousRange);
+    const previousTotals = _businessDaySalesTotals(previousSales);
+    const previousProfit = profitOf(entriesBetween(ledger.entries, previousRange));
+    const profitTrendNote = profitTrend(
+      profit,
+      previousProfit,
+      _businessDaySalesTotals(sales).unknownProfit,
+      previousTotals.unknownProfit,
+      countSales(previousSales),
+    );
+    const sync = syncStatusNow();
+    const scope = document.getElementById("dash-period-scope");
+    if (scope) scope.textContent = dashPeriodScopeText();
+    renderMoney(ledger, elsewhere);
+    renderDashboardAlerts(levels, ledger, activeDay, sync);
+    renderSales(allSales, sales, today, profit, profitTrendNote);
+    renderStock(levels, wishlist.filter((wish) => wish.status !== "stocked").length);
+    renderBusinessDay(activeDay);
     renderSalesChart(allSales, today);
     renderTopSellers(sales);
     renderRecent(allSales, ledger);
+    renderDashboardFreshness(sync);
     refreshNotices();
   } catch (error) {
     console.error("[dashboard]", error);
+    const refreshed = document.getElementById("dash-updated");
+    if (refreshed) refreshed.textContent = "Dashboard could not refresh.";
     setHtml(
       "dash-money",
       `<div class="error-state" role="alert"><strong>The dashboard could not load</strong><span>${escapeHtml(error.message || "Unknown error")}</span><button type="button" class="btn" data-click="showPage('dash')">Try again</button></div>`,

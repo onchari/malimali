@@ -527,6 +527,13 @@
                     sale.</span
                   >
                 </div>
+                <div id="stock-count-confirmation" class="stock-count-confirmation" hidden>
+                  <label for="stock-count-confirmed">
+                    <input type="checkbox" id="stock-count-confirmed" />
+                    I physically counted this stock
+                  </label>
+                  <small>Required to start tracking. The entered quantity becomes the opening count.</small>
+                </div>
               </div>
             </div>
           </div>
@@ -734,7 +741,7 @@
                   min="0"
                   inputmode="numeric"
                   aria-label="Quantity in stock"
-                  data-input="updateProfitPreview()"
+                  data-input="stockCountQuantityChanged()"
                   required
                 />
               </div>

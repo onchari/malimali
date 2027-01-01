@@ -11,7 +11,7 @@ import { readProductNotes, readStockSource } from "./item-form.js";
 import { _addFormPhotoData } from "./item-photo.js";
 import { _shoeState, getShoeSizeRange } from "./shoe-form.js";
 
-export async function saveShoeItems(baseCode, baseName, type) {
+export async function saveShoeItems(baseCode, baseName, type, { isRecord, openingCount = false } = {}) {
   const productNotes = readProductNotes();
   if (productNotes === null) return false;
   if (_shoeState.sizes.size === 0) {
@@ -31,6 +31,9 @@ export async function saveShoeItems(baseCode, baseName, type) {
   }
 
   const sorted = _shoeState.sortedSizes;
+  const recordOnly = !!isRecord;
+  if (openingCount && !UI.el("stock-count-confirmed")?.checked)
+    return Validate.fail("Confirm the physical stock count before tracking these sizes", "stock-count-confirmed");
   let sharedQty = 0,
     sharedBuy = 0,
     sharedSell = 0;
@@ -38,9 +41,9 @@ export async function saveShoeItems(baseCode, baseName, type) {
   if (!_shoeState.perSizeMode) {
     const sharedQtyInput = UI.el("shoe-shared-qty");
     const sharedQtyRaw = sharedQtyInput?.value || "";
-    sharedQty = sharedQtyRaw === "" ? 0 : Number(sharedQtyRaw);
+    sharedQty = recordOnly ? 0 : sharedQtyRaw === "" ? 0 : Number(sharedQtyRaw);
     if (
-      sharedQtyInput?.validity.badInput ||
+      (!recordOnly && sharedQtyInput?.validity.badInput) ||
       !Number.isInteger(sharedQty) ||
       sharedQty < 0 ||
       sharedQty > 999999
@@ -70,9 +73,9 @@ export async function saveShoeItems(baseCode, baseName, type) {
     for (const size of sorted) {
       const qtyInput = UI.el("shr-qty-" + size);
       const qtyRaw = qtyInput?.value || "";
-      const qty = qtyRaw === "" ? 0 : Number(qtyRaw);
+      const qty = recordOnly ? 0 : qtyRaw === "" ? 0 : Number(qtyRaw);
       if (
-        qtyInput?.validity.badInput ||
+        (!recordOnly && qtyInput?.validity.badInput) ||
         !Number.isInteger(qty) ||
         qty < 0 ||
         qty > 999999
@@ -94,9 +97,9 @@ export async function saveShoeItems(baseCode, baseName, type) {
   }
 
   const pieces = sizeRows.reduce((total, row) => total + row.qty, 0);
-  const source = pieces ? readStockSource() : "owned";
+  const source = recordOnly || openingCount || !pieces ? "owned" : readStockSource();
   if (!source) return false;
-  const agreed = pieces ? await agreeToReceive(source, sizeRows.reduce((total, row) => total + row.qty * row.buy, 0)) : {};
+  const agreed = pieces && !openingCount && !recordOnly ? await agreeToReceive(source, sizeRows.reduce((total, row) => total + row.qty * row.buy, 0)) : {};
   if (!agreed) return false;
   const shared = !_shoeState.perSizeMode;
   const { item } = await saveFootwear({
@@ -105,6 +108,7 @@ export async function saveShoeItems(baseCode, baseName, type) {
       name: baseName || type + " " + baseCode,
       type,
       category: type,
+      isRecord: recordOnly,
       notes: productNotes,
       ...readItemExtras(),
       buyPrice: shared ? sizeRows[0].buy : 0,
@@ -113,6 +117,7 @@ export async function saveShoeItems(baseCode, baseName, type) {
     },
     rows: sizeRows,
     source,
+    openingCount,
     ...agreed,
   });
   if (_addFormPhotoData) await setItemPhoto(item.id, _addFormPhotoData);

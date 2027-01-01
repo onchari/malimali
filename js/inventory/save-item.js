@@ -145,6 +145,28 @@ async function agreeToEdit({ name, oldBuy, buy, shownQty, qty, source }) {
   return extra && { costChange, extra };
 }
 
+function validateOpeningStockCount(isRecord, isNew, original) {
+  if (isRecord || (!isNew && !original?.isRecord)) return true;
+  if (UI.el("stock-count-confirmed")?.checked) return true;
+  return Validate.fail(
+    "Confirm the physical stock count before tracking this item",
+    "stock-count-confirmed",
+  );
+}
+
+function validateEnteredQuantity(isRecord, qtyRaw, qty) {
+  if (isRecord) return true;
+  if (
+    qtyRaw !== "" &&
+    (!Number.isFinite(qty) || !Number.isInteger(qty))
+  )
+    return Validate.fail("Enter a whole-number quantity", "f-qty");
+  if (qty < 0) return Validate.fail("Quantity cannot be negative", "f-qty");
+  if (qty > 999999)
+    return Validate.fail("Quantity exceeds maximum (999,999)", "f-qty");
+  return true;
+}
+
 async function saveShoeSizeEdit(editId) {
   const notes = readProductNotes();
   if (notes === null) return;
@@ -152,6 +174,10 @@ async function saveShoeSizeEdit(editId) {
   const item = await dbGet("items", itemId);
   const size = item && (await ensureShoeSizeRecord(item, sizeValue));
   if (!size) return toast("Size record not found", "err");
+  const isRecord = !!_addFormIsRecord;
+  const stockCountConfirmed = !!UI.el("stock-count-confirmed")?.checked;
+  if (!isRecord && item.isRecord && !stockCountConfirmed)
+    return Validate.fail("Confirm the physical stock count before tracking this size", "stock-count-confirmed");
   const qtyRaw = UI.el("f-qty")?.value || "";
   const qty = Number(qtyRaw);
   if (qtyRaw === "" || !Number.isInteger(qty) || qty < 0 || qty > 999999)
@@ -159,11 +185,16 @@ async function saveShoeSizeEdit(editId) {
   const buy = money(parsePriceInput(UI.el("f-buy")?.value) || size.buyPrice || 0);
   const sell = money(parsePriceInput(UI.el("f-sell")?.value) || size.sellPrice || 0);
   if (!Validate.price(buy, sell, "f-buy", "f-sell")) return;
-  const source = readStockSource();
+  const source = isRecord || item.isRecord ? "owned" : readStockSource();
   if (!source) return;
-  const shownQty = _editShownQty ?? Number(size.qty || 0);
+  const shownQty = item.isRecord ? 0 : (_editShownQty ?? Number(size.qty || 0));
   const oldBuy = Number(size.buyPrice || item.buyPrice || 0);
-  const answers = await agreeToEdit({ name: (item.name || item.code) + ", size " + sizeValue, oldBuy, buy, shownQty, qty, source });
+  const openingCount = !isRecord && !!item.isRecord;
+  const answers = openingCount
+    ? { costChange: "mistake" }
+    : isRecord
+      ? {}
+      : await agreeToEdit({ name: (item.name || item.code) + ", size " + sizeValue, oldBuy, buy, shownQty, qty, source });
   if (!answers) return;
   const { learned } = await saveEditedStock({
     itemId,
@@ -171,11 +202,15 @@ async function saveShoeSizeEdit(editId) {
     shownQty,
     newQty: qty,
     source,
+    openingCount,
     ...answers,
     apply(target, parent) {
       Object.assign(target, { buyPrice: buy, sellPrice: sell, profit: money(sell - buy) });
       parent.notes = notes;
       Object.assign(parent, readItemExtras());
+      parent.isRecord = isRecord;
+      if (isRecord) target.stockCountConfirmed = false;
+      else target.stockCountConfirmed = !!stockCountConfirmed;
     },
   });
   if (learned) await offerCostToSales(item, buy, String(size.size));
@@ -185,8 +220,8 @@ async function saveShoeSizeEdit(editId) {
   showPage("list");
 }
 
-async function saveNewFootwear(code, name, type, keepAdding) {
-  const result = await saveShoeItems(code, name, type);
+async function saveNewFootwear(code, name, type, keepAdding, isRecord, openingCount) {
+  const result = await saveShoeItems(code, name, type, { isRecord, openingCount });
   if (!result) return;
   if (!(await finishWish(result.item.id, result.pieces, result.unitBuy)))
     await markWishlistStockedForItem(result.item, result.pieces);
@@ -276,8 +311,20 @@ async function _saveItem(addNew = false) {
     if (notes === null) return;
 
     // Footwear stock is stored on the selected shoe sizes.
-    if (isFootwearType(type) && !editIdRaw && !isRecord)
-      return await saveNewFootwear(code, name, type, keepAdding);
+    if (isFootwearType(type) && !editIdRaw) {
+      const existingShoe = allItems.find(
+        (item) => item.isShoe && String(item.code || "").toLowerCase() === code.toLowerCase(),
+      );
+      const footwearIsRecord = existingShoe ? !!existingShoe.isRecord : isRecord;
+      return await saveNewFootwear(
+        code,
+        name,
+        type,
+        keepAdding,
+        footwearIsRecord,
+        !existingShoe && !footwearIsRecord,
+      );
+    }
 
     // STANDARD ADD / EDIT
     const size = UI.el("f-size")?.value.trim() || "";
@@ -292,21 +339,15 @@ async function _saveItem(addNew = false) {
     const sellPriceMin = sellMinRaw === "" ? 0 : parsePriceInput(sellMinRaw);
     if (!isRecord && qtyRaw === "")
       return Validate.fail("Enter quantity", "f-qty");
+    const stockCountConfirmed = !!UI.el("stock-count-confirmed")?.checked;
+    if (!validateOpeningStockCount(isRecord, !editIdNumber, originalForEdit))
+      return;
     if (
       !isRecord &&
       !getActiveUnits().some((activeUnit) => activeUnit.abbr === unit)
     )
       return Validate.fail("Activate a unit in Settings", "f-unit");
-    if (
-      !isRecord &&
-      qtyRaw !== "" &&
-      (!Number.isFinite(qty) || !Number.isInteger(qty))
-    )
-      return Validate.fail("Enter a whole-number quantity", "f-qty");
-    if (!isRecord && qty < 0)
-      return Validate.fail("Quantity cannot be negative", "f-qty");
-    if (!isRecord && qty > 999999)
-      return Validate.fail("Quantity exceeds maximum (999,999)", "f-qty");
+    if (!validateEnteredQuantity(isRecord, qtyRaw, qty)) return;
     if (
       !isRecord &&
       qty > CODE_MAX_QTY &&
@@ -376,7 +417,10 @@ async function _saveItem(addNew = false) {
       )
         return;
     }
-    const source = isRecord || (!editIdNumber && qty === 0) ? "owned" : readStockSource();
+    const source =
+      isRecord || !editIdNumber || originalForEdit?.isRecord
+        ? "owned"
+        : readStockSource();
     if (!source) return;
     const fields = {
       type,
@@ -390,6 +434,7 @@ async function _saveItem(addNew = false) {
       profit: money(sell - buy),
       unit: unit || undefined,
       isRecord,
+      stockCountConfirmed: !isRecord && stockCountConfirmed,
       ...readItemExtras(),
     };
 
@@ -400,11 +445,17 @@ async function _saveItem(addNew = false) {
       _purchaseProcessing && _purchaseProcessing.wishId === _wishStockingFromId
         ? _purchaseProcessing.unitBuy
         : buy;
-    const agreed = !isRecord && qty ? await agreeToReceive(source, qty * paidPrice) : {};
-    if (!agreed) return;
+    const agreed = {};
     const item = await createItem(
       { ...fields, createdAt: new Date().toISOString() },
-      { qty, source, unitBuy: paidPrice, ...agreed },
+      {
+        qty,
+        source,
+        unitBuy: paidPrice,
+        openingCount: !isRecord,
+        stockCountConfirmed: !isRecord && stockCountConfirmed,
+        ...agreed,
+      },
     );
     if (_addFormPhotoData) await setItemPhoto(item.id, _addFormPhotoData);
     if (!(await finishWish(item.id, qty, paidPrice))) await markWishlistStockedForItem(item, qty);
@@ -436,13 +487,21 @@ async function saveItemEdit(original, { fields, qty, source, incomplete, typed }
   const shownQty = _editShownQty ?? Number(original.qty || 0);
   const oldBuy = Number(original.buyPrice ?? original.buy ?? 0);
   const { buyPrice: buy, name, isRecord } = fields;
-  const answers = isRecord ? {} : await agreeToEdit({ name, oldBuy, buy, shownQty: original.isRecord ? 0 : shownQty, qty, source });
+  const openingCount = !isRecord && !!original.isRecord;
+  const answers = isRecord || openingCount
+    ? {}
+    : await agreeToEdit({ name, oldBuy, buy, shownQty, qty, source });
   if (!answers) return;
+  if (openingCount) {
+    answers.costChange = "mistake";
+    answers.source = "owned";
+  }
   const { item: saved, learned } = await saveEditedStock({
     itemId: original.id,
     shownQty,
     newQty: qty,
     source,
+    openingCount,
     ...answers,
     newCode: fields.code,
     apply(item) {

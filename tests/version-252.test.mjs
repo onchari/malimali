@@ -122,7 +122,7 @@ test("a locked backup opens only with its password", async () => {
   await assert.rejects(unlockBackup(file, "wrong one"), /password is not correct/);
 });
 
-test("a product becomes one row and one tile, and footwear one group", () => {
+test("products render normally, and shoes and clothing variants expand as groups", () => {
   const stock = { forItem: () => 7, forSize: () => 2 };
   const plain = productHtml({ id: 3, code: "A<1", name: 'Tea "x"', sellPrice: 50, buyPrice: 30 }, [], stock);
   assert.equal(plain.rows.match(/<tr/g).length, 1);
@@ -134,4 +134,60 @@ test("a product becomes one row and one tile, and footwear one group", () => {
   assert.match(shoe.rows, /2 of 2 sizes/);
   assert.equal(shoe.rows.match(/data-item-id="4"/g).length, 2);
   assert.equal(shoe.cards.match(/pos-card/g).length, 1);
+
+  const clothingSizes = [
+    { id: 51, itemId: 5, itemCode: "T", sizeGroup: "S" },
+    { id: 52, itemId: 5, itemCode: "T", sizeGroup: "M" },
+  ];
+  const clothing = productHtml(
+    { id: 5, code: "T", name: "T-shirt", hasVariants: true, buyPrice: 30, sellPrice: 60 },
+    clothingSizes,
+    stock,
+  );
+  assert.match(clothing.rows, /2 of 2 variants/);
+  assert.match(clothing.rows, /stock-table-variant-children[^>]*hidden/);
+  assert.match(clothing.rows, /data-click="toggleInventoryGroup\(this\)"/);
+  assert.equal(clothing.rows.match(/data-item-id="5"/g).length, 2);
+  assert.equal(clothing.cards.match(/pos-card/g).length, 2);
+  assert.equal((clothing.rows.match(/countInventoryChild/g) || []).length, 2);
+
+  const counted = productHtml(
+    { id: 6, code: "C", name: "Coat", isShoe: true },
+    [38, 39].map((size) => ({ id: size, itemId: 6, itemCode: "C", size, stockCountConfirmed: true })),
+    stock,
+  );
+  assert.match(counted.rows, /Stock counted/);
+  const partlyCounted = productHtml(
+    { id: 7, code: "P", name: "Pants", isShoe: true },
+    [
+      { id: 70, itemId: 7, itemCode: "P", size: 38, stockCountConfirmed: true },
+      { id: 71, itemId: 7, itemCode: "P", size: 39 },
+    ],
+    stock,
+  );
+  assert.doesNotMatch(
+    partlyCounted.rows.split("stock-table-children")[0],
+    /Stock counted/,
+  );
+
+  const childRow = { hidden: true };
+  let expanded = "false";
+  let label = "";
+  const button = {
+    dataset: { itemName: "T-shirt", groupLabel: "variants" },
+    getAttribute: () => expanded,
+    setAttribute: (name, value) => {
+      if (name === "aria-expanded") expanded = value;
+      if (name === "aria-label") label = value;
+    },
+    closest: () => ({ nextElementSibling: childRow }),
+  };
+  window.toggleInventoryGroup(button);
+  assert.equal(childRow.hidden, false);
+  assert.equal(expanded, "true");
+  assert.equal(label, "Collapse T-shirt variants");
+  window.toggleInventoryGroup(button);
+  assert.equal(childRow.hidden, true);
+  assert.equal(expanded, "false");
+  assert.equal(label, "Expand T-shirt variants");
 });

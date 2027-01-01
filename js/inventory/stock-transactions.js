@@ -168,7 +168,7 @@ export async function receiveStock({ itemId, lines, source = "cash", supplier = 
 const worthAt = (qty, unit) => (Number(unit) > 0 ? { value: money(qty * unit), noCost: 0 } : { value: 0, noCost: qty });
 
 /** Save a new item with its opening quantity. */
-export async function createItem(item, { qty, source, unitBuy, supplier = null, extra, funding, label = "New stock" }) {
+export async function createItem(item, { qty, source, unitBuy, supplier = null, extra, funding, label = "New stock", openingCount = false, stockCountConfirmed = false }) {
   return commitWithBusinessFunds(RECEIVE_STORES, funding, async (t) => {
     const key = _itemNaturalKey(item);
     const twin = key && (await t.all("items")).find((other) => !other.archived && _itemNaturalKey(other) === key);
@@ -179,10 +179,15 @@ export async function createItem(item, { qty, source, unitBuy, supplier = null, 
     await t.add("items", item);
     if (item.isRecord) return item;
     const worth = worthAt(qty, unitBuy ?? item.buyPrice);
-    await t.count({ item, qty, reason: STOCK_SOURCES[source] ? "receive" : "count", actor: stockActor(), worth });
+      await t.count({ item, qty, reason: openingCount ? "count" : STOCK_SOURCES[source] ? "receive" : "count", actor: stockActor(), worth });
+      if (stockCountConfirmed) {
+        item.stockCountConfirmed = true;
+        await t.put("items", item);
+      }
     // What was really paid is what the pieces cost.
-    if (qty && worth.value) await saveAverageCost(t, item, null, { qty, ...worth });
-    await recordPurchase(t, { item, saved: [{ item, target: item, qty, value: worth.value }], label, source, supplier, extra, funding });
+      if (qty && worth.value) await saveAverageCost(t, item, null, { qty, ...worth });
+      if (!openingCount)
+        await recordPurchase(t, { item, saved: [{ item, target: item, qty, value: worth.value }], label, source, supplier, extra, funding });
     return item;
   });
 }
@@ -222,7 +227,7 @@ async function changeCost(t, item, size, oldCost, newCost, mode) {
  * the form, so sales made while the form was open are kept. `source` says how
  * the stock was obtained, or why the quantity was wrong (see CHANGE_REASONS).
  */
-export async function saveEditedStock({ itemId, sizeId = null, apply, shownQty, newQty, newCode, source = "count", costChange = "mistake", supplier = null, extra }) {
+export async function saveEditedStock({ itemId, sizeId = null, apply, shownQty, newQty, newCode, source = "count", costChange = "mistake", supplier = null, extra, openingCount = false }) {
   return commit(RECEIVE_STORES, async (t) => {
     const item = await t.get("items", itemId);
     if (!item) throw new Error("Item not found");
@@ -244,25 +249,51 @@ export async function saveEditedStock({ itemId, sizeId = null, apply, shownQty, 
       // Its pieces are not counted from now on, but the shop still has them.
       if (!wasRecord) {
         item.isRecord = false;
-        await t.count({ item, qty: 0, reason: "uncounted", actor: stockActor() });
+        if (item.isShoe) {
+          for (const child of (await t.all("shoe_sizes")).filter(
+            (row) => String(row.itemId) === String(item.id),
+          )) {
+            await t.count({ item, size: child, qty: 0, reason: "uncounted", actor: stockActor() });
+            child.stockCountConfirmed = false;
+            await t.put("shoe_sizes", child);
+          }
+          await t.sumSizes(item);
+        } else {
+          await t.count({ item, size, qty: 0, reason: "uncounted", actor: stockActor() });
+        }
         item.isRecord = true;
       }
+      item.stockCountConfirmed = false;
+      if (size) size.stockCountConfirmed = false;
       await t.put("items", item);
+      if (size) await t.put("shoe_sizes", size);
       return { item, size, learned: false };
     }
     const typedCost = target.buyPrice;
     const learned = wasRecord ? false : await changeCost(t, item, size, oldCost, Number(typedCost) || 0, costChange);
+    if (openingCount) target.stockCountConfirmed = true;
     await t.put("items", item);
     if (size) await t.put("shoe_sizes", size);
-    const worth = change > 0 ? worthAt(change, typedCost) : null;
+    if (openingCount)
+      await t.count({
+        item,
+        size,
+        qty: newQty,
+        reason: "count",
+        actor: stockActor(),
+        worth: worthAt(newQty, typedCost),
+      });
+    const worth = openingCount ? null : change > 0 ? worthAt(change, typedCost) : null;
     const reason = bought ? "receive" : source;
     const note = !bought && extra?.afterClose ? { note: "After the day was closed: " + extra.afterClose } : {};
-    if (wasRecord) await t.count({ item, size, qty: newQty, reason, actor: stockActor(), worth, extra: note });
-    else if (change) {
-      const { now } = await t.stock({ item, size, delta: change, reason, actor: stockActor(), worth, extra: note });
-      if (change > 0) await saveAverageCost(t, item, size, now);
+    if (!openingCount) {
+      if (wasRecord) await t.count({ item, size, qty: newQty, reason, actor: stockActor(), worth, extra: note });
+      else if (change) {
+        const { now } = await t.stock({ item, size, delta: change, reason, actor: stockActor(), worth, extra: note });
+        if (change > 0) await saveAverageCost(t, item, size, now);
+      }
     }
-    if (change > 0 && bought)
+    if (!openingCount && change > 0 && bought)
       await recordPurchase(t, { item, saved: [{ item, target, qty: change, value: worth.value }], label: "Stock added", source, supplier, extra });
     return { item, size, learned };
   });
@@ -287,7 +318,7 @@ async function changeCode(t, item, newCode) {
 }
 
 /** Create a footwear item, or add sizes and pairs to the one with that code. */
-export async function saveFootwear({ product, rows, source = "cash", supplier = null, extra, label = "Shoe stock" }) {
+export async function saveFootwear({ product, rows, source = "cash", supplier = null, extra, label = "Shoe stock", openingCount = false }) {
   return commit(RECEIVE_STORES, async (t) => {
     const code = String(product.code || "").trim().toLowerCase();
     const existing = (await t.all("items")).find(
@@ -295,6 +326,7 @@ export async function saveFootwear({ product, rows, source = "cash", supplier = 
         !item.archived && item.isShoe && String(item.code || "").trim().toLowerCase() === code,
     );
     const item = existing || { createdAt: new Date().toISOString(), ...product, isShoe: true, qty: 0 };
+    if (existing) item.isRecord = !!existing.isRecord;
     if (existing) {
       if (product.name) item.name = product.name;
       if (product.notes != null) item.notes = product.notes;
@@ -329,6 +361,29 @@ export async function saveFootwear({ product, rows, source = "cash", supplier = 
         };
         await t.add("shoe_sizes", size);
       }
+      if (item.isRecord) {
+        size.buyPrice = row.buy;
+        size.sellPrice = row.sell;
+        size.profit = money(row.sell - row.buy);
+        size.qty = 0;
+        size.stockCountConfirmed = false;
+        size.updatedAt = item.updatedAt;
+        await t.put("shoe_sizes", size);
+        saved.push({ item, target: size, qty: 0, value: 0 });
+        continue;
+      }
+      if (openingCount) {
+        const worth = worthAt(row.qty, row.buy);
+        await t.count({ item, size, qty: row.qty, reason: "count", actor: stockActor(), worth });
+        size.buyPrice = row.buy;
+        size.sellPrice = row.sell;
+        size.profit = money(row.sell - row.buy);
+        size.stockCountConfirmed = true;
+        size.updatedAt = item.updatedAt;
+        await t.put("shoe_sizes", size);
+        saved.push({ item, target: size, qty: row.qty, value: worth.value });
+        continue;
+      }
       const worth = worthAt(row.qty, row.buy);
       const { now } = await t.stock({
         item,
@@ -350,7 +405,7 @@ export async function saveFootwear({ product, rows, source = "cash", supplier = 
       saved.push({ item, target: size, qty: row.qty, value: worth.value });
     }
     await t.sumSizes(item);
-    await recordPurchase(t, { item, saved, label, source, supplier, extra });
+    if (!openingCount) await recordPurchase(t, { item, saved, label, source, supplier, extra });
     return { item, created: !existing };
   });
 }

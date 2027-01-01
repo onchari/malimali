@@ -125,6 +125,43 @@ test("a stock purchase logs each automatic Business Fund Pool allocation", async
   assert.match(purchase.description, /Business Fund Pool allocation: Bank 100/);
 });
 
+test("a confirmed opening count adds stock without recording a purchase", async () => {
+  const shop = createShop();
+  await shop.app.createItem(
+    { code: "OPEN", name: "Opening stock", buyPrice: 20, sellPrice: 30, isRecord: false },
+    { qty: 6, source: "owned", unitBuy: 20, openingCount: true, stockCountConfirmed: true },
+  );
+  assert.equal(item(shop).qty, 6);
+  assert.equal(item(shop).stockCountConfirmed, true);
+  assert.equal(shop.db.rows("finances").length, 0);
+  assert.equal(shop.db.rows("stock_moves")[0].reason, "count");
+});
+
+test("record-only footwear saves prices and sizes without tracked quantity", async () => {
+  const shop = createShop();
+  await shop.app.saveFootwear({
+    product: { code: "SOFT", name: "Soft shoe", type: "Footwear", isRecord: true },
+    rows: [{ size: 40, qty: 7, buy: 100, sell: 200 }],
+  });
+  assert.equal(item(shop).isRecord, true);
+  assert.equal(item(shop).qty, 0);
+  assert.equal(shop.db.rows("shoe_sizes")[0].qty, 0);
+  assert.equal(shop.db.rows("shoe_sizes")[0].sellPrice, 200);
+  assert.equal(shop.db.rows("finances").length, 0);
+});
+
+test("a counted footwear opening stock marks each size without a purchase", async () => {
+  const shop = createShop();
+  await shop.app.saveFootwear({
+    product: { code: "BOOT", name: "Boot", type: "Footwear", isRecord: false },
+    rows: [{ size: 40, qty: 3, buy: 100, sell: 200 }, { size: 41, qty: 2, buy: 100, sell: 200 }],
+    openingCount: true,
+  });
+  assert.equal(item(shop).qty, 5);
+  assert.ok(shop.db.rows("shoe_sizes").every((size) => size.stockCountConfirmed));
+  assert.equal(shop.db.rows("finances").length, 0);
+});
+
 test("editing an item keeps sales made while the form was open", async () => {
   const shop = await shopWithCups(10);
   await shop.app.saveCheckout([line({ qty: 4 })], cash(600));
