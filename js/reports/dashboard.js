@@ -135,10 +135,14 @@ window.openCalendarDay = (date) => {
 };
 
 /** One summary figure. Every figure on the dashboard uses this. */
-function statTile({ icon, label, value, note, tone, target }) {
+function statTile({ icon, label, value, note, tone, target, ledgerBalanced }) {
   const tag = target ? "button" : "div";
+  const ledgerStatus =
+    typeof ledgerBalanced === "boolean"
+      ? `<span class="stat-ledger-status ${ledgerBalanced ? "is-balanced" : "is-unbalanced"}" role="img" aria-label="Ledger ${ledgerBalanced ? "balanced" : "not balanced"}" title="Ledger ${ledgerBalanced ? "balanced" : "not balanced"}"><i class="fa-solid fa-${ledgerBalanced ? "circle-check" : "circle-xmark"}" aria-hidden="true"></i></span>`
+      : "";
   return `<${tag} class="stat${tone ? " is-" + tone : ""}"${target ? ` type="button" data-click="goDashNav('${target}')"` : ""}>
-    <span class="stat-label"><i class="fa-solid fa-${icon}" aria-hidden="true"></i>${escapeHtml(label)}</span>
+    <span class="stat-label"><i class="fa-solid fa-${icon}" aria-hidden="true"></i>${escapeHtml(label)}${ledgerStatus}</span>
     <span class="stat-value">${escapeHtml(value)}</span>
     ${note ? `<span class="stat-note">${escapeHtml(note)}</span>` : ""}
   </${tag}>`;
@@ -171,6 +175,7 @@ function renderMoney(ledger, elsewhere) {
         : "Estimate · not profit",
       tone: "lead",
       target: "finances",
+      ledgerBalanced: ledger.sides.difference === 0,
     }),
     statTile({
       icon: "coins",
@@ -389,6 +394,15 @@ function renderSales(allSales, sales, today, profit, profitTrendNote) {
 }
 
 function renderStock(levels, wishes) {
+  const totalItems = levels.items.length;
+  const trackedItems = levels.items.filter((item) => !item.isRecord).length;
+  const trackedPercent = totalItems
+    ? Math.round((trackedItems / totalItems) * 100)
+    : 0;
+  setHtml(
+    "dash-stock-tracking",
+    `<span title="${trackedItems} of ${totalItems} products set to Track Stock">${trackedPercent}% tracked</span>`,
+  );
   setHtml(
     "dash-stock",
     [

@@ -93,7 +93,7 @@ test("dashboard money cards show the requested current business figures in order
     stockValue: 4200,
     unknownStockCostCount: 0,
     customerReceivables: 1800,
-    sides: { has: 14000 },
+    sides: { has: 14000, difference: 0 },
     accountBalances: { cash: 50, mpesa: 25, till: 25, bank: 100 },
   }, 0);
   assert.deepEqual(tiles.slice(0, 5).map((tile) => tile.label), [
@@ -105,6 +105,7 @@ test("dashboard money cards show the requested current business figures in order
   ]);
   const worth = tiles[0];
   assert.equal(worth.value, "KES 12500");
+  assert.equal(worth.ledgerBalanced, true);
   assert.match(worth.note, /estimate/i);
   assert.match(worth.note, /not profit/i);
   assert.equal(tiles[1].value, "KES 4200");
@@ -116,6 +117,50 @@ test("dashboard money cards show the requested current business figures in order
   assert.match(html["dash-money"], /Business Worth/);
   assert.match(html["dash-accounts"], /Cash at hand/);
   assert.doesNotMatch(html["dash-money"], /Cash at hand/);
+
+  tiles.length = 0;
+  context.renderMoney({
+    currentBalance: 100,
+    netBusinessPosition: 12500,
+    stockValue: 4200,
+    unknownStockCostCount: 0,
+    customerReceivables: 1800,
+    sides: { has: 14000, difference: 25 },
+    accountBalances: { cash: 50, mpesa: 25, till: 25, bank: 100 },
+  }, 0);
+  assert.equal(tiles[0].ledgerBalanced, false);
+});
+
+test("Business Worth shows a right-aligned, accessible ledger balance status", () => {
+  const source = fs.readFileSync(path.join(root, "js", "reports", "dashboard.js"), "utf8");
+  const context = vm.createContext({ escapeHtml: (value) => String(value) });
+  vm.runInContext(extractFunction(source, "statTile"), context);
+  const balanced = context.statTile({ icon: "scale-balanced", label: "Business Worth", value: "KES 100", ledgerBalanced: true });
+  const unbalanced = context.statTile({ icon: "scale-balanced", label: "Business Worth", value: "KES 100", ledgerBalanced: false });
+  assert.match(balanced, /stat-ledger-status is-balanced" role="img" aria-label="Ledger balanced"/);
+  assert.match(balanced, /fa-circle-check/);
+  assert.match(unbalanced, /stat-ledger-status is-unbalanced" role="img" aria-label="Ledger not balanced"/);
+  assert.match(unbalanced, /fa-circle-xmark/);
+  assert.match(fs.readFileSync(path.join(root, "styles", "screens.css"), "utf8"), /\.stat-ledger-status \{ margin-inline-start: auto;/);
+});
+
+test("dashboard shows the percentage of products set to Track Stock", () => {
+  const source = fs.readFileSync(path.join(root, "js", "reports", "dashboard.js"), "utf8");
+  const html = {};
+  const context = vm.createContext({
+    fmtN: String,
+    setHtml: (id, value) => { html[id] = value; },
+    statTile: ({ label }) => label,
+  });
+  vm.runInContext(extractFunction(source, "renderStock"), context);
+  context.renderStock({ items: [{}, { isRecord: true }, {}], low: [], out: [], sizesOut: 0 }, 0);
+  assert.match(html["dash-stock-tracking"], /67% tracked/);
+  assert.match(html["dash-stock-tracking"], /2 of 3 products set to Track Stock/);
+
+  context.renderStock({ items: [{ isRecord: true }], low: [], out: [], sizesOut: 0 }, 0);
+  assert.match(html["dash-stock-tracking"], /0% tracked/);
+  context.renderStock({ items: [], low: [], out: [], sizesOut: 0 }, 0);
+  assert.match(html["dash-stock-tracking"], /0% tracked/);
 });
 
 test("dashboard recommendations are actionable and only show relevant exceptions", () => {
@@ -170,7 +215,7 @@ test("dashboard labels current money, scopes the period, groups account balances
   assert.match(html, /<summary>Account balances/);
   assert.match(html, /<summary>About these figures/);
   assert.match(html, /id="dash-alerts-section"/);
-  assert.match(html, /<h2 class="sec-label">Stock<\/h2>[\s\S]*?<h2 class="sec-label">Business day<\/h2>/);
+  assert.match(html, /<h2 class="sec-label dash-section-heading"><span>Stock<\/span><span id="dash-stock-tracking"><\/span><\/h2>[\s\S]*?<h2 class="sec-label">Business day<\/h2>/);
 });
 
 function loadLedgerModel(source) {
