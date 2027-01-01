@@ -15,6 +15,7 @@ export const DEV_SEED_STANDARD_ITEMS = [
     buy: 450,
     sell: 800,
     qty: 22,
+    brand: "Blue Ribbon",
   },
   {
     type: "Clothes",
@@ -60,7 +61,7 @@ export const DEV_SEED_STANDARD_ITEMS = [
     notes: "Durable white plastic chair for indoor or outdoor use",
     buy: 550,
     sell: 900,
-    qty: 12,
+    qty: 0,
   },
   {
     type: "Plastics",
@@ -70,6 +71,7 @@ export const DEV_SEED_STANDARD_ITEMS = [
     buy: 300,
     sell: 550,
     qty: 1,
+    minQty: 5,
   },
   {
     type: "Plastics",
@@ -144,6 +146,8 @@ export const DEV_SEED_STANDARD_ITEMS = [
     buy: 300,
     sell: 600,
     qty: 1,
+    brand: "Oraimo",
+    minQty: 4,
   },
   {
     type: "Electronics",
@@ -190,6 +194,8 @@ export const DEV_SEED_STANDARD_ITEMS = [
     buy: 280,
     sell: 350,
     qty: 25,
+    minQty: 8,
+    expiryDays: 21,
   },
   // Cosmetics
   {
@@ -209,6 +215,8 @@ export const DEV_SEED_STANDARD_ITEMS = [
     buy: 180,
     sell: 320,
     qty: 16,
+    brand: "Nivea",
+    expiryDays: -5,
   },
   {
     type: "Cosmetics",
@@ -283,8 +291,13 @@ export const DEV_SEED_STANDARD_ITEMS = [
     buy: 350,
     sell: 650,
     qty: 8,
-    variant: "Large",
     hasVariants: true,
+    variants: [
+      { size: "Small", qty: 2 },
+      { size: "Medium", qty: 0 },
+      { size: "Large", qty: 4 },
+      { size: "XL", qty: 2, buy: 380, sell: 700 },
+    ],
   },
 ];
 
@@ -511,7 +524,13 @@ export const DEV_SEED_GENERATED_ITEMS = DEV_SEED_PRODUCT_FAMILIES.flatMap(
           notes: productName + " in " + variant + " size or pack",
           buy: buyPrice,
           sell: sellPrice,
-          qty: 4 + ((familyIndex * 13 + productIndex * 7 + variantIndex * 3) % 22),
+          qty:
+            (familyIndex * 13 + productIndex * 7 + variantIndex * 3) % 17 ===
+            0
+              ? 0
+              : 4 +
+                ((familyIndex * 13 + productIndex * 7 + variantIndex * 3) %
+                  22),
         };
       }),
     ),

@@ -14,6 +14,7 @@ import { PAYMENT_METHODS } from "./payment-fields.js";
 import { refundPlan } from "./sale-amounts.js";
 import { _saleUnitPrice, receiptNumber } from "./sale-values.js";
 import { refundSalesRecord, refundableQty } from "./transactions.js";
+import { enoughMoney } from "../finance/ask-money.js";
 import { closeSaleDetailSheet } from "./sale-detail.js";
 import { startExchange } from "./cart.js";
 import { refreshSalesAfterSave } from "./sell-page.js";
@@ -120,11 +121,18 @@ const confirmRefund = once(async function () {
     const reason = reasonGiven();
     if (!reason || !(await requireCurrentOpenDay())) return;
     const method = document.getElementById("refund-method").value;
-    await planReturn(method);
+    const plan = await planReturn(method);
+    const giveBack = money(plan.amount - plan.offDebt);
+    const funding = ["cash", "mpesa", "till"].includes(method) && giveBack > 0
+      ? await enoughMoney(method, giveBack)
+      : null;
+    if (["cash", "mpesa", "till"].includes(method) && giveBack > 0 && !funding)
+      throw new Error("Refund was not saved. Check the accounts, or choose another way to give the money back");
     const { amount, offDebt } = await refundSalesRecord(chosenLines(), {
       method,
       reason,
       returnToStock: document.getElementById("refund-stock").checked,
+      poolAllocations: funding?.allocations,
     });
     closeRefund();
     closeSaleDetailSheet();

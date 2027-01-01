@@ -146,7 +146,8 @@ function receivePurchase(id) {
 async function receiveIntoStock(purchase, { paid, account }) {
   const paying = money(paid || 0);
   if (paying > purchase.total) throw new Error("That is more than the total of " + fmt(purchase.total));
-  if (paying > 0 && !(await enoughMoney(account, paying))) throw new Error("Not saved. Pay less now, or pay from another account");
+  const funding = paying > 0 ? await enoughMoney(account, paying) : null;
+  if (paying > 0 && !funding) throw new Error("Not saved. Check the accounts, or pay less now");
   const extra = await agreeToday();
   if (!extra) return toast("Not saved", "");
   const products = await loadProducts();
@@ -167,7 +168,7 @@ async function receiveIntoStock(purchase, { paid, account }) {
     const link = purchase.id.replace(/:/g, "_");
     const entry = purchaseEntry({ name: purchase.ref + " from " + purchase.supplierName }, purchase.total, pieces, "Purchase", "credit");
     if (entry) await t.add("finances", { ...entry, ...extra, fbId: "fin_" + link, purchaseId: purchase.id, party: purchase.supplierName });
-    if (paying > 0) await t.add("finances", supplierPayment(purchase, paying, account, { ...extra, fbId: "fin_first_" + link }));
+    if (paying > 0) await t.add("finances", supplierPayment(purchase, paying, account, { ...extra, fbId: "fin_first_" + link }, funding.allocations));
     await putRecord(t, { ...current, id: purchase.id, status: "received", receivedAt: new Date().toISOString(), receivedBy: stockActor() });
   });
   toast(purchase.ref + " is in stock", "ok");

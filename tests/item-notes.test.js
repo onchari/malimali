@@ -179,12 +179,12 @@ test("Staging seed is small, separate, and marked for cloud data", () => {
 });
 
 test("development seed data is release-versioned and auto-updates", () => {
-  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.4"/);
+  assert.match(appSource, /const DEV_SEED_DATA_VERSION = "1\.7"/);
   assert.equal(
     JSON.parse(
       fs.readFileSync(path.join(__dirname, "..", "version.json"), "utf8"),
     ).seedDataVersion,
-    "1.4",
+    "1.7",
   );
   assert.match(appSource, /const DEV_SEED_STATE_KEY = "dev_seed_state"/);
   assert.match(appSource, /async function _ensureDevSeedDataCurrent\(\)/);
@@ -196,6 +196,22 @@ test("development seed data is release-versioned and auto-updates", () => {
   assert.match(appSource, /const historyDays = isStagingSeed \? 6 : 365/);
   assert.match(appSource, /const businessDayHistoryDays = isStagingSeed \? 6 : 30/);
   assert.match(appSource, /Monthly stock restock/);
+});
+
+test("Development seed covers linked purchasing, customer and store workflows", () => {
+  assert.match(appSource, /async function _seedDevelopmentRecords\(\)/);
+  assert.match(appSource, /_saveSeedRecord\("supplier"/);
+  assert.match(appSource, /_saveSeedRecord\("quotation"/);
+  assert.match(appSource, /_saveSeedRecord\("held"/);
+  assert.match(appSource, /_saveSeedRecord\("purchase"/);
+  assert.match(appSource, /_saveSeedRecord\("store"/);
+  assert.match(appSource, /_saveSeedRecord\("expense_category"/);
+  assert.match(appSource, /await receiveInto\(/);
+  assert.match(appSource, /reason: "supplier_return"/);
+  assert.match(appSource, /reason: "transfer"/);
+  assert.match(appSource, /moneyEntry\(ledgerType/);
+  assert.match(appSource, /await _seedDevelopmentRecords\(\)/);
+  assert.match(appSource, /_devSeedFixture/);
 });
 
 test("development inventory covers realistic quantity and item modes", () => {
@@ -212,6 +228,12 @@ test("development inventory covers realistic quantity and item modes", () => {
       standard.some((item) => item.isRecord) &&
       standard.some((item) => item.hasVariants),
   );
+  assert.ok(generated.some((item) => item.qty === 0));
+  assert.ok(standard.some((item) => item.brand && item.minQty != null));
+  assert.ok(standard.some((item) => item.expiryDays != null));
+  const variants = standard.find((item) => item.hasVariants);
+  assert.ok(variants.variants.some((variant) => variant.qty === 0));
+  assert.match(appSource, /sizeGroup: variant\.size/);
   assert.ok(items.every((item) => !/test|fixture/i.test(item.name)));
 });
 
@@ -249,6 +271,33 @@ test("seeded sales and finance use all four business accounts", () => {
   assert.match(appSource, /account: f\.account \|\| "cash"/);
   assert.match(appSource, /Monthly stock restock paid from bank/);
   assert.match(appSource, /Monthly stock restock paid from till/);
+});
+
+test("development finance seeds three varied expenses for every seeded day", () => {
+  const context = vm.createContext({});
+  vm.runInContext(extractFunction(appSource, "_seedDailyExpenses"), context);
+  let totalExpenses = 0;
+  const categories = new Set();
+  for (let dayOffset = 0; dayOffset <= 365; dayOffset += 1) {
+    const expenses = context._seedDailyExpenses(dayOffset);
+    assert.equal(expenses.length, 3);
+    assert.ok(expenses.every((entry) => entry.amount > 0));
+    assert.equal(new Set(expenses.map((entry) => entry.category)).size, 3);
+    expenses.forEach((entry) => categories.add(entry.category));
+    totalExpenses += expenses.length;
+  }
+  assert.equal(totalExpenses, 366 * 3);
+  assert.ok(categories.size >= 5);
+  assert.ok(
+    Array.from({ length: 366 }, (_, dayOffset) =>
+      context._seedDailyExpenses(dayOffset),
+    )
+      .flat()
+      .some((entry) => entry.type === "wages"),
+  );
+  assert.match(appSource, /type: entry\.type \|\| "expense"/);
+  assert.match(appSource, /for \(const entry of _seedDailyExpenses\(dayOffset\)\)/);
+  assert.match(appSource, /expenseCategory: f\.expenseCategory/);
 });
 
 test("shoe size matching treats numeric strings and numbers as the same size", () => {

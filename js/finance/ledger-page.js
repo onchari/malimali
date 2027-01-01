@@ -121,6 +121,7 @@ function showLedgerSummary(summary) {
   setText("ledger-count-difference", summary.flow.counts);
   setText("ledger-net", summary.flow.end);
   setText("ledger-bank", summary.bank);
+  setText("ledger-business-fund-pool", summary.businessFundPool);
   setText("ledger-stock-value", summary.stock);
   setText("ledger-receivables", summary.customerReceivables);
   setText("ledger-customer-deposits", summary.customerDeposits);
@@ -129,6 +130,7 @@ function showLedgerSummary(summary) {
   setText("ledger-profit-sales", summary.profit.onSales);
   setText("ledger-profit-net", summary.profit.afterCosts);
   tone("ledger-net-kpi", summary.flow.end);
+  tone("ledger-business-fund-pool-kpi", summary.businessFundPool);
   tone("ledger-receivables-kpi", summary.customerReceivables);
   tone("ledger-net-position-kpi", summary.position ?? 0);
 }

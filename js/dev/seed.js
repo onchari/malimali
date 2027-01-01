@@ -10,14 +10,30 @@ import {
 } from "../core/config.js";
 import { DB_NAME, db } from "../db/connection.js";
 import { DB, dbAdd, dbAll, dbDelete, dbGet, dbPut } from "../db/store.js";
+import { commit, STOCK_STORES } from "../db/commit.js";
+import { businessLedgerEffects } from "../finance/ledger-model.js";
+import { moneyEntry } from "../finance/post-entry.js";
 import { toast } from "../ui/dom.js";
 import { updateHeader } from "../ui/refresh.js";
 import { clearAllPhotoCache } from "../photos/photo-store.js";
 import { allItems, setAllItems, setTypes } from "../inventory/catalog-state.js";
 import { enrichShoeItems } from "../inventory/shoe-sizes.js";
+import { runStockLedgerMigrationCutover } from "../inventory/stock-ledger-migration.js";
 import {
-  runStockLedgerMigrationCutover,
-} from "../inventory/stock-ledger-migration.js";
+  RECEIVE_STORES,
+  purchaseEntry,
+  receiveInto,
+  stockActor,
+} from "../inventory/stock-transactions.js";
+import {
+  RECORD_STORE,
+  listRecords,
+  putRecord,
+  saveRecord,
+} from "../records/store.js";
+import { customerStatement } from "../customers/accounts.js";
+import { salePayments } from "../customers/balances.js";
+import { landedLines } from "../records/purchase-model.js";
 import { loadTypes } from "../inventory/category-store.js";
 import { renderList } from "../inventory/stock-list.js";
 import {
@@ -71,8 +87,457 @@ function _seedSalePayment(saleSeq) {
   };
 }
 
+function _seedDailyExpenses(dayOffset) {
+  const expenses = [
+    {
+      type: "wages",
+      category: "Daily wages",
+      description: "Casual shop assistance",
+      amount: 350 + (dayOffset % 4) * 50,
+      account: "cash",
+    },
+    {
+      category: "Transport",
+      description: "Local supplier pickup and deliveries",
+      amount: 150 + (dayOffset % 6) * 50,
+      account: "cash",
+    },
+    {
+      category: "Packaging",
+      description: "Carrier bags and wrapping",
+      amount: 60 + ((dayOffset * 3) % 5) * 30,
+      account: "till",
+    },
+    {
+      category: "Airtime and data",
+      description: "Shop phone airtime and mobile data",
+      amount: 30 + ((dayOffset * 7) % 4) * 25,
+      account: "mpesa",
+    },
+    {
+      category: "Cleaning and water",
+      description: "Drinking water and cleaning supplies",
+      amount: 50 + ((dayOffset * 5) % 4) * 30,
+      account: "cash",
+    },
+    {
+      category: "Shop supplies",
+      description: "Receipt paper and daily stationery",
+      amount: 80 + ((dayOffset * 2) % 5) * 40,
+      account: "till",
+    },
+    {
+      category: "Staff refreshments",
+      description: "Tea and drinking water for the shop",
+      amount: 60 + ((dayOffset * 3) % 4) * 25,
+      account: "cash",
+    },
+    {
+      category: "Customer delivery",
+      description: "Local customer delivery fare",
+      amount: 100 + ((dayOffset * 4) % 6) * 40,
+      account: "mpesa",
+    },
+  ];
+  const start = dayOffset % expenses.length;
+  return [0, 2, 4].map((step) => expenses[(start + step) % expenses.length]);
+}
+
+async function _clearSeededDevelopmentRecords() {
+  for (const row of await dbAll(RECORD_STORE)) {
+    if (!String(row.id || "").startsWith("rec:")) continue;
+    if (typeof row.json !== "string") continue;
+    const record = JSON.parse(row.json);
+    if (
+      record._devSeedFixture === true ||
+      String(record.reason || "").startsWith("Development sample:")
+    )
+      await dbDelete(RECORD_STORE, row.id);
+  }
+}
+
+async function _saveSeedRecord(kind, key, values) {
+  const id = "rec:" + kind + ":dev-seed-" + key;
+  const existing = values.name
+    ? (await listRecords(kind)).find(
+        (record) =>
+          record.id !== id &&
+          String(record.name || "").trim().toLowerCase() ===
+            String(values.name).trim().toLowerCase(),
+      )
+    : null;
+  if (existing) return existing;
+  return saveRecord(kind, { ...values, _devSeedFixture: true }, id);
+}
+
+async function _seedDevelopmentRecords() {
+  const supplierSeeds = [
+    { key: "nairobi-wholesale", name: "Nairobi Wholesale", phone: "0712000101", address: "Eastleigh, Nairobi", account: "Wholesale account" },
+    { key: "city-traders", name: "City Traders", phone: "0712000102", address: "River Road, Nairobi", account: "Till 845210" },
+    { key: "market-centre", name: "Market Centre Supplies", phone: "0712000103", address: "Gikomba, Nairobi" },
+  ];
+  const suppliers = [];
+  for (const supplier of supplierSeeds)
+    suppliers.push(await _saveSeedRecord("supplier", supplier.key, supplier));
+
+  const brandSeeds = [
+    { key: "ridgeway", name: "Ridgeway", note: "Everyday household and general goods" },
+    { key: "schoolmate", name: "Schoolmate", note: "School supplies and uniforms" },
+    { key: "mwangaza", name: "Mwangaza", note: "Small electrical goods" },
+  ];
+  const brands = [];
+  for (const brand of brandSeeds)
+    brands.push(await _saveSeedRecord("brand", brand.key, brand));
+
+  for (const [index, name] of [
+    "Daily wages",
+    "Transport",
+    "Packaging",
+    "Airtime and data",
+    "Cleaning and water",
+    "Shop supplies",
+    "Staff refreshments",
+    "Customer delivery",
+    "Stock restocking",
+    "Rent",
+    "Utilities",
+  ].entries())
+    await _saveSeedRecord("expense_category", "daily-" + index, { name });
+
+  const store = await _saveSeedRecord("store", "town-counter", {
+    name: "Mandela Town Counter",
+    phone: "0712000110",
+    address: "Town market, Kenya",
+    keeper: "Brian Otieno",
+  });
+
+  const [items, sizes, sales] = await Promise.all([
+    dbAll("items"),
+    dbAll("shoe_sizes"),
+    dbAll("sales"),
+  ]);
+  const stockItems = items.filter(
+    (item) =>
+      !item.archived &&
+      !item.isRecord &&
+      !item.isShoe &&
+      String(item.name || "").startsWith("L-") &&
+      Number(item.qty) >= 16,
+  );
+  const purchaseItem = stockItems[0];
+  const transferItem = stockItems.find((item) => item.id !== purchaseItem?.id);
+  if (!purchaseItem || !transferItem)
+    throw new Error("Development seed needs at least two stocked standard items");
+
+  const brandItem = stockItems[2] || stockItems[0];
+  brandItem.brand = brands[0].name;
+  await dbPut("items", brandItem);
+
+  const productLine = (item, qty, price) => ({
+    itemFbId: item.fbId,
+    sizeFbId: null,
+    name: item.name,
+    code: item.code,
+    qty,
+    price,
+  });
+  const quoteLine = productLine(
+    stockItems[3] || purchaseItem,
+    2,
+    Number((stockItems[3] || purchaseItem).sellPrice) || 500,
+  );
+  const shoeItem = items.find(
+    (item) => item.isShoe && !item.archived && String(item.name || "").startsWith("L-"),
+  );
+  const shoeSize = shoeItem && sizes.find(
+    (size) => String(size.itemId) === String(shoeItem.id) && Number(size.qty) > 0,
+  );
+  const quotationLines = [
+    quoteLine,
+    ...(shoeItem && shoeSize
+      ? [{
+          itemFbId: shoeItem.fbId,
+          sizeFbId: shoeSize.fbId,
+          sizeText: String(shoeSize.size),
+          name: shoeItem.name + " · Size " + shoeSize.size,
+          code: shoeItem.code,
+          qty: 1,
+          price: Number(shoeSize.sellPrice || shoeItem.sellPrice) || 1200,
+        }]
+      : []),
+  ];
+  const today = new Date();
+  const dateAgo = (days) => {
+    const date = new Date(today);
+    date.setDate(date.getDate() - days);
+    return _seedLocalDateStr(date);
+  };
+  const customerNames = [
+    ["C-0001", "Amina Wanjiku"],
+    ["C-0003", "Chao Kariuki"],
+    ["C-0005", "Esther Njeri"],
+  ];
+  for (const [index, [customerId, customerName]] of customerNames.entries()) {
+    const line = index === 1 ? quoteLine : quotationLines[0];
+    await _saveSeedRecord("quotation", "quote-" + index, {
+      ref: "QT-DEV-" + String(index + 1).padStart(3, "0"),
+      date: dateAgo(index + 2),
+      validUntil: dateAgo(index === 2 ? 1 : -14),
+      status: ["open", "accepted", "expired"][index],
+      customerId,
+      customerName,
+      lines: index === 0 ? quotationLines : [line],
+      discount: index === 1 ? 100 : 0,
+      delivery: index === 2 ? 150 : 0,
+      note: ["Prices held for two weeks", "Customer collecting on Saturday", "Estimate for a nearby delivery"][index],
+    });
+  }
+  await _saveSeedRecord("held", "held-uniform-order", {
+    ref: "HOLD-DEV-001",
+    name: "School uniform order",
+    lines: quotationLines.slice(0, 1).map((line) => ({ ...line, qty: 3 })),
+    discount: 0,
+    delivery: 0,
+    total: quotationLines[0].price * 3,
+    customerId: "C-0001",
+    customerName: "Amina Wanjiku",
+  });
+
+  const countDate = dateAgo(1);
+  const staffCash = new Map(
+    ["onchari", "vanice", "trevor"].map((user) => [
+      user,
+      sales
+        .filter((sale) => sale.businessDate === countDate && sale.soldBy === user)
+        .reduce(
+          (total, sale) =>
+            total +
+            salePayments(sale)
+              .filter((part) => part.method === "cash")
+              .reduce((sum, part) => sum + part.amount, 0),
+          0,
+        ),
+    ]),
+  );
+  const countUser =
+    [...staffCash].find(([, amount]) => amount >= 50)?.[0] || "onchari";
+  const expectedCash = Math.round(staffCash.get(countUser) || 0);
+  await _saveSeedRecord("cashcount", "staff-" + countUser, {
+    user: countUser,
+    date: countDate,
+    expected: expectedCash,
+    counted: Math.max(0, expectedCash - 50),
+    note: "Development sample: small end-of-shift cash shortage",
+  });
+
+  const purchaseId = "rec:purchase:dev-seed-received";
+  const purchaseQty = 12;
+  const unitBuy = Number(purchaseItem.buyPrice) || 100;
+  const receivedPurchase = {
+    id: purchaseId,
+    ref: "PO-DEV-001",
+    supplierId: suppliers[0].id,
+    supplierName: suppliers[0].name,
+    date: dateAgo(9),
+    invoice: "NW-INV-1048",
+    lines: [productLine(purchaseItem, purchaseQty, unitBuy)],
+    discount: 0,
+    delivery: 0,
+    note: "Top-up order received in full; balance remains on supplier account",
+    status: "received",
+    receivedAt: new Date(today.getTime() - 8 * 86400000).toISOString(),
+    receivedBy: "system",
+    _devSeedFixture: true,
+  };
+  const landed = landedLines(receivedPurchase);
+  await commit(RECEIVE_STORES, async (t) => {
+    const { item, saved } = await receiveInto(
+      t,
+      purchaseItem.id,
+      landed.map((line) => ({
+        sizeId: null,
+        qty: line.qty,
+        unitBuy: line.unitCost,
+        value: line.value,
+      })),
+      purchaseId.replace(/:/g, "_"),
+    );
+    const entry = purchaseEntry(
+      item,
+      saved.reduce((total, line) => total + line.value, 0),
+      purchaseQty,
+      "Development sample purchase",
+      "credit",
+    );
+    if (!entry) throw new Error("Development sample purchase has no stock value");
+    await t.add("finances", {
+      ...entry,
+      fbId: "dev-seed-purchase-finance",
+      date: receivedPurchase.date,
+      purchaseId,
+      supplierId: suppliers[0].id,
+      party: suppliers[0].name,
+    });
+    await putRecord(t, receivedPurchase);
+  });
+
+  const orderedItem = stockItems.find(
+    (item) => item.id !== purchaseItem.id && item.id !== transferItem.id,
+  ) || transferItem;
+  await _saveSeedRecord("purchase", "dev-seed-ordered", {
+    ref: "PO-DEV-002",
+    supplierId: suppliers[1].id,
+    supplierName: suppliers[1].name,
+    date: dateAgo(1),
+    invoice: "",
+    lines: [productLine(orderedItem, 8, Number(orderedItem.buyPrice) || 100)],
+    discount: 0,
+    delivery: 250,
+    note: "Awaiting the next delivery run",
+    status: "ordered",
+  });
+
+  const returnQty = 2;
+  const returnAmount = unitBuy * returnQty;
+  const returnId = "rec:purchase_return:dev-seed-return";
+  const returnRecord = {
+    id: returnId,
+    ref: "PR-DEV-001",
+    purchaseId,
+    purchaseRef: receivedPurchase.ref,
+    supplierId: suppliers[0].id,
+    supplierName: suppliers[0].name,
+    date: dateAgo(2),
+    reason: "Two damaged cartons",
+    amount: returnAmount,
+    offDebt: returnAmount,
+    back: 0,
+    settle: "credit",
+    lines: [{ ...landed[0], qty: returnQty, value: returnAmount }],
+    _devSeedFixture: true,
+  };
+  await commit(RECEIVE_STORES, async (t) => {
+    const item = await t.get("items", purchaseItem.id);
+    const { moved } = await t.stock({
+      item,
+      delta: -returnQty,
+      reason: "supplier_return",
+      refId: returnId,
+      actor: stockActor(),
+    });
+    const effects = businessLedgerEffects("supplier_return_credit", returnAmount);
+    const difference = returnAmount - moved.value;
+    Object.assign(effects, {
+      stock: -moved.value,
+      income: Math.max(0, difference),
+      expenses: Math.max(0, -difference),
+    });
+    await t.add("finances", {
+      ...moneyEntry("supplier_return_credit", {
+        amount: returnAmount,
+        account: "unassigned",
+        description: returnRecord.ref + ": returned damaged goods",
+        date: returnRecord.date,
+      }),
+      accountingEffects: effects,
+      purchaseId,
+      supplierId: suppliers[0].id,
+      party: suppliers[0].name,
+    });
+    await putRecord(t, returnRecord);
+  });
+
+  const transferQty = 2;
+  const transferId = "rec:transfer:dev-seed-town-counter";
+  await commit([...STOCK_STORES, RECORD_STORE], async (t) => {
+    const item = await t.get("items", transferItem.id);
+    const { moved } = await t.stock({
+      item,
+      delta: -transferQty,
+      reason: "transfer",
+      refId: transferId,
+      actor: stockActor(),
+    });
+    await putRecord(t, {
+      id: transferId,
+      ref: "TR-DEV-001",
+      date: dateAgo(4),
+      from: "",
+      to: store.id,
+      note: "Small stock top-up for the nearby counter",
+      lines: [{
+        itemFbId: transferItem.fbId,
+        sizeFbId: null,
+        name: transferItem.name,
+        code: transferItem.code || "",
+        qty: transferQty,
+        unitCost: Number(transferItem.buyPrice) || 0,
+        value: moved.value,
+        _devSeedFixture: true,
+      }],
+      _devSeedFixture: true,
+    });
+  });
+
+  const financeNow = new Date();
+  const txnDate = (days) => dateAgo(days);
+  const addedTxns = [
+    {
+      customerId: "C-0005",
+      customerName: "Esther Njeri",
+      type: "deposit",
+      amount: 1500,
+      paymentMethod: "mpesa",
+      note: "Advance for school items",
+      date: txnDate(2),
+      createdAt: new Date(financeNow.getTime() - 2 * 86400000).toISOString(),
+      fbId: "dev-seed-customer-deposit",
+    },
+    {
+      customerId: "C-0001",
+      customerName: "Amina Wanjiku",
+      type: "payment",
+      amount: 300,
+      paymentMethod: "cash",
+      note: "Part payment on account",
+      date: txnDate(1),
+      createdAt: new Date(financeNow.getTime() - 86400000).toISOString(),
+      fbId: "dev-seed-customer-payment",
+    },
+  ];
+  await commit(["customer_txns", "finances"], async (t) => {
+    const currentSales = await t.all("sales");
+    const currentTxns = await t.all("customer_txns");
+    const amina = customerStatement(
+      { customerId: "C-0001" },
+      currentSales.filter((sale) => sale.customerId === "C-0001"),
+      currentTxns.filter((txn) => txn.customerId === "C-0001"),
+    );
+    if (amina.owes < 300)
+      throw new Error("Development sample customer payment exceeds Amina's balance");
+    for (const txn of addedTxns) {
+      if (currentTxns.some((entry) => entry.fbId === txn.fbId)) continue;
+      const ledgerType = txn.type === "deposit" ? "customer_deposit" : "customer_payment";
+      await t.add("customer_txns", txn);
+      await t.add(
+        "finances",
+        moneyEntry(ledgerType, {
+          amount: txn.amount,
+          account: txn.paymentMethod,
+          description: txn.note,
+          date: txn.date,
+          fbId: "dev-seed-ledger-" + txn.fbId,
+          customerId: txn.customerId,
+          party: txn.customerName,
+        }),
+      );
+    }
+  });
+}
+
 async function seedDevDatabase(options = {}) {
   const isStagingSeed = options.profile === "staging";
+  if (!isStagingSeed) await _clearSeededDevelopmentRecords();
   const preservedSales = Array.isArray(options.preservedSales)
     ? options.preservedSales
     : [];
@@ -169,22 +634,69 @@ async function seedDevDatabase(options = {}) {
 
   // ── Standard items ──────────────────────────────────────────────
   for (const s of standardSeedItems) {
+    const variants =
+      s.hasVariants && Array.isArray(s.variants) ? s.variants : null;
+    const itemQty = variants
+      ? variants.reduce((total, variant) => total + (Number(variant.qty) || 0), 0)
+      : s.qty;
     const profit = s.sell - s.buy;
     const id = await dbAdd("items", {
       type: s.type,
       code: s.code,
+      fbId: "seed_item_" + (isStagingSeed ? "staging_" : "development_") + s.code,
       name: seedNamePrefix + s.name,
       notes: s.notes || "",
       variant: s.variant || "",
+      ...(s.brand ? { brand: s.brand } : {}),
+      ...(Number.isInteger(s.minQty) ? { minQty: s.minQty } : {}),
+      ...(s.expiryDays != null
+        ? { expiryDate: _seedLocalDateStr(seedDate(-s.expiryDays)) }
+        : {}),
       buyPrice: s.buy,
       sellPrice: s.sell,
       profit,
-      qty: s.isRecord ? 0 : s.qty,
+      qty: s.isRecord ? 0 : itemQty,
       isRecord: s.isRecord === true,
       hasVariants: s.hasVariants === true,
       createdAt: now.toISOString(),
     });
-    if (s.isRecord || s.qty > 0) {
+    if (variants) {
+      for (const variant of variants) {
+        const buyPrice = variant.buy ?? s.buy;
+        const sellPrice = variant.sell ?? s.sell;
+        const variantName = seedNamePrefix + s.name + " (" + variant.size + ")";
+        await dbAdd("shoe_sizes", {
+          itemCode: s.code,
+          itemId: id,
+          fbId:
+            "seed_size_" +
+            (isStagingSeed ? "staging_" : "development_") +
+            s.code +
+            "_" +
+            variant.size,
+          size: variant.size,
+          sizeGroup: variant.size,
+          qty: variant.qty,
+          buyPrice,
+          sellPrice,
+          profit: sellPrice - buyPrice,
+          codeSize: s.code + "_" + variant.size,
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        });
+        if (variant.qty > 0) {
+          soldItems.push({
+            id,
+            code: s.code,
+            name: variantName,
+            type: s.type,
+            buyPrice,
+            sellPrice,
+            size: variant.size,
+          });
+        }
+      }
+    } else if (s.isRecord || s.qty > 0) {
       soldItems.push({
         id,
         code: s.code,
@@ -202,6 +714,7 @@ async function seedDevDatabase(options = {}) {
     const totalQty = s.sizes.reduce((t, sz) => t + sz.qty, 0);
     const pid = await dbAdd("items", {
       code: s.code,
+      fbId: "seed_item_" + (isStagingSeed ? "staging_" : "development_") + s.code,
       name: seedNamePrefix + s.name,
       type: "Footwear",
       category: "Footwear",
@@ -217,6 +730,12 @@ async function seedDevDatabase(options = {}) {
       await dbAdd("shoe_sizes", {
         itemCode: s.code,
         itemId: pid,
+        fbId:
+          "seed_size_" +
+          (isStagingSeed ? "staging_" : "development_") +
+          s.code +
+          "_" +
+          sz.size,
         size: sz.size,
         qty: sz.qty,
         buyPrice: s.buy,
@@ -289,10 +808,26 @@ async function seedDevDatabase(options = {}) {
       const saleTime = new Date(d);
       saleTime.setHours(9 + (i % 9), (i * 17) % 60, 0, 0);
       const payment = _seedSalePayment(saleSeq);
+      const customer = Math.floor(i / 2) % 6 === 0
+        ? [
+            ["C-0001", "Amina Wanjiku"],
+            ["C-0002", "Brian Otieno"],
+            ["C-0003", "Chao Kariuki"],
+            ["C-0004", "Deka Muli"],
+            ["C-0005", "Esther Njeri"],
+            ["C-0006", "Farah Hassan"],
+          ][Math.floor(i / 12) % 6]
+        : null;
 
       const sale = {
         itemId: pick.id,
         itemCode: pick.code,
+        fbId: "dev-seed-sale-" + businessDate + "-" + i,
+        receiptId:
+          "dev-seed-receipt-" +
+          businessDate +
+          "-" +
+          Math.floor(i / 2),
         itemName: pick.name,
         itemType: pick.type,
         itemSize: pick.size || "",
@@ -308,6 +843,10 @@ async function seedDevDatabase(options = {}) {
         soldBy: ["onchari", "vanice", "trevor"][saleSeq % 3],
         businessDate,
         date: saleTime.toISOString(),
+        ...(customer && {
+          customerId: customer[0],
+          customerName: customer[1],
+        }),
       };
       await dbAdd("sales", sale);
       const dayStats = salesByBusinessDate.get(businessDate) || {
@@ -768,6 +1307,7 @@ async function seedDevDatabase(options = {}) {
         {
           type: "expense",
           amount: bankRestock,
+          expenseCategory: "Stock restocking",
           description: "Monthly stock restock paid from bank",
           account: "bank",
           day: 12,
@@ -775,13 +1315,15 @@ async function seedDevDatabase(options = {}) {
         {
           type: "expense",
           amount: stockRestock - bankRestock,
+          expenseCategory: "Stock restocking",
           description: "Monthly stock restock paid from till",
           account: "till",
           day: 12,
         },
         {
-          type: "expense",
+          type: "rent",
           amount: 12000,
+          expenseCategory: "Rent",
           description: "Shop rent",
           account: "bank",
           day: 1,
@@ -789,6 +1331,7 @@ async function seedDevDatabase(options = {}) {
         {
           type: "expense",
           amount: 2000 + (monthOffset % 4) * 250,
+          expenseCategory: "Utilities",
           description: "Electricity and water",
           account: "mpesa",
           day: 20,
@@ -825,6 +1368,19 @@ async function seedDevDatabase(options = {}) {
         }
       }
     }
+    for (let dayOffset = historyDays; dayOffset >= 0; dayOffset--) {
+      const date = _seedLocalDateStr(seedDate(dayOffset));
+      for (const entry of _seedDailyExpenses(dayOffset)) {
+        financeSeed.push({
+          type: entry.type || "expense",
+          amount: entry.amount,
+          description: entry.description,
+          expenseCategory: entry.category,
+          account: entry.account,
+          date,
+        });
+      }
+    }
   }
   for (const f of financeSeed) {
     const d = f.date
@@ -841,6 +1397,7 @@ async function seedDevDatabase(options = {}) {
       amount: f.amount,
       description: f.description,
       category: cat,
+      ...(f.expenseCategory ? { expenseCategory: f.expenseCategory } : {}),
       account: f.account || "cash",
       date: f.date || _seedLocalDateStr(d),
       createdAt: d.toISOString(),
@@ -1060,6 +1617,7 @@ export async function _ensureDevSeedDataCurrent() {
   }
 
   await runStockLedgerMigrationCutover();
+  await _seedDevelopmentRecords();
   await dbPut("sync_meta", {
     key: DEV_SEED_STATE_KEY,
     releaseId,
@@ -1156,6 +1714,7 @@ async function rebuildDevDatabaseWithSeed() {
       });
     }
     await runStockLedgerMigrationCutover();
+    await _seedDevelopmentRecords();
     await loadActiveDay();
     await dbPut("sync_meta", {
       key: DEV_SEED_STATE_KEY,

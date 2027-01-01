@@ -6,7 +6,7 @@ import { dbAll } from "../db/store.js";
 import { toast } from "../ui/dom.js";
 import { worthReader } from "../inventory/stock-worth.js";
 import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_CARD_INFO } from "./ledger-config.js";
-import { twoSides } from "./ledger-model.js";
+import { businessLedgerAccountEffect, twoSides } from "./ledger-model.js";
 import { isFirstMoney, loadBooks } from "./books.js";
 import { businessLedgerDateParts, businessLedgerFilters } from "./ledger-summary.js";
 
@@ -81,6 +81,7 @@ function businessLedgerCardEntryRows(
     moneyOut: (entry) => (inside(entry) && entry.source !== "count" && !entry.exchange ? Math.max(0, -entry.poolEffect) : 0),
     countDifference: (entry) => (inside(entry) && entry.source === "count" && !isFirstMoney(entry) ? entry.poolEffect : 0),
     availableFunds: (entry) => entry.poolEffect,
+    businessFundPool: (entry) => entry.poolEffect + businessLedgerAccountEffect(entry, "bank"),
     netPosition: (entry) => {
       const sides = twoSides({ ...entry.accountingEffects, goods: 0 });
       return sides.has - sides.owes;
@@ -92,7 +93,7 @@ function businessLedgerCardEntryRows(
     .map((entry) => ({
       date: entry.moneyDate || "",
       label: entry.label || "Business transaction",
-      description: [entry.cashFlowType, entry.description, BUSINESS_LEDGER_ACCOUNTS[entry.account] && entry.cashEffect ? BUSINESS_LEDGER_ACCOUNTS[entry.account] : ""].filter((text, i, all) => text && text !== entry.label && all.indexOf(text) === i).join(" · "),
+      description: [entry.cashFlowType, entry.description, !entry.accountAllocations && BUSINESS_LEDGER_ACCOUNTS[entry.account] && entry.cashEffect ? BUSINESS_LEDGER_ACCOUNTS[entry.account] : ""].filter((text, i, all) => text && text !== entry.label && all.indexOf(text) === i).join(" · "),
       amount: money(amountOf(entry) || 0),
     }))
     .filter((row) => row.amount);

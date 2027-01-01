@@ -86,6 +86,7 @@ export const BUSINESS_LEDGER_STOCK_OUT_TYPES = new Set([
 ]);
 
 export const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till"]);
+export const BUSINESS_FUND_DRAW_ORDER = Object.freeze(["bank", "mpesa", "till", "cash"]);
 
 /** Money that is running costs, for profit after costs. */
 export const EXPENSE_TYPES = ["expense", "wages", "rent", "damages", "loan_interest"];
@@ -115,6 +116,11 @@ export const BUSINESS_LEDGER_CARD_INFO = Object.freeze({
     title: "Available funds",
     calculation: "Money at the start + Money In − Money Out ± short or over",
     description: "Cash, M-Pesa and Till together. Bank money is shown separately. This is not profit.",
+  },
+  businessFundPool: {
+    title: "Business Fund Pool",
+    calculation: "Cash + M-Pesa + Till + Bank",
+    description: "One combined view of the money in the four business accounts. It is not extra money: every outflow is still recorded against the account or accounts that paid it.",
   },
   trackedStock: {
     title: "Stock cost",

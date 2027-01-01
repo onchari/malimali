@@ -116,8 +116,9 @@ const SOLUTIONS = {
       title: "Give back " + fmt(amount),
       note: "",
       async save(account) {
-        if (!(await enoughMoney(account, amount))) throw new Error("Not saved. Choose another account");
-        await saveCustomerMoney(customerId, { type: "deposit_refund", amount: Number(amount), paymentMethod: account, note: "Paid too much" });
+        const funding = await enoughMoney(account, amount);
+        if (!funding) throw new Error("Not saved. Check the accounts, or choose another account");
+        await saveCustomerMoney(customerId, { type: "deposit_refund", amount: Number(amount), paymentMethod: account, allocations: funding.allocations, note: "Paid too much" });
         await markChecked(key);
         await done("Saved");
       },

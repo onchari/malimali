@@ -522,7 +522,7 @@ export function refundableQty(sale, allSales) {
  * each refund is recorded today, as a negative sale, so past days never change.
  * What the customer still owes for them is taken off first.
  */
-async function returnGoods(t, lines, { method, reason = "", returnToStock = true, exchange = 0 }) {
+async function returnGoods(t, lines, { method, reason = "", returnToStock = true, exchange = 0, poolAllocations }) {
   const allSales = await t.all("sales");
   const wanted = [];
   for (const { saleId, qty } of lines) {
@@ -539,10 +539,32 @@ async function returnGoods(t, lines, { method, reason = "", returnToStock = true
   if (["credit", "customer_deposit"].includes(method) && !customerId) throw new Error("This sale has no customer, so choose another way to give the money back");
   const owes = customerId ? customerStatement({ customerId }, allSales, await t.all("customer_txns")).owes : 0;
   const plan = refundPlan(wanted, allSales, { method, owes, exchange });
+  const remainingAllocations = (poolAllocations || []).map((part) => ({ ...part }));
+  const takeAllocations = (amount) => {
+    let left = money(amount);
+    const parts = [];
+    for (const allocation of remainingAllocations) {
+      const share = money(Math.min(left, allocation.amount));
+      if (share > 0) parts.push({ method: allocation.account, amount: -share });
+      allocation.amount = money(allocation.amount - share);
+      left = money(left - share);
+      if (!left) break;
+    }
+    while (remainingAllocations.length && remainingAllocations[0].amount <= 0) remainingAllocations.shift();
+    if (left) throw new Error("Business Fund Pool allocations do not match the refund");
+    return parts;
+  };
   const receiptId = "r_" + _syncUuid();
   const refunds = [];
-  for (const { sale, qty, amount, payments } of plan.lines) {
+  for (const { sale, qty, amount, payments: plannedPayments } of plan.lines) {
     if (!(amount > 0)) throw new Error("Everything paid for " + itemLabel(sale) + " was already given back");
+    const payments = poolAllocations?.length
+      ? plannedPayments.flatMap((part) =>
+          part.method === method && !part.exchange
+            ? takeAllocations(-part.amount)
+            : [part],
+        )
+      : plannedPayments;
     // Piece by piece, returns bring back exactly what the sale took out.
     const all = savedCost(sale);
     const done = refundedSoFar(sale, [...allSales, ...refunds]).qty;
@@ -576,7 +598,8 @@ async function returnGoods(t, lines, { method, reason = "", returnToStock = true
       businessDate: todayDateStr(),
       date: new Date().toISOString(),
     };
-    if (payments.length > 1 || payments[0].exchange) refund.paymentBreakdown = payments;
+    if (poolAllocations?.length || payments.length > 1 || payments[0].exchange)
+      refund.paymentBreakdown = payments;
     refund.fbId = stableSaleFbId(refund);
     await t.add("sales", refund);
     if (returnToStock && item && !sale.isRecord)
@@ -594,6 +617,8 @@ async function returnGoods(t, lines, { method, reason = "", returnToStock = true
       });
     refunds.push(refund);
   }
+  if (remainingAllocations.some((part) => part.amount > 0))
+    throw new Error("Business Fund Pool allocations do not match the refund");
   return { ...plan, refunds };
 }
 

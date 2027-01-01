@@ -24,7 +24,7 @@ import {
 } from "./ledger-model.js";
 import { agreeDate, agreeToday, enoughMoney } from "./ask-money.js";
 import { loadBooks } from "./books.js";
-import { moneyEntry } from "./post-entry.js";
+import { moneyEntry, withAccountAllocations } from "./post-entry.js";
 import { ledgerTypeOf } from "./ledger-data.js";
 import { renderBusinessLedger } from "./ledger-page.js";
 import { updateBusinessLedgerForm } from "./ledger-form.js";
@@ -35,6 +35,14 @@ import { supplierAdvance } from "../records/purchase-model.js";
 import { currentUser } from "../auth/session.js";
 
 const LEDGER_STORES = ["items", "shoe_sizes", "stock_moves", "finances"];
+
+async function ledgerFunding(effects, type, from, amount, interest) {
+  if (effects.cash >= 0 && type !== "account_transfer") return { required: false };
+  const result = await enoughMoney(from, amount, {
+    pool: !interest && type !== "account_transfer",
+  });
+  return { required: true, result };
+}
 
 /**
  * Save a ledger entry together with the stock it moves, if any. What the pieces
@@ -250,7 +258,8 @@ async function _saveBusinessLedgerEntry() {
       );
   }
   const from = type === "account_transfer" ? normalizeBusinessLedgerAccount(document.getElementById("ledger-transfer-from")?.value) : account;
-  if ((effects.cash < 0 || type === "account_transfer") && !(await enoughMoney(from, amount))) return;
+  const funding = await ledgerFunding(effects, type, from, amount, interest);
+  if (funding.required && !funding.result) return;
   const agreed = await agreeDate(date, { moves: !!effects.cash || type === "account_transfer" });
   if (!agreed) return;
   const entry = {
@@ -268,6 +277,8 @@ async function _saveBusinessLedgerEntry() {
     createdAt: new Date().toISOString(),
     createdBy: currentUser ? currentUser.username : "system",
   };
+  if (funding.required && effects.cash < 0 && !interest)
+    withAccountAllocations(entry, funding.result.allocations);
   if (type === "account_transfer") {
     entry.fromAccount = normalizeBusinessLedgerAccount(
       document.getElementById("ledger-transfer-from")?.value,
@@ -463,6 +474,9 @@ async function _reverseBusinessLedgerEntry(id) {
       ...(original.supplierId && { supplierId: original.supplierId }),
       account: original.account || "cash",
       paymentMethod: original.paymentMethod || original.account || "cash",
+      ...(original.accountAllocations && {
+        accountAllocations: original.accountAllocations,
+      }),
       party: original.party || "",
       reference: original.reference || "",
       adjustmentDirection: original.adjustmentDirection || "in",
