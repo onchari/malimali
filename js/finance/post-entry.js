@@ -1,9 +1,9 @@
 // Builds money records for screens other than the ledger form, with the same
 // accounting rules.
 
-import { money, todayDateStr } from "../core/format.js";
+import { fmtN, money, todayDateStr } from "../core/format.js";
 import { currentUser } from "../auth/session.js";
-import { BUSINESS_LEDGER_LABELS } from "./ledger-config.js";
+import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_LABELS } from "./ledger-config.js";
 import { businessLedgerEffects } from "./ledger-model.js";
 
 /** One ledger entry, ready for t.add("finances", entry). */
@@ -34,3 +34,18 @@ export const MONEY_ACCOUNTS = [
   ["till", "Till"],
   ["bank", "Bank"],
 ];
+
+/** Keep a pooled payment as one ledger row while preserving each account's share. */
+export function withAccountAllocations(entry, allocations) {
+  if (!Array.isArray(allocations) || !allocations.length) return entry;
+  const parts = allocations
+    .filter((part) => Number(part.amount) > 0)
+    .map((part) => ({ account: part.account, amount: money(part.amount) }));
+  const total = money(parts.reduce((sum, part) => sum + part.amount, 0));
+  if (total !== money(entry.amount)) throw new Error("Business Fund Pool allocations do not match the payment");
+  entry.accountAllocations = parts;
+  entry.paymentMethod = "Business Fund Pool";
+  const breakdown = parts.map((part) => `${BUSINESS_LEDGER_ACCOUNTS[part.account] || part.account} ${fmtN(part.amount)}`).join(", ");
+  entry.description += " (Business Fund Pool allocation: " + breakdown + ")";
+  return entry;
+}

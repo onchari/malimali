@@ -4,7 +4,13 @@ import { requirePermission } from "../auth/access.js";
 import { closeShoeSizeActions } from "../inventory/shoe-restock.js";
 import { closeSheet } from "../inventory/item-detail.js";
 import { readableStockQty } from "../inventory/stock-ledger.js";
-import { addToCart, cartQty, cartQtyLike } from "./cart.js";
+import {
+  addToCart,
+  cartQty,
+  cartQtyLike,
+  openCart,
+  openOffStockItemForm,
+} from "./cart.js";
 import {
   checkPayments,
   mpesaCodeIsNew,
@@ -56,6 +62,11 @@ function _showQuickSellPage() {
 }
 
 export function openQuickSell(item, typedName, sizeRec = null, availableQty = null) {
+  if (!item) {
+    openCart(true);
+    openOffStockItemForm(typedName || "");
+    return;
+  }
   const page = document.getElementById("quick-sell-page");
   const salesView = document.getElementById("sales-main-view");
   if (!page || !salesView) return;
@@ -379,7 +390,7 @@ const submitQuickSell = once(() =>
     const details = readPaymentDetails("quick-sell-details");
     const customer = await readCustomer("quick-sell-customer", [method]);
     await checkPayments(payments, customer);
-    if (!(await mpesaCodeIsNew(details.mpesaCode))) return;
+    if (!(await mpesaCodeIsNew(details.mpesaCode, "", details))) return;
     const approval = await approveSale([line], [line], { customer, payments });
     if (!approval) return;
     if (approval.by) details.approval = approval;

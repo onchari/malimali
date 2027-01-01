@@ -2,7 +2,7 @@
 
 import { requirePermission } from "../auth/access.js";
 import { once } from "../ui/once.js";
-import { commit } from "../db/commit.js";
+import { commitWithBusinessFunds } from "./fund-pool.js";
 import { fmt, fmtN, todayDateStr, money } from "../core/format.js";
 import { _syncUuid } from "../db/sync-clock.js";
 import { dbAll, dbGet } from "../db/store.js";
@@ -22,9 +22,9 @@ import {
   normalizeBusinessLedgerAccount,
   savedEffects,
 } from "./ledger-model.js";
-import { agreeDate, agreeToday, enoughMoney } from "./ask-money.js";
+import { agreeDate, agreeToday, enoughMoney, takeBusinessFundAllocations } from "./ask-money.js";
 import { loadBooks } from "./books.js";
-import { moneyEntry } from "./post-entry.js";
+import { moneyEntry, withAccountAllocations } from "./post-entry.js";
 import { ledgerTypeOf } from "./ledger-data.js";
 import { renderBusinessLedger } from "./ledger-page.js";
 import { updateBusinessLedgerForm } from "./ledger-form.js";
@@ -36,12 +36,20 @@ import { currentUser } from "../auth/session.js";
 
 const LEDGER_STORES = ["items", "shoe_sizes", "stock_moves", "finances"];
 
+async function ledgerFunding(effects, type, from, amount, interest) {
+  if (effects.cash >= 0 && type !== "account_transfer") return { required: false };
+  const result = await enoughMoney(from, amount, {
+    pool: !interest && type !== "account_transfer",
+  });
+  return { required: true, result };
+}
+
 /**
  * Save a ledger entry together with the stock it moves, if any. What the pieces
  * really cost is only known while saving, so the entry gets its stock side here.
  */
-async function persistBusinessLedgerEntry(entry, stockMutations = [], also = []) {
-  return commit(LEDGER_STORES, async (t) => {
+async function persistBusinessLedgerEntry(entry, stockMutations = [], also = [], funding) {
+  return commitWithBusinessFunds(LEDGER_STORES, funding, async (t) => {
     let stock = 0;
     for (const mutation of stockMutations) {
       const item = await t.get("items", Number(mutation.itemId));
@@ -52,6 +60,19 @@ async function persistBusinessLedgerEntry(entry, stockMutations = [], also = [])
     }
     if (stockMutations.length) entry = withStockValue(entry, stock);
     entry.fbId ||= "fin_ledger_" + _syncUuid();
+    let remainingAllocations = funding?.allocations || [];
+    if (funding && funding.pool !== false && entry.accountingEffects?.cash < 0 && entry.amount > 0) {
+      const split = takeBusinessFundAllocations(remainingAllocations, entry.amount);
+      entry = withAccountAllocations(entry, split.allocations);
+      remainingAllocations = split.remaining;
+    }
+    for (const other of also) {
+      if (funding && funding.pool !== false && other.accountingEffects?.cash < 0) {
+        const split = takeBusinessFundAllocations(remainingAllocations, other.amount);
+        Object.assign(other, withAccountAllocations(other, split.allocations));
+        remainingAllocations = split.remaining;
+      }
+    }
     for (const other of also) await t.add("finances", other);
     return t.add("finances", entry);
   });
@@ -250,7 +271,8 @@ async function _saveBusinessLedgerEntry() {
       );
   }
   const from = type === "account_transfer" ? normalizeBusinessLedgerAccount(document.getElementById("ledger-transfer-from")?.value) : account;
-  if ((effects.cash < 0 || type === "account_transfer") && !(await enoughMoney(from, amount))) return;
+  const funding = await ledgerFunding(effects, type, from, amount, interest);
+  if (funding.required && !funding.result) return;
   const agreed = await agreeDate(date, { moves: !!effects.cash || type === "account_transfer" });
   if (!agreed) return;
   const entry = {
@@ -302,8 +324,11 @@ async function _saveBusinessLedgerEntry() {
     entry.accountingEffects = businessLedgerEffects(type, entry.amount);
   }
   try {
-    if (interest && !entry.amount) await commit(LEDGER_STORES, (t) => t.add("finances", also[0]));
-    else await persistBusinessLedgerEntry(entry, stockMutation ? [stockMutation] : [], also);
+    if (interest && !entry.amount)
+      await commitWithBusinessFunds(LEDGER_STORES, funding.result, (t) =>
+        t.add("finances", funding.result.pool === false ? also[0] : withAccountAllocations(also[0], funding.result.allocations)),
+      );
+    else await persistBusinessLedgerEntry(entry, stockMutation ? [stockMutation] : [], also, funding.result);
   } catch (error) {
     console.error("[saveBusinessLedgerEntry]", error);
     toast("Could not save ledger entry: " + error.message, "err");
@@ -463,6 +488,9 @@ async function _reverseBusinessLedgerEntry(id) {
       ...(original.supplierId && { supplierId: original.supplierId }),
       account: original.account || "cash",
       paymentMethod: original.paymentMethod || original.account || "cash",
+      ...(original.accountAllocations && {
+        accountAllocations: original.accountAllocations,
+      }),
       party: original.party || "",
       reference: original.reference || "",
       adjustmentDirection: original.adjustmentDirection || "in",

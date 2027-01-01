@@ -30,12 +30,12 @@ test("a discount is shared over the lines and adds up to the cent", () => {
   }
 });
 
-test("delivery is its own line and keeps the discount out of it", () => {
+test("checkout ignores removed cart delivery charges and keeps the discount on products", () => {
   const { checkoutLines } = load("sales/cart-lines.js");
   const lines = checkoutLines([{ qty: 1, price: 500 }], { discount: 50, delivery: 150 });
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 1);
   assert.equal(lines[0].price, 450);
-  assert.deepEqual([lines[1].name, lines[1].price, lines[1].service, lines[1].itemId], ["Delivery", 150, true, null]);
+  assert.equal(lines.some((line) => line.name === "Delivery"), false);
 });
 
 test("a purchase shares its discount and delivery over the products", () => {

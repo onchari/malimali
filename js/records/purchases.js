@@ -3,6 +3,7 @@
 import { askYesNo } from "../ui/ask.js";
 import { escapeHtml, fmt, fmtN, money, todayDateStr, jsArg } from "../core/format.js";
 import { commit } from "../db/commit.js";
+import { commitWithBusinessFunds } from "../finance/fund-pool.js";
 import { toast } from "../ui/dom.js";
 import { once } from "../ui/once.js";
 import { refreshUI } from "../ui/refresh.js";
@@ -146,7 +147,8 @@ function receivePurchase(id) {
 async function receiveIntoStock(purchase, { paid, account }) {
   const paying = money(paid || 0);
   if (paying > purchase.total) throw new Error("That is more than the total of " + fmt(purchase.total));
-  if (paying > 0 && !(await enoughMoney(account, paying))) throw new Error("Not saved. Pay less now, or pay from another account");
+  const funding = paying > 0 ? await enoughMoney(account, paying) : null;
+  if (paying > 0 && !funding) throw new Error("Not saved. Check the accounts, or pay less now");
   const extra = await agreeToday();
   if (!extra) return toast("Not saved", "");
   const products = await loadProducts();
@@ -155,7 +157,7 @@ async function receiveIntoStock(purchase, { paid, account }) {
     if (!product) throw new Error(line.name + " is not in the stock list any more. Restore it, or remove it from this order");
     return { ...line, product };
   });
-  await commit(PURCHASE_STORES, async (t) => {
+  await commitWithBusinessFunds(PURCHASE_STORES, funding, async (t) => {
     const row = await t.get(RECORD_STORE, purchase.id);
     const current = row && JSON.parse(row.json);
     if (current?.status !== "ordered") throw new Error("This purchase was already received");
@@ -167,7 +169,7 @@ async function receiveIntoStock(purchase, { paid, account }) {
     const link = purchase.id.replace(/:/g, "_");
     const entry = purchaseEntry({ name: purchase.ref + " from " + purchase.supplierName }, purchase.total, pieces, "Purchase", "credit");
     if (entry) await t.add("finances", { ...entry, ...extra, fbId: "fin_" + link, purchaseId: purchase.id, party: purchase.supplierName });
-    if (paying > 0) await t.add("finances", supplierPayment(purchase, paying, account, { ...extra, fbId: "fin_first_" + link }));
+    if (paying > 0) await t.add("finances", supplierPayment(purchase, paying, account, { ...extra, fbId: "fin_first_" + link }, funding.allocations));
     await putRecord(t, { ...current, id: purchase.id, status: "received", receivedAt: new Date().toISOString(), receivedBy: stockActor() });
   });
   toast(purchase.ref + " is in stock", "ok");

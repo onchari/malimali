@@ -135,6 +135,19 @@ export function businessLedgerPoolEffect(entry) {
   const account = normalizeBusinessLedgerAccount(
     entry.account || entry.paymentMethod || "cash",
   );
+  if (Array.isArray(entry.accountAllocations))
+    return money(
+      entry.accountAllocations.reduce(
+        (sum, part) =>
+          sum +
+          (BUSINESS_MONEY_POOL_ACCOUNTS.has(
+            normalizeBusinessLedgerAccount(part.account),
+          )
+            ? Math.sign(Number(entry.cashEffect) || 0) * (Number(part.amount) || 0)
+            : 0),
+        0,
+      ),
+    );
   return BUSINESS_MONEY_POOL_ACCOUNTS.has(account)
     ? Number(entry.cashEffect || 0)
     : 0;
@@ -150,6 +163,18 @@ export function businessLedgerAccountEffect(entry, account) {
     return (toAccount === targetAccount ? amount : 0) -
       (fromAccount === targetAccount ? amount : 0);
   }
+  if (Array.isArray(entry.accountAllocations))
+    return money(
+      Math.sign(Number(entry.cashEffect) || 0) *
+        entry.accountAllocations.reduce(
+          (sum, part) =>
+            sum +
+            (normalizeBusinessLedgerAccount(part.account) === targetAccount
+              ? Number(part.amount) || 0
+              : 0),
+          0,
+        ),
+    );
   return normalizeBusinessLedgerAccount(
     entry.account || entry.paymentMethod || "cash",
   ) === targetAccount

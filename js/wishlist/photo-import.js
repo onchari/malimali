@@ -7,6 +7,7 @@ import {
   receiveStock,
 } from "../inventory/stock-transactions.js";
 import { agreeToImport } from "../inventory/stock-questions.js";
+import { takeBusinessFundAllocations } from "../finance/ask-money.js";
 import { escapeHtml, money, sanitiseCode } from "../core/format.js";
 import { toast } from "../ui/dom.js";
 import { updateHeader } from "../ui/refresh.js";
@@ -340,6 +341,21 @@ async function _importPhotoItems() {
   const cost = money(valid.reduce((sum, row) => sum + (Number(row.qty) || 0) * (Number(row.buyPrice) || 0), 0));
   const agreed = await agreeToImport(source, cost);
   if (!agreed) return;
+  const shared = { ...agreed };
+  const hasFunding = !!shared.funding;
+  let remainingAllocations = shared.funding?.allocations || [];
+  const fundingFor = (amount) => {
+    if (!hasFunding) return undefined;
+    const split = takeBusinessFundAllocations(remainingAllocations, amount);
+    remainingAllocations = split.remaining;
+    return {
+      ...shared.funding,
+      amount,
+      allocations: split.allocations,
+      shortfall: split.shortfall,
+      maxShortfall: split.shortfall,
+    };
+  };
   _piShowStep("importing");
 
   let imported = 0;
@@ -348,6 +364,8 @@ async function _importPhotoItems() {
 
   for (let ii = 0; ii < valid.length; ii++) {
     const row = valid[ii];
+    const rowCost = money((Number(row.qty) || 0) * (Number(row.buyPrice) || 0));
+    const funding = fundingFor(rowCost);
 
     // Update progress UI
     const pct = Math.round(((ii + 1) / valid.length) * 100);
@@ -379,7 +397,8 @@ async function _importPhotoItems() {
             itemId: existing.id,
             lines: [{ qty: qty, unitBuy: buy || undefined, sell: sell || undefined }],
             source: source,
-            ...agreed,
+            ...shared,
+            funding,
             label: "Photo import restock",
           });
           await markWishlistStockedForItem(result.item, qty);
@@ -405,7 +424,7 @@ async function _importPhotoItems() {
             createdAt: now,
             updatedAt: now,
           },
-          { qty: qty, source: source, ...agreed, label: "Photo import" },
+          { qty: qty, source: source, ...shared, funding, label: "Photo import" },
         );
         await markWishlistStockedForItem(newItem, qty);
         imported++;

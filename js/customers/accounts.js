@@ -3,6 +3,7 @@
 import { fmt, money, phoneNumber, todayDateStr } from "../core/format.js";
 import { dbAll } from "../db/store.js";
 import { commit } from "../db/commit.js";
+import { commitWithBusinessFunds } from "../finance/fund-pool.js";
 import { _syncUuid } from "../db/sync-clock.js";
 import { currentUser } from "../auth/session.js";
 import { allBalances, customerBalance, txnAmount, txnKey } from "./balances.js";
@@ -59,27 +60,41 @@ const LIMITS = { payment: ["owes"], write_off: ["owes"], deposit_refund: ["depos
  * type: payment | deposit | deposit_refund | write_off | deposit_used
  * The limit is checked while saving, so two taps or two tabs cannot both use it.
  */
-export async function saveCustomerMoney(customerId, { type, amount, paymentMethod, note = "", ...extra }) {
+export async function saveCustomerMoney(customerId, { type, amount, paymentMethod, note = "", funding, ...extra }) {
   const value = money(amount);
   if (!(value > 0)) throw new Error("Enter an amount greater than zero");
-  return commit(["customer_txns", "customers", "sales"], async (t) => {
+  return commitWithBusinessFunds(["customer_txns", "customers", "sales"], funding, async (t) => {
     const customer = (await t.all("customers")).find((entry) => entry.customerId === customerId);
     if (!customer) throw new Error("Customer not found");
     const now = customerStatement({ customerId }, await t.all("sales"), await t.all("customer_txns"));
     for (const side of LIMITS[type] || [])
       if (value > now[side]) throw new Error(LIMIT_TEXT[side] + fmt(now[side]));
-    return t.add("customer_txns", {
-      customerId,
-      customerName: customer.name,
-      type,
-      amount: value,
-      paymentMethod: type === "deposit_used" || type === "write_off" ? "" : paymentMethod,
-      note,
-      date: todayDateStr(),
-      createdAt: new Date().toISOString(),
-      createdBy: currentUser ? currentUser.username : "system",
-      ...extra,
-    });
+    const allocations = funding?.allocations;
+    const parts = type === "deposit_refund" && allocations?.length
+      ? allocations
+      : [{ amount: value, account: paymentMethod }];
+    const ids = [];
+    for (const part of parts) {
+      const partAmount = money(part.amount);
+      if (!(partAmount > 0)) continue;
+      ids.push(await t.add("customer_txns", {
+        customerId,
+        customerName: customer.name,
+        type,
+        amount: partAmount,
+        paymentMethod: type === "deposit_used" || type === "write_off" ? "" : (part.account || paymentMethod),
+        note: allocations?.length
+          ? `${note}${note ? " · " : ""}Business Fund Pool: ${part.account} ${partAmount}`
+          : note,
+        date: todayDateStr(),
+        createdAt: new Date().toISOString(),
+        createdBy: currentUser ? currentUser.username : "system",
+        ...extra,
+      }));
+    }
+    if (money(parts.reduce((sum, part) => sum + Number(part.amount || 0), 0)) !== value)
+      throw new Error("Business Fund Pool allocations do not match the refund");
+    return ids.length === 1 ? ids[0] : ids;
   });
 }
 

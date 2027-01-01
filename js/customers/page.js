@@ -98,10 +98,11 @@ const saveCustomerEntry = once(async function () {
   const paymentMethod = document.getElementById("customer-account").value;
   const note = document.getElementById("customer-note").value.trim();
   await change(async (id) => {
-    if (type === "deposit_refund" && !(await enoughMoney(paymentMethod, amount))) return false;
+    const funding = type === "deposit_refund" ? await enoughMoney(paymentMethod, amount) : null;
+    if (type === "deposit_refund" && !funding) return false;
     const extra = await agreeToday();
     if (!extra) return false;
-    await saveCustomerMoney(id, { type, amount, paymentMethod, note, ...extra });
+    await saveCustomerMoney(id, { type, amount, paymentMethod, note, funding, ...extra });
   });
 });
 

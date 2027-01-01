@@ -2,7 +2,7 @@
 // every balance already include them.
 
 import { escapeHtml, todayDateStr } from "../core/format.js";
-import { commit } from "../db/commit.js";
+import { commitWithBusinessFunds } from "../finance/fund-pool.js";
 import { dbAll } from "../db/store.js";
 import { toast } from "../ui/dom.js";
 import { refreshUI } from "../ui/refresh.js";
@@ -12,7 +12,7 @@ import { requirePermission } from "../auth/access.js";
 import { BUSINESS_LEDGER_ACCOUNTS, BUSINESS_LEDGER_LABELS, EXPENSE_TYPES } from "../finance/ledger-config.js";
 import { isLedgerEntryReversed } from "../finance/ledger-model.js";
 import { agreeDate, enoughMoney } from "../finance/ask-money.js";
-import { MONEY_ACCOUNTS, moneyEntry } from "../finance/post-entry.js";
+import { MONEY_ACCOUNTS, moneyEntry, withAccountAllocations } from "../finance/post-entry.js";
 import { listRecords } from "./store.js";
 import { statusBadge } from "./purchases.js";
 import { showModule } from "./pages.js";
@@ -40,7 +40,7 @@ export async function renderExpenses(box) {
       { key: "kind", label: "Category", value: (row) => row.kind, html: (row) => `<strong>${escapeHtml(row.kind)}</strong>` },
       { key: "description", label: "What for", value: (row) => row.description },
       { key: "reference", label: "Reference", value: (row) => row.reference },
-      { key: "account", label: "Paid from", value: (row) => BUSINESS_LEDGER_ACCOUNTS[row.account] || row.account },
+      { key: "account", label: "Paid from", value: (row) => row.accountAllocations?.map((part) => `${BUSINESS_LEDGER_ACCOUNTS[part.account] || part.account} ${part.amount}`).join(", ") || BUSINESS_LEDGER_ACCOUNTS[row.account] || row.account },
       { key: "status", label: "Status", value: (row) => (row.reversed ? "Reversed" : "Paid"), html: (row) => statusBadge(row.reversed ? "Reversed" : "Paid", row.reversed ? "" : "success") },
       { key: "amount", label: "Amount", type: "money", total: true, value: (row) => row.counted },
       { key: "by", label: "By", value: (row) => row.createdBy },
@@ -65,13 +65,17 @@ export async function addExpense() {
     ],
     async save({ category, amount, date, account, description, reference }) {
       if (!(amount > 0)) throw new Error("Enter an amount greater than zero");
-      if (!(await enoughMoney(account, amount))) throw new Error("Not saved. Check the account, or pay from another one");
+      const funding = await enoughMoney(account, amount);
+      if (!funding) throw new Error("Not saved. Check the accounts, or choose another account");
       const agreed = await agreeDate(date);
       if (!agreed) return toast("Expense not saved", "");
       const own = category.startsWith("c:");
       const entry = moneyEntry(own || !category ? "expense" : category, { amount, account, description, reference, ...agreed });
       if (own) entry.expenseCategory = category.slice(2);
-      await commit(["finances"], (t) => t.add("finances", entry));
+      await commitWithBusinessFunds(["finances"], funding, (t) => {
+        withAccountAllocations(entry, funding.allocations);
+        return t.add("finances", entry);
+      });
       toast("Expense saved", "ok");
       await refreshUI({ list: false });
       await showModule();

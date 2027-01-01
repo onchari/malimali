@@ -266,7 +266,7 @@ const saveSaleEdit = once(async function () {
         .map((part) => [part.method, part.amount]),
     );
     await checkPayments(payments, customer, used);
-    if (!(await mpesaCodeIsNew(details.mpesaCode, sale.receiptId || sale.fbId))) return;
+    if (!(await mpesaCodeIsNew(details.mpesaCode, sale.receiptId || sale.fbId, details))) return;
     await editSaleRecord(id, {
       qty,
       price,

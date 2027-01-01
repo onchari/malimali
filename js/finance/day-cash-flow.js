@@ -3,6 +3,7 @@
 import { money } from "../core/format.js";
 import { dbAll, dbDelete, dbPut } from "../db/store.js";
 import {
+  businessLedgerPoolEffect,
   businessLedgerEffects,
   normalizeBusinessLedgerAccount,
 } from "./ledger-model.js";
@@ -67,7 +68,7 @@ export function businessLedgerCashMovementsForDay(entries, today) {
         const toAccount = normalizeBusinessLedgerAccount(entry.toAccount);
         return countedAccounts.has(fromAccount) || countedAccounts.has(toAccount);
       }
-      return countedAccounts.has(entry.account) && Number(entry.cashEffect || 0) !== 0;
+      return businessLedgerPoolEffect(entry) !== 0;
     })
     .map((entry) => {
       const isTransfer = entry.ledgerType === "account_transfer";
@@ -82,7 +83,7 @@ export function businessLedgerCashMovementsForDay(entries, today) {
           (countedAccounts.has(fromAccount) ? amount : 0);
         return { entry, movement, amount };
       }
-      const movement = Number(entry.cashEffect || 0);
+      const movement = businessLedgerPoolEffect(entry);
       return { entry, movement, amount: Math.abs(movement) };
     });
 }

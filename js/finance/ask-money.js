@@ -11,8 +11,9 @@ import { getRecord } from "../records/store.js";
 import { askManager } from "../sales/approval.js";
 import { tableDate } from "../ui/data-table.js";
 import { showFormSheet } from "../ui/form-sheet.js";
-import { accountHolds } from "./books.js";
-import { BUSINESS_LEDGER_ACCOUNTS } from "./ledger-config.js";
+import { accountHolds, loadBooks } from "./books.js";
+import { BUSINESS_FUND_DRAW_ORDER, BUSINESS_LEDGER_ACCOUNTS } from "./ledger-config.js";
+import { allocateBusinessFundPool } from "./fund-pool.js";
 
 export const MONEY_LIMITS_ID = "rec:limits:money";
 const DEFAULTS = { shortage: 200, askDays: 7, managerDays: 31 };
@@ -109,10 +110,75 @@ export async function agreeDate(date, { moves = true } = {}) {
   });
 }
 
-/** True when the account holds enough by the records, or the person pays anyway. */
-export async function enoughMoney(account, amount) {
-  if (!BUSINESS_LEDGER_ACCOUNTS[account]) return true;
-  const holds = await accountHolds(account);
-  if (money(amount) <= holds) return true;
-  return await askYesNo(`The records show ${fmt(holds)} in ${BUSINESS_LEDGER_ACCOUNTS[account]}, but this takes ${fmt(amount)}. Check the account first.\n\nSave it anyway?`);
+/** Take one import row's share from an already approved pool allocation. */
+export function takeBusinessFundAllocations(allocations, amount) {
+  let left = money(amount);
+  const remaining = (allocations || []).map((part) => ({ ...part }));
+  const taken = [];
+  for (const part of remaining) {
+    const share = money(Math.min(left, part.amount));
+    const shortfallShare = money(Math.min(share, Number(part.shortfall) || 0));
+    if (share > 0)
+      taken.push({
+        account: part.account,
+        amount: share,
+        ...(shortfallShare > 0 && { shortfall: shortfallShare }),
+      });
+    part.amount = money(part.amount - share);
+    if ("shortfall" in part)
+      part.shortfall = money((Number(part.shortfall) || 0) - shortfallShare);
+    left = money(left - share);
+    if (!left) break;
+  }
+  while (remaining.length && remaining[0].amount <= 0) remaining.shift();
+  if (left) throw new Error("Business Fund Pool allocations do not match the import");
+  return {
+    allocations: taken,
+    remaining,
+    shortfall: money(taken.reduce((sum, part) => sum + (part.shortfall || 0), 0)),
+  };
+}
+
+/**
+ * Every outflow draws from the Business Fund Pool in priority order. The
+ * selected account is used only for a confirmed shortfall.
+ */
+export async function enoughMoney(account, amount, { pool = true } = {}) {
+  const value = money(amount);
+  if (!BUSINESS_LEDGER_ACCOUNTS[account])
+    return { account, amount: value, pool: false, allocations: [{ account, amount: value }], poolBalance: null, shortfall: 0, maxShortfall: 0 };
+
+  const books = await loadBooks();
+  const balances = books.accountBalances;
+  if (!pool) {
+    if (value <= Math.max(0, money(Number(balances[account]) || 0)))
+      return { account, amount: value, pool: false, allocations: [{ account, amount: value }], poolBalance: null, shortfall: 0, maxShortfall: 0 };
+    const holds = await accountHolds(account);
+    const agreed = await askYesNo(
+      `The records show ${fmt(holds)} in ${BUSINESS_LEDGER_ACCOUNTS[account]}, but this takes ${fmt(value)}. Check the account first.\n\nSave it anyway?`,
+    );
+    return agreed
+      ? { account, amount: value, pool: false, allocations: [{ account, amount: value }], poolBalance: null, shortfall: money(value - holds), maxShortfall: money(value - holds) }
+      : null;
+  }
+
+  const poolBalance = money(
+    BUSINESS_FUND_DRAW_ORDER.reduce(
+      (total, name) => total + (Number(balances[name]) || 0),
+      0,
+    ),
+  );
+  const { allocations, shortfall } = allocateBusinessFundPool(value, balances);
+  if (!shortfall) return { account, amount: value, pool: true, allocations, poolBalance, shortfall: 0, maxShortfall: 0 };
+
+  const agreed = await askYesNo(
+    `The Business Fund Pool has ${fmt(poolBalance)} across Bank, M-Pesa, Till and Cash, but this takes ${fmt(value)}. The pool would be short by ${fmt(shortfall)}. Check the accounts first.\n\nSave it anyway?`,
+  );
+  if (!agreed) return null;
+  const fallback = allocations.find((part) => part.account === account);
+  if (fallback) {
+    fallback.amount = money(fallback.amount + shortfall);
+    fallback.shortfall = shortfall;
+  } else allocations.push({ account, amount: shortfall, shortfall });
+  return { account, amount: value, pool: true, allocations, poolBalance, shortfall, maxShortfall: shortfall };
 }

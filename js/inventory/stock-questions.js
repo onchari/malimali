@@ -12,14 +12,18 @@ import { salesWithoutCost, useCostForSales } from "../sales/transactions.js";
 
 /**
  * Before stock is received: who is owed, whether the account holds enough, and
- * a closed day. Null when it should not be saved, otherwise { supplier, extra }.
+ * a closed day. Null when it should not be saved.
  */
 export async function agreeToReceive(source, cost) {
   const supplier = await supplierFor(source);
   if (supplier === null) return null;
-  if (!["credit", "owned"].includes(source) && cost > 0 && !(await enoughMoney(source, cost))) return null;
+  const funding =
+    !["credit", "owned"].includes(source) && cost > 0
+      ? await enoughMoney(source, cost)
+      : null;
+  if (!["credit", "owned"].includes(source) && cost > 0 && !funding) return null;
   const extra = await agreeToday();
-  return extra && { supplier, extra };
+  return extra && { supplier, extra, funding };
 }
 
 /** The same for many items at once: stock on credit becomes one purchase together. */

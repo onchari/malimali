@@ -1,31 +1,22 @@
 // The sales cart: several items sold together with one payment and receipt.
 
 import { askYesNo } from "../ui/ask.js";
-import { escapeHtml, fmt, money } from "../core/format.js";
+import { amountText, escapeHtml, money } from "../core/format.js";
 import { db } from "../db/connection.js";
-import { dbDelete, dbGet, dbPut } from "../db/store.js";
+import { dbAll, dbDelete, dbGet, dbPut } from "../db/store.js";
 import { readableStockQty } from "../inventory/stock-ledger.js";
 import { toast } from "../ui/dom.js";
 import { once } from "../ui/once.js";
 import { showPage } from "../ui/navigation.js";
 import { saveCheckout } from "./transactions.js";
-import {
-  PAYMENT_METHODS,
-  checkPayments,
-  mpesaCodeIsNew,
-  readCustomer,
-  readPaymentDetails,
-  resetPaymentBoxes,
-  showCustomerFields,
-  showPaymentDetails,
-} from "./payment-fields.js";
 import { openSellModal } from "./sell-modal.js";
-import { openReceipt } from "./receipt.js";
+import { openReceipt, printReceipt, shareReceipt, emailReceipt } from "./receipt.js";
 import { _normaliseSellName } from "./sale-values.js";
-import { afterSaleSaved, refreshSalesAfterSave } from "./sell-page.js";
+import { afterSaleSaved, clearSalesSearch, refreshSalesAfterSave } from "./sell-page.js";
 import { requireCurrentOpenDay } from "../day/business-day.js";
 import { approvalOf, approvePrice, approveSale } from "./approval.js";
-import { askText, showFormSheet } from "../ui/form-sheet.js";
+import { loadCustomers } from "../customers/accounts.js";
+import { askText } from "../ui/form-sheet.js";
 import { requirePermission } from "../auth/access.js";
 import { currentUser } from "../auth/session.js";
 import { checkoutLines, lineDiscount, linesForCart, portableLines } from "./cart-lines.js";
@@ -37,12 +28,13 @@ import { taxInside, businessDetails } from "../settings/business.js";
 const OLD_DRAFT_ID = "current"; // Up to version 2.1.0, one cart for everyone.
 const draftId = () => "user:" + currentUser.username;
 let cart = [];
-let cartExtras = {}; // discount, delivery, the quotation it came from, goods being exchanged
+let cartExtras = {}; // discount, the quotation it came from, goods being exchanged
 
 const cartSubtotal = () => money(cart.reduce((sum, line) => sum + money(line.qty * line.price) - lineDiscount(line), 0));
 const cartGross = () => money(cart.reduce((sum, line) => sum + money(line.qty * line.price), 0));
+const buyCost = (...values) => values.map(Number).find((value) => Number.isFinite(value) && value > 0) || null;
 export const cartTotal = () =>
-  money(cartSubtotal() - (cartExtras.discount || 0) + (cartExtras.delivery || 0));
+  money(cartSubtotal() - (cartExtras.discount || 0));
 
 /** Still to pay after returned goods. Below zero, the shop gives this back. */
 const cartDue = () => money(cartTotal() - (cartExtras.exchange?.amount || 0));
@@ -111,6 +103,7 @@ window.restoreSalesCartDraft = async function () {
   }
   cart = Array.isArray(draft?.lines) ? draft.lines : [];
   cartExtras = ((cart.length || draft?.extras?.exchange) && draft.extras) || {};
+  delete cartExtras.delivery;
   renderCartBar();
 };
 
@@ -142,13 +135,13 @@ export function renderCartBar() {
   for (const bar of document.querySelectorAll("[data-cart-bar]")) {
     bar.hidden = !cart.length && !cartExtras.exchange;
     const pieces = cart.reduce((sum, line) => sum + line.qty, 0);
-    bar.textContent = !cart.length && cartExtras.exchange ? "Exchange: " + fmt(cartExtras.exchange.amount) + " to use" : "Cart: " + pieces + (pieces === 1 ? " piece" : " pieces") + " - " + fmt(cartTotal());
+    bar.textContent = !cart.length && cartExtras.exchange ? "Exchange: " + amountText(cartExtras.exchange.amount) + " to use" : "Cart: " + pieces + (pieces === 1 ? " piece" : " pieces") + " - " + amountText(cartTotal());
   }
   renderCart(); // Also shown beside the products on wide screens.
 }
 
-function openCart() {
-  if (!cart.length && !cartExtras.exchange) return toast("The cart is empty", "");
+export function openCart(allowEmpty = false) {
+  if (!allowEmpty && !cart.length && !cartExtras.exchange) return toast("The cart is empty", "");
   showPage("sell");
   document.getElementById("sales-main-view").hidden = true;
   document.getElementById("quick-sell-page").hidden = true;
@@ -160,6 +153,91 @@ function openCart() {
 }
 window.openCart = openCart;
 window.selectAll = (input) => input.select();
+
+export function openOffStockItemForm(name = "") {
+  const form = document.getElementById("cart-offstock-entry");
+  if (!form) return;
+  document.getElementById("cart-offstock-name").value = name;
+  document.getElementById("cart-offstock-buy").value = "";
+  document.getElementById("cart-offstock-buy-unknown").checked = false;
+  document.getElementById("cart-offstock-buy").disabled = false;
+  document.getElementById("cart-offstock-sell").value = "";
+  const error = document.getElementById("cart-offstock-error");
+  error.textContent = "";
+  error.hidden = true;
+  form.open = true;
+  setTimeout(() => document.getElementById("cart-offstock-name")?.focus(), 0);
+}
+window.toggleOffStockCost = (isUnknown) => {
+  document.getElementById("cart-offstock-buy").disabled = !!isUnknown;
+};
+
+const addOffStockItemToCart = once(async function () {
+  if (!requirePermission("sell")) return;
+  const form = document.getElementById("cart-offstock-entry");
+  const error = document.getElementById("cart-offstock-error");
+  const showError = (message) => {
+    error.textContent = message;
+    error.hidden = false;
+  };
+  error.hidden = true;
+  try {
+    const name = document.getElementById("cart-offstock-name").value.trim().replace(/\s+/g, " ");
+    const sellValue = document.getElementById("cart-offstock-sell").value.trim();
+    const buyValue = document.getElementById("cart-offstock-buy").value.trim();
+    const buyUnknown = document.getElementById("cart-offstock-buy-unknown").checked;
+    const price = Number(sellValue);
+    const buyPrice = buyUnknown || !buyValue ? null : Number(buyValue);
+    if (!name) return showError("Enter an item name.");
+    if (!(price > 0) || !Number.isFinite(price) || price > 99999999)
+      return showError("Enter a sell price greater than zero.");
+    if (!buyUnknown && !(buyPrice > 0))
+      return showError('Enter the buy price, or select "Buy price is unknown".');
+    if (buyPrice != null && !Number.isFinite(buyPrice))
+      return showError("Enter a valid buy price.");
+    const duplicate = (await dbAll("items")).find(
+      (item) => !item.archived && _normaliseSellName(item.name) === _normaliseSellName(name),
+    );
+    if (duplicate)
+      return showError("This item is already in inventory. Search for it and add it from there.");
+    const line = {
+      itemId: null,
+      sizeId: null,
+      sizeText: "",
+      name,
+      code: "",
+      type: "",
+      qty: 1,
+      price: money(price),
+      listPrice: money(price),
+      buyPrice: buyPrice == null ? null : money(buyPrice),
+      addToInventory: false,
+      isRecord: true,
+      okPrice: money(price),
+    };
+    const approved = await approvePrice({
+      name: line.name,
+      qty: line.qty,
+      price: line.price,
+      buyPrice: line.buyPrice,
+    });
+    if (!approved) return;
+    Object.assign(line, approvalOf(approved, line.qty));
+    await addToCart(line);
+    form.open = false;
+    document.getElementById("cart-offstock-name").value = "";
+    document.getElementById("cart-offstock-buy").value = "";
+    document.getElementById("cart-offstock-sell").value = "";
+    document.getElementById("cart-offstock-buy-unknown").checked = false;
+    document.getElementById("cart-offstock-buy").disabled = false;
+    toast(line.name + " added to the cart", "ok");
+  } catch (caught) {
+    console.error("[addOffStockItemToCart]", caught);
+    showError(caught.message || "Could not add the item to the cart.");
+    toast(caught.message || "Could not add the item to the cart.", "err");
+  }
+});
+window.addOffStockItemToCart = addOffStockItemToCart;
 
 export function closeCart() {
   document.getElementById("sales-cart-page").hidden = true;
@@ -174,53 +252,46 @@ function renderCart() {
     ? cart
         .map(
           (line, index) => `<li class="cart-line">
-        <div class="cart-line-main">
-          <strong>${escapeHtml(line.name)}${line.sizeText ? " · Size " + escapeHtml(line.sizeText) : ""}</strong>
-          <span>${fmt(line.price)} each</span>
+        <div class="cart-line-top">
+          <div class="cart-line-main">
+            <strong>${escapeHtml(line.name)}${line.sizeText ? " · Size " + escapeHtml(line.sizeText) : ""}</strong>
+          </div>
+          <span class="cart-line-buy">Buy-Sell: ${line.buyPrice == null ? "unknown" : amountText(line.buyPrice)} / ${amountText(line.price)}</span>
+          <button type="button" class="icon-btn cart-line-remove" data-click="removeFromCart(${index})" aria-label="Remove ${escapeHtml(line.name)}"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+        </div>
+        <div class="cart-line-bottom">
+          <div class="stepper"><button type="button" data-click="changeCartQty(${index}, -1)" aria-label="One less ${escapeHtml(line.name)}"><i class="fa-solid fa-minus" aria-hidden="true"></i></button><input type="number" min="1" step="1" inputmode="numeric" value="${line.qty}" data-change="setCartQty(${index}, this.value)" data-focus="selectAll(this)" aria-label="Quantity of ${escapeHtml(line.name)}" /><button type="button" data-click="changeCartQty(${index}, 1)" aria-label="One more ${escapeHtml(line.name)}"><i class="fa-solid fa-plus" aria-hidden="true"></i></button></div>
+          <label class="cart-line-price"><input type="number" min="0.01" step="0.01" inputmode="decimal" value="${money(line.price) === money(line.listPrice) ? "" : line.price}" placeholder="Sell Price" data-change="setCartPrice(${index}, this.value)" aria-label="Sell price for ${escapeHtml(line.name)}" title="Optional sell price; blank uses the system price" /></label>
+        </div>
           ${
             line.newPrice
-              ? `<div class="cart-price-change" role="alert"><span>The price is now ${fmt(line.newPrice)}</span><button type="button" class="btn btn-tonal" data-click="chooseCartPrice(${index}, true)">Use ${fmt(line.newPrice)}</button><button type="button" class="btn" data-click="chooseCartPrice(${index}, false)">Keep ${fmt(line.price)}</button></div>`
+              ? `<div class="cart-price-change" role="alert"><span>The price is now ${amountText(line.newPrice)}</span><button type="button" class="btn btn-tonal" data-click="chooseCartPrice(${index}, true)">Use ${amountText(line.newPrice)}</button><button type="button" class="btn" data-click="chooseCartPrice(${index}, false)">Keep ${amountText(line.price)}</button></div>`
               : ""
           }
-        </div>
-        <div class="stepper"><button type="button" data-click="changeCartQty(${index}, -1)" aria-label="One less ${escapeHtml(line.name)}"><i class="fa-solid fa-minus" aria-hidden="true"></i></button><input type="number" min="1" step="1" inputmode="numeric" value="${line.qty}" data-change="setCartQty(${index}, this.value)" data-focus="selectAll(this)" aria-label="Quantity of ${escapeHtml(line.name)}" /><button type="button" data-click="changeCartQty(${index}, 1)" aria-label="One more ${escapeHtml(line.name)}"><i class="fa-solid fa-plus" aria-hidden="true"></i></button></div>
-        <button type="button" class="cart-line-off" data-click="discountCartLine(${index})">${lineDiscount(line) ? "Discount " + (line.offPercent ? line.offPercent + "%, " : "") + fmt(lineDiscount(line)) : "Add discount"}</button>
-        <strong class="cart-line-total">${fmt(money(line.qty * line.price - lineDiscount(line)))}</strong>
-        <button type="button" class="icon-btn cart-line-remove" data-click="removeFromCart(${index})" aria-label="Remove ${escapeHtml(line.name)}"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
       </li>`,
         )
         .join("")
     : '<li class="empty-state"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i><strong>The cart is empty</strong><span>Tap a product to add it.</span></li>';
   document.getElementById("sales-cart-form").hidden = !cart.length;
   const due = cartDue();
-  document.getElementById("sales-cart-total").textContent = fmt(Math.abs(due));
+  document.getElementById("sales-cart-total").textContent = amountText(Math.abs(due));
   document.getElementById("sales-cart-total-label").textContent = due < 0 ? "Give back" : cartExtras.exchange ? "To pay" : "Total";
   const { exchange } = cartExtras;
   const banner = document.getElementById("sales-cart-exchange");
   banner.hidden = !exchange;
   banner.innerHTML = exchange
-    ? `<span><strong>Exchange</strong><small>Returned: ${escapeHtml(exchange.what)}. ${fmt(exchange.amount)} to use.${cart.length ? "" : " Add what the customer takes instead."}</small></span><button type="button" class="btn" data-click="cancelExchange()">Cancel</button>`
+    ? `<span><strong>Exchange</strong><small>Returned: ${escapeHtml(exchange.what)}. ${amountText(exchange.amount)} to use.${cart.length ? "" : " Add what the customer takes instead."}</small></span><button type="button" class="btn" data-click="cancelExchange()">Cancel</button>`
     : "";
-  for (const [id, value] of [["sales-cart-discount", cartExtras.discountPercent || cartExtras.discount], ["sales-cart-delivery", cartExtras.delivery]]) {
-    const input = document.getElementById(id);
-    if (document.activeElement !== input) input.value = value || "";
-  }
-  const unit = document.getElementById("sales-cart-discount-unit");
-  unit.options[0].text = businessDetails().currency;
-  // Never left on percent for the next sale.
-  if (!cart.length) unit.value = "amount";
-  if (cartExtras.discount) unit.value = cartExtras.discountPercent ? "percent" : "amount";
   const off = money(cartGross() - cartSubtotal() + (cartExtras.discount || 0));
   const tax = taxInside(cartTotal());
   document.getElementById("sales-cart-sums").innerHTML = [
-    ["Products", off || cartExtras.delivery || exchange ? cartGross() : 0],
+    ["Products", off || exchange ? cartGross() : 0],
     ["Discount", -off],
-    ["Delivery", cartExtras.delivery || 0],
     ["Returned goods", -(exchange?.amount || 0)],
     ["Includes " + businessDetails().taxName, tax],
   ]
     .filter(([, value]) => value)
-    .map(([label, value]) => `<div><span>${escapeHtml(label)}</span><span>${fmt(value)}</span></div>`)
+    .map(([label, value]) => `<div><span>${escapeHtml(label)}</span><span>${amountText(value)}</span></div>`)
     .join("");
 }
 
@@ -254,13 +325,13 @@ window.addProductToCart = once(async function (itemId, sizeId = null) {
     qty: 1,
     price: money(price),
     listPrice: price,
-    buyPrice: null,
+    buyPrice: buyCost(size?.buyPrice, item.buyPrice, item.buy),
     addToInventory: false,
     isRecord: !!item.isRecord,
   };
   if ((await freeStock(line)) < 1) return toast("No more of " + line.name + " in stock", "err");
   if (!cart.some((other) => sameProduct(other, line) && other.price === line.price)) {
-    const buyPrice = size?.buyPrice ?? item.buyPrice ?? item.buy;
+    const buyPrice = buyCost(size?.buyPrice, item.buyPrice, item.buy);
     const approved = await approvePrice({ name: line.name, qty: 1, price: line.price, buyPrice, minPrice: size?.sellPriceMin ?? item.sellPriceMin });
     if (!approved) return;
     Object.assign(line, approvalOf(approved, 1));
@@ -299,49 +370,42 @@ async function setCartQty(index, value) {
 }
 window.setCartQty = setCartQty;
 
-function discountCartLine(index) {
+/** Set the actual per-item sale price, keeping the listed price for comparison. */
+async function setCartPrice(index, value) {
   const line = cart[index];
   if (!line) return;
-  const gross = money(line.qty * line.price);
-  showFormSheet({
-    title: "Discount on " + line.name,
-    note: "On all " + line.qty + ", worth " + fmt(gross) + ". Leave empty for none.",
-    fields: [
-      { name: "unit", label: "Discount in", type: "select", options: [["amount", businessDetails().currency], ["percent", "Percent (%)"]], value: line.offPercent ? "percent" : "amount" },
-      { name: "value", label: "How much", type: "money", value: line.offPercent || line.offAmount || "" },
-    ],
-    async save({ unit, value }) {
-      const off = unit === "percent" ? money((gross * value) / 100) : money(value || 0);
-      if (off >= gross) throw new Error("The discount must be less than " + fmt(gross));
-      delete line.offPercent;
-      delete line.offAmount;
-      if (value) line[unit === "percent" ? "offPercent" : "offAmount"] = Number(value);
-      settleDiscounts();
-      await saveDraft();
-      renderCartBar();
-      updateCartPayment();
-    },
-  });
-}
-window.discountCartLine = discountCartLine;
-
-async function changeCartExtra(field, value) {
-  let amount = money(value || 0);
-  if (field === "discount") {
-    const percent = document.getElementById("sales-cart-discount-unit").value === "percent" && Number(value);
-    delete cartExtras.discountPercent;
-    if (percent) amount = money((cartSubtotal() * percent) / 100);
-    if (percent > 0 && percent < 100) cartExtras.discountPercent = percent;
+  const text = String(value).trim();
+  const price = text ? Number(text) : Number(line.listPrice || line.price);
+  if (!Number.isFinite(price) || price <= 0) {
+    toast("Enter an actual sale price greater than zero", "err");
+    renderCart();
+    return;
   }
-  if (!(amount >= 0) || (field === "discount" && amount && amount >= cartSubtotal())) {
-    toast(field === "discount" ? "The discount must be less than the total" : "Enter 0 or more", "err");
-    cartExtras[field] = 0;
-  } else cartExtras[field] = amount;
+  const actualPrice = money(price);
+  const item = line.itemId == null ? null : await dbGet("items", line.itemId);
+  const size = line.sizeId == null ? null : await dbGet("shoe_sizes", line.sizeId);
+  const approved = await approvePrice({
+    name: line.name,
+    qty: line.qty,
+    price: actualPrice,
+    buyPrice: buyCost(size?.buyPrice, item?.buyPrice, item?.buy, line.buyPrice),
+    minPrice: size?.sellPriceMin ?? item?.sellPriceMin,
+  });
+  if (!approved) {
+    renderCart();
+    return;
+  }
+  line.price = actualPrice;
+  line.okPrice = actualPrice;
+  delete line.approvedBy;
+  delete line.approvedQty;
+  Object.assign(line, approvalOf(approved, line.qty));
+  settleDiscounts();
   await saveDraft();
   renderCartBar();
   updateCartPayment();
 }
-window.changeCartExtra = changeCartExtra;
+window.setCartPrice = setCartPrice;
 
 /** Notice prices that changed after a product went into the cart. */
 async function findNewPrices() {
@@ -379,14 +443,13 @@ export async function startExchange(exchange) {
   if (cartExtras.exchange && !(await askYesNo("Another exchange is not finished. Replace it?"))) return false;
   cartExtras.exchange = exchange;
   await saveDraft();
-  resetPaymentBoxes("sales-cart-customer", "sales-cart-details");
   renderCartBar();
   if (cart.length) openCart();
   else {
     showPage("sell");
     closeCart();
   }
-  toast(fmt(exchange.amount) + " to use. Add what the customer takes instead", "ok");
+  toast(amountText(exchange.amount) + " to use. Add what the customer takes instead", "ok");
   return true;
 }
 
@@ -402,7 +465,6 @@ window.cancelExchange = async function () {
 async function emptyCart() {
   cart = [];
   cartExtras = {};
-  resetPaymentBoxes("sales-cart-customer", "sales-cart-details");
   await saveDraft();
   renderCartBar();
 }
@@ -418,7 +480,8 @@ export async function fillCart(record, extras = {}) {
     ...(record.discountPercent && { discountPercent: record.discountPercent }),
     customerId: record.customerId || "",
     ...(record.id?.startsWith("rec:held:") && { heldId: record.id }),
-    discount: record.discount || 0, delivery: record.delivery || 0, ...extras };
+    discount: record.discount || 0, ...extras };
+  delete cartExtras.delivery;
   settleDiscounts();
   await saveDraft();
   renderCartBar();
@@ -439,7 +502,6 @@ const holdCart = once(async function () {
       lines: await portableLines(cart),
       discount: cartExtras.discount || 0,
       ...(cartExtras.discountPercent && { discountPercent: cartExtras.discountPercent }),
-      delivery: cartExtras.delivery || 0,
       total: cartTotal(),
     });
     await emptyCart();
@@ -459,7 +521,6 @@ const quoteCart = once(async function () {
       // A quotation has one discount, for all its products.
       lines: (await portableLines(cart)).map(({ offPercent, offAmount, ...line }) => ({ ...line, name: line.name + (line.sizeText ? " · Size " + line.sizeText : "") })),
       discount: money(cartGross() - cartSubtotal() + (cartExtras.discount || 0)),
-      delivery: cartExtras.delivery || 0,
     };
     await openModule("new-quotation", "draft");
   } catch (error) {
@@ -489,45 +550,24 @@ window.removeFromCart = removeFromCart;
 
 function cartPayments() {
   const total = cartDue();
-  if (total <= 0) return []; // The returned goods cover it.
-  const method = document.getElementById("sales-cart-payment").value;
-  if (!document.getElementById("sales-cart-split").checked) return [{ method, amount: total }];
-  const second = document.getElementById("sales-cart-payment-2").value;
-  const amount = money(document.getElementById("sales-cart-amount-2").value || 0);
-  if (second === method) throw new Error("Choose two different payment methods");
-  if (!(amount > 0) || amount >= total)
-    throw new Error("The second payment must be more than 0 and less than " + fmt(total));
-  return [
-    { method, amount: money(total - amount) },
-    { method: second, amount },
-  ];
+  return total > 0 ? [{ method: "cash", amount: total }] : [];
+}
+
+async function cartCustomer() {
+  const customerId = cartExtras.exchange?.customerId || cartExtras.customerId;
+  if (!customerId) return null;
+  return (await loadCustomers()).find((customer) => customer.customerId === customerId) || null;
 }
 
 function updateCartPayment() {
-  const first = document.getElementById("sales-cart-payment");
-  const second = document.getElementById("sales-cart-payment-2");
-  const options = Object.entries(PAYMENT_METHODS)
-    .map(([value, text]) => `<option value="${value}">${text}</option>`)
-    .join("");
-  if (!first.options.length) first.innerHTML = options;
-  if (!second.options.length) second.innerHTML = options;
   const due = cartDue();
-  document.getElementById("sales-cart-payment-label").textContent = due < 0 ? "Give the difference back by" : "Payment method";
-  document.getElementById("sales-cart-split-box").hidden = due <= 0;
-  const split = due > 0 && document.getElementById("sales-cart-split").checked;
-  document.getElementById("sales-cart-split-fields").hidden = !split;
-  const amount = Number(document.getElementById("sales-cart-amount-2").value || 0);
-  document.getElementById("sales-cart-split-hint").textContent = split
-    ? PAYMENT_METHODS[first.value] + " pays the other " + fmt(Math.max(0, due - amount))
-    : "";
-  document.getElementById("sales-cart-complete").textContent = due < 0 ? "Complete exchange" : "Complete sale · " + fmt(due) + (split ? "" : " · " + PAYMENT_METHODS[first.value]);
-  const parts = due <= 0 ? [] : split ? [{ method: first.value, amount: money(due - amount) }, { method: second.value, amount }] : [{ method: first.value, amount: due }];
-  showPaymentDetails("sales-cart-details", parts);
-  return showCustomerFields("sales-cart-customer", parts.map((part) => part.method), cartExtras.exchange?.customerId || cartExtras.customerId || "");
+  document.getElementById("sales-cart-complete").textContent = due < 0
+    ? "Complete exchange"
+    : "Complete sale · " + amountText(due);
 }
 window.updateCartPayment = updateCartPayment;
 
-const completeCart = once(async function () {
+const completeCart = once(async function (action = "sale") {
   if (!cart.length || !requirePermission("sell")) return;
   const button = document.getElementById("sales-cart-complete");
   button.disabled = true;
@@ -537,13 +577,9 @@ const completeCart = once(async function () {
     if (!businessDate) return;
     const payments = cartPayments();
     const { exchange } = cartExtras;
-    const giveBackBy = document.getElementById("sales-cart-payment").value;
-    if (cartDue() < 0 && !["cash", "mpesa", "till"].includes(giveBackBy)) throw new Error("Give the difference back by cash, M-Pesa or till");
     if (exchange && !requirePermission("voidSale")) return;
-    const details = readPaymentDetails("sales-cart-details");
-    const customer = await readCustomer("sales-cart-customer", payments.map((part) => part.method));
-    await checkPayments(payments, customer);
-    if (!(await mpesaCodeIsNew(details.mpesaCode))) return;
+    const details = {};
+    const customer = await cartCustomer();
     const lines = checkoutLines(cart, cartExtras);
     const approval = await approveSale(lines, cart, { customer, payments });
     if (!approval) return;
@@ -555,10 +591,9 @@ const completeCart = once(async function () {
       if (!cart.length) closeCart();
       return toast("This cart was changed or sold in another tab. Check it again", "err");
     }
-    const receipt = await saveCheckout(lines, { payments, customer, businessDate, quotationId, heldId, details, exchange: exchange ? { ...exchange, method: giveBackBy } : null });
+    const receipt = await saveCheckout(lines, { payments, customer, businessDate, quotationId, heldId, details, exchange: exchange ? { ...exchange, method: "cash" } : null });
     cart = [];
     cartExtras = {};
-    resetPaymentBoxes("sales-cart-customer", "sales-cart-details");
     await afterSaleSaved(async () => {
       await saveDraft();
       renderCartBar();
@@ -568,14 +603,20 @@ const completeCart = once(async function () {
         await saveRecord("quotation", { status: "sold", receiptId: receipt.sales[0].receiptId }, quotationId).catch(() =>
           toast("This quotation was already sold or deleted on another phone. Check that it was not sold twice", "err"),
         );
-      document.getElementById("sales-cart-split").checked = false;
-      document.getElementById("sales-cart-amount-2").value = "";
       closeCart();
+      clearSalesSearch();
       toast(
-        receipt.returned?.giveBack ? "Exchange saved. Give back " + fmt(receipt.returned.giveBack) : fmt(receipt.total) + (receipt.returned ? " - Exchange saved" : " - Sale saved"),
+        receipt.returned?.giveBack ? "Exchange saved. Give back " + amountText(receipt.returned.giveBack) : amountText(receipt.total) + (receipt.returned ? " - Exchange saved" : " - Sale saved"),
         "ok",
       );
       openReceipt(receipt.sales);
+      if (action === "print") {
+        window.setTimeout(() => printReceipt(), 50);
+      } else if (action === "whatsapp") {
+        shareReceipt();
+      } else if (action === "email") {
+        await emailReceipt();
+      }
       await refreshSalesAfterSave();
     });
   } catch (error) {

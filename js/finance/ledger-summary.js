@@ -75,11 +75,12 @@ export function businessLedgerSummary(books, { from, to }, today) {
   const sum = (field) => money(before.reduce((total, entry) => total + entry.accountingEffects[field], 0));
   const stock = stockValueOn(books, end);
   const bank = money(businessLedgerAccountBalance(before, "bank"));
+  const businessFundPool = money(flow.end + bank);
   const other = money(businessLedgerAccountBalance(before, "unassigned"));
   const totals = Object.fromEntries(["customerReceivables", "customerDeposits", "supplierPayables", "supplierAdvances", "equipment", "vouchers", "loans", "taxesPayable"].map((field) => [field, sum(field)]));
   const position =
     stock == null
       ? null
       : money(flow.end + bank + other + stock + totals.customerReceivables + totals.supplierAdvances + totals.equipment - totals.customerDeposits - totals.vouchers - totals.supplierPayables - totals.loans - totals.taxesPayable);
-  return { ...totals, flow, bank, stock, position, profit: profitOf(entriesBetween(books.entries, { from, to: end })) };
+  return { ...totals, flow, bank, businessFundPool, stock, position, profit: profitOf(entriesBetween(books.entries, { from, to: end })) };
 }

@@ -11,6 +11,7 @@ import { requirePermission } from "../auth/access.js";
 import { activeItems, types } from "../inventory/catalog-state.js";
 import { isCategoryActive, isFootwearType } from "../inventory/category-tree.js";
 import { agreeToImport } from "../inventory/stock-questions.js";
+import { takeBusinessFundAllocations } from "../finance/ask-money.js";
 import { STOCK_SOURCES, createItem } from "../inventory/stock-transactions.js";
 import { getActiveUnits } from "../settings/units.js";
 
@@ -126,13 +127,29 @@ const importProducts = once(async function () {
   const good = importRows.filter((row) => !row.problem);
   const agreed = await agreeToImport(source, money(good.reduce((sum, row) => sum + row.qty * row.buyPrice, 0)));
   if (!agreed) return;
+  const shared = { ...agreed };
+  const hasFunding = !!shared.funding;
+  let remainingAllocations = shared.funding?.allocations || [];
+  const fundingFor = (amount) => {
+    if (!hasFunding) return undefined;
+    const split = takeBusinessFundAllocations(remainingAllocations, amount);
+    remainingAllocations = split.remaining;
+    return {
+      ...shared.funding,
+      amount,
+      allocations: split.allocations,
+      shortfall: split.shortfall,
+      maxShortfall: split.shortfall,
+    };
+  };
   let done = 0;
   const failed = [];
   for (const { problem: _problem, qty, ...row } of good) {
+    const funding = fundingFor(money(qty * row.buyPrice));
     try {
       await createItem(
         { ...row, minQty: row.minQty ?? undefined, expiryDate: row.expiryDate || undefined, brand: row.brand || undefined, variant: "", profit: money(row.sellPrice - row.buyPrice), isRecord: false, createdAt: new Date().toISOString() },
-        { qty, source, unitBuy: row.buyPrice, label: "Imported stock", ...agreed },
+        { qty, source, unitBuy: row.buyPrice, label: "Imported stock", ...shared, funding },
       );
       done += 1;
     } catch (error) {

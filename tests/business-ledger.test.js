@@ -370,6 +370,282 @@ test("Production bulk conversion cannot run from local Development", async () =>
   assert.match(messages[0], /only in the Production deployment/);
 });
 
+test("Business Fund Pool draws from the ordered accounts and reports any shortfall", () => {
+  const source = readFinanceSource();
+  const drawOrder = source.match(/const BUSINESS_FUND_DRAW_ORDER = ([^;]+);/);
+  assert.ok(drawOrder);
+  const context = vm.createContext({
+    money: (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100,
+  });
+  vm.runInContext(
+    "const BUSINESS_FUND_DRAW_ORDER = " + drawOrder[1] + ";\n" +
+      extractFunction(source, "allocateBusinessFundPool"),
+    context,
+  );
+  const full = context.allocateBusinessFundPool(180, {
+    bank: 100,
+    mpesa: 50,
+    till: 40,
+    cash: 20,
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(full)), {
+    allocations: [
+      { account: "bank", amount: 100 },
+      { account: "mpesa", amount: 50 },
+      { account: "till", amount: 30 },
+    ],
+    shortfall: 0,
+  });
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        context.allocateBusinessFundPool(220, {
+          bank: 100,
+          mpesa: 50,
+          till: 40,
+          cash: 20,
+        }),
+      ),
+    ),
+    {
+      allocations: [
+        { account: "bank", amount: 100 },
+        { account: "mpesa", amount: 50 },
+        { account: "till", amount: 40 },
+        { account: "cash", amount: 20 },
+      ],
+      shortfall: 10,
+    },
+  );
+});
+
+test("outflows use the pool order even when the selected account can cover them", async () => {
+  const source = readFinanceSource();
+  const drawOrder = source.match(/const BUSINESS_FUND_DRAW_ORDER = ([^;]+);/);
+  assert.ok(drawOrder);
+  const context = vm.createContext({
+    money: (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100,
+    fmt: (value) => String(value),
+    BUSINESS_LEDGER_ACCOUNTS: { cash: "Cash", bank: "Bank" },
+    loadBooks: async () => ({
+      accountBalances: { bank: 25, mpesa: 25, till: 25, cash: 100 },
+    }),
+    accountHolds: async () => 100,
+    askYesNo: async () => true,
+  });
+  vm.runInContext(
+    "const BUSINESS_FUND_DRAW_ORDER = " + drawOrder[1] + ";\n" +
+      extractFunction(source, "allocateBusinessFundPool") +
+      "\n" +
+      "async " + extractFunction(source, "enoughMoney"),
+    context,
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(await context.enoughMoney("cash", 60))),
+    {
+      account: "cash",
+      amount: 60,
+      pool: true,
+      allocations: [
+        { account: "bank", amount: 25 },
+        { account: "mpesa", amount: 25 },
+        { account: "till", amount: 10 },
+      ],
+      poolBalance: 175,
+      shortfall: 0,
+      maxShortfall: 0,
+    },
+  );
+});
+
+test("a confirmed pool allocation is rebuilt from current account balances", () => {
+  const source = readFinanceSource();
+  const drawOrder = source.match(/const BUSINESS_FUND_DRAW_ORDER = ([^;]+);/);
+  assert.ok(drawOrder);
+  const context = vm.createContext({
+    money: (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100,
+  });
+  vm.runInContext(
+    "const BUSINESS_FUND_DRAW_ORDER = " + drawOrder[1] + ";\n" +
+      extractFunction(source, "allocateBusinessFundPool") +
+      "\n" +
+      extractFunction(source, "refreshBusinessFundAllocation"),
+    context,
+  );
+  const funding = {
+    account: "cash",
+    amount: 80,
+    pool: true,
+    allocations: [{ account: "bank", amount: 80 }],
+    maxShortfall: 0,
+  };
+  context.refreshBusinessFundAllocation(funding, { bank: 20, mpesa: 100, till: 0, cash: 0 });
+  assert.deepEqual(JSON.parse(JSON.stringify(funding.allocations)), [
+    { account: "bank", amount: 20 },
+    { account: "mpesa", amount: 60 },
+  ]);
+});
+
+test("a pool balance change beyond the approved shortfall stops the transaction", () => {
+  const source = readFinanceSource();
+  const drawOrder = source.match(/const BUSINESS_FUND_DRAW_ORDER = ([^;]+);/);
+  assert.ok(drawOrder);
+  const context = vm.createContext({
+    money: (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100,
+  });
+  vm.runInContext(
+    "const BUSINESS_FUND_DRAW_ORDER = " + drawOrder[1] + ";\n" +
+      extractFunction(source, "allocateBusinessFundPool") +
+      "\n" +
+      extractFunction(source, "refreshBusinessFundAllocation"),
+    context,
+  );
+  assert.throws(
+    () =>
+      context.refreshBusinessFundAllocation(
+        { account: "cash", amount: 100, pool: true, allocations: [], maxShortfall: 10 },
+        { bank: 30, mpesa: 30, till: 20, cash: 0 },
+      ),
+    /balances changed while saving/i,
+  );
+});
+
+test("the spend check and account-balance reads share one write transaction", async () => {
+  const source = readFinanceSource();
+  const drawOrder = source.match(/const BUSINESS_FUND_DRAW_ORDER = ([^;]+);/);
+  assert.ok(drawOrder);
+  const currentBalances = { bank: 25, mpesa: 100, till: 0, cash: 0 };
+  let transactionStores = [];
+  let saved = false;
+  const context = vm.createContext({
+    money: (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100,
+    buildBusinessLedgerData: () => ({ accountBalances: currentBalances }),
+    commit: async (stores, work) => {
+      transactionStores = stores;
+      return work({ all: async () => [] });
+    },
+  });
+  vm.runInContext(
+    "const BUSINESS_FUND_DRAW_ORDER = " + drawOrder[1] + ";\n" +
+      'const BALANCE_STORES = ["finances", "sales", "customer_txns", "business_days", "app_settings"];\n' +
+      extractFunction(source, "allocateBusinessFundPool") +
+      "\n" +
+      extractFunction(source, "refreshBusinessFundAllocation") +
+      "\n" +
+      extractFunction(source, "commitWithBusinessFunds"),
+    context,
+  );
+  const funding = {
+    account: "cash",
+    amount: 80,
+    pool: true,
+    allocations: [{ account: "bank", amount: 80 }],
+    maxShortfall: 0,
+  };
+  await context.commitWithBusinessFunds(["finances"], funding, () => {
+    saved = true;
+    return true;
+  });
+  assert.equal(saved, true);
+  assert.deepEqual([...new Set(transactionStores)].sort(), [
+    "app_settings",
+    "business_days",
+    "customer_txns",
+    "finances",
+    "sales",
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(funding.allocations)), [
+    { account: "bank", amount: 25 },
+    { account: "mpesa", amount: 55 },
+  ]);
+});
+
+test("import allocation splits are consumed once across consecutive rows", () => {
+  const source = readFinanceSource();
+  const context = vm.createContext({
+    money: (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100,
+  });
+  vm.runInContext(extractFunction(source, "takeBusinessFundAllocations"), context);
+  const first = context.takeBusinessFundAllocations(
+    [
+      { account: "bank", amount: 100 },
+      { account: "mpesa", amount: 50 },
+    ],
+    70,
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(first)), {
+    allocations: [{ account: "bank", amount: 70 }],
+    remaining: [
+      { account: "bank", amount: 30 },
+      { account: "mpesa", amount: 50 },
+    ],
+    shortfall: 0,
+  });
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        context.takeBusinessFundAllocations(first.remaining, 50),
+      ),
+    ),
+    {
+      allocations: [
+        { account: "bank", amount: 30 },
+        { account: "mpesa", amount: 20 },
+      ],
+      remaining: [{ account: "mpesa", amount: 30 }],
+      shortfall: 0,
+    },
+  );
+  const shortage = context.takeBusinessFundAllocations(
+    [
+      { account: "bank", amount: 30, shortfall: 20 },
+      { account: "mpesa", amount: 70 },
+    ],
+    40,
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(shortage)), {
+    allocations: [
+      { account: "bank", amount: 30, shortfall: 20 },
+      { account: "mpesa", amount: 10 },
+    ],
+    remaining: [{ account: "mpesa", amount: 60 }],
+    shortfall: 20,
+  });
+});
+
+test("pooled ledger payments preserve each account's balance and Available Funds share", () => {
+  const source = readFinanceSource();
+  const context = vm.createContext({
+    money: (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100,
+  });
+  vm.runInContext(
+    [
+      'const BUSINESS_MONEY_POOL_ACCOUNTS = new Set(["cash", "mpesa", "till"]);',
+      "const accountNames = new Map();",
+      extractFunction(source, "accountNamed"),
+      extractFunction(source, "normalizeBusinessLedgerAccount"),
+      extractFunction(source, "businessLedgerPoolEffect"),
+      extractFunction(source, "businessLedgerAccountEffect"),
+    ].join("\n"),
+    context,
+  );
+  const entry = {
+    ledgerType: "expense",
+    cashEffect: -35,
+    account: "cash",
+    accountAllocations: [
+      { account: "bank", amount: 20 },
+      { account: "mpesa", amount: 10 },
+      { account: "till", amount: 5 },
+    ],
+  };
+  assert.equal(context.businessLedgerPoolEffect(entry), -15);
+  assert.equal(context.businessLedgerAccountEffect(entry, "bank"), -20);
+  assert.equal(context.businessLedgerAccountEffect(entry, "mpesa"), -10);
+  assert.equal(context.businessLedgerAccountEffect(entry, "till"), -5);
+  assert.equal(context.businessLedgerAccountEffect(entry, "cash"), 0);
+});
+
 test("a new business day records its opening time and stock value once", async () => {
   const source = readModules("day");
   const days = [];

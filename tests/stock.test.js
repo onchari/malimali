@@ -19,6 +19,7 @@ const source = [
   "customers/accounts.js",
   "finance/ledger-model.js",
   "finance/ledger-config.js",
+  "finance/post-entry.js",
 ]
   .map(readModule)
   .join("\n");
@@ -64,6 +65,7 @@ function createShop(seed = {}, client = "phone-a") {
     stableSaleFbId: (sale) => sale.fbId || "sale_" + ++id,
   });
   vm.runInContext(source, context);
+  context.commitWithBusinessFunds = (stores, _funding, work) => context.commit(stores, work);
   context.dbAll = async (name) => db.rows(name);
   context.dbGet = async (name, key) => db.rows(name).find((row) => row.id === key);
   return { db, app: context };
@@ -104,6 +106,23 @@ test("stock already in the shop is not counted as money spent", async () => {
   assert.equal(owned.cash, 0);
   assert.equal(credit.cash, 0);
   assert.equal(credit.supplierPayables, 1000);
+});
+
+test("a stock purchase logs each automatic Business Fund Pool allocation", async () => {
+  const shop = createShop();
+  await shop.app.createItem(
+    { code: "BAG", name: "Bag", buyPrice: 100, sellPrice: 150, isRecord: false },
+    {
+      qty: 1,
+      source: "cash",
+      funding: { account: "cash", amount: 100, pool: true, allocations: [{ account: "bank", amount: 100 }], maxShortfall: 0 },
+    },
+  );
+  const purchase = shop.db.rows("finances")[0];
+  assert.deepEqual(JSON.parse(JSON.stringify(purchase.accountAllocations)), [
+    { account: "bank", amount: 100 },
+  ]);
+  assert.match(purchase.description, /Business Fund Pool allocation: Bank 100/);
 });
 
 test("editing an item keeps sales made while the form was open", async () => {
@@ -177,6 +196,33 @@ test("a refund is recorded today and cannot exceed what was sold", async () => {
   const shop = await shopWithCups(10);
   await shop.app.saveCheckout([line({ qty: 3 })], cash(450));
   const refund = await shop.app.refundSaleRecord(1, { qty: 2, paymentMethod: "cash" });
+
+  test("a pooled refund records negative payments against every account that paid it", async () => {
+    const shop = await shopWithCups(10);
+    await shop.app.saveCheckout([line()], cash(150));
+    const result = await shop.app.refundSalesRecord(
+      [{ saleId: 1, qty: 1 }],
+      {
+        method: "cash",
+        funding: {
+          account: "cash",
+          amount: 150,
+          pool: true,
+          allocations: [
+            { account: "bank", amount: 100 },
+            { account: "mpesa", amount: 50 },
+          ],
+          maxShortfall: 0,
+        },
+      },
+    );
+    const refund = result.refunds[0];
+    assert.equal(refund.paymentMethod, "split");
+    assert.deepEqual(JSON.parse(JSON.stringify(refund.paymentBreakdown)), [
+      { method: "bank", amount: -100 },
+      { method: "mpesa", amount: -50 },
+    ]);
+  });
   assert.equal(refund.revenue, -300);
   assert.equal(refund.profit, -100);
   assert.equal(item(shop).qty, 9);

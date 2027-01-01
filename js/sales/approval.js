@@ -89,7 +89,19 @@ export async function approvePrice({ name, qty, price, buyPrice, minPrice }) {
 }
 
 /** What a cart line remembers about an approval: who, and for how many pieces. */
-export const approvalOf = (approved, qty) => (approved.by ? { approvedBy: approved.by, approvedQty: qty } : {});
+export const approvalOf = (approved, qty) => ({
+  ...(approved.by && { approvedBy: approved.by }),
+  approvedQty: qty,
+});
+
+export function sellerAgreedToPrice(line, agreed) {
+  return (
+    !agreed?.approvedBy &&
+    Number.isFinite(Number(agreed?.okPrice)) &&
+    line.price >= Number(agreed.okPrice) - 0.005 &&
+    line.qty <= (agreed.approvedQty ?? 0)
+  );
+}
 
 /**
  * True while a manager's approval still fits the line: not cheaper and not more
@@ -108,7 +120,7 @@ async function priceQuestions(lines, cart, approved) {
   for (const [index, line] of lines.entries()) {
     if (line.service || approved[index]) continue;
     // The seller agreed to this price when it went in the cart.
-    if (!cart[index]?.approvedBy && line.price >= cart[index]?.okPrice - 0.005) continue;
+    if (sellerAgreedToPrice(line, cart[index])) continue;
     const item = line.itemId == null ? null : await dbGet("items", line.itemId);
     const size = line.sizeId == null ? null : await dbGet("shoe_sizes", line.sizeId);
     const cost = Number(size?.buyPrice ?? item?.buyPrice ?? item?.buy) || Number(line.buyPrice) || 0;

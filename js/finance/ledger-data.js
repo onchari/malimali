@@ -165,6 +165,7 @@ function financeEntry(entry, reversed) {
     reversed,
     fromAccount: entry.fromAccount || "",
     toAccount: entry.toAccount || "",
+    accountAllocations: entry.accountAllocations || null,
     locationFrom: entry.locationFrom || "",
     locationTo: entry.locationTo || "",
     stockQty: Number(entry.stockQty || 0),

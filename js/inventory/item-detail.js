@@ -458,14 +458,15 @@ export const confirmRestock = once(async function () {
 });
 
 /** Correct an item's stock to what is really on the shelf. */
-export async function countItemStock() {
+export async function countItemStock(sizeOverride = null) {
   if (!requirePermission("editStock")) return;
   const item = await dbGet("items", currentDetailId);
   if (!item || item.isRecord) return toast("Only tracked items can be counted", "err");
+  const selectedSize = sizeOverride ?? _selectedShoeSize;
   const size =
-    item.isShoe && _selectedShoeSize
+    item.isShoe && selectedSize != null
       ? sizesOfItem(item, await dbAll("shoe_sizes")).find(
-          (record) => String(record.size) === String(_selectedShoeSize),
+          (record) => String(record.size) === String(selectedSize),
         )
       : null;
   if (item.isShoe && !size) return toast("Select a size first", "err");
@@ -501,4 +502,11 @@ export async function countItemStock() {
     console.error("[countItemStock]", error);
     toast("Count was not saved: " + error.message, "err");
   }
+}
+
+export async function countStockConflict(itemId, size = null) {
+  const item = await dbGet("items", itemId);
+  if (!item || item.archived) return toast("This item is no longer in inventory", "err");
+  await openSheet(itemId);
+  await countItemStock(size);
 }

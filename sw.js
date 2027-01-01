@@ -7,7 +7,7 @@
 //
 // CACHE_VERSION and APP_FILES are maintained by: node scripts/release.mjs
 
-const CACHE_VERSION = "2026.12.31.02";
+const CACHE_VERSION = "2027.01.01.01";
 const CACHE_PREFIX = "mandela-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const FIREBASE_CACHE = "firebase-sdk-v1";
@@ -105,6 +105,7 @@ const APP_FILES = [
   "./js/finance/ask-money.js",
   "./js/finance/books.js",
   "./js/finance/day-cash-flow.js",
+  "./js/finance/fund-pool.js",
   "./js/finance/ledger-cards.js",
   "./js/finance/ledger-config.js",
   "./js/finance/ledger-data.js",

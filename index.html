@@ -801,6 +801,10 @@
               <td class="ledger-summary-value" id="ledger-net">0</td>
             </tr>
             <tr class="ledger-summary-row"><th scope="row">Bank</th><td class="ledger-summary-value" id="ledger-bank">0</td></tr>
+            <tr class="ledger-summary-row" id="ledger-business-fund-pool-kpi" data-ledger-card="businessFundPool">
+              <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Business Fund Pool</button><button type="button" class="ledger-info-button" aria-label="Information about Business Fund Pool" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('businessFundPool')">i</button></div></th>
+              <td class="ledger-summary-value" id="ledger-business-fund-pool">0</td>
+            </tr>
             <tr class="ledger-summary-row is-positive" data-ledger-card="trackedStock">
               <th scope="row"><div class="ledger-summary-label"><button type="button" class="ledger-summary-detail-button">Stock cost</button><button type="button" class="ledger-info-button" aria-label="Information about Stock Cost" aria-haspopup="dialog" aria-controls="business-ledger-info-dialog" data-click="showBusinessLedgerCardInfo('trackedStock')">i</button></div></th>
               <td class="ledger-summary-value" id="ledger-stock-value">0</td>
@@ -1005,13 +1009,13 @@
     <!-- ==============================================================
      PAGE: SETTINGS  (id="page-settings")
      Super-user only tab.
-     Sections: General - Stock - Sync & Plugins
+     Sections: General - Staff - Stock - Sync - Activity - System
      ============================================================== -->
     <div role="main" class="page" id="page-settings">
       <div class="page-head">
         <div>
           <h1 class="page-title">Settings</h1>
-          <p class="page-desc">Staff, appearance, stock rules, sync and updates.</p>
+          <p class="page-desc">Manage shop and app settings.</p>
         </div>
       </div>
       <div
@@ -1029,6 +1033,17 @@
           data-click="showSettingsTab('general')"
         >
           General
+        </button>
+        <button
+          type="button"
+          id="settings-tab-team"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-team"
+          tabindex="-1"
+          data-click="showSettingsTab('team')"
+        >
+          Staff
         </button>
         <button
           type="button"
@@ -1061,7 +1076,18 @@
           tabindex="-1"
           data-click="showSettingsTab('sync-logs')"
         >
-          Sync logs
+          Activity
+        </button>
+        <button
+          type="button"
+          id="settings-tab-system"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settings-panel-system"
+          tabindex="-1"
+          data-click="showSettingsTab('system')"
+        >
+          System
         </button>
       </div>
       <div
@@ -1077,21 +1103,6 @@
           <button type="button" class="chip" data-theme-choice="light" data-click="setTheme('light')">Light</button>
           <button type="button" class="chip" data-theme-choice="dark" data-click="setTheme('dark')">Dark</button>
         </div>
-      </div>
-      <div class="sec-label">Staff PINs</div>
-      <div class="card settings-card"><div id="staff-list"></div></div>
-      <div class="sec-label">Cloud account</div>
-      <div class="card settings-card">
-        <p class="settings-hint">
-          Signing in keeps your shop's cloud data private. Ask the person who set up the app to finish this step with you.
-        </p>
-        <p id="cloud-account-status"></p>
-        <div id="cloud-account-form">
-          <input id="cloud-email" class="add-input" type="email" autocomplete="username" placeholder="Email" aria-label="Cloud email" />
-          <input id="cloud-password" class="add-input" type="password" autocomplete="current-password" placeholder="Password" aria-label="Cloud password" />
-          <button type="button" class="settings-btn settings-btn--primary" data-click="cloudSignIn()">Sign in</button>
-        </div>
-        <button type="button" id="cloud-account-out" class="settings-btn settings-btn--ghost" data-click="cloudSignOut()" hidden>Sign this phone out</button>
       </div>
       <!-- ── AI Assistant ───────────────────────────────────────── -->
       <div class="sec-label">AI assistant</div>
@@ -1125,8 +1136,7 @@
             spellcheck="false"
           />
           <div class="ai-set-help">
-            For production, use a protected server or Firebase Function instead
-            of exposing an API key in the browser.
+            Keep production API keys on a protected server.
           </div>
         </div>
 
@@ -1146,7 +1156,7 @@
         <!-- Help link -->
         <div class="ai-set-help">
           <i class="fa-solid fa-circle-info"></i>
-          Key stored on this device only — never shared.
+          Saved on this device only.
           <a href="https://aistudio.google.com/app/apikey" target="_blank"
             >Get free key →</a
           >
@@ -1197,11 +1207,28 @@
         <div id="motivation-message-list" class="motivation-message-list"></div>
       </div>
 
+      </div>
+      <div
+        id="settings-panel-team"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-team"
+        hidden
+      >
+        <div class="sec-label">Staff PINs</div>
+        <div class="card settings-card"><div id="staff-list"></div></div>
+      </div>
+      <div
+        id="settings-panel-system"
+        class="settings-tab-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-system"
+        hidden
+      >
       <!-- ── System & updates ───────────────────────────────────── -->
       <div class="sec-label">System &amp; updates</div>
       <p class="settings-hint">
-        Follow the steps in order. Updates change app code only - your items,
-        sales, and finances are kept.
+        Updates change app code only. Your shop data stays.
       </p>
 
       <div class="card settings-card" id="upgrade-guide-card">
@@ -1327,7 +1354,9 @@
           </ol>
         </div>
 
-        <div class="settings-steps-divider"></div>
+        <details class="settings-recovery-details">
+          <summary>Recovery steps</summary>
+          <div class="settings-steps-divider"></div>
 
         <div class="settings-steps-section">
           <div
@@ -1459,268 +1488,8 @@
               </div>
             </li>
           </ol>
-        </div>
-      </div>
-
-      <!-- ── Cloud sync ─────────────────────────────────────────── -->
-      <div class="sec-label" style="margin-top: 16px">Cloud sync</div>
-      <p class="settings-hint">
-        Production is the live shop. Staging is for testing: it has its own
-        database and its own Firebase project, and never reads or changes the
-        live shop. Development stays on this device.
-      </p>
-
-      <div class="card settings-card" id="firebase-setup-card">
-        <div class="fb-env-switch" id="fb-env-switch">
-          <span class="fb-env-label">Environment</span>
-          <div class="fb-env-toggle">
-            <button
-              type="button"
-              id="fb-env-prod"
-              class="fb-env-btn"
-              data-click="setFirebaseEnvironment('production')"
-            >
-              Production
-            </button>
-            <button
-              type="button"
-              id="fb-env-stage"
-              class="fb-env-btn"
-              data-click="setFirebaseEnvironment('staging')"
-            >
-              Staging
-            </button>
-            <button
-              type="button"
-              id="fb-env-dev"
-              class="fb-env-btn"
-              data-click="setFirebaseEnvironment('development')"
-            >
-              Development
-            </button>
           </div>
-        </div>
-
-        <div id="fb-env-info" class="fb-env-info">
-          <div>
-            <strong>Environment:</strong> <span id="fb-env-name">-</span>
-          </div>
-          <div>
-            <strong>Project:</strong>
-            <span id="fb-env-project">mandela-generals</span>
-          </div>
-          <div id="fb-env-prefix">
-            <strong>Collections:</strong> items, sales,...
-          </div>
-          <div>
-            <strong>Auto-sync:</strong>
-            <span id="fb-env-autosync">On every change (when online)</span>
-          </div>
-        </div>
-
-        <div id="staging-seed-wrap" style="display: none; margin-top: 12px">
-          <p class="settings-hint">
-            Replace this device’s local Staging database with the Development
-            sample dataset. Sample changes may sync to Staging; this does not
-            delete Staging cloud data or touch Production.
-          </p>
-          <button
-            type="button"
-            class="settings-btn settings-btn--purple"
-            data-click="rebuildStagingDatabaseWithSeed()"
-          >
-            Reset Staging database &amp; load sample data
-          </button>
-          <div class="settings-danger-divider">
-            <p class="settings-hint settings-hint--danger">
-              Clear only this device’s local Staging data. Staging cloud records
-              stay untouched and may sync back when Staging is opened online.
-            </p>
-            <button
-              type="button"
-              class="settings-btn settings-btn--danger"
-              data-click="clearLocalStagingData()"
-            >
-              Clear local Staging data
-            </button>
-          </div>
-        </div>
-
-        <input type="hidden" id="fb-config-input" />
-
-        <!-- Sync actions - meaningless in Development (cloud sync is off), so hidden there -->
-        <div id="fb-sync-actions-wrap">
-          <div class="sync-actions-group">
-            <div class="sync-actions-label">Sync changes</div>
-            <div class="sync-actions-grid">
-              <button
-                type="button"
-                class="sync-action-btn sync-action-pull"
-                data-click="pullFromFirebase()"
-              >
-                Download changes
-              </button>
-              <button
-                type="button"
-                class="sync-action-btn sync-action-push"
-                data-click="forcePushToFirebase()"
-              >
-                Upload changes
-              </button>
-            </div>
-          </div>
-
-          <div class="sync-actions-group">
-            <div class="sync-actions-label sync-actions-label--warn">
-              Clear - one side only
-            </div>
-            <div class="sync-actions-grid">
-              <button
-                type="button"
-                id="fb-clear-local-data"
-                class="sync-action-btn sync-action-danger"
-                data-click="clearLocalData()"
-              >
-                Clear local data
-              </button>
-              <button
-                type="button"
-                class="sync-action-btn sync-action-danger"
-                data-click="clearCloudData()"
-              >
-                Clear cloud data
-              </button>
-            </div>
-          </div>
-
-          <div class="sync-actions-group">
-            <div class="sync-actions-label">Recovery</div>
-            <div class="sync-actions-grid">
-              <button
-                type="button"
-                class="sync-action-btn sync-action-pull"
-                data-click="restoreLocalFromCloud()"
-              >
-                Restore local from cloud
-              </button>
-              <button
-                type="button"
-                class="sync-action-btn sync-action-push"
-                data-click="syncRebuildOutbox()"
-              >
-                Retry all local changes
-              </button>
-            </div>
-          </div>
-
-          <div class="sync-actions-group">
-            <div class="sync-actions-label">Production JSON backup</div>
-            <p class="settings-hint">
-              Export the current Production Firebase collections. Restoring a
-              file replaces those collections exactly, including deleting cloud
-              records that are not in the file. Categories, units and item photos
-              are included once they have synced.
-            </p>
-            <div class="sync-actions-grid">
-              <button
-                type="button"
-                class="sync-action-btn sync-action-pull"
-                data-click="downloadProductionJsonBackup()"
-              >
-                Download production JSON
-              </button>
-              <button
-                type="button"
-                class="sync-action-btn sync-action-danger"
-                data-click="chooseBackupFile()"
-              >
-                Restore from JSON
-              </button>
-            </div>
-            <input
-              id="production-json-restore-file"
-              type="file"
-              accept=".json,application/json"
-              hidden
-              data-change="restoreProductionJsonBackup(this)"
-            />
-          </div>
-
-          <div class="settings-btn-row">
-            <button
-              type="button"
-              id="fb-connection-toggle"
-              class="settings-btn settings-btn--primary"
-              data-click="toggleFirebaseConnection()"
-            >
-              Reconnect
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- ── Developer tools - only shown while in the Development environment ── -->
-      <div id="dev-tools-card" class="card settings-card" style="display: none">
-        <div class="upgrade-recovery-heading">Developer tools</div>
-        <p class="settings-hint">
-          Running on the local development database (<code id="dev-tools-dbname"
-            >InventoryApp_dev</code
-          >). Cloud sync is off here, so nothing below can ever affect
-          production.
-        </p>
-        <button
-          type="button"
-          class="settings-btn settings-btn--purple"
-          data-click="rebuildDevDatabaseWithSeed()"
-        >
-          Rebuild with sample data
-        </button>
-        <div class="settings-danger-divider">
-          <p class="settings-hint settings-hint--danger">
-            Empty only the local Development database. It stays empty until you
-            choose to rebuild the sample data.
-          </p>
-          <button
-            type="button"
-            class="settings-btn settings-btn--danger"
-            data-click="clearLocalDevelopmentData()"
-          >
-            Clear local Development data
-          </button>
-        </div>
-      </div>
-
-      <!-- ── Sync diagnostics - only meaningful in Production ─────── -->
-      <div id="fb-diagnostics-wrap">
-        <div class="sec-label" style="margin-top: 16px">Sync diagnostics</div>
-        <div
-          class="card settings-card settings-card--compact"
-          id="sync-debug-card"
-        >
-          <div class="sync-debug-counts">
-            <div class="sync-debug-stat">
-              <div class="sync-debug-stat-label">Local items</div>
-              <div class="sync-debug-stat-val" id="debug-local-items">-</div>
-            </div>
-            <div class="sync-debug-stat">
-              <div class="sync-debug-stat-label">Cloud items</div>
-              <div
-                class="sync-debug-stat-val sync-debug-stat-val--green"
-                id="debug-fb-items"
-              >
-                -
-              </div>
-            </div>
-          </div>
-          <button
-            type="button"
-            class="settings-btn settings-btn--primary"
-            data-click="runSyncDebug()"
-          >
-            Check &amp; sync now
-          </button>
-          <div id="debug-log" class="sync-debug-log"></div>
-        </div>
+        </details>
       </div>
 
       <!-- ── Danger zone ────────────────────────────────────────── -->
@@ -1732,8 +1501,7 @@
         id="danger-zone-card"
       >
         <p class="settings-hint settings-hint--danger">
-          Permanently deletes business records. Use sync buttons and recovery
-          steps above first. Login is kept.
+          Permanently deletes business data. Login is kept.
         </p>
         <button
           type="button"
@@ -2011,14 +1779,281 @@
         aria-labelledby="settings-tab-plugins"
         hidden
       >
+        <div class="sec-label">Cloud account</div>
+        <div class="card settings-card">
+          <p class="settings-hint">Sign in to sync this shop's cloud data.</p>
+          <p id="cloud-account-status"></p>
+          <div id="cloud-account-form">
+            <input id="cloud-email" class="add-input" type="email" autocomplete="username" placeholder="Email" aria-label="Cloud email" />
+            <input id="cloud-password" class="add-input" type="password" autocomplete="current-password" placeholder="Password" aria-label="Cloud password" />
+            <button type="button" class="settings-btn settings-btn--primary" data-click="cloudSignIn()">Sign in</button>
+          </div>
+          <button type="button" id="cloud-account-out" class="settings-btn settings-btn--ghost" data-click="cloudSignOut()" hidden>Sign this phone out</button>
+        </div>
+      <!-- ── Cloud sync ─────────────────────────────────────────── -->
+      <div class="sec-label" style="margin-top: 16px">Cloud sync</div>
+      <p class="settings-hint">
+        Production is live, Staging is separate, and Development stays local.
+      </p>
+
+      <div class="card settings-card" id="firebase-setup-card">
+        <div class="fb-env-switch" id="fb-env-switch">
+          <span class="fb-env-label">Environment</span>
+          <div class="fb-env-toggle">
+            <button
+              type="button"
+              id="fb-env-prod"
+              class="fb-env-btn"
+              data-click="setFirebaseEnvironment('production')"
+            >
+              Production
+            </button>
+            <button
+              type="button"
+              id="fb-env-stage"
+              class="fb-env-btn"
+              data-click="setFirebaseEnvironment('staging')"
+            >
+              Staging
+            </button>
+            <button
+              type="button"
+              id="fb-env-dev"
+              class="fb-env-btn"
+              data-click="setFirebaseEnvironment('development')"
+            >
+              Development
+            </button>
+          </div>
+        </div>
+
+        <div id="fb-env-info" class="fb-env-info">
+          <div>
+            <strong>Environment:</strong> <span id="fb-env-name">-</span>
+          </div>
+          <div>
+            <strong>Project:</strong>
+            <span id="fb-env-project">mandela-generals</span>
+          </div>
+          <div id="fb-env-prefix">
+            <strong>Collections:</strong> items, sales,...
+          </div>
+          <div>
+            <strong>Auto-sync:</strong>
+            <span id="fb-env-autosync">On every change (when online)</span>
+          </div>
+        </div>
+
+        <div id="staging-seed-wrap" style="display: none; margin-top: 12px">
+          <p class="settings-hint">
+            Replace this device’s local Staging database with the Development
+            sample dataset. Sample changes may sync to Staging; this does not
+            delete Staging cloud data or touch Production.
+          </p>
+          <button
+            type="button"
+            class="settings-btn settings-btn--purple"
+            data-click="rebuildStagingDatabaseWithSeed()"
+          >
+            Reset Staging database &amp; load sample data
+          </button>
+          <div class="settings-danger-divider">
+            <p class="settings-hint settings-hint--danger">
+              Clear only this device’s local Staging data. Staging cloud records
+              stay untouched and may sync back when Staging is opened online.
+            </p>
+            <button
+              type="button"
+              class="settings-btn settings-btn--danger"
+              data-click="clearLocalStagingData()"
+            >
+              Clear local Staging data
+            </button>
+          </div>
+        </div>
+
+        <input type="hidden" id="fb-config-input" />
+
+        <!-- Sync actions - meaningless in Development (cloud sync is off), so hidden there -->
+        <div id="fb-sync-actions-wrap">
+          <div class="sync-actions-group">
+            <div class="sync-actions-label">Sync changes</div>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                class="sync-action-btn sync-action-pull"
+                data-click="pullFromFirebase()"
+              >
+                Download changes
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-push"
+                data-click="forcePushToFirebase()"
+              >
+                Upload changes
+              </button>
+            </div>
+          </div>
+
+          <div class="sync-actions-group">
+            <div class="sync-actions-label sync-actions-label--warn">
+              Clear - one side only
+            </div>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                id="fb-clear-local-data"
+                class="sync-action-btn sync-action-danger"
+                data-click="clearLocalData()"
+              >
+                Clear local data
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-danger"
+                data-click="clearCloudData()"
+              >
+                Clear cloud data
+              </button>
+            </div>
+          </div>
+
+          <div class="sync-actions-group">
+            <div class="sync-actions-label">Recovery</div>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                class="sync-action-btn sync-action-pull"
+                data-click="restoreLocalFromCloud()"
+              >
+                Restore local from cloud
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-push"
+                data-click="syncRebuildOutbox()"
+              >
+                Retry all local changes
+              </button>
+            </div>
+          </div>
+
+          <div class="sync-actions-group">
+            <div class="sync-actions-label">Production JSON backup</div>
+            <p class="settings-hint">
+              Export the current Production Firebase collections. Restoring a
+              file replaces those collections exactly, including deleting cloud
+              records that are not in the file. Categories, units and item photos
+              are included once they have synced.
+            </p>
+            <div class="sync-actions-grid">
+              <button
+                type="button"
+                class="sync-action-btn sync-action-pull"
+                data-click="downloadProductionJsonBackup()"
+              >
+                Download production JSON
+              </button>
+              <button
+                type="button"
+                class="sync-action-btn sync-action-danger"
+                data-click="chooseBackupFile()"
+              >
+                Restore from JSON
+              </button>
+            </div>
+            <input
+              id="production-json-restore-file"
+              type="file"
+              accept=".json,application/json"
+              hidden
+              data-change="restoreProductionJsonBackup(this)"
+            />
+          </div>
+
+          <div class="settings-btn-row">
+            <button
+              type="button"
+              id="fb-connection-toggle"
+              class="settings-btn settings-btn--primary"
+              data-click="toggleFirebaseConnection()"
+            >
+              Reconnect
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Developer tools - only shown while in the Development environment ── -->
+      <div id="dev-tools-card" class="card settings-card" style="display: none">
+        <div class="upgrade-recovery-heading">Developer tools</div>
+        <p class="settings-hint">
+          Running on the local development database (<code id="dev-tools-dbname"
+            >InventoryApp_dev</code
+          >). Cloud sync is off here, so nothing below can ever affect
+          production.
+        </p>
+        <button
+          type="button"
+          class="settings-btn settings-btn--purple"
+          data-click="rebuildDevDatabaseWithSeed()"
+        >
+          Rebuild with sample data
+        </button>
+        <div class="settings-danger-divider">
+          <p class="settings-hint settings-hint--danger">
+            Empty only the local Development database. It stays empty until you
+            choose to rebuild the sample data.
+          </p>
+          <button
+            type="button"
+            class="settings-btn settings-btn--danger"
+            data-click="clearLocalDevelopmentData()"
+          >
+            Clear local Development data
+          </button>
+        </div>
+      </div>
+
+      <!-- ── Sync diagnostics - only meaningful in Production ─────── -->
+      <div id="fb-diagnostics-wrap">
+        <div class="sec-label" style="margin-top: 16px">Sync diagnostics</div>
+        <div
+          class="card settings-card settings-card--compact"
+          id="sync-debug-card"
+        >
+          <div class="sync-debug-counts">
+            <div class="sync-debug-stat">
+              <div class="sync-debug-stat-label">Local items</div>
+              <div class="sync-debug-stat-val" id="debug-local-items">-</div>
+            </div>
+            <div class="sync-debug-stat">
+              <div class="sync-debug-stat-label">Cloud items</div>
+              <div
+                class="sync-debug-stat-val sync-debug-stat-val--green"
+                id="debug-fb-items"
+              >
+                -
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="settings-btn settings-btn--primary"
+            data-click="runSyncDebug()"
+          >
+            Check &amp; sync now
+          </button>
+          <div id="debug-log" class="sync-debug-log"></div>
+        </div>
+      </div>
+
+
         <div class="sec-label">Sync</div>
         <div id="sync-overview"></div>
         <div class="sec-label">Plugins</div>
-        <p class="settings-hint">
-          Monitor synchronization and manage trusted plugins bundled with this
-          app. Plugins are installed on this device only; remote code and
-          uploaded plugin files are not allowed.
-        </p>
+        <p class="settings-hint">Manage plugins bundled with this app.</p>
         <div id="plugin-manager-card" class="card settings-card">
           <div class="sec-label">Installed plugins</div>
           <div
@@ -2052,10 +2087,7 @@
           <div class="sync-history-heading">
             <p class="sync-history-eyebrow">SYNC ACTIVITY</p>
             <h2>Sync history</h2>
-            <p class="settings-hint">
-              Review downloads, uploads, realtime updates, and sync results.
-              History is stored on this device.
-            </p>
+            <p class="settings-hint">Recent sync attempts and results on this device.</p>
           </div>
           <div class="sync-history-actions">
             <button
@@ -3150,8 +3182,10 @@
         <button type="button" class="app-sheet-close" data-click="closeReceipt()" aria-label="Close">×</button>
         <div id="receipt-body" class="receipt"></div>
         <div class="app-sheet-actions no-print">
-          <button type="button" class="quick-sell-cancel" data-click="printReceipt()">Print</button>
-          <button type="button" class="quick-sell-submit" data-click="shareReceipt()">Send on WhatsApp</button>
+          <button type="button" class="quick-sell-cancel" data-click="closeReceipt()">Complete Sale</button>
+          <button type="button" class="quick-sell-submit" data-click="printReceipt()"><i class="fa-solid fa-print" aria-hidden="true"></i> Complete &amp; Print</button>
+          <button type="button" class="quick-sell-submit" data-click="shareReceipt()"><i class="fa-brands fa-whatsapp" aria-hidden="true"></i> Complete &amp; WhatsApp</button>
+          <button type="button" class="quick-sell-submit" data-click="emailReceipt()"><i class="fa-solid fa-envelope" aria-hidden="true"></i> Complete &amp; Email</button>
         </div>
       </div>
     </div>

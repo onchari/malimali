@@ -1793,7 +1793,7 @@ test("sync history is available as an accessible Settings tab", () => {
     assert.doesNotMatch(html, /<th scope="col">Finished<\/th>/, name);
     assert.doesNotMatch(html, /<th scope="col">Duration<\/th>/, name);
     assert.doesNotMatch(html, /<th scope="col">Error<\/th>/, name);
-    assert.match(app, /SETTINGS_TABS = \["general", "stock", "plugins", "sync-logs"\]/, name);
+    assert.match(app, /SETTINGS_TABS = \["general", "team", "stock", "plugins", "sync-logs", "system"\]/, name);
     assert.match(app, /if \(_activeSettingsTab === "sync-logs"\) renderSyncHistory\(\)/, name);
     assert.match(app, /label: "Started"[\s\S]*?label: "Finished"[\s\S]*?label: "Duration"[\s\S]*?label: "How long ago"/, name);
     assert.match(app, /sync-history-failure/);
