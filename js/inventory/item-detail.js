@@ -41,6 +41,7 @@ import {
   displayStockQty,
 } from "./stock-ledger.js";
 import {
+  _selectedShoeSizes,
   _selectedShoeSize,
   setSelectedShoeSize,
   setSelectedShoeSizes,
@@ -382,7 +383,7 @@ export function restockFromStockActions() {
 
 export function countFromStockActions() {
   closeStockActions();
-  return countItemStock();
+  return countItemStock(null, null, [..._selectedShoeSizes]);
 }
 
 export async function changeStockTrackingFromDetails(trackStock) {
@@ -722,55 +723,120 @@ export const confirmRestock = once(async function () {
 });
 
 /** Correct an item's stock to what is really on the shelf. */
-export async function countItemStock(sizeOverride = null, childIdOverride = null) {
+export async function countItemStock(
+  sizeOverride = null,
+  childIdOverride = null,
+  selectedSizesOverride = null,
+) {
   if (!requirePermission("editStock")) return;
   const item = await dbGet("items", currentDetailId);
   if (!item || item.isRecord) return toast("Only tracked items can be counted", "err");
-  const selectedSize = sizeOverride ?? _selectedShoeSize;
   const childRecords = await dbAll("shoe_sizes");
   const itemChildren = childRecords.filter(
     (record) =>
       String(record.itemId) === String(item.id) ||
       String(record.itemCode || "").toLowerCase() === String(item.code || "").toLowerCase(),
   );
-  const size = childIdOverride != null
-    ? itemChildren.find((record) => String(record.id) === String(childIdOverride))
-    : item.isShoe && selectedSize != null
-      ? itemChildren.find((record) => String(record.size) === String(selectedSize))
-      : null;
-  if (item.isShoe && !size) return toast("Select a size first", "err");
-  if (childIdOverride != null && !size) return toast("Variant not found", "err");
-  const shown = await readableStockQty(size || item, size?.id);
+  const selectedSizes = item.isShoe
+    ? selectedSizesOverride ??
+      (sizeOverride != null
+        ? [sizeOverride]
+        : _selectedShoeSizes.size
+          ? [..._selectedShoeSizes]
+          : _selectedShoeSize == null
+            ? []
+            : [_selectedShoeSize])
+    : [];
+  const sizeTargets =
+    childIdOverride != null
+      ? itemChildren.filter(
+          (record) => String(record.id) === String(childIdOverride),
+        )
+      : item.isShoe
+        ? itemChildren.filter((record) =>
+            selectedSizes.some(
+              (selected) => Number(record.size) === Number(selected),
+            ),
+          )
+        : [];
+  const sizesToRestore =
+    item.isShoe && childIdOverride != null
+      ? sizeTargets.map((record) => Number(record.size))
+      : selectedSizes;
+  if (item.isShoe && !sizeTargets.length)
+    return toast("Select a size first", "err");
+  if (
+    item.isShoe &&
+    childIdOverride == null &&
+    sizeTargets.length !== new Set(selectedSizes.map(Number)).size
+  )
+    return toast("One or more selected shoe sizes are no longer available", "err");
+  if (childIdOverride != null && !sizeTargets.length)
+    return toast("Variant not found", "err");
+  const targets = item.isShoe || childIdOverride != null ? sizeTargets : [null];
+  const counts = await Promise.all(
+    targets.map(async (size) => ({
+      label: size
+        ? (item.isShoe
+            ? "Size " + size.size
+            : size.sizeGroup || size.size || "Variant") + " count"
+        : "How many are on the shelf now?",
+      qty: await readableStockQty(size || item, size?.id),
+    })),
+  );
   const answer = await askForStockCount({
-    name: (item.name || item.code) + (size ? ", size " + size.size : ""),
-    counts: [{ label: "How many are on the shelf now?", qty: shown }],
+    name: item.name || item.code,
+    counts,
     reasons: Object.entries(CHANGE_REASONS),
   });
   if (!answer) return;
-  const qty = answer.quantities[0];
   const why = answer.why;
   try {
     const countedAt = new Date().toISOString();
     const countedBy = currentUser?.username || "system";
     await commit(STOCK_STORES, async (t) => {
       const current = await t.get("items", item.id);
-      const currentSize = size ? await t.get("shoe_sizes", size.id) : null;
-      const target = currentSize || current;
-      delete target.needsCount;
-      target.stockCountConfirmed = true;
-      target.lastStockCountAt = countedAt;
-      target.lastStockCountBy = countedBy;
       current.lastStockCountAt = countedAt;
       current.lastStockCountBy = countedBy;
-      await t.count({ item: current, size: currentSize, qty, reason: why, actor: countedBy });
-      await t.put(currentSize ? "shoe_sizes" : "items", target);
-      if (currentSize) await t.put("items", current);
+      for (const [index, size] of targets.entries()) {
+        const currentSize = size
+          ? await t.get("shoe_sizes", size.id)
+          : null;
+        const target = currentSize || current;
+        delete target.needsCount;
+        target.stockCountConfirmed = true;
+        target.lastStockCountAt = countedAt;
+        target.lastStockCountBy = countedBy;
+        await t.count({
+          item: current,
+          size: currentSize,
+          qty: answer.quantities[index],
+          reason: why,
+          actor: countedBy,
+        });
+        await t.put(currentSize ? "shoe_sizes" : "items", target);
+      }
+      if (targets.some(Boolean)) await t.put("items", current);
     });
     setAllItems(await activeItems());
     renderList();
     renderDashboard();
     await openSheet(item.id, currentDetailSize);
-    toast("Stock set to " + qty, "ok");
+    const shoeCounts = targets
+      .map((size, index) =>
+        size ? "size " + size.size + " to " + answer.quantities[index] : null,
+      )
+      .filter(Boolean);
+    if (item.isShoe && currentDetailSize == null && shoeCounts.length) {
+      for (const size of sizesToRestore)
+        window.toggleDetailShoeSize?.(item.id, Number(size));
+    }
+    toast(
+      shoeCounts.length > 1
+        ? "Stock set: " + shoeCounts.join(", ")
+        : "Stock set to " + answer.quantities[0],
+      "ok",
+    );
   } catch (error) {
     console.error("[countItemStock]", error);
     toast("Count was not saved: " + error.message, "err");

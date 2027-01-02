@@ -2,7 +2,7 @@
 
 import { requirePermission } from "../auth/access.js";
 import { once } from "../ui/once.js";
-import { sizesOfItem } from "./stock-ledger.js";
+import { readableStockQty, sizesOfItem } from "./stock-ledger.js";
 import { dbAll, dbGet } from "../db/store.js";
 import { UI, toast } from "../ui/dom.js";
 import { Validate } from "../ui/validation.js";
@@ -74,9 +74,13 @@ export async function preloadShoeSizesForAdd(code) {
 async function preloadShoeSizesForRestock(code) {
   _shoeState.reset();
   const records = await getShoeSizes(code);
-  records
-    .filter((r) => (r.qty || 0) > 0)
-    .forEach((r) => _shoeState.lockedSizes.add(Number(r.size)));
+  const quantities = await Promise.all(
+    records.map((record) => readableStockQty(record, record.id)),
+  );
+  records.forEach((record, index) => {
+    if (quantities[index] > 0)
+      _shoeState.lockedSizes.add(Number(record.size));
+  });
   renderShoeSizeButtons();
   showShoePricingPanel();
   renderShoeSummary();
@@ -223,6 +227,7 @@ export async function openShoeSizeRestock(itemId, size) {
     toast("Size record not found", "err");
     return;
   }
+  const currentStock = await readableStockQty(sizeRec, sizeRec.id);
   closeShoeSizeActions();
   closeSheet();
   showPage("add");
@@ -241,7 +246,7 @@ export async function openShoeSizeRestock(itemId, size) {
       name: item.name,
       type: item.type,
       size,
-      stock: sizeRec.qty || 0,
+      stock: currentStock,
       stockUnit: " pcs",
       buy: sizeRec.buyPrice || item.buyPrice || 0,
       sell: sizeRec.sellPrice || item.sellPrice || 0,

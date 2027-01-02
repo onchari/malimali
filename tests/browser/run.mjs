@@ -182,6 +182,76 @@ const steps = {
       "4 pcs",
     );
     await page.locator("#sh-count-btn").click();
+    await page.evaluate(async () => {
+      const { dbAll, dbPut } = await import("/js/db/store.js");
+      const size = (await dbAll("shoe_sizes")).find(
+        (record) =>
+          record.itemCode === "PARENT-SHOE-TEST" &&
+          Number(record.size) === 40,
+      );
+      size.qty = size.qtyCache = 0;
+      await dbPut("shoe_sizes", size);
+      await window.preloadShoeSizesForRestock("PARENT-SHOE-TEST");
+    });
+    assert.equal(await page.locator("#sz-40").isDisabled(), true);
+    await page.evaluate((id) => window.openShoeSizeRestock(id, 40), itemId);
+    await page.locator("#restock-view").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#rs-stock").innerText(), "4 pcs");
+  },
+  async "shoe stock count manages all selected sizes"() {
+    await inApp(async () => {
+      const { saveFootwear } = await import("/js/inventory/stock-transactions.js");
+      const { openSheet } = await import("/js/inventory/item-detail.js");
+      const { item } = await saveFootwear({
+        product: {
+          code: "MULTI-COUNT-SHOE",
+          name: "Multi count shoe",
+          type: "Footwear",
+          isShoe: true,
+          isRecord: false,
+          buyPrice: 300,
+          sellPrice: 500,
+        },
+        rows: [
+          { size: 38, qty: 2, buy: 300, sell: 500 },
+          { size: 40, qty: 4, buy: 300, sell: 500 },
+        ],
+        source: "owned",
+      });
+      await openSheet(item.id);
+      return item.id;
+    });
+    await page.locator('#sh-shoe-sizes [data-sh-size="38"]').click();
+    await page.locator('#sh-shoe-sizes [data-sh-size="40"]').click();
+    await page.locator("#sh-count-btn").click();
+    await page.locator("#stock-details-form").waitFor({ state: "visible" });
+    await page.locator("#stock-action-count").click();
+    await page.locator("#form-sheet.open").waitFor();
+    assert.equal(await page.inputValue("#form-quantity-0"), "2");
+    assert.equal(await page.inputValue("#form-quantity-1"), "4");
+    const countForm = await page.locator("#form-sheet-body").innerText();
+    assert.match(countForm, /Size 38 count/);
+    assert.match(countForm, /Size 40 count/);
+    await page.fill("#form-quantity-0", "3");
+    await page.fill("#form-quantity-1", "5");
+    await page.locator("#form-sheet-body button[type=submit]").click();
+    await page.waitForFunction(() =>
+      document.getElementById("toast")?.textContent.includes("Stock set: size 38 to 3"),
+    );
+    assert.equal(
+      await page.locator('#sh-shoe-sizes [data-sh-size="38"]').innerText(),
+      "38\n3 pcs",
+    );
+    assert.equal(
+      await page.locator('#sh-shoe-sizes [data-sh-size="40"]').innerText(),
+      "40\n5 pcs",
+    );
+    assert.ok(
+      (await page.locator('#sh-shoe-sizes [data-sh-size="38"]').getAttribute("class")).includes("selected"),
+    );
+    assert.ok(
+      (await page.locator('#sh-shoe-sizes [data-sh-size="40"]').getAttribute("class")).includes("selected"),
+    );
   },
   async "stock actions start and stop tracking from the item"() {
     const itemId = await inApp(async () => {
