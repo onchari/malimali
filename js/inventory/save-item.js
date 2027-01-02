@@ -1,7 +1,12 @@
 // Validates and saves the item form: new items, edits and restocks.
 
 import { askYesNo } from "../ui/ask.js";
-import { agreeToReceive, askCostChange, offerCostToSales } from "./stock-questions.js";
+import {
+  agreeToReceive,
+  askForStockCount,
+  askCostChange,
+  offerCostToSales,
+} from "./stock-questions.js";
 import { agreeToday } from "../finance/ask-money.js";
 import { readItemExtras } from "./item-extras.js";
 import { fmt, money, sanitiseCode } from "../core/format.js";
@@ -12,8 +17,9 @@ import { _overlay } from "../ui/saving-overlay.js";
 import { updateHeader } from "../ui/refresh.js";
 import { once } from "../ui/once.js";
 import { showPage } from "../ui/navigation.js";
+import { openSheet } from "./item-detail.js";
 import { showSplash } from "../ui/splash.js";
-import { setItemPhoto } from "../photos/photo-store.js";
+import { removeItemPhoto, setItemPhoto } from "../photos/photo-store.js";
 import { activeItems, allItems, setAllItems, types } from "./catalog-state.js";
 import { isCategoryActive, isFootwearType } from "./category-tree.js";
 import { enrichShoeItems, ensureShoeSizeRecord } from "./shoe-sizes.js";
@@ -22,6 +28,7 @@ import {
   createItem,
   receiveStock,
   saveEditedStock,
+  saveItemAttributes,
 } from "./stock-transactions.js";
 import {
   CODE_MAX_QTY,
@@ -43,7 +50,11 @@ import {
 } from "./code-lookup.js";
 import { renderList } from "./stock-list.js";
 import { renderStockMonitorSummary } from "./stock-monitor.js";
-import { _addFormPhotoData, clearAddFormPhoto } from "./item-photo.js";
+import {
+  _addFormPhotoData,
+  _addFormPhotoRemoved,
+  clearAddFormPhoto,
+} from "./item-photo.js";
 import { saveShoeItems } from "./save-shoe-items.js";
 import {
   _purchaseProcessing,
@@ -145,15 +156,6 @@ async function agreeToEdit({ name, oldBuy, buy, shownQty, qty, source }) {
   return extra && { costChange, extra };
 }
 
-function validateOpeningStockCount(isRecord, isNew, original) {
-  if (isRecord || (!isNew && !original?.isRecord)) return true;
-  if (UI.el("stock-count-confirmed")?.checked) return true;
-  return Validate.fail(
-    "Confirm the physical stock count before tracking this item",
-    "stock-count-confirmed",
-  );
-}
-
 function validateEnteredQuantity(isRecord, qtyRaw, qty) {
   if (isRecord) return true;
   if (
@@ -175,21 +177,30 @@ async function saveShoeSizeEdit(editId) {
   const size = item && (await ensureShoeSizeRecord(item, sizeValue));
   if (!size) return toast("Size record not found", "err");
   const isRecord = !!_addFormIsRecord;
-  const stockCountConfirmed = !!UI.el("stock-count-confirmed")?.checked;
-  if (!isRecord && item.isRecord && !stockCountConfirmed)
-    return Validate.fail("Confirm the physical stock count before tracking this size", "stock-count-confirmed");
   const qtyRaw = UI.el("f-qty")?.value || "";
-  const qty = Number(qtyRaw);
+  let qty = Number(qtyRaw);
   if (qtyRaw === "" || !Number.isInteger(qty) || qty < 0 || qty > 999999)
     return Validate.fail("Enter a valid quantity (0 or more)", "f-qty");
   const buy = money(parsePriceInput(UI.el("f-buy")?.value) || size.buyPrice || 0);
   const sell = money(parsePriceInput(UI.el("f-sell")?.value) || size.sellPrice || 0);
   if (!Validate.price(buy, sell, "f-buy", "f-sell")) return;
+  const openingCount = !isRecord && !!item.isRecord;
+  let stockCountConfirmed = !isRecord && !!size.stockCountConfirmed;
+  if (openingCount) {
+    const count = await askForStockCount({
+      name: (item.name || item.code) + ", size " + sizeValue,
+      counts: [{ label: "How many are on the shelf now?", qty }],
+      opening: true,
+      saving: true,
+    });
+    if (!count) return;
+    qty = count.quantities[0];
+    stockCountConfirmed = true;
+  }
   const source = isRecord || item.isRecord ? "owned" : readStockSource();
   if (!source) return;
   const shownQty = item.isRecord ? 0 : (_editShownQty ?? Number(size.qty || 0));
   const oldBuy = Number(size.buyPrice || item.buyPrice || 0);
-  const openingCount = !isRecord && !!item.isRecord;
   const answers = openingCount
     ? { costChange: "mistake" }
     : isRecord
@@ -239,20 +250,63 @@ async function saveNewFootwear(code, name, type, keepAdding, isRecord, openingCo
   }
 }
 
+async function saveItemDetailsFromForm() {
+  if (!requirePermission("editStock")) return;
+  const itemId = Number(UI.el("edit-id")?.value);
+  if (!Number.isSafeInteger(itemId) || itemId <= 0)
+    return toast("Item not found.", "err");
+  const code = sanitiseCode(UI.el("f-code")?.value || "");
+  const name = (UI.el("f-name")?.value || "").trim().replace(/[ \t]+/g, " ");
+  if (!name) return Validate.fail("Enter item name", "f-name");
+  if (!code) return Validate.fail("Enter item code", "f-code");
+  const notes = readProductNotes();
+  if (notes === null) return;
+  const saved = await saveItemAttributes({ itemId, code, name, notes });
+  if (_addFormPhotoRemoved)
+    await removeItemPhoto(saved.id, { fbId: saved.fbId });
+  else if (_addFormPhotoData)
+    await setItemPhoto(saved.id, _addFormPhotoData);
+  clearForm();
+  clearAddFormPhoto();
+  await refreshAfterSave();
+  showPage("item-detail");
+  await openSheet(saved.id);
+  toast("Item details updated", "ok");
+}
+
+function validateNumberInputs() {
+  for (const field of document.querySelectorAll('#page-add input[type="number"]'))
+    if (field.validity.badInput)
+      return Validate.fail("Enter numbers only", field.id);
+  return true;
+}
+
+async function saveSpecialItemForm(editIdRaw) {
+  const restocking = /^(shoe_)?restock_/.test(editIdRaw);
+  if (!requirePermission(!editIdRaw || restocking ? "addStock" : "editStock"))
+    return true;
+  if (restocking) {
+    await restockFromForm(editIdRaw);
+    return true;
+  }
+  if (editIdRaw.startsWith("shoe_edit_")) {
+    await saveShoeSizeEdit(editIdRaw);
+    return true;
+  }
+  return false;
+}
+
 async function _saveItem(addNew = false) {
   _overlay.show("Saving...");
   try {
+    if (document.getElementById("page-add")?.classList.contains("item-details-edit-mode"))
+      return await saveItemDetailsFromForm();
     const keepAdding = addNew && !_wishStockingFromId;
-    for (const field of document.querySelectorAll('#page-add input[type="number"]')) {
-      if (field.validity.badInput) return Validate.fail("Enter numbers only", field.id);
-    }
+    if (!validateNumberInputs()) return;
     // Use hidden input; fall back to JS variable if input got cleared unexpectedly
     const editIdRaw =
       UI.el("edit-id")?.value || (_editingItemId ? String(_editingItemId) : "");
-    const restocking = /^(shoe_)?restock_/.test(editIdRaw);
-    if (!requirePermission(!editIdRaw || restocking ? "addStock" : "editStock")) return;
-    if (restocking) return await restockFromForm(editIdRaw);
-    if (editIdRaw.startsWith("shoe_edit_")) return await saveShoeSizeEdit(editIdRaw);
+    if (await saveSpecialItemForm(editIdRaw)) return;
 
     // COMMON FIELDS
     const type = UI.el("f-type")?.value || "";
@@ -329,7 +383,7 @@ async function _saveItem(addNew = false) {
     // STANDARD ADD / EDIT
     const size = UI.el("f-size")?.value.trim() || "";
     const qtyRaw = isRecord ? "0" : UI.el("f-qty")?.value || "";
-    const qty = qtyRaw === "" ? 0 : Number(qtyRaw);
+    let qty = qtyRaw === "" ? 0 : Number(qtyRaw);
     const unit = isRecord ? "" : UI.el("f-unit")?.value || "";
     const buyRaw = UI.el("f-buy")?.value || "";
     const sellRaw = UI.el("f-sell")?.value || "";
@@ -339,9 +393,6 @@ async function _saveItem(addNew = false) {
     const sellPriceMin = sellMinRaw === "" ? 0 : parsePriceInput(sellMinRaw);
     if (!isRecord && qtyRaw === "")
       return Validate.fail("Enter quantity", "f-qty");
-    const stockCountConfirmed = !!UI.el("stock-count-confirmed")?.checked;
-    if (!validateOpeningStockCount(isRecord, !editIdNumber, originalForEdit))
-      return;
     if (
       !isRecord &&
       !getActiveUnits().some((activeUnit) => activeUnit.abbr === unit)
@@ -422,6 +473,20 @@ async function _saveItem(addNew = false) {
         ? "owned"
         : readStockSource();
     if (!source) return;
+    const openingCount =
+      !isRecord && (!originalForEdit || !!originalForEdit.isRecord);
+    let stockCountConfirmed = !isRecord && !!originalForEdit?.stockCountConfirmed;
+    if (openingCount) {
+      const count = await askForStockCount({
+        name,
+        counts: [{ label: "How many are on the shelf now?", qty }],
+        opening: true,
+        saving: true,
+      });
+      if (!count) return;
+      qty = count.quantities[0];
+      stockCountConfirmed = true;
+    }
     const fields = {
       type,
       code,
@@ -511,7 +576,10 @@ async function saveItemEdit(original, { fields, qty, source, incomplete, typed }
       if (incomplete) markMissingDetails(item, ...typed);
     },
   });
-  if (_addFormPhotoData) await setItemPhoto(saved.id, _addFormPhotoData);
+  if (_addFormPhotoRemoved)
+    await removeItemPhoto(saved.id, { fbId: saved.fbId });
+  else if (_addFormPhotoData)
+    await setItemPhoto(saved.id, _addFormPhotoData);
   if (learned) await offerCostToSales(saved, buy);
   await _backfillSalesForItem(saved); // keep itemId in sync with any code changes
   clearForm();

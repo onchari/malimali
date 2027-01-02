@@ -164,8 +164,12 @@ test("settings groups keep staff, stock, sync, and system controls together", ()
   assert.match(panel("system", "stock"), /id="error-log"/);
 });
 
-test("stock controls are grouped in the Stock settings panel", () => {
+test("stock controls remain in Settings while stock check is in Inventory", () => {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  const inventory = fs.readFileSync(
+    path.join(root, "Inventory", "inventory.html"),
+    "utf8",
+  );
   const stockStart = html.indexOf('id="settings-panel-stock"');
   const pluginsStart = html.indexOf('id="settings-panel-plugins"', stockStart);
   const generalStart = html.indexOf('id="settings-panel-general"');
@@ -188,4 +192,6 @@ test("stock controls are grouped in the Stock settings panel", () => {
     assert.ok(!generalPanel.includes(`id="${id}"`), `${id} moved from General`);
   }
   assert.match(stockPanel, /Footwear sizes/);
+  assert.doesNotMatch(stockPanel, /Start a stock check/);
+  assert.match(inventory, /Start a stock check/);
 });

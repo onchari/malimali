@@ -5,7 +5,7 @@ import { money } from "../core/format.js";
 import { UI, toast } from "../ui/dom.js";
 import { Validate } from "../ui/validation.js";
 import { setItemPhoto } from "../photos/photo-store.js";
-import { agreeToReceive } from "./stock-questions.js";
+import { agreeToReceive, askForStockCount } from "./stock-questions.js";
 import { saveFootwear } from "./stock-transactions.js";
 import { readProductNotes, readStockSource } from "./item-form.js";
 import { _addFormPhotoData } from "./item-photo.js";
@@ -32,8 +32,6 @@ export async function saveShoeItems(baseCode, baseName, type, { isRecord, openin
 
   const sorted = _shoeState.sortedSizes;
   const recordOnly = !!isRecord;
-  if (openingCount && !UI.el("stock-count-confirmed")?.checked)
-    return Validate.fail("Confirm the physical stock count before tracking these sizes", "stock-count-confirmed");
   let sharedQty = 0,
     sharedBuy = 0,
     sharedSell = 0;
@@ -96,6 +94,21 @@ export async function saveShoeItems(baseCode, baseName, type, { isRecord, openin
     }
   }
 
+  if (openingCount) {
+    const count = await askForStockCount({
+      name: baseName || baseCode,
+      counts: sizeRows.map((row) => ({
+        label: "Size " + row.size + " count",
+        qty: row.qty,
+      })),
+      opening: true,
+      saving: true,
+    });
+    if (!count) return false;
+    sizeRows.forEach((row, index) => {
+      row.qty = count.quantities[index];
+    });
+  }
   const pieces = sizeRows.reduce((total, row) => total + row.qty, 0);
   const source = recordOnly || openingCount || !pieces ? "owned" : readStockSource();
   if (!source) return false;

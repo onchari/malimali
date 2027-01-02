@@ -173,6 +173,10 @@ export async function createItem(item, { qty, source, unitBuy, supplier = null, 
     const key = _itemNaturalKey(item);
     const twin = key && (await t.all("items")).find((other) => !other.archived && _itemNaturalKey(other) === key);
     if (twin) throw Object.assign(new Error("Item already exists with this code"), { existing: twin });
+    if (openingCount) {
+      item.lastStockCountAt = new Date().toISOString();
+      item.lastStockCountBy = stockActor();
+    }
     item.dedupKey = key;
     item.fbId = item.fbId || stableItemFbId(item);
     item.qty = 0;
@@ -242,6 +246,14 @@ export async function saveEditedStock({ itemId, sizeId = null, apply, shownQty, 
     if (newCode && newCode !== item.code) await changeCode(t, item, newCode);
     const oldCost = target.buyPrice ?? target.buy ?? (size ? item.buyPrice ?? item.buy : null);
     apply(target, item);
+    if (openingCount || (!wasRecord && newQty !== shownQty)) {
+      const countedAt = new Date().toISOString();
+      const countedBy = stockActor();
+      item.lastStockCountAt = countedAt;
+      item.lastStockCountBy = countedBy;
+      target.lastStockCountAt = countedAt;
+      target.lastStockCountBy = countedBy;
+    }
     if (!item.isShoe) item.dedupKey = _itemNaturalKey(item);
     target.updatedAt = item.updatedAt = new Date().toISOString();
     item.updatedBy = stockActor();
@@ -338,9 +350,13 @@ export async function bulkSetRecordMode(itemIds, trackStock, counts = {}) {
       item.updatedBy = actor;
       if (trackStock) {
         item.isRecord = false;
+        item.lastStockCountAt = updatedAt;
+        item.lastStockCountBy = actor;
         if (children.length) {
           for (const size of children) {
             size.stockCountConfirmed = true;
+            size.lastStockCountAt = updatedAt;
+            size.lastStockCountBy = actor;
             size.updatedAt = updatedAt;
             size.updatedBy = actor;
             await t.count({
@@ -421,6 +437,22 @@ async function changeCode(t, item, newCode) {
     }
 }
 
+/** Update descriptive item fields without touching stock or pricing. */
+export async function saveItemAttributes({ itemId, code, name, notes }) {
+  return commit(["items", "shoe_sizes"], async (t) => {
+    const item = await t.get("items", itemId);
+    if (!item) throw new Error("Item not found");
+    if (code !== item.code) await changeCode(t, item, code);
+    item.name = name;
+    item.notes = notes;
+    item.updatedAt = new Date().toISOString();
+    item.updatedBy = stockActor();
+    if (!item.isShoe) item.dedupKey = _itemNaturalKey(item);
+    await t.put("items", item);
+    return item;
+  });
+}
+
 /** Create a footwear item, or add sizes and pairs to the one with that code. */
 export async function saveFootwear({ product, rows, source = "cash", supplier = null, extra, label = "Shoe stock", openingCount = false }) {
   return commit(RECEIVE_STORES, async (t) => {
@@ -439,6 +471,10 @@ export async function saveFootwear({ product, rows, source = "cash", supplier = 
     }
     item.updatedAt = new Date().toISOString();
     item.updatedBy = stockActor();
+    if (openingCount) {
+      item.lastStockCountAt = item.updatedAt;
+      item.lastStockCountBy = item.updatedBy;
+    }
     const known = existing
       ? (await t.all("shoe_sizes")).filter((size) => String(size.itemId) === String(item.id))
       : [];
@@ -479,6 +515,8 @@ export async function saveFootwear({ product, rows, source = "cash", supplier = 
       if (openingCount) {
         const worth = worthAt(row.qty, row.buy);
         await t.count({ item, size, qty: row.qty, reason: "count", actor: stockActor(), worth });
+        size.lastStockCountAt = item.updatedAt;
+        size.lastStockCountBy = item.updatedBy;
         size.buyPrice = row.buy;
         size.sellPrice = row.sell;
         size.profit = money(row.sell - row.buy);

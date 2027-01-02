@@ -10,6 +10,7 @@ export function triggerAddPhotoUpload() {
     photoPreset: "item",
     onPick: async (dataUrl) => {
       _addFormPhotoData = dataUrl;
+      _addFormPhotoRemoved = false;
       const photoImg = document.getElementById("add-photo-img");
       const placeholder = document.getElementById("add-photo-placeholder");
       const removeBtn = document.getElementById("add-photo-remove");
@@ -29,6 +30,7 @@ export function triggerAddPhotoUpload() {
 export function removeAddPhoto(event) {
   event.stopPropagation();
   _addFormPhotoData = null;
+  _addFormPhotoRemoved = true;
   const photoImg = document.getElementById("add-photo-img");
   const placeholder = document.getElementById("add-photo-placeholder");
   const removeBtn = document.getElementById("add-photo-remove");
@@ -46,6 +48,7 @@ export function applyAddFormPhotoPreview(dataUrl) {
     return;
   }
   _addFormPhotoData = dataUrl;
+  _addFormPhotoRemoved = false;
   const photoImg = document.getElementById("add-photo-img");
   const placeholder = document.getElementById("add-photo-placeholder");
   const removeBtn = document.getElementById("add-photo-remove");
@@ -61,6 +64,7 @@ export function applyAddFormPhotoPreview(dataUrl) {
 
 export function clearAddFormPhoto() {
   _addFormPhotoData = null;
+  _addFormPhotoRemoved = false;
   const el = document.getElementById("add-photo-img");
   const ph = document.getElementById("add-photo-placeholder");
   const rb = document.getElementById("add-photo-remove");
@@ -74,3 +78,4 @@ export function clearAddFormPhoto() {
 
 // ===== ADD FORM PHOTO =====
 export let _addFormPhotoData = null;
+export let _addFormPhotoRemoved = false;

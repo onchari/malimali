@@ -737,20 +737,6 @@
   font-size: var(--text-xs);
   line-height: 1.25;
 }
-#stock-count-confirmation[hidden] { display: none; }
-.stock-count-confirmation {
-  display: grid;
-  gap: 4px;
-  max-width: 520px;
-  padding: 8px 10px;
-  border: 1px solid var(--outline-variant);
-  border-radius: var(--radius-md);
-  background: var(--surface-container);
-  font-size: var(--text-sm);
-}
-.stock-count-confirmation label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
-.stock-count-confirmation input { width: 18px; height: 18px; margin: 0; }
-.stock-count-confirmation small { color: var(--on-surface-variant); font-size: var(--text-xs); }
 #page-add.footwear-add-mode.record-only-mode .shoe-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #page-add.footwear-add-mode.record-only-mode .shoe-form-field:first-child,
 #page-add.footwear-add-mode.record-only-mode .shoe-row-hdr span:nth-child(2),
@@ -6019,13 +6005,119 @@ body.photo-lightbox-open {
   white-space: nowrap;
 }
 .detail-action-row {
-  justify-content: space-between;
-  align-items: stretch;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   padding: 0 12px 12px;
+}
+@media (max-width: 767px) {
+  #detail-sheet:not(.stock-management-open) .detail-action-row {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--outline-variant);
+    background: var(--surface);
+    box-shadow: var(--elevation-1);
+  }
+}
+.stock-actions-menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.shoe-size-action-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.shoe-size-action-row > button {
+  width: 100%;
+  min-height: 48px;
+}
+.stock-details-form {
+  display: grid;
+  gap: 12px;
+  margin: 0 12px 12px;
+  padding: 16px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.stock-details-form[hidden] { display: none; }
+.stock-details-form .settings-hint { margin: 0; }
+.stock-details-form .stock-actions-menu { padding: 0; }
+.stock-details-quantity {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+.stock-details-quantity > span { color: var(--on-surface-variant); }
+.stock-details-count-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-container);
+}
+.stock-details-count-meta > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.stock-details-count-meta span {
+  color: var(--on-surface-variant);
+  font-size: var(--text-sm);
+}
+.stock-details-count-meta strong {
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+.stock-details-mode-control {
+  justify-content: space-between;
+  min-height: 48px;
+}
+.stock-details-mode-control .mode-opt { font-size: var(--text-sm); }
+.stock-details-mode-control .mode-opt:first-child.mode-opt-active { color: var(--warning); }
+.stock-details-mode-control .mode-opt:last-child.mode-opt-active { color: var(--primary); }
+.stock-details-mode-control.record-mode { background: var(--surface-container); }
+.stock-details-mode-control .ios-toggle input:focus-visible + .ios-toggle-track {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.stock-actions-menu > button {
+  width: 100%;
+  min-height: 48px;
+  justify-content: center;
+  padding-inline: 12px;
+  text-align: center;
+}
+@media (max-width: 600px) {
+  .stock-actions-menu { grid-template-columns: minmax(0, 1fr); }
+}
+#page-add.item-details-edit-mode .add-entry-mode,
+#page-add.item-details-edit-mode #f-category-field,
+#page-add.item-details-edit-mode #add-more-details,
+#page-add.item-details-edit-mode #shoe-size-panel,
+#page-add.item-details-edit-mode #std-pricing-section,
+#page-add.item-details-edit-mode #f-stock-source-field,
+#page-add.item-details-edit-mode #restock-view,
+#page-add.item-details-edit-mode #code-match-field {
+  display: none !important;
+}
+#page-add.item-details-edit-mode .add-entry-fields {
+  gap: 16px;
+}
+#page-add.item-details-edit-mode #f-notes {
+  min-height: 110px;
 }
 .detail-action-btn {
   flex: 1;
-  max-width: 46%;
+  min-width: 0;
+  min-height: 56px;
+  max-width: none;
   flex-direction: column;
 }
 .detail-action-btn.btn-del {

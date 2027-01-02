@@ -57,7 +57,15 @@ function addLine(out, { item, variant = "", quantity = 0, buyPrice = item.buyPri
   const notes = escapeHtml(String(item.notes || "").trim());
   const soldOut = state.className === "out" && !isRecord;
   const sellForm = size !== "" ? `openSellShoeModal(${id}, ${Number(size)})` : `openSellModal(${id})`;
-  const open = size !== "" ? `openShoeSizeCard(${jsArg(item.code)}, ${Number(size)})` : `openSheet(${id})`;
+  const open = item.isShoe && size !== ""
+    ? `openSheet(${id}, ${Number(size)})`
+    : size !== ""
+      ? `openShoeSizeCard(${jsArg(item.code)}, ${Number(size)})`
+      : `openSheet(${id})`;
+  const countButton =
+    !isRecord && (!item.isShoe || sizeId != null)
+      ? `<button type="button" class="stock-table-count-button" data-click="countInventoryChild(${id}, ${sizeId == null ? "null" : Number(sizeId)})" aria-label="Count ${name}">Count</button>`
+      : "";
   if (tile)
     out.cards += `<div class="pos-card${soldOut ? " is-out" : ""}">
         <button type="button" class="pos-add" data-click="addProductToCart(${id}, ${sizeId == null ? "null" : Number(sizeId)})"${soldOut ? " disabled" : ""}>
@@ -67,13 +75,13 @@ function addLine(out, { item, variant = "", quantity = 0, buyPrice = item.buyPri
         ${tileDetails(item)}
       </div>`;
   out.rows += `
-      <tr class="stock-table-row-${state.className}" data-item-id="${id}" data-row="${open}" data-enter="${open}" tabindex="0" aria-label="Open ${name}${notes ? "; notes: " + notes : ""}; status: ${state.label}">
+      <tr class="stock-table-row-${state.className}" data-item-id="${id}"${item.isShoe && size !== "" ? ` data-shoe-size="${Number(size)}"` : ""} data-row="${open}" data-enter="${open}" tabindex="0" aria-label="Open ${name}${notes ? "; notes: " + notes : ""}; status: ${state.label}">
         <td class="stock-table-product"><span class="stock-table-product-content">${selectionControl(item, selection)}${thumbnail(item)}${productCopy(item, name, counted)}</span></td>
         ${buyCell(buyPrice)}
         <td class="stock-table-quantity" data-label="Stock"><span class="stock-table-qty">${isRecord ? "-" : fmtN(quantity) + " pcs"}</span></td>
         <td class="stock-table-status"><span class="stock-status ${state.className}"${isRecord || soldOut ? "" : ` data-qty="${fmtN(quantity)} pcs"`}>${state.label}</span></td>
         <td class="stock-table-number stock-table-selling" data-label="Selling">${Number(sellPrice) > 0 ? amountText(sellPrice) : "Not set"}</td>
-        <td class="stock-table-action">${!tile && sizeId != null && !item.isShoe ? `<button type="button" class="stock-table-count-button" data-click="countInventoryChild(${id}, ${Number(sizeId)})" aria-label="Count ${name}">Count</button>` : ""}<button type="button" class="stock-table-sell-button" data-click="${sellForm}" aria-label="Sell ${name}"${soldOut ? " disabled" : ""}>Sell</button></td>
+        <td class="stock-table-action">${countButton}<button type="button" class="stock-table-sell-button" data-click="${sellForm}" aria-label="Sell ${name}"${soldOut ? " disabled" : ""}>Sell</button></td>
       </tr>`;
 }
 
@@ -122,7 +130,7 @@ function shoeGroup(out, item, sizes, stock, selection) {
       .map((size, i) => `<button type="button" data-click="addProductToCart(${Number(item.id)}, ${Number(size.id)})"${quantities[i] > 0 ? "" : " disabled"} aria-label="${safeName} size ${escapeHtml(String(size.size))}: ${quantities[i] > 0 ? quantities[i] + " in stock, add to the cart" : "out of stock"}">${escapeHtml(String(size.size))}</button>`)
       .join("")}</span></div>${tileDetails(item)}</div>`;
   out.rows += `
-    <tr class="stock-table-row-${stockState.className} stock-table-shoe-group">
+    <tr class="stock-table-row-${stockState.className} stock-table-shoe-group" data-item-id="${Number(item.id)}" data-row="openSheet(${Number(item.id)})" data-enter="openSheet(${Number(item.id)})" tabindex="0" aria-label="Open ${safeName} product; ${sizes.length} sizes">
       <td class="stock-table-product"><span class="stock-table-product-content">${selectionControl(item, selection)}${thumbnail(item)}${productCopy(item, safeName, allCounted)}</span></td>
       ${buyCell(commonBuy)}
       <td class="stock-table-quantity" data-label="Stock"><span class="stock-table-qty">${fmtN(totalQuantity)} pcs</span></td>
