@@ -297,7 +297,7 @@ test("a refund is recorded today and cannot exceed what was sold", async () => {
   await shop.app.saveCheckout([line({ qty: 3 })], cash(450));
   const refund = await shop.app.refundSaleRecord(1, { qty: 2, paymentMethod: "cash" });
 
-  test("a pooled refund records negative payments against every account that paid it", async () => {
+  await test("a pooled refund records negative payments against every account that paid it", async () => {
     const shop = await shopWithCups(10);
     await shop.app.saveCheckout([line()], cash(150));
     const result = await shop.app.refundSalesRecord(
