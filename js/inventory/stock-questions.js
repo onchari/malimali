@@ -5,10 +5,67 @@ import { askYesNo } from "../ui/ask.js";
 import { fmt, fmtN, money } from "../core/format.js";
 import { toast } from "../ui/dom.js";
 import { showFormSheet } from "../ui/form-sheet.js";
+import { _overlay } from "../ui/saving-overlay.js";
 import { agreeToday, enoughMoney } from "../finance/ask-money.js";
 import { newRecordId } from "../records/store.js";
 import { supplierFor } from "../records/supplier-payments.js";
 import { salesWithoutCost, useCostForSales } from "../sales/transactions.js";
+
+export function askForStockCount({
+  name,
+  counts,
+  opening = false,
+  reasons = [],
+  saving = false,
+}) {
+  if (saving) _overlay.hide();
+  const fields = counts.map((count, index) => ({
+    name: "quantity-" + index,
+    label: count.label,
+    type: "number",
+    value: count.qty,
+    required: true,
+    wide: true,
+  }));
+  if (!opening)
+    fields.push({
+      name: "why",
+      label: "If it is different, why?",
+      type: "select",
+      options: reasons,
+    });
+  if (opening)
+    fields.push({
+      name: "physicallyCounted",
+      label: "I physically counted this stock",
+      type: "checkbox",
+      wide: true,
+    });
+  return new Promise((resolve) =>
+    showFormSheet({
+      title: "Count " + name,
+      note: opening
+        ? "The counted quantities become the opening stock."
+        : "The app says " +
+          counts.map((count) => count.qty).join(", ") +
+          ". If the count is different, its cost is saved as a loss or a gain.",
+      fields,
+      button: "Save count",
+      async save(values) {
+        if (opening && !values.physicallyCounted)
+          throw new Error("Confirm that you physically counted this stock");
+        const quantities = counts.map(
+          (_count, index) => values["quantity-" + index],
+        );
+        if (quantities.some((qty) => qty > 999999))
+          throw new Error("Enter a whole number from 0 to 999,999");
+        resolve({ quantities, why: opening ? null : values.why });
+        if (saving) _overlay.show("Saving...");
+      },
+      cancel: () => resolve(null),
+    }),
+  );
+}
 
 /**
  * Before stock is received: who is owed, whether the account holds enough, and

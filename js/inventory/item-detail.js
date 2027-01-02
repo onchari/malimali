@@ -5,10 +5,17 @@ import { markWishlistStockedForItem } from "../wishlist/restock.js";
 import { can, requirePermission } from "../auth/access.js";
 import { once } from "../ui/once.js";
 import { commit, STOCK_STORES } from "../db/commit.js";
-import { escapeHtml, fmt, money } from "../core/format.js";
+import {
+  escapeHtml,
+  fmt,
+  fmtFullDate,
+  fmtTime,
+  kenyaDate,
+  money,
+} from "../core/format.js";
 import { dbAll, dbGet } from "../db/store.js";
 import { toast } from "../ui/dom.js";
-import { showFormSheet } from "../ui/form-sheet.js";
+import { askForStockCount } from "./stock-questions.js";
 import { Input, Validate } from "../ui/validation.js";
 import { updateHeader } from "../ui/refresh.js";
 import { showPage } from "../ui/navigation.js";
@@ -22,7 +29,12 @@ import { allItems, setAllItems, activeItems } from "./catalog-state.js";
 import { getTypeObj } from "./category-tree.js";
 import { enrichShoeItems, getShoeSizes } from "./shoe-sizes.js";
 import { agreeToReceive } from "./stock-questions.js";
-import { CHANGE_REASONS, receiveStock, STOCK_SOURCES } from "./stock-transactions.js";
+import {
+  bulkSetRecordMode,
+  CHANGE_REASONS,
+  receiveStock,
+  STOCK_SOURCES,
+} from "./stock-transactions.js";
 import {
   _stockMovesForItem,
   readableStockQty,
@@ -103,6 +115,7 @@ export function triggerSheetPhotoUpload(event) {
 }
 
 export let currentDetailId = null;
+let currentDetailSize = null;
 
 /** The photo of the product, or its emoji. */
 function showDetailPhoto(photo) {
@@ -131,9 +144,22 @@ function showDetailPhoto(photo) {
   }
 }
 
-function showDetailStock(item) {
+function showDetailStock(item, selectedSize = null) {
   const outBadge = document.getElementById("sh-out-badge");
   const sellBtn = document.getElementById("sh-sell-btn");
+  if (selectedSize != null) {
+    const soldOut = item.qty <= 0 && !item.isRecord;
+    if (outBadge) outBadge.style.display = soldOut ? "flex" : "none";
+    if (sellBtn) {
+      sellBtn.disabled = soldOut;
+      sellBtn.style.opacity = soldOut ? "0.4" : "1";
+      sellBtn.style.cursor = soldOut ? "not-allowed" : "pointer";
+      sellBtn.textContent = soldOut
+        ? "Size " + selectedSize + " out of stock"
+        : "Sell size " + selectedSize;
+    }
+    return;
+  }
   if (item.qty <= 0 && !item.isShoe && !item.isRecord) {
     if (outBadge) outBadge.style.display = "flex";
     if (sellBtn) {
@@ -154,7 +180,7 @@ function showDetailStock(item) {
 }
 
 /** Only the buttons this person may use, and that fit the product. */
-function showDetailActions(item) {
+function showDetailActions(item, selectedSizeRecord = null) {
   const restockPanel = document.getElementById("restock-panel");
   if (restockPanel) restockPanel.style.display = "none";
   updateDetailRestockBtnLabel();
@@ -162,18 +188,59 @@ function showDetailActions(item) {
   const shSellBtn = document.getElementById("sh-sell-btn");
   const delBtn = document.querySelector("#detail-sheet .btn-del");
   const editBtn = document.querySelector("#detail-sheet .btn-edit");
-  const restockBtn = document.querySelector(
-    "#detail-sheet .detail-action-restock",
-  );
   const actionRow = document.getElementById("sh-action-row");
   const countBtn = document.getElementById("sh-count-btn");
+  const stockMenu = document.getElementById("stock-actions-menu");
   for (const [button, action] of [
     [delBtn, "removeStock"],
     [editBtn, "editStock"],
     [countBtn, "editStock"],
   ])
     if (button) button.hidden = !can(action);
-  if (countBtn && item.isRecord) countBtn.hidden = true;
+  if (countBtn) {
+    countBtn.hidden = !can("editStock") && !can("addStock");
+    countBtn.setAttribute("aria-expanded", "false");
+  }
+  document.getElementById("stock-details-quantity").textContent =
+    item.isRecord ? "Not tracked" : (Number(item.qty) || 0) + " pcs";
+  const countRecord = selectedSizeRecord || item;
+  const lastCountAt = countRecord.lastStockCountAt
+    ? new Date(countRecord.lastStockCountAt)
+    : null;
+  document.getElementById("stock-details-last-count").textContent =
+    lastCountAt && Number.isFinite(lastCountAt.getTime())
+      ? fmtFullDate(kenyaDate(lastCountAt.toISOString())) +
+        " at " +
+        fmtTime(lastCountAt.toISOString())
+      : countRecord.stockCountConfirmed
+        ? "Date unavailable"
+        : "No count recorded";
+  document.getElementById("stock-details-last-count-by").textContent =
+    countRecord.lastStockCountBy || "Not recorded";
+  const trackingToggle = document.getElementById("stock-details-mode-toggle");
+  const trackingControl = document.getElementById("stock-details-mode-control");
+  trackingToggle.checked = !item.isRecord;
+  trackingToggle.disabled = !can("editStock");
+  trackingControl.hidden = !can("editStock");
+  trackingControl.classList.toggle("record-mode", !!item.isRecord);
+  document
+    .getElementById("stock-mode-record")
+    .classList.toggle("mode-opt-active", !!item.isRecord);
+  document
+    .getElementById("stock-mode-track")
+    .classList.toggle("mode-opt-active", !item.isRecord);
+  document.getElementById("stock-details-mode-note").textContent =
+    selectedSizeRecord
+      ? "This size is shown. Tracking mode applies to all sizes of this product."
+      : item.isRecord
+        ? "Starting tracking requires a physical count."
+        : "Track stock is on. Turn it off to stop tracking.";
+  if (stockMenu) {
+    stockMenu.querySelector("#stock-action-restock").hidden =
+      item.isRecord || !can("addStock");
+    stockMenu.querySelector("#stock-action-count").hidden =
+      item.isRecord || !can("editStock");
+  }
   [shSellBtn].forEach((b) => {
     if (b) {
       b.style.display = "";
@@ -181,18 +248,149 @@ function showDetailActions(item) {
       b.style.pointerEvents = "auto";
     }
   });
-  if (restockBtn) {
-    const showRestock = !item.isShoe;
-    restockBtn.style.display = showRestock ? "" : "none";
-    restockBtn.style.opacity = showRestock ? "1" : "0";
-    restockBtn.style.pointerEvents = showRestock ? "auto" : "none";
-  }
   if (actionRow) {
     actionRow.style.display = "";
   }
   if (item.isShoe && restockPanel) restockPanel.style.display = "none";
   const notice = document.getElementById("sh-day-notice");
   if (notice) notice.style.display = "none";
+}
+
+export function closeStockActions() {
+  const form = document.getElementById("stock-details-form");
+  const button = document.getElementById("sh-count-btn");
+  if (form) form.hidden = true;
+  document.getElementById("detail-sheet")?.classList.remove("stock-management-open");
+  button?.setAttribute("aria-expanded", "false");
+}
+
+export function toggleStockActions() {
+  const form = document.getElementById("stock-details-form");
+  const button = document.getElementById("sh-count-btn");
+  if (!form || !button) return;
+  const open = form.hidden;
+  form.hidden = !open;
+  document
+    .getElementById("detail-sheet")
+    ?.classList.toggle("stock-management-open", open);
+  button.setAttribute("aria-expanded", String(open));
+}
+
+async function refreshStockActions(itemId) {
+  const selectedSize = currentDetailSize;
+  setAllItems(await activeItems());
+  await enrichShoeItems(allItems);
+  renderList();
+  renderDashboard();
+  updateHeader();
+  await openSheet(itemId, selectedSize);
+}
+
+export const startTrackingFromDetail = once(async function () {
+  if (!requirePermission("editStock")) return;
+  const item = await dbGet("items", currentDetailId);
+  if (!item || !item.isRecord) return toast("This item is already tracked", "info");
+  const records = item.isShoe || item.hasVariants
+    ? (await dbAll("shoe_sizes")).filter(
+        (size) =>
+          String(size.itemId) === String(item.id) ||
+          (size.itemId == null && size.itemCode === item.code),
+      )
+    : [];
+  if ((item.isShoe || item.hasVariants) && !records.length)
+    return toast("This item has no sizes or variants to count", "err");
+  const counts = records.length
+    ? await Promise.all(
+        records.map(async (size) => ({
+          label: (size.sizeGroup || size.size || "Variant") + " count",
+          qty: await readableStockQty(size, size.id),
+        })),
+      )
+    : [{ label: "How many are on the shelf now?", qty: await readableStockQty(item) }];
+  const answer = await askForStockCount({
+    name: item.name || item.code,
+    counts,
+    opening: true,
+  });
+  if (!answer) return;
+  const trackingCounts = {
+    [item.id]: records.length
+      ? {
+          sizes: Object.fromEntries(
+            records.map((size, index) => [
+              String(size.id),
+              answer.quantities[index],
+            ]),
+          ),
+        }
+      : { item: answer.quantities[0] },
+  };
+  try {
+    await bulkSetRecordMode([item.id], true, trackingCounts);
+    closeStockActions();
+    await refreshStockActions(item.id);
+    toast("Stock tracking started", "ok");
+  } catch (error) {
+    console.error("[startTrackingFromDetail]", error);
+    toast("Could not start stock tracking: " + error.message, "err");
+  }
+});
+
+export const stopTrackingFromDetail = once(async function () {
+  if (!requirePermission("editStock")) return;
+  const item = await dbGet("items", currentDetailId);
+  if (!item || item.isRecord) return toast("This item is not tracked", "info");
+  if (
+    !(await askYesNo(
+      "Stop tracking stock for " +
+        (item.name || item.code) +
+        "? Its quantity will no longer be counted.",
+    ))
+  )
+    return;
+  try {
+    await bulkSetRecordMode([item.id], false);
+    closeStockActions();
+    await refreshStockActions(item.id);
+    toast("Stock tracking stopped", "ok");
+  } catch (error) {
+    console.error("[stopTrackingFromDetail]", error);
+    toast("Could not stop stock tracking: " + error.message, "err");
+  }
+});
+
+export function restockFromStockActions() {
+  if (!requirePermission("addStock")) return;
+  const itemId = currentDetailId;
+  closeStockActions();
+  dbGet("items", itemId)
+    .then((item) => {
+      if (!item) return toast("Item not found", "err");
+      if (!item.isShoe) {
+        toggleRestock();
+        return;
+      }
+      if (typeof window.restockSelectedShoeSizes !== "function")
+        return toast("Shoe restock is unavailable", "err");
+      window.restockSelectedShoeSizes(item.id);
+    })
+    .catch((error) => {
+      console.error("[restockFromStockActions]", error);
+      toast("Could not open restock: " + error.message, "err");
+    });
+}
+
+export function countFromStockActions() {
+  closeStockActions();
+  return countItemStock();
+}
+
+export async function changeStockTrackingFromDetails(trackStock) {
+  if (trackStock) await startTrackingFromDetail();
+  else await stopTrackingFromDetail();
+  const item = await dbGet("items", currentDetailId);
+  const toggle = document.getElementById("stock-details-mode-toggle");
+  if (item && toggle) toggle.checked = !item.isRecord;
 }
 
 export function closeSheet() {
@@ -206,6 +404,7 @@ export function closeSheet() {
   }
   const ov = document.getElementById("saving-overlay");
   if (ov) ov.style.display = "none";
+  currentDetailSize = null;
 }
 
 /**
@@ -225,9 +424,9 @@ export async function deleteItem() {
     if (
       !(await askYesNo(
         isMistake
-          ? 'Delete "' + name + '"? This cannot be undone.' +
+          ? 'Permanently delete "' + name + '"? This cannot be undone.' +
               (moves.length ? "\n\nIf you recorded money for it, reverse that entry in Finances." : "")
-          : 'Archive "' + name + '"? It disappears from stock and sales, but its past sales stay in your reports.' +
+          : 'Archive "' + name + '"? It will be hidden from inventory and sales, but past sales remain in reports.' +
               (inStock > 0 ? "\n\nWarning: " + inStock + " still in stock will no longer be counted." : ""),
       ))
     )
@@ -254,7 +453,97 @@ export async function deleteItem() {
   }
 }
 
-export async function openSheet(id) {
+async function prepareDetailStock(item, selectedSize, set) {
+  const priceCols = document.getElementById("sh-price-cols");
+  if (priceCols) priceCols.style.display = "";
+  const sizeSec = document.getElementById("sh-shoe-sizes");
+  const sizebar = document.getElementById("sh-selected-size-bar");
+  setSelectedShoeSize(selectedSize);
+  setSelectedShoeSizes(
+    selectedSize == null ? new Set() : new Set([selectedSize]),
+  );
+  let buyPrice = Number(item.buyPrice || item.buy || 0);
+  let sizeRecord = null;
+
+  if (item.isShoe) {
+    const sizes = await getShoeSizes(item.code);
+    sizeRecord =
+      selectedSize == null
+        ? null
+        : sizes.find((size) => Number(size.size) === selectedSize);
+    if (selectedSize != null && !sizeRecord) {
+      toast("Shoe size not found", "err");
+      return null;
+    }
+    const quantities = await Promise.all(
+      sizes.map((size) => readableStockQty(size, size.id)),
+    );
+    const totalQty = quantities.reduce((total, qty) => total + qty, 0);
+    item.qty = sizeRecord
+      ? await readableStockQty(sizeRecord, sizeRecord.id)
+      : totalQty;
+    const range = (field, fallback) => {
+      const prices = sizes
+        .map((size) => Number(size[field]) || Number(fallback) || 0)
+        .filter(Boolean);
+      if (!prices.length) return "Not set";
+      const [low, high] = [Math.min(...prices), Math.max(...prices)];
+      return low === high ? fmt(low) : fmt(low) + " – " + fmt(high);
+    };
+    if (sizeRecord) {
+      buyPrice = Number(
+        sizeRecord.buyPrice || item.buyPrice || item.defaultBuy || 0,
+      );
+      set("sh-buy", fmt(buyPrice));
+      set(
+        "sh-sell",
+        fmt(
+          sizeRecord.sellPrice ||
+            item.sellPrice ||
+            item.defaultSell ||
+            0,
+        ),
+      );
+    } else {
+      set("sh-buy", range("buyPrice", item.buyPrice || item.defaultBuy));
+      set("sh-sell", range("sellPrice", item.sellPrice || item.defaultSell));
+    }
+    set("sh-qty", item.qty + " pcs");
+    if (sizeSec) sizeSec.style.display = "block";
+    if (sizebar) {
+      sizebar.style.display = "none";
+      sizebar.textContent = "";
+    }
+    await renderShoeDetailGrid(item, selectedSize);
+  } else {
+    if (selectedSize != null) {
+      toast("This product does not have shoe sizes", "err");
+      return null;
+    }
+    item.qty = await readableStockQty(item);
+    set("sh-buy", fmt(item.buyPrice || item.buy || 0));
+    set("sh-sell", fmt(item.sellPrice || item.sell || 0));
+    set("sh-qty", item.qty + " pcs");
+    if (sizeSec) sizeSec.style.display = "none";
+    if (sizebar) sizebar.style.display = "none";
+  }
+  return { buyPrice, sizeRecord };
+}
+
+export async function openSheet(id, sizeOverride = undefined) {
+  closeStockActions();
+  const selectedSize =
+    sizeOverride === undefined && Number(currentDetailId) === Number(id)
+      ? currentDetailSize
+      : sizeOverride == null
+        ? null
+        : Number(sizeOverride);
+  if (
+    selectedSize != null &&
+    (!Number.isInteger(selectedSize) || selectedSize <= 0)
+  )
+    return toast("Invalid shoe size", "err");
+  currentDetailSize = selectedSize;
   const detailPage = document.getElementById("detail-sheet");
   if (!detailPage?.classList.contains("active")) {
     const activePage = document.querySelector(".page.active");
@@ -269,7 +558,15 @@ export async function openSheet(id) {
   const item = await dbGet("items", id);
   if (!item) return;
   const t = getTypeObj(item.type);
-  const itemSales = (await dbAll("sales")).filter((s) => String(s.itemId) === String(id));
+  const allItemSales = (await dbAll("sales")).filter(
+    (sale) => String(sale.itemId) === String(id),
+  );
+  const itemSales = selectedSize == null
+    ? allItemSales
+    : allItemSales.filter(
+        (sale) =>
+          String(sale.itemSize || sale.size || "") === String(selectedSize),
+      );
   const soldQty = itemSales.reduce((a, s) => a + s.qty, 0);
   const revenue = itemSales.reduce((a, s) => a + s.revenue, 0);
   const profitMade = itemSales.reduce((a, s) => a + s.profit, 0);
@@ -285,60 +582,28 @@ export async function openSheet(id) {
   set("sh-icon", t.emoji);
   set("sh-title", item.name || item.code || "Item");
   set("sh-name", item.name);
-  set("sh-code", item.code + (item.size ? " - " + item.size : ""));
+  set(
+    "sh-code",
+    item.code + (selectedSize != null ? " - Size " + selectedSize : ""),
+  );
   set("sh-type", item.type);
   const tbadge = document.getElementById("sh-type-badge");
   if (tbadge) tbadge.textContent = t.emoji + " " + item.type;
-  set("sh-size", item.size || "-");
+  set("sh-size", selectedSize ?? item.size ?? "-");
   set("sh-buy", fmt(item.buyPrice || item.buy || 0));
   set("sh-sell", fmt(item.sellPrice || item.sell || 0));
   set("sh-profit", fmt(item.profit));
   set("sh-qty", item.qty + " pcs");
-  set("sh-code-large", item.code + (item.size ? " - " + item.size : ""));
+  set(
+    "sh-code-large",
+    item.code + (selectedSize != null ? " - Size " + selectedSize : ""),
+  );
 
-  // ── SHOE ITEMS - load fresh sizes, show size grid ─────────────
-  const priceCols = document.getElementById("sh-price-cols");
-  if (priceCols) priceCols.style.display = "";
-  const sizeSec = document.getElementById("sh-shoe-sizes");
-  const sizebar = document.getElementById("sh-selected-size-bar");
-  setSelectedShoeSize(null); // reset selection
-  setSelectedShoeSizes(new Set());
+  const stockDetails = await prepareDetailStock(item, selectedSize, set);
+  if (!stockDetails) return;
 
-  if (item.isShoe) {
-    const freshSizes = await getShoeSizes(item.code);
-    const sizeQtys = await Promise.all(
-      freshSizes.map((size) => readableStockQty(size, size.id)),
-    );
-    const totalQty = sizeQtys.reduce((total, qty) => total + qty, 0);
-    item.qty = totalQty;
-    // Show shoe buy/sell from defaults
-    // Sizes can have their own prices, so the item shows the range.
-    const range = (field, fallback) => {
-      const prices = freshSizes.map((size) => Number(size[field]) || Number(fallback) || 0).filter(Boolean);
-      if (!prices.length) return "Not set";
-      const [low, high] = [Math.min(...prices), Math.max(...prices)];
-      return low === high ? fmt(low) : fmt(low) + " – " + fmt(high);
-    };
-    set("sh-buy", range("buyPrice", item.buyPrice || item.defaultBuy));
-    set("sh-sell", range("sellPrice", item.sellPrice || item.defaultSell));
-    set("sh-qty", totalQty + " pcs");
-    if (sizeSec) sizeSec.style.display = "block";
-    if (sizebar) {
-      sizebar.style.display = "none";
-      sizebar.textContent = "";
-    }
-    await renderShoeDetailGrid(item);
-  } else {
-    item.qty = await readableStockQty(item);
-    set("sh-buy", fmt(item.buyPrice || item.buy || 0));
-    set("sh-sell", fmt(item.sellPrice || item.sell || 0));
-    set("sh-qty", item.qty + " pcs");
-    if (sizeSec) sizeSec.style.display = "none";
-    if (sizebar) sizebar.style.display = "none";
-  }
-
-  showDetailStock(item);
-  set("sh-total", fmt((item.buyPrice || item.buy || 0) * (item.qty || 0)));
+  showDetailStock(item, selectedSize);
+  set("sh-total", fmt(stockDetails.buyPrice * (item.qty || 0)));
   set("sh-sold", soldQty);
   set("sh-revenue", fmt(revenue));
   set("sh-profit-made", fmt(profitMade));
@@ -357,7 +622,7 @@ export async function openSheet(id) {
   }
   showPage("item-detail");
 
-  showDetailActions(item);
+  showDetailActions(item, stockDetails.sizeRecord);
 }
 
 export async function setArchived(itemId, archived) {
@@ -443,7 +708,7 @@ export const confirmRestock = once(async function () {
     renderList();
     renderDashboard();
     updateHeader();
-    await openSheet(item.id);
+    await openSheet(item.id, currentDetailSize);
     toast(
       "Added " + qty + " pcs to " + (item.name || item.code) + ". Now " + saved.qty + " in stock",
       "ok",
@@ -476,34 +741,35 @@ export async function countItemStock(sizeOverride = null, childIdOverride = null
   if (item.isShoe && !size) return toast("Select a size first", "err");
   if (childIdOverride != null && !size) return toast("Variant not found", "err");
   const shown = await readableStockQty(size || item, size?.id);
-  const answer = await new Promise((resolve) =>
-    showFormSheet({
-      title: "Count " + (item.name || item.code) + (size ? ", size " + size.size : ""),
-      note: "The app says " + shown + ". If the count is different, its cost is saved as a loss or a gain.",
-      fields: [
-        { name: "qty", label: "How many are on the shelf now?", type: "number", value: shown, required: true },
-        { name: "why", label: "If it is different, why?", type: "select", options: Object.entries(CHANGE_REASONS) },
-      ],
-      save: async (values) => resolve(values),
-      cancel: () => resolve(null),
-    }),
-  );
+  const answer = await askForStockCount({
+    name: (item.name || item.code) + (size ? ", size " + size.size : ""),
+    counts: [{ label: "How many are on the shelf now?", qty: shown }],
+    reasons: Object.entries(CHANGE_REASONS),
+  });
   if (!answer) return;
-  const { qty, why } = answer;
-  if (qty > 999999) return toast("Enter a whole number from 0 to 999,999", "err");
+  const qty = answer.quantities[0];
+  const why = answer.why;
   try {
+    const countedAt = new Date().toISOString();
+    const countedBy = currentUser?.username || "system";
     await commit(STOCK_STORES, async (t) => {
       const current = await t.get("items", item.id);
       const currentSize = size ? await t.get("shoe_sizes", size.id) : null;
-      delete (currentSize || current).needsCount;
-      (currentSize || current).stockCountConfirmed = true;
-      await t.count({ item: current, size: currentSize, qty, reason: why, actor: currentUser.username });
-      await t.put(currentSize ? "shoe_sizes" : "items", currentSize || current);
+      const target = currentSize || current;
+      delete target.needsCount;
+      target.stockCountConfirmed = true;
+      target.lastStockCountAt = countedAt;
+      target.lastStockCountBy = countedBy;
+      current.lastStockCountAt = countedAt;
+      current.lastStockCountBy = countedBy;
+      await t.count({ item: current, size: currentSize, qty, reason: why, actor: countedBy });
+      await t.put(currentSize ? "shoe_sizes" : "items", target);
+      if (currentSize) await t.put("items", current);
     });
     setAllItems(await activeItems());
     renderList();
     renderDashboard();
-    await openSheet(item.id);
+    await openSheet(item.id, currentDetailSize);
     toast("Stock set to " + qty, "ok");
   } catch (error) {
     console.error("[countItemStock]", error);
@@ -522,6 +788,6 @@ window.countInventoryChild = countInventoryChild;
 export async function countStockConflict(itemId, size = null) {
   const item = await dbGet("items", itemId);
   if (!item || item.archived) return toast("This item is no longer in inventory", "err");
-  await openSheet(itemId);
+  await openSheet(itemId, item.isShoe ? size : null);
   await countItemStock(size);
 }

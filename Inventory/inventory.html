@@ -48,7 +48,13 @@
           <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Wishlist
         </button>
       </div>
-      <div id="inventory-stock-slot" class="ops-slot active"></div>
+      <div id="inventory-stock-slot" class="ops-slot active">
+        <div class="sec-label">Stock check</div>
+        <div class="card settings-card">
+          <p class="settings-hint">Count what is on the shelves and correct every figure in one go. Doubtful items are listed first.</p>
+          <button type="button" class="settings-btn settings-btn--primary btn-block" data-click="openStockCheck()">Start a stock check</button>
+        </div>
+      </div>
       <div id="inventory-stock-control-slot" class="ops-slot">
         <div id="inventory-monitor-slot">
           <div id="inventory-monitor-counts" class="stock-monitor-counts"></div>
@@ -527,13 +533,6 @@
                     sale.</span
                   >
                 </div>
-                <div id="stock-count-confirmation" class="stock-count-confirmation" hidden>
-                  <label for="stock-count-confirmed">
-                    <input type="checkbox" id="stock-count-confirmed" />
-                    I physically counted this stock
-                  </label>
-                  <small>Required to start tracking. The entered quantity becomes the opening count.</small>
-                </div>
               </div>
             </div>
           </div>
@@ -583,9 +582,9 @@
 
             <input type="hidden" id="f-size" value="" />
             <input type="hidden" id="f-type" value="" />
-            <div class="add-field"><span class="add-label">Category <span class="add-required">*</span></span>
+            <div class="add-field" id="f-category-field"><span class="add-label">Category <span class="add-required">*</span></span>
             <div id="f-type-cascade" class="add-cascade"></div></div>
-            <div class="add-field">
+            <div class="add-field" id="f-notes-field">
               <label class="add-field-lbl" for="f-notes">Product notes</label>
               <textarea
                 class="add-input add-notes-input"
@@ -741,7 +740,7 @@
                   min="0"
                   inputmode="numeric"
                   aria-label="Quantity in stock"
-                  data-input="stockCountQuantityChanged()"
+                  data-input="updateProfitPreview()"
                   required
                 />
               </div>
@@ -950,7 +949,6 @@
           <h1 class="page-title" id="sh-title"></h1>
           <p class="page-desc"><span id="sh-code-large"></span> · <span id="sh-type"></span> <span id="sh-incomplete-badge" class="tag tag-amber" style="display: none">Incomplete</span></p>
         </div>
-        <button type="button" class="btn btn-edit" data-click="editItem()"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
       </div>
       <div class="detail-layout">
         <div class="card detail-photo">
@@ -975,11 +973,6 @@
           </div>
           <dl id="sh-more" class="card detail-more" hidden></dl>
           <button type="button" id="sh-sell-btn" class="detail-sell-btn btn-block" data-click="openSellFromSheet()">Sell</button>
-          <div id="sh-action-row" class="detail-action-row">
-            <button type="button" class="detail-action-btn detail-action-restock" data-click="toggleRestock()"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Restock</button>
-            <button type="button" id="sh-count-btn" class="detail-action-btn detail-action-count" data-click="countItemStock()"><i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Count</button>
-            <button type="button" class="btn-del detail-action-btn" data-click="deleteItem()"><i class="fa-solid fa-trash" aria-hidden="true"></i> Remove</button>
-          </div>
           <!-- Inline restock panel -->
           <div
             id="restock-panel"
@@ -1041,11 +1034,53 @@
           <!-- Read by the restock and photo code -->
           <span id="sh-size" hidden></span><span id="sh-name" hidden></span><span id="sh-code" hidden></span><span id="sh-type-badge" hidden></span>
           <span id="sh-total" hidden></span><span id="sh-revenue" hidden></span><span id="sh-profit-made" hidden></span><span id="sh-profit" hidden></span>
+          <div id="sh-action-row" class="detail-action-row">
+            <button type="button" class="btn btn-edit detail-action-btn" data-click="editItem()"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
+            <button type="button" id="sh-count-btn" class="detail-action-btn detail-action-count" data-click="toggleStockActions()" aria-expanded="false" aria-controls="stock-details-form"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Manage stock</button>
+            <button type="button" class="btn-del detail-action-btn" data-click="deleteItem()"><i class="fa-solid fa-trash" aria-hidden="true"></i> Remove</button>
+          </div>
+          <section id="stock-details-form" class="stock-details-form" aria-label="Manage stock" hidden>
+            <div class="stock-details-quantity">
+              <span>Current stock</span>
+              <strong id="stock-details-quantity"></strong>
+            </div>
+            <div class="stock-details-count-meta">
+              <div>
+                <span>Last counted</span>
+                <strong id="stock-details-last-count"></strong>
+              </div>
+              <div>
+                <span>Counted by</span>
+                <strong id="stock-details-last-count-by"></strong>
+              </div>
+            </div>
+            <div id="stock-details-mode-control" class="add-mode-bar stock-details-mode-control">
+              <span id="stock-mode-record" class="mode-opt">Record only</span>
+              <label class="ios-toggle" for="stock-details-mode-toggle" title="Record Only / Track Stock">
+                <input
+                  type="checkbox"
+                  id="stock-details-mode-toggle"
+                  role="switch"
+                  aria-label="Track stock"
+                  data-change="changeStockTrackingFromDetails(this.checked)"
+                />
+                <span class="ios-toggle-track"><span class="ios-toggle-on-label">ON</span></span>
+                <span class="ios-toggle-thumb"></span>
+              </label>
+              <span id="stock-mode-track" class="mode-opt">Track stock</span>
+            </div>
+            <p id="stock-details-mode-note" class="settings-hint"></p>
+            <div id="stock-actions-menu" class="stock-actions-menu" aria-label="Stock actions">
+              <button type="button" id="stock-action-restock" class="btn" data-click="restockFromStockActions()">Restock</button>
+              <button type="button" id="stock-action-count" class="btn" data-click="countFromStockActions()">Stock count</button>
+            </div>
+          </section>
         </div>
       </div>
     </div>
     </div>
     <!-- /detail-sheet -->
+
 </template>
 
 <template id="inventory-photo-import-template">

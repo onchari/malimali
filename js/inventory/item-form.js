@@ -2,26 +2,20 @@
 
 import { showItemExtras } from "./item-extras.js";
 import { CHANGE_REASONS, STOCK_SOURCES } from "./stock-transactions.js";
-import { readableStockQty } from "./stock-ledger.js";
 import { escapeHtml, fmt } from "../core/format.js";
 import { dbGet } from "../db/store.js";
 import { UI, toast } from "../ui/dom.js";
 import { Validate } from "../ui/validation.js";
+import { requirePermission } from "../auth/access.js";
 import { showPage } from "../ui/navigation.js";
 import { getItemPhoto } from "../photos/photo-store.js";
 import { types } from "./catalog-state.js";
 import { isCategoryActive } from "./category-tree.js";
-import {
-  ensureShoeSizeRecord,
-  findShoeSizeRecord,
-  getShoeSizes,
-} from "./shoe-sizes.js";
 import { setAddFormType, setAddTypeLocked } from "./category-picker.js";
 import { showInventoryTab } from "./navigation.js";
 import {
   _addFormIsRecord,
   _addFormWasFootwear,
-  _selectedShoeSize,
   setAddFormIsRecord,
   setAddFormWasFootwear,
   setEditingItemId,
@@ -145,6 +139,10 @@ export function clearForm() {
     ml.textContent = "";
     ml.hidden = true;
   }
+  const notesLabel = document.querySelector('label[for="f-notes"]');
+  if (notesLabel) notesLabel.textContent = "Product notes";
+  if (UI.el("f-notes"))
+    UI.el("f-notes").placeholder = "Describe this product (optional)";
   setAddFormSubtitle();
 
   // Re-enable any locked fields
@@ -166,7 +164,10 @@ export function clearForm() {
   setPreloadShoeCode("");
   setEditShownQty(null);
   const pageAdd = document.getElementById("page-add");
-  if (pageAdd) pageAdd.classList.remove("footwear-add-mode");
+  if (pageAdd) {
+    pageAdd.classList.remove("footwear-add-mode");
+    pageAdd.classList.remove("item-details-edit-mode");
+  }
   const cascadeWrap = document.getElementById("f-type-cascade");
   if (cascadeWrap) delete cascadeWrap.dataset.footwearMode;
   ["shoe-shared-qty", "shoe-shared-buy", "shoe-shared-sell"].forEach((id) => {
@@ -188,8 +189,20 @@ export function clearForm() {
 
 
 export function cancelEdit() {
+  const detailsEdit = document
+    .getElementById("page-add")
+    ?.classList.contains("item-details-edit-mode");
+  const itemId = Number(UI.el("edit-id")?.value);
   clearForm();
   clearAddFormPhoto();
+  if (detailsEdit && itemId) {
+    showPage("item-detail");
+    openSheet(itemId).catch((error) => {
+      console.error("[cancelEdit]", error);
+      toast("Could not return to item details: " + error.message, "err");
+    });
+    return;
+  }
   showInventoryTab("stock");
 }
 
@@ -200,98 +213,27 @@ export async function editItem() {
       toast("Item not found.", "err");
       return;
     }
+    if (!requirePermission("editStock")) return;
     closeSheet();
-
-    if (item.isShoe) {
-      const size = _selectedShoeSize;
-      if (!size) {
-        toast("Warning: Select a size first before editing", "err");
-        setTimeout(() => openSheet(item.id), 100);
-        return;
-      }
-      const sizes = await getShoeSizes(item.code);
-      const sizeRec =
-        findShoeSizeRecord(sizes, size) ||
-        (await ensureShoeSizeRecord(item, size));
-      if (!sizeRec) {
-        toast("Size record not found", "err");
-        return;
-      }
-      setEditingItemId(null); // shoe edits use shoe_edit_ prefix, not _editingItemId
-      UI.el("edit-id").value = "shoe_edit_" + item.id + "_" + size;
-      UI.el("edit-id").dataset.originalRecord = String(!!item.isRecord);
-      setAddFormType(item.type || "", { skipTypeChange: true });
-      renderItemUnitOptions(item.unit || "");
-      setItemMode(!!item.isRecord);
-      UI.el("stock-count-confirmed").checked = !!sizeRec.stockCountConfirmed;
-      UI.el("f-code").value = item.code || "";
-      UI.el("f-name").value = item.name || "";
-      UI.el("f-notes").value = item.notes || "";
-      showItemExtras(item);
-      UI.el("f-size").value = size;
-      const shownQty = await readableStockQty(sizeRec, sizeRec.id);
-      UI.el("f-qty").value = shownQty;
-      setEditShownQty(shownQty);
-      renderStockSource("edit");
-      UI.el("f-buy").value = sizeRec.buyPrice || item.defaultBuy || "";
-      UI.el("f-sell").value = sizeRec.sellPrice || item.defaultSell || "";
-      showPage("add");
-      ["f-code", "f-name", "f-size"].forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) {
-          el.disabled = true;
-          el.style.opacity = "0.45";
-          el.style.cursor = "not-allowed";
-        }
-      });
-      setAddTypeLocked(true);
-      const shoePanel = UI.el("shoe-size-panel");
-      const stdPricing = UI.el("std-pricing-section");
-      const sizeField = document.getElementById("f-size-field");
-      if (shoePanel) shoePanel.style.display = "none";
-      if (stdPricing) stdPricing.style.display = "block";
-      if (sizeField) sizeField.style.display = "block";
-      setSaveBtnLabel("Save size " + size);
-      const _ml1 = UI.el("form-mode-label");
-      if (_ml1) {
-        _ml1.hidden = false;
-        _ml1.textContent = "Edit - " + item.code + " Size " + size;
-      }
-      updateProfitPreview();
-      return;
-    }
-
-    // ── STANDARD ITEM EDIT ────────────────────────────────────────
-    setEditingItemId(item.id); // store reliably in JS variable
+    clearForm();
+    clearAddFormPhoto();
+    setEditingItemId(item.id);
     showPage("add");
     UI.el("edit-id").value = item.id;
     UI.el("edit-id").dataset.originalRecord = String(!!item.isRecord);
-    setAddFormType(item.type || "", { skipTypeChange: true });
-    renderItemUnitOptions(item.unit || "");
-    setItemMode(!!item.isRecord);
-    UI.el("stock-count-confirmed").checked = !!item.stockCountConfirmed;
     UI.el("f-code").value = item.code || "";
     UI.el("f-name").value = item.name || "";
     UI.el("f-notes").value = item.notes || "";
-    showItemExtras(item);
-    UI.el("f-size").value = item.variant || item.size || ""; // normalized field name
-    const shownQty = item.isRecord ? 0 : await readableStockQty(item);
-    UI.el("f-qty").value = shownQty;
-    setEditShownQty(shownQty);
-    renderStockSource("edit");
-    UI.el("f-buy").value = item.buyPrice || item.buy || "";
-    UI.el("f-sell").value = item.sellPrice || item.sell || "";
-    const _editSellMin = UI.el("f-sell-min");
-    if (_editSellMin) _editSellMin.value = item.sellPriceMin || "";
-    setAddTypeLocked(false);
+    document.getElementById("page-add")?.classList.add("item-details-edit-mode");
+    const notesLabel = document.querySelector('label[for="f-notes"]');
+    if (notesLabel) notesLabel.textContent = "Description";
+    UI.el("f-notes").placeholder = "Describe this item (optional)";
     setSaveBtnLabel("Save changes");
-    const _ml2 = UI.el("form-mode-label");
-    if (_ml2) {
-      _ml2.hidden = false;
-      _ml2.textContent = "Edit - " + (item.name || item.code);
+    const modeLabel = UI.el("form-mode-label");
+    if (modeLabel) {
+      modeLabel.hidden = false;
+      modeLabel.textContent = "Edit item details";
     }
-    onTypeChange();
-    updateProfitPreview();
     const existingPhoto = getItemPhoto(item.id);
     if (existingPhoto) applyAddFormPhotoPreview(existingPhoto);
   } catch (e) {
@@ -409,17 +351,6 @@ export function setItemMode(isRecord) {
 
   // Show/hide qty and keep the mode guidance beside the switch.
   const qtyField = document.getElementById("f-stock-row");
-  const countRow = document.getElementById("stock-count-confirmation");
-  const countCheckbox = document.getElementById("stock-count-confirmed");
-  const editId = UI.el("edit-id");
-  const needsOpeningCount =
-    !isRecord &&
-    (!editId?.value || editId.dataset.originalRecord === "true");
-  if (countRow) countRow.hidden = !!isRecord;
-  if (countCheckbox) {
-    countCheckbox.required = needsOpeningCount;
-    if (isRecord) countCheckbox.checked = false;
-  }
   renderItemUnitOptions();
   const recordNote = document.getElementById("record-mode-note");
   const recordMessage = document.getElementById("record-mode-message");
@@ -461,10 +392,3 @@ export function onTypeChange() {
 
   applyAddFormFootwearUI(isShoe);
 }
-
-export function stockCountQuantityChanged() {
-  const checkbox = document.getElementById("stock-count-confirmed");
-  if (checkbox) checkbox.checked = false;
-  updateProfitPreview();
-}
-window.stockCountQuantityChanged = stockCountQuantityChanged;
